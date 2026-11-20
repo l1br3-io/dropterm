@@ -251,6 +251,9 @@ pub(crate) struct TerminalPane {
     /// the shell's pane map owns this pane, so a strong handle would
     /// cycle; `None` until the shell adopts the pane (and forever in
     /// the standalone walk harness, where the verbs only log).
+    /// Linux-only (mb-2): the shell is the layer-shell frontend's;
+    /// no pane is adopted before a surface backend exists.
+    #[cfg(target_os = "linux")]
     shell: Option<gpui::WeakEntity<crate::app_shell::Shell>>,
     /// The pane's tab id (the Exited signal's address).
     id: TabId,
@@ -419,6 +422,7 @@ impl TerminalPane {
             reporting_gesture: false,
             shell_signals: None,
             lua_bus: None,
+            #[cfg(target_os = "linux")]
             shell: None,
             id,
             attention: AttentionFlags::default(),
@@ -1403,6 +1407,7 @@ impl TerminalPane {
     /// The shell's adoption (the keyboard's shell verbs): the weak
     /// handle lands here once the shell entity exists — the boot
     /// loop over the restored fleet, and every spawn path after it.
+    #[cfg(target_os = "linux")]
     pub(crate) fn adopt_shell(&mut self, shell: gpui::WeakEntity<crate::app_shell::Shell>) {
         self.shell = Some(shell);
     }
@@ -1436,14 +1441,25 @@ impl TerminalPane {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(shell) = self.shell.as_ref().and_then(gpui::WeakEntity::upgrade) else {
-            println!("dropterm: pane shell verb {action:?} (no shell in the walk harness)");
-            return;
-        };
-        let pane = self.id;
-        window.defer(cx, move |window, cx| {
-            shell.update(cx, |shell, cx| shell.shell_verb(&action, pane, window, cx));
-        });
+        // The shell half is Linux's (mb-2): everywhere else no shell
+        // can have adopted the pane, so the verb takes the walk
+        // harness's own honest arm — logged, never dispatched.
+        #[cfg(target_os = "linux")]
+        {
+            let Some(shell) = self.shell.as_ref().and_then(gpui::WeakEntity::upgrade) else {
+                println!("dropterm: pane shell verb {action:?} (no shell in the walk harness)");
+                return;
+            };
+            let pane = self.id;
+            window.defer(cx, move |window, cx| {
+                shell.update(cx, |shell, cx| shell.shell_verb(&action, pane, window, cx));
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (window, cx);
+            println!("dropterm: pane shell verb {action:?} (no shell on this platform)");
+        }
     }
 
     /// One key press through the translation and its outcome.
