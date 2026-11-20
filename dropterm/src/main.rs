@@ -14,6 +14,11 @@
     allow(unknown_lints, clippy::assert_is_empty, clippy::const_is_empty)
 )]
 // tests read better asserting is_empty
+// mb-2: on non-Linux the portable view tree below has no caller — the
+// shell that boots it is Linux-gated and macos-surface owns the
+// un-gating — so dead-code stays allowed there instead of a per-module
+// attr on every view file. Removed with the stub.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 //! `dropterm` — `DropTerm`'s GPUI frontend (gpui-scaffold spec).
 //!
@@ -21,15 +26,33 @@
 //! runtime identity ([`dropterm::core::APP_ID`]) and serves the same
 //! contract, on the ruled gpui-pre pin. Ships nothing until cutover —
 //! the release boundary holds.
+//!
+//! The module gates are macos-build mb-2: the layer-shell frontend
+//! (executor, shell, drawer, harnesses, the served loop) compiles on
+//! Linux only, where the backend exists; on every other platform the
+//! bin boots as an honest stub — CLI parse, `--version`,
+//! `--is-visible` truthfully false, and every surface verb refused by
+//! the startup guard's non-Linux arm (the marker macos-surface
+//! replaces). The portable view tree below it stays compiled so the
+//! parity modules inherit it rather than re-growing it.
 
+// The layer-shell frontend, Linux-only (mb-2): the executor rides
+// `gpui::layer_shell` (absent from the apple backend), and everything
+// here is its closure — app_shell and drawer reference each other and
+// the executor, the two harnesses boot the shell, and the served loop
+// is the shell's wiring.
+#[cfg(target_os = "linux")]
 mod app_shell;
 mod band;
 mod context_menu;
+#[cfg(target_os = "linux")]
 mod dbus;
 mod dialog_slot;
+#[cfg(target_os = "linux")]
 mod executor;
 mod fonts;
 mod images_panel;
+#[cfg(target_os = "linux")]
 mod kit_check;
 mod notify;
 mod onboarding;
@@ -41,6 +64,7 @@ mod settings;
 mod startup;
 mod tab_bar;
 mod terminal;
+#[cfg(target_os = "linux")]
 mod terminal_walk;
 // The carried C4 generator (gpui-theme planning ruling: verbatim-plus-
 // compile — the file stays byte-identical to the spike's apart from
@@ -58,11 +82,15 @@ mod terminal_walk;
 mod theme_gen;
 mod tray;
 
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
 
 use clap::Parser;
 
 use dropterm::core::dbus_state;
+#[cfg(target_os = "linux")]
+use dropterm::core::transport::Verdict;
+#[cfg(target_os = "linux")]
 use dropterm::core::transport::{self, BusName, ForwardOutcome};
 
 // The CLI surface — surface verbs and tab verbs alike — lives in
@@ -72,6 +100,7 @@ mod cli;
 
 /// The env-selected scenario the scaffold can boot besides the shell —
 /// the carried patch's verification harness (`DROPTERM_CHECK`).
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckMode {
     /// kit-pass C2b: Root + Kit overlays through the reshape cadence.
@@ -84,6 +113,7 @@ enum CheckMode {
 /// the exact scenario name arms its harness (a typo falls back to the
 /// shell, whose evidence lines name no scenario — visibly wrong in a
 /// walk log, never silently half-armed).
+#[cfg(target_os = "linux")]
 fn check_mode_from_env(raw: Option<&str>) -> Option<CheckMode> {
     match raw?.trim() {
         "kit-c2b" => Some(CheckMode::KitC2b),
@@ -146,9 +176,15 @@ fn main() {
     // dispatch reads the environment: it creates no surfaces, and its
     // not-running answer is truthful because the dispatch keeps an
     // unbootable session from ever hosting an instance (the
-    // frontend's ordering, kept).
+    // frontend's ordering, kept). On non-Linux no surface can exist at
+    // all, so the answer is the honest `None` without asking anything
+    // (mb-2).
     if args.is_visible {
-        let (visible, code) = dbus_state::is_visible_decision(transport::query_visibility());
+        #[cfg(target_os = "linux")]
+        let answer = transport::query_visibility();
+        #[cfg(not(target_os = "linux"))]
+        let answer = None;
+        let (visible, code) = dbus_state::is_visible_decision(answer);
         println!("{visible}");
         std::process::exit(i32::from(code));
     }
@@ -157,7 +193,9 @@ fn main() {
     // platform reads it, and a session that names no display server,
     // or names a Wayland display the probe cannot reach, never
     // reaches the toolkit. The verdict it returns is the surface
-    // strategy the executor runs under.
+    // strategy the executor runs under. On non-Linux the arm inside
+    // refuses outright before any toolkit call (mb-2; macos-surface
+    // replaces it), so nothing below runs there.
     let surface_mode = startup::surface_mode_or_exit();
     println!("{}", boot_line(surface_mode));
     // The clipboard seam learns its backend here, once, from the same
@@ -165,6 +203,23 @@ fn main() {
     // under the wrong one.
     terminal::clipboard::set_backend(terminal::clipboard::Backend::for_verdict(surface_mode));
 
+    #[cfg(target_os = "linux")]
+    boot_frontend(args, surface_mode);
+    // Non-Linux never reaches the boot — the dispatch's arm above
+    // already refused and exited — but the binding still needs a
+    // consumer to stay warning-free under -D warnings.
+    #[cfg(not(target_os = "linux"))]
+    let _ = surface_mode;
+}
+
+/// The Linux frontend boot (mb-2 extraction): everything past the
+/// dispatch — the control-bus launch half, the served loop, and the
+/// GPUI run — compiled only where the layer-shell backend exists. The
+/// dispatch's verdict rides in as `surface_mode` (the strategy the
+/// executor runs under). On non-Linux the dispatch has already
+/// exited; this function does not exist there at all.
+#[cfg(target_os = "linux")]
+fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
     // The control bus's launch half: on a throwaway connection decide
     // whether this launch is the instance (the ownership itself is
     // taken by the served loop, on its own runtime).
@@ -294,7 +349,10 @@ mod tests {
     // grows an edge to the Kit's aggregates — so a careless bump fails
     // `just check` instead of shipping.
 
-    use super::{check_mode_from_env, setup_pane_env};
+    #[cfg(target_os = "linux")]
+    use super::check_mode_from_env;
+    use super::setup_pane_env;
+    #[cfg(target_os = "linux")]
     use std::process::Command;
 
     #[test]
@@ -347,6 +405,11 @@ mod tests {
             .expect("crate manifest beside the crate root")
     }
 
+    // The pin and graph tests stay Linux-side (mb-2): they pin the
+    // Linux gate's manifest and graph invariants, and `cargo tree`
+    // resolves the host target — the mac graph is the apple backend's
+    // and is not this table's subject.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_ruled_gpui_pins_are_exact_with_both_backends() {
         let text = manifest();
@@ -409,6 +472,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn check_mode_arms_only_the_exact_scenario_name() {
         use super::CheckMode;
@@ -455,6 +519,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_carried_copy_is_the_patched_kit() {
         // The ruling (plan item 7): carried/gpui-component is the 0.9.1
@@ -791,6 +856,7 @@ mod tests {
     /// Every `(package, version)` pair in this crate's normal
     /// dependency graph, deduplicated — `cargo tree --prefix none`
     /// emits one `name vX.Y.Z (source)` per node.
+    #[cfg(target_os = "linux")]
     fn graph_packages() -> Vec<(String, String)> {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let out = Command::new(cargo)
@@ -825,6 +891,7 @@ mod tests {
         pkgs
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_graph_resolves_the_gpui_family_at_the_pin() {
         let pkgs = graph_packages();
@@ -852,6 +919,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_graph_has_no_kit_aggregate_edges() {
         // C3 (kit-pass): the Kit enters component-only — gpui-component
@@ -867,6 +935,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_lock_reconciles_unicode_properties_at_the_spike_pin() {
         // Check 14's one reconciliation (gs-8): gpui_web exact-pins
