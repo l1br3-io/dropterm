@@ -55,14 +55,6 @@ gpui-component = { version = "=0.9.1", default-features = false }
 # pin), riding the same gpui-pre =0.3.12 pin, default features off.
 gpui-kit-assets = { version = "=0.9.1", default-features = false }
 
-# The layer-shell startup probe (gpui-scaffold Task 3): one registry
-# roundtrip before any surface exists, on this binary's own
-# connection — the same direct-dependency ruling the libcosmic
-# frontend's guard took (no existing dependency exposes a usable
-# connection). Version-matched to the 0.31 line gpui-pre carries in
-# the lock.
-wayland-client = "0.31"
-
 # The CLI surface (gpui-scaffold Task 4): the surface verbs'
 # derive-based parser, the frontend's own line. Version-matched to the
 # 4.x line the lock already carries.
@@ -177,6 +169,22 @@ jiff = "0.2"
 # config-key ↔ docs sync test's serializer. Same 1.x line the lock
 # already carries.
 serde_json = "1"
+
+# The Linux-only direct deps (macos-build mb-1): they ride
+# wayland-sys, whose build script pkg-configs libwayland-client — a
+# library no macOS host carries. They resolve on Linux targets only;
+# every use site carries a paired non-Linux arm (mb-2's gates).
+# wl-clipboard-rs stays in the main table: main's key-delivery/clipboard
+# work carries it unconditionally, and a target-table copy would
+# duplicate it (mb-1's original move superseded by main).
+[target.'cfg(target_os = "linux")'.dependencies]
+# The layer-shell startup probe (gpui-scaffold Task 3): one registry
+# roundtrip before any surface exists, on this binary's own
+# connection — the same direct-dependency ruling the libcosmic
+# frontend's guard took (no existing dependency exposes a usable
+# connection). Version-matched to the 0.31 line gpui-pre carries in
+# the lock.
+wayland-client = "0.31"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
