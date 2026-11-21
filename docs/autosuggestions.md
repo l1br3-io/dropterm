@@ -29,6 +29,7 @@ The rules specific to paths:
 - Dotfiles (`.`-prefixed names) complete only when your typed component already starts with the dot, matching the shell's own convention.
 - Names the shell would mangle are backslash-escaped (`my file.txt` suggests `my\ file.txt`); a printable name that reaches past those sets rides whole inside single quotes instead (`café` suggests `'café'`); and a name neither form can save - a newline, a control character, an embedded quote - suggests nothing at all rather than something wrong.
 - Paths are *local-machine* knowledge, so they only run on a tab whose spawned program is a shell (bash, zsh, fish, sh, dash, ksh, csh, tcsh). On a tab spawned as ssh the working directory DropTerm can read is the wrong machine's, so paths stay silent there - history keeps suggesting, being read off the screen; and typing `ssh` inside a tab is already silent end-to-end (above).
+- The working directory those providers read is the kernel's own per-pid truth on both platforms - `/proc/{pid}/cwd` on Linux, the shell's current-directory vnode on macOS - always the tab's live cwd, so completions follow a `cd` without a re-spawn.
 - Toggle with `autosuggestions_paths_enabled` (default `true`); a flip applies at the next typed prefix, and `false` restores history-only suggestions exactly.
 
 ## Command names

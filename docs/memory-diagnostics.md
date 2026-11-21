@@ -59,6 +59,13 @@ fixed whitespace-separated columns — one row per second:
 | 10 | `children_n` | live tracked PTY child shells (dead pids don't count) |
 | 11 | `children_rss_kb` | summed child `VmRSS`, kB |
 
+On macOS the resident columns read `PROC_PIDTASKINFO`'s
+`resident_size` instead - the own-process total and each tracked
+child's alike. The `rss_anon_kb`, `rss_file_kb`, and `vm_swap_kb`
+breakdowns have no macOS equivalent and read `0` (not measured,
+not a measured zero), and the `pss_*` rollup columns carry `-` on
+every row - the same dash an unreadable rollup draws on Linux.
+
 The four `pss_*` columns ride every 30th sample (~30 s): the
 rollup read is the kernel's cheap aggregate, and RSS overcounts
 shared pages — when `vm_rss_kb` and `pss_kb` disagree, PSS is the
