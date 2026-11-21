@@ -53,6 +53,17 @@ sudo just install
 
 `sudo just uninstall` removes the installed files again.
 
+### On macOS
+
+DropTerm builds and runs on an Apple-Silicon Mac from source — that is the supported distribution shape there (no `.app`, DMG, signing, or notarization; [the portability plan](docs/research/portability-plan.md) records the ruling). You need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
+
+```sh
+cargo build --locked        # target/release/dropterm
+./target/release/dropterm
+```
+
+`just check` runs the same gates it does on Linux (fmt, clippy, tests, docs). The settings, session, and completions files seat under `~/Library/Application Support/dropterm/` there ([configuration](docs/configuration.md)). A native global summon key arrives with the portability initiative's hotkey module — until then, launch the binary directly; the CLI verbs (`dropterm toggle` and friends) drive a running instance over its local socket.
+
 ## Setting up the shortcut
 
 COSMIC has no XDG `GlobalShortcuts` portal, so DropTerm cannot register its own hotkey. Bind it to a COSMIC custom shortcut instead:
