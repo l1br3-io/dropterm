@@ -22,7 +22,8 @@ enters the log.
     $XDG_STATE_HOME/io.github.l1br3_io.dropterm/memory.log      # active file
     $XDG_STATE_HOME/io.github.l1br3_io.dropterm/memory.log.1    # the other slot
 
-`XDG_STATE_HOME` defaults to `~/.local/state`; only an absolute
+`XDG_STATE_HOME` defaults to `~/.local/state` on Linux and to
+`~/Library/Application Support` on macOS; only an absolute
 override counts. A dev build (the `dev-identity` feature) carries
 its own id — `…dropterm.Dev/memory.log` — and never shares the
 release's files.

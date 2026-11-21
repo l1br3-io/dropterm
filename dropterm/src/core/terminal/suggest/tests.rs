@@ -5043,6 +5043,74 @@ fn the_xdg_walk_finds_the_first_seated_file() {
 }
 
 #[test]
+fn the_data_dirs_parse_drops_blanks_and_defaults_only_when_unset() {
+    // The truth table both platforms share: unset or empty takes
+    // the caller's default (Linux passes the XDG spec's FHS pair,
+    // mac passes none), a set value keeps its own seats however
+    // blank-heavy — `::` is an honest empty walk, never the
+    // default — and blanks drop from a populated list.
+    assert_eq!(
+        data_dirs_from(None, "/usr/local/share:/usr/share"),
+        vec![
+            PathBuf::from("/usr/local/share"),
+            PathBuf::from("/usr/share")
+        ]
+    );
+    assert_eq!(
+        data_dirs_from(Some(""), "/default"),
+        vec![PathBuf::from("/default")],
+        "an empty value takes the caller's default"
+    );
+    assert_eq!(
+        data_dirs_from(Some("::"), "/default"),
+        Vec::<PathBuf>::new(),
+        "a set but blank value is an honest empty walk"
+    );
+    assert_eq!(
+        data_dirs_from(Some("/a::/b"), "/default"),
+        vec![PathBuf::from("/a"), PathBuf::from("/b")],
+        "blank entries drop"
+    );
+    assert_eq!(
+        data_dirs_from(None, ""),
+        Vec::<PathBuf>::new(),
+        "the mac arm's no-default call resolves no seats"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mac_data_local_root_layers_the_hatch_over_dirs() {
+    // dirs reads no XDG variables on mac, so the hatch is layered
+    // here (SPEC macos-parity decision 1): an absolute
+    // XDG_DATA_HOME wins over the native Application Support base,
+    // a relative one never steers, and no home is "not installed"
+    // for the data-local seat.
+    let native = PathBuf::from("/Users/u/Library/Application Support");
+    let os = |value: &str| Some(std::ffi::OsString::from(value));
+    assert_eq!(
+        mac_data_local_root(os("/custom/data"), Some(native.clone())),
+        Some(PathBuf::from("/custom/data")),
+        "an absolute XDG_DATA_HOME still wins on mac"
+    );
+    assert_eq!(
+        mac_data_local_root(os("relative/x"), Some(native.clone())),
+        Some(native.clone()),
+        "a relative XDG_DATA_HOME is ignored"
+    );
+    assert_eq!(
+        mac_data_local_root(None, Some(native.clone())),
+        Some(native),
+        "the native Application Support base answers otherwise"
+    );
+    assert_eq!(
+        mac_data_local_root(None, None),
+        None,
+        "no home: no data-local seat"
+    );
+}
+
+#[test]
 fn an_installed_extended_file_adds_beside_the_floor() {
     // The three-layer merge's middle (suggest-embed spec): the
     // installed tier's commands add beside the embedded floor,

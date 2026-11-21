@@ -463,19 +463,59 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// `$XDG_STATE_HOME/<app id>`, defaulting to `~/.local/state/…` per
-/// the XDG base-directory specification (only an absolute
-/// `XDG_STATE_HOME` is honored) — the seat every DropTerm-side state
-/// file lives under. The directory is this build's app id
-/// ([`crate::core::APP_ID`]) — the dev identity gets its own seat.
+/// The state seat. Linux: `$XDG_STATE_HOME/<app id>`, defaulting to
+/// `~/.local/state/…` per the XDG base-directory specification (only
+/// an absolute `XDG_STATE_HOME` is honored). macOS (SPEC
+/// macos-parity decision 1): the same `~/Library/Application
+/// Support/<app id>/` base the config store seats under — `dirs`'
+/// state seat is XDG-only and answers `None` on mac — with an
+/// explicit absolute `XDG_STATE_HOME` still winning. The directory
+/// is this build's app id ([`crate::core::APP_ID`]) — the dev
+/// identity gets its own seat, and every DropTerm-side state file
+/// (the session, the engine's history) lives under it.
 pub fn state_dir() -> PathBuf {
+    #[cfg(not(target_os = "macos"))]
+    {
+        state_dir_with(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        state_dir_with(std::env::var_os("XDG_STATE_HOME"), dirs::config_dir())
+    }
+}
+
+/// The Linux resolution core of [`state_dir`], every input explicit
+/// so the rules are table-testable: only an absolute
+/// `XDG_STATE_HOME` counts; anything else (unset, empty, relative)
+/// falls back to HOME's `.local/state`; with neither set the
+/// relative twin answers — a session with no HOME has no absolute
+/// anything.
+#[cfg(not(target_os = "macos"))]
+fn state_dir_with(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> PathBuf {
     // XDG base-directory specification: only an absolute XDG_STATE_HOME
     // counts; anything else (unset, empty, relative) falls back to
     // ~/.local/state.
-    let base = std::env::var_os("XDG_STATE_HOME")
+    let base = xdg
         .map(PathBuf::from)
         .filter(|base| base.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+        .or_else(|| home.map(|home| PathBuf::from(home).join(".local/state")));
+    match base {
+        Some(base) => base.join(crate::core::APP_ID),
+        None => PathBuf::from(".local/state").join(crate::core::APP_ID),
+    }
+}
+
+/// The macOS resolution core of [`state_dir`] (SPEC
+/// macos-parity decision 1), every input explicit so the rules are
+/// table-testable: an explicit absolute `XDG_STATE_HOME` still wins
+/// over the native Application Support base, a relative one never
+/// steers, and with no home the Linux core's relative twin answers.
+#[cfg(target_os = "macos")]
+fn state_dir_with(xdg: Option<std::ffi::OsString>, app_support: Option<PathBuf>) -> PathBuf {
+    let base = xdg
+        .map(PathBuf::from)
+        .filter(|base| base.is_absolute())
+        .or(app_support);
     match base {
         Some(base) => base.join(crate::core::APP_ID),
         None => PathBuf::from(".local/state").join(crate::core::APP_ID),
