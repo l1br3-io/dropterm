@@ -1159,6 +1159,21 @@ fn every_config_key_is_documented() {
     }
 }
 
+#[test]
+fn the_default_font_is_per_os() {
+    // SPEC macos-parity decision 2's pin, both sides: the default
+    // config carries the platform's stock terminal font — Menlo on
+    // macOS (present on every stock install), Noto Sans Mono on
+    // Linux — while a user-set `font_name` is honored identically
+    // everywhere (the load tests' own territory) and an unheld name
+    // still falls back through the renderer either way.
+    #[cfg(target_os = "macos")]
+    let expected = "Menlo";
+    #[cfg(not(target_os = "macos"))]
+    let expected = "Noto Sans Mono";
+    assert_eq!(DropTermConfig::default().font_name, expected);
+}
+
 /// The pristine-config sample in docs/configuration.md is drift-gated
 /// the same way: every serialized key across the three sections must
 /// appear in the "The default config directory" section, and every
