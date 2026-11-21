@@ -1114,16 +1114,34 @@ impl Shell {
         if self.machine.drag.is_none() {
             return;
         }
-        let outcome = self
-            .machine
-            .drag_move(pointer_y, Instant::now(), self.inputs);
-        if let Some(target) = outcome.applied {
-            println!(
-                "dropterm: drag edge applied target={target}px at +{}ms",
-                self.boot.elapsed().as_millis()
-            );
+        // The mac degraded drag (macos-surface ms-5's ruling, the
+        // open question's documented fallback): `setContentSize:`
+        // keeps the bottom-left corner, so a live height apply at
+        // the top edge walks the drawer off its anchor — and a
+        // top-anchored height change recreates anyway (one swap per
+        // apply is no cadence at all). Moves track the pointer
+        // through the machine's pure tracking; the release settles
+        // once, exactly as a live drag's would have.
+        #[cfg(target_os = "macos")]
+        {
+            self.machine.drag_pointer(pointer_y);
         }
-        self.execute_into(outcome.intents, actions);
+        // Linux: the live cadence, unchanged.
+        #[cfg(target_os = "linux")]
+        {
+            let outcome = self
+                .machine
+                .drag_move(pointer_y, Instant::now(), self.inputs);
+            if let Some(target) = outcome.applied {
+                println!(
+                    "dropterm: drag edge applied target={target}px at +{}ms",
+                    self.boot.elapsed().as_millis()
+                );
+            }
+            self.execute_into(outcome.intents, actions);
+        }
+        #[cfg(target_os = "macos")]
+        let _ = actions;
     }
 
     /// The drag edge's release — the settle: the dragged pixels
