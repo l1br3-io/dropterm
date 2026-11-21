@@ -325,6 +325,134 @@ pub async fn connect_socket(path: &std::path::Path) -> zbus::Result<zbus::Connec
         .await
 }
 
+/// The socket twin of [`forward_to_running`] (mt-3): hand this
+/// launch's verb to the owner behind the path through the same
+/// activation member and the same proxies, over the p2p connection.
+/// The platform-data dictionary rides empty (SPEC decision 4 — the
+/// XDG tokens do not exist on mac; the member's shape stays intact),
+/// and the 5 s deadline wraps the connect and the handshake too, not
+/// just the call: the wedged owner this bound exists for never
+/// answers the handshake any more than the call.
+#[cfg(target_os = "macos")]
+pub fn forward_to_running_socket(
+    path: &std::path::Path,
+    action: &str,
+    args: Vec<&str>,
+) -> Result<(), zbus::Error> {
+    // The throwaway-runtime pattern of the bus half: one
+    // synchronous-looking call.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| zbus::Error::Handshake(format!("no runtime: {err}")))?;
+    runtime.block_on(async {
+        let deadline = std::time::Duration::from_secs(FORWARD_DEADLINE_SECS);
+        let sent = async {
+            let conn = connect_socket(path).await?;
+            let proxy = dbus_state::ActivationInterfaceProxy::new(
+                &conn,
+                dbus_state::BUS_NAME,
+                dbus_state::OBJECT_PATH,
+            )
+            .await?;
+            proxy
+                .activate_action(action, args, std::collections::HashMap::new())
+                .await
+        };
+        match tokio::time::timeout(deadline, sent).await {
+            Ok(result) => result,
+            Err(_) => Err(zbus::Error::Handshake(format!(
+                "no answer from the control socket owner within {FORWARD_DEADLINE_SECS} s"
+            ))),
+        }
+    })
+}
+
+/// The socket twin of [`query_visibility`] (mt-3): `Some(visible)`
+/// when the owner answered, `None` when nobody listens (no note
+/// owed — the not-running truth), when the handshake or the read
+/// fails past a live connect (stale binary, noted), or when silence
+/// passes the forward's own 5 s deadline (wedged owner, noted).
+/// Query-only: nothing here summons the terminal.
+#[cfg(target_os = "macos")]
+pub fn query_visibility_socket(path: &std::path::Path) -> Option<bool> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    runtime.block_on(async {
+        let deadline = std::time::Duration::from_secs(FORWARD_DEADLINE_SECS);
+        // Stage one, bounded: the connect itself. An immediate
+        // failure is the not-running answer — silent, the bus twin's
+        // unowned-name row; a hang past the deadline is the wedged
+        // owner.
+        let conn = if let Ok(conn) = tokio::time::timeout(deadline, connect_socket(path)).await {
+            conn.ok()?
+        } else {
+            eprintln!(
+                "dropterm: no answer from the control socket owner within \
+                 {FORWARD_DEADLINE_SECS} s; treating as not visible"
+            );
+            return None;
+        };
+        // Stage two, bounded: the read, with the deadline the bus
+        // twin applies at this same seam.
+        let read = async {
+            dbus_state::V1InterfaceProxy::new(&conn, dbus_state::BUS_NAME, dbus_state::OBJECT_PATH)
+                .await?
+                .visible()
+                .await
+        };
+        match tokio::time::timeout(deadline, read).await {
+            Ok(Ok(visible)) => Some(visible),
+            Ok(Err(_)) => {
+                eprintln!(
+                    "dropterm: the control socket answered without the V1 state \
+                     interface (stale binary?); treating as not visible"
+                );
+                None
+            }
+            Err(_) => {
+                eprintln!(
+                    "dropterm: no answer from the control socket owner within \
+                     {FORWARD_DEADLINE_SECS} s; treating as not visible"
+                );
+                None
+            }
+        }
+    })
+}
+
+/// Recover a stale control socket (SPEC decision 3, the crashed
+/// owner's row): the probe already verified nobody answers behind the
+/// path, so the lingering file is a corpse's — unlink it and retake
+/// the slot with the probe's own hardening. The unlink never follows
+/// a symlink (a planted link goes itself, not its target), and the
+/// directory the resolver chose is this user's own.
+#[cfg(target_os = "macos")]
+pub fn recover_stale_socket(
+    path: &std::path::Path,
+) -> std::io::Result<std::os::unix::net::UnixListener> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        // Already gone — another launch recovered first; the rebind
+        // below is the whole story.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    match probe_socket(path) {
+        Ok(SocketProbe::Owner(listener)) => Ok(listener),
+        // Somebody retook the slot inside the recovery's window: a
+        // refusal a human retry resolves, never a silent second
+        // instance.
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "the control socket was retaken while recovering",
+        )),
+        Err(err) => Err(err),
+    }
+}
+
 /// The global a drop-down surface needs: the wlr layer-shell
 /// protocol's single registry name (every published version 1–4 binds
 /// through it; the version is negotiated at bind, not a separate
@@ -1143,5 +1271,135 @@ mod socket_tests {
         // report, not a forward-or-serve verdict.
         let missing = std::env::temp_dir().join("dropterm-mt-no-such-dir/dropterm.sock");
         assert!(probe_socket(&missing).is_err());
+    }
+
+    /// A multi-thread runtime for the peers: its workers keep a
+    /// spawned serve task alive after `block_on` returns, so the
+    /// sync client halves can run their own runtimes against it —
+    /// the production shape (the service thread's runtime beside the
+    /// caller's).
+    fn peer_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("peer runtime")
+    }
+
+    /// Serve a real peer at a temp socket and hand back its address
+    /// plus the forwarded-verb channel — the shape the client half's
+    /// tests share. Call inside a runtime context (it spawns).
+    fn served_peer(
+        state: Arc<Mutex<dbus_state::State>>,
+    ) -> (
+        TempSocket,
+        tokio::sync::mpsc::Receiver<dbus_state::Forwarded>,
+    ) {
+        let sock = TempSocket::new("peer");
+        let listener = tokio::net::UnixListener::bind(&sock.0).expect("bind the temp socket");
+        let (tx, rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
+        tokio::spawn(async move {
+            // The production shape: every client gets its own served
+            // connection, and each is held for the peer's lifetime —
+            // dropping a zbus connection closes its socket out from
+            // under the client (the failure this harness's first cut
+            // taught).
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                if let Ok(conn) = serve_socket_stream(stream, Arc::clone(&state), tx.clone()).await
+                {
+                    held.push(conn);
+                }
+            }
+        });
+        (sock, rx)
+    }
+
+    #[test]
+    fn a_forward_over_the_socket_delivers_the_verb() {
+        // The second launch's half (mt-3's acceptance): the verb
+        // rides the same activation member over the socket, the
+        // receiving instance sees exactly what the forward sent, and
+        // the unchanged outcome decision maps delivery to exit 0.
+        let runtime = peer_runtime();
+        let (sock, mut rx) = runtime.block_on(async { served_peer(visible_off()) });
+        let result = forward_to_running_socket(&sock.0, "toggle", vec![]);
+        assert_eq!(result, Ok(()));
+        runtime.block_on(async {
+            tokio::time::timeout(SOCKET_TEST_TIMEOUT, async {
+                assert_eq!(
+                    rx.recv().await,
+                    Some(dbus_state::Forwarded::ActivateAction {
+                        action: "toggle".to_string(),
+                        args: vec![]
+                    })
+                );
+            })
+            .await
+            .expect("socket test timed out");
+        });
+        // The exit code flows through the unchanged decision.
+        assert!(matches!(
+            forward_outcome(&Ok(())),
+            ForwardOutcome::Delivered
+        ));
+    }
+
+    #[test]
+    fn the_visibility_query_reads_the_served_state_over_the_socket() {
+        // The `--is-visible` truth table over the socket: a served
+        // instance answers its live state (both rows), and the exit
+        // codes flow through the unchanged decision — 0 shown, 1
+        // hidden.
+        let runtime = peer_runtime();
+        let state = visible_on();
+        let (sock, _rx) = runtime.block_on(async { served_peer(Arc::clone(&state)) });
+        assert_eq!(query_visibility_socket(&sock.0), Some(true));
+        *state.lock().expect("state lock") = dbus_state::State {
+            visible: false,
+            tab_count: 1,
+        };
+        assert_eq!(query_visibility_socket(&sock.0), Some(false));
+        assert_eq!(dbus_state::is_visible_decision(Some(true)), (true, 0));
+        assert_eq!(dbus_state::is_visible_decision(Some(false)), (false, 1));
+    }
+
+    #[test]
+    fn the_visibility_query_answers_not_running_when_nobody_listens() {
+        // No listener at all: the not-running row, silently — no note
+        // owed (the bus twin's unowned-name case), and the exit code
+        // is the decision's 1.
+        let sock = TempSocket::new("nobody");
+        assert_eq!(query_visibility_socket(&sock.0), None);
+        assert_eq!(dbus_state::is_visible_decision(None), (false, 1));
+    }
+
+    #[test]
+    fn a_stale_socket_is_recovered_by_unlink_and_rebind() {
+        // The crashed-owner case (decision 3): the file lingers, the
+        // probe said Stale, and the recovery takes the slot back —
+        // the kill -9-then-relaunch row, with the recovered slot
+        // itself recoverable again.
+        let sock = TempSocket::new("stale");
+        let owner = std::os::unix::net::UnixListener::bind(&sock.0).expect("the first owner binds");
+        drop(owner); // crashes: the file lingers, nobody answers
+        assert!(matches!(probe_socket(&sock.0), Ok(SocketProbe::Stale)));
+        let rebound = recover_stale_socket(&sock.0).expect("the stale slot is retaken");
+        drop(rebound);
+        assert!(matches!(probe_socket(&sock.0), Ok(SocketProbe::Stale)));
+        assert!(recover_stale_socket(&sock.0).is_ok());
+    }
+
+    fn visible_off() -> Arc<Mutex<dbus_state::State>> {
+        Arc::new(Mutex::new(dbus_state::State {
+            visible: false,
+            tab_count: 0,
+        }))
+    }
+
+    fn visible_on() -> Arc<Mutex<dbus_state::State>> {
+        Arc::new(Mutex::new(dbus_state::State {
+            visible: true,
+            tab_count: 1,
+        }))
     }
 }
