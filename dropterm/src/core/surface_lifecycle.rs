@@ -564,6 +564,19 @@ impl SurfaceMachine {
         outcome
     }
 
+    /// Pointer tracking without applies — the release-only drag's
+    /// move half (macos-surface ms-5): a backend whose live height
+    /// applies would walk the surface off its anchor tracks moves
+    /// through this instead of [`Self::drag_move`], and the release
+    /// settles at the tracked pointer exactly as a live drag's
+    /// would. Pure bookkeeping on an armed drag: it never arms,
+    /// never decides, never applies.
+    pub fn drag_pointer(&mut self, pointer_y: f32) {
+        if let Some(drag) = self.drag.as_mut() {
+            drag.pointer_y = pointer_y;
+        }
+    }
+
     /// The drag core both entry points share.
     fn drag_decide(&mut self, pointer_y: f32, now: Instant, inputs: SurfaceInputs) -> DragOutcome {
         let (SurfaceState::Shown(handle), Some(output)) = (&self.state, self.output_size) else {
