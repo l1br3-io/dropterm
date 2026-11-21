@@ -759,8 +759,14 @@ fn poll_until_ssh_destination(terminal: &Terminal, want: Option<&str>, what: &st
 // construction: nothing recorded, nothing anchored, nothing
 // showing.
 
+/// The dash-family's terminal: /bin/sh with `PS1='$ '` pinned
+/// through the environment — dash and mac's bash-as-sh honor an
+/// inherited PS1 equally, so the family's `$ `-prompt pins hold
+/// byte-identically on every unix (the PS1-harness ruling,
+/// macos-process's testing amendment).
 fn autosuggest_terminal() -> Terminal {
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
     let (tx, _rx) = mpsc::unbounded_channel();
     Terminal::new(
         Box::new(PlainHost::default()),
@@ -770,6 +776,7 @@ fn autosuggest_terminal() -> Terminal {
         &Options {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             drain_on_exit: true,
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
         &TerminalOptions::default(),
@@ -812,9 +819,6 @@ fn bottom_line_text(terminal: &Terminal) -> String {
     })
 }
 
-// Linux-only (macos-build mb-2): dash-prompt pin + the foreground
-// observation arms — see the accept-full twin.
-#[cfg(target_os = "linux")]
 #[test]
 fn autosuggest_records_a_run_command_and_suggests_its_prefix() {
     let mut terminal = autosuggest_terminal();
@@ -1089,10 +1093,6 @@ fn the_auto_popups_close_survives_the_updates_before_the_next_keystroke() {
     terminal.input_no_scroll(&b"exit\r"[..]);
 }
 
-// Linux-only (macos-build mb-2): the live-/bin/sh harness pins
-// dash's `$`-prefix prompt (mac's sh is bash 3.2, prompt
-// `sh-3.2$ `) and rides the Linux-only foreground observation arms.
-#[cfg(target_os = "linux")]
 #[test]
 fn autosuggest_accept_full_lands_the_suffix_in_the_grid() {
     let mut terminal = autosuggest_terminal();
@@ -1159,9 +1159,6 @@ fn autosuggest_accept_full_lands_the_suffix_in_the_grid() {
     assert_eq!(terminal.suggestion(), None);
 }
 
-// Linux-only (macos-build mb-2): dash-prompt pin + the foreground
-// observation arms — see the accept-full twin above.
-#[cfg(target_os = "linux")]
 #[test]
 fn autosuggest_accept_word_lands_one_word_and_resuggests() {
     let mut terminal = autosuggest_terminal();
@@ -1267,9 +1264,6 @@ fn autosuggest_accept_with_nothing_showing_writes_nothing() {
 // respawn reset by construction), and the timestamps always run —
 // the autosuggest toggle gates nothing here.
 
-// Linux-only (macos-build mb-2): the finish freeze observes the
-// Linux-only foreground machinery on a live dash prompt.
-#[cfg(target_os = "linux")]
 #[test]
 fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
     let mut terminal = autosuggest_terminal();
@@ -1328,9 +1322,6 @@ fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
     assert_eq!(terminal.command_frozen(), Some(duration));
 }
 
-// Linux-only (macos-build mb-2): the freeze twin above's re-freeze
-// walk, same machinery.
-#[cfg(target_os = "linux")]
 #[test]
 fn command_timer_re_freezes_a_second_command_fresh() {
     let mut terminal = autosuggest_terminal();
@@ -1374,15 +1365,13 @@ fn command_timer_re_freezes_a_second_command_fresh() {
     assert_eq!(terminal.take_command_finished(), None);
 }
 
-// Linux-only (macos-build mb-2): the freeze twins' no-suggest walk,
-// same machinery.
-#[cfg(target_os = "linux")]
 #[test]
 fn command_timer_steps_with_autosuggestions_disabled() {
     // Toggle independence: the timer rides the engine's own
     // foreground diff, never suggest's — a disabled kill switch
     // changes nothing about the edges or the freeze.
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
     let (tx, _rx) = mpsc::unbounded_channel();
     let mut terminal = Terminal::new(
         Box::new(PlainHost::default()),
@@ -1392,6 +1381,7 @@ fn command_timer_steps_with_autosuggestions_disabled() {
         &Options {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             drain_on_exit: true,
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
         &TerminalOptions {
