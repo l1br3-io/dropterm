@@ -47,7 +47,16 @@ use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use notify::Watcher as _;
 
 use crate::cli;
-use crate::executor::{Action, GpuiExecutor};
+// The shell's executor and action list, cfg-picked per backend
+// (macos-surface ms-2's seam): the layer-shell translation on
+// Linux, the PopUp translation on mac — one name each
+// (`ShellExecutor`, `Action`) so the field, the pump, and the
+// queues below stay shared; only the executor's construction and
+// the apply split by target.
+#[cfg(target_os = "macos")]
+use crate::executor::macos::{Action, PopUpExecutor as ShellExecutor};
+#[cfg(target_os = "linux")]
+use crate::executor::{Action, GpuiExecutor as ShellExecutor};
 use crate::status_bar;
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
@@ -241,9 +250,13 @@ pub(crate) struct Shell {
     /// The startup dispatch's pick, threaded in at boot: the
     /// executor's strategy and the one inputs patch plain mode
     /// carries (no slide — a toplevel cannot slide itself anywhere)
-    /// both key on it, at boot and on every config echo.
+    /// both key on it, at boot and on every config echo. A
+    /// wayland-session question — the field and every branch on it
+    /// live on Linux only (mac's backend is cfg-picked; the slide
+    /// rides along, the executor needs no strategy).
+    #[cfg(target_os = "linux")]
     mode: Verdict,
-    executor: GpuiExecutor,
+    executor: ShellExecutor,
     inputs: SurfaceInputs,
     /// The drag-walk driver's remaining pointer positions (see
     /// [`drag_walk_positions`]); fed one per tick once the surface is
@@ -621,6 +634,10 @@ struct StatusMenu {
 
 impl Shell {
     #[allow(clippy::too_many_arguments)]
+    // `mode` is the Linux strategy's thread (the two plain-mode
+    // patches below); mac's arm cfgs both away, never reading it or
+    // mutating `inputs`.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables, unused_mut))]
     fn new(
         boot: Instant,
         mode: Verdict,
@@ -643,6 +660,7 @@ impl Shell {
         settings_focus: gpui::FocusHandle,
         specs: SpecsWatch,
         tray_actions: Receiver<crate::tray::TrayAction>,
+        executor: ShellExecutor,
     ) -> Self {
         let applied_title_mode = config.tab_title_mode;
         // The plain strategy's one inputs patch: no slide. A toplevel
@@ -655,6 +673,7 @@ impl Shell {
         // destroy-now. The config-echo refresh re-applies it —
         // `from_config` reads the user's toggle, which stays moot in
         // this mode.
+        #[cfg(target_os = "linux")]
         if mode == Verdict::PlainWindow {
             inputs.slide_animation_enabled = false;
         }
@@ -675,8 +694,9 @@ impl Shell {
             last_bounds: None,
             deferred_actions: Vec::new(),
             machine: SurfaceMachine::default(),
+            #[cfg(target_os = "linux")]
             mode,
-            executor: GpuiExecutor::with_mode(mode),
+            executor,
             inputs,
             tabs,
             panes,
@@ -868,6 +888,9 @@ impl Shell {
                     "dropterm: tray help -> the about window at +{}ms",
                     self.boot.elapsed().as_millis()
                 );
+                // The tray is SNI — Linux's; on mac the receiver
+                // drains empty and this arm never runs.
+                #[cfg(target_os = "linux")]
                 actions.push(Action::OpenAbout);
             }
         }
@@ -1209,10 +1232,14 @@ impl Shell {
         let zone_changed = old_zone != new_zone;
         let hold_changed = old_hold != new_hold;
         let drag_armed = self.machine.drag.is_some();
+        // The plain-mode patch below is the Linux strategy's — the
+        // only mutation — so mac's arm leaves the rebinding plain.
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut new_inputs = new_inputs;
         // The plain strategy's slide-less patch, re-applied (the
         // constructor's own comment): `from_config` reads the user's
         // toggle back in, and it stays moot in this mode.
+        #[cfg(target_os = "linux")]
         if self.mode == Verdict::PlainWindow {
             new_inputs.slide_animation_enabled = false;
         }
@@ -1852,7 +1879,10 @@ fn open_shaped_window(
 
 /// Applies one window action against live windows — App-level work by
 /// necessity (see [`Shell::pump`]): opens draw their root view
-/// synchronously, so no shell update may be on the stack.
+/// synchronously, so no shell update may be on the stack. The
+/// layer-shell action list's apply (macos-surface ms-2's split: the
+/// PopUp twin lives below).
+#[cfg(target_os = "linux")]
 fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     match action {
         Action::OpenMeasuring { handle, options } => {
@@ -1967,6 +1997,84 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             // handle grabs on first render inside the surface), so the
             // intent applies as the pane already standing; the row is
             // the focus decision landing.
+            println!(
+                "dropterm: terminal focus for {handle:?} (the pane holds the \
+                 keyboard by construction) at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+    }
+}
+
+/// The `PopUp` action list's apply — the mac twin of the layer-shell
+/// apply above (macos-surface ms-2's split): the same
+/// open/swap/remove/focus shapes against `WindowKind::PopUp`
+/// windows, with the mac vocabulary's own simplifications — the
+/// resize carries concrete pixels on both axes (no compositor-fill
+/// convention exists here), and neither a measuring window nor an
+/// activation ask exists (the open-time focus flag is the grant, so
+/// `Action::Activate`/`Action::OpenMeasuring` are not in the
+/// vocabulary at all).
+#[cfg(target_os = "macos")]
+fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
+    match action {
+        Action::OpenShaped { handle, options } => {
+            // The measure-free show's direct open: no probe ever
+            // existed, one surface, one map.
+            reset_show_watch(cx, shell);
+            open_shaped_window(cx, shell, handle, options, "popup show");
+        }
+        Action::SwapWindow {
+            handle,
+            options,
+            reason,
+        } => {
+            let old = shell.read(cx).executor.window_of(handle);
+            let _ = old.update(cx, |_, window, _| window.remove_window());
+            reset_show_watch(cx, shell);
+            open_shaped_window(
+                cx,
+                shell,
+                handle,
+                options,
+                &format!("window swap ({reason})"),
+            );
+        }
+        Action::Resize {
+            handle,
+            width,
+            height,
+        } => {
+            let window = shell.read(cx).executor.window_of(handle);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "px of a <= 2^24 output share: exact in f32"
+            )]
+            let _ = window.update(cx, |_, window, _| {
+                window.resize(gpui::Size::new(
+                    gpui::px(width as f32),
+                    gpui::px(height as f32),
+                ));
+            });
+            println!(
+                "dropterm: resized to {width}x{height} at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+            resize_probe(window, Some(width), height, cx);
+        }
+        Action::Remove { handle } => {
+            let window = shell.read(cx).executor.window_of(handle);
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            shell.update(cx, |shell, _| shell.executor.retire(handle));
+            println!(
+                "dropterm: surface destroyed at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+        Action::FocusTerminal { handle } => {
+            // The linux twin's row: the pane holds the keyboard by
+            // construction, and on mac the open-time makeKey is the
+            // grant — this row is the focus decision landing.
             println!(
                 "dropterm: terminal focus for {handle:?} (the pane holds the \
                  keyboard by construction) at +{}ms",
@@ -3833,6 +3941,10 @@ impl Shell {
                 let text = status::selection_text(from, to, &rows.rows);
                 if !text.is_empty() {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                    // The primary selection is a Linux desktop concept (gpui gates
+                    // the API to it); the regular clipboard write above
+                    // already carried the copy.
+                    #[cfg(target_os = "linux")]
                     cx.write_to_primary(gpui::ClipboardItem::new_string(text));
                 }
             }
@@ -3866,6 +3978,10 @@ impl Shell {
         let text = status::selection_text(anchor, at, &rows.rows);
         if !text.is_empty() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            // The primary selection is a Linux desktop concept (gpui
+            // gates the API to it); the regular clipboard write above
+            // already carried the copy.
+            #[cfg(target_os = "linux")]
             cx.write_to_primary(gpui::ClipboardItem::new_string(text));
         }
         cx.notify();
@@ -5885,6 +6001,19 @@ pub(crate) fn boot(
         .into(),
         ..gpui::Font::default()
     };
+    // The executor the shell runs under — the cfg-picked backend
+    // (ms-2's seam). Linux threads the session verdict into the
+    // layer-shell translation's strategy; mac seeds the PopUp
+    // translation with the platform's display list (each display's
+    // `visible_bounds`), the same read that seeds the machine's
+    // retained output below — the measure-free show, no probe
+    // window ever opens.
+    #[cfg(target_os = "linux")]
+    let executor = ShellExecutor::with_mode(surface_mode);
+    #[cfg(target_os = "macos")]
+    let mac_displays = crate::executor::macos::display_areas(cx);
+    #[cfg(target_os = "macos")]
+    let executor = ShellExecutor::new(mac_displays.clone());
     let shell = cx.new(|cx| {
         Shell::new(
             boot,
@@ -5908,8 +6037,29 @@ pub(crate) fn boot(
             cx.focus_handle(),
             specs,
             tray_actions,
+            executor,
         )
     });
+    // The mac backend's retained output: the primary display's usable
+    // size, display metadata standing in for the measuring pass the
+    // spec's measure-free ruling removed — the machine's
+    // retained-output arm makes every show the steady-state direct
+    // open, exactly the plain strategy's shape below.
+    #[cfg(target_os = "macos")]
+    {
+        let Some(primary) = mac_displays.first() else {
+            eprintln!("dropterm: no display available to size the popup under; exiting");
+            cx.quit();
+            return;
+        };
+        println!(
+            "dropterm: popup backend: retained output {:?} from display metadata \
+             (no measuring pass)",
+            primary.usable.size
+        );
+        let output = primary.usable.size;
+        shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
+    }
     // The plain strategy's retained output: display metadata stands
     // in for the measuring pass (spec open question 3's ruling — no
     // measuring surface exists for a toplevel, and the layer path's
@@ -5918,6 +6068,7 @@ pub(crate) fn boot(
     // direct open — no Measuring state, no probe window. The layer
     // path never reads display metadata (its probe is the
     // fractional-safe read); this is the one mode-gated exception.
+    #[cfg(target_os = "linux")]
     if surface_mode == Verdict::PlainWindow {
         let Some(output) = primary_output(cx) else {
             eprintln!("dropterm: no display available to size the plain window under; exiting");
@@ -6013,7 +6164,13 @@ pub(crate) fn boot(
     .detach();
 }
 
-#[cfg(test)]
+// Linux-only (macos-surface ms-2): the suite pins the layer-shell
+// strategy's shell behaviors — the measuring show's pre-grant frames,
+// the probe windows, the walks' evidence rows. The mac backend's own
+// translation tests live beside its executor; the shell suite
+// migrates target-by-target as ms-4/ms-5 verify the mac focus and
+// drag paths.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

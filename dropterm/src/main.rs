@@ -36,18 +36,17 @@
 //! replaces). The portable view tree below it stays compiled so the
 //! parity modules inherit it rather than re-growing it.
 
-// The layer-shell frontend, Linux-only (mb-2): app_shell and drawer
-// reference each other, the two harnesses boot the shell, and the
-// served loop is the shell's wiring. The executor module itself
-// compiles everywhere (macos-surface ms-1): it dispatches to the
-// layer-shell translation on Linux and the PopUp translation on mac,
-// each cfg-gated inside.
-#[cfg(target_os = "linux")]
+// The layer-shell frontend, Linux-only (mb-2): the two harnesses
+// boot the shell, and the served loop is the shell's wiring. The
+// shell and drawer themselves compile everywhere (macos-surface
+// ms-2's un-gating: the shell is toolkit-level, its executor and
+// apply sites cfg-split inside); the executor module dispatches to
+// the layer-shell translation on Linux and the PopUp translation on
+// mac.
 mod app_shell;
 mod context_menu;
 #[cfg(target_os = "linux")]
 mod dbus;
-#[cfg(target_os = "linux")]
 mod drawer;
 mod executor;
 mod images_panel;

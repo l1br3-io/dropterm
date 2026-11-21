@@ -230,9 +230,6 @@ pub(crate) struct TerminalPane {
     /// the shell's pane map owns this pane, so a strong handle would
     /// cycle; `None` until the shell adopts the pane (and forever in
     /// the standalone walk harness, where the verbs only log).
-    /// Linux-only (mb-2): the shell is the layer-shell frontend's;
-    /// no pane is adopted before a surface backend exists.
-    #[cfg(target_os = "linux")]
     shell: Option<gpui::WeakEntity<crate::app_shell::Shell>>,
     /// The pane's tab id (the Exited signal's address).
     id: TabId,
@@ -362,7 +359,6 @@ impl TerminalPane {
             reporter: MouseReporter::default(),
             reporting_gesture: false,
             shell_signals: None,
-            #[cfg(target_os = "linux")]
             shell: None,
             id,
             attention: AttentionFlags::default(),
@@ -1074,7 +1070,6 @@ impl TerminalPane {
     /// The shell's adoption (the keyboard's shell verbs): the weak
     /// handle lands here once the shell entity exists — the boot
     /// loop over the restored fleet, and every spawn path after it.
-    #[cfg(target_os = "linux")]
     pub(crate) fn adopt_shell(&mut self, shell: gpui::WeakEntity<crate::app_shell::Shell>) {
         self.shell = Some(shell);
     }
@@ -1094,38 +1089,20 @@ impl TerminalPane {
     /// already hold, so the modal (close), the rename input, and the
     /// settings focus hand-off all work identically. The walk
     /// harness (no shell) logs, the Hide signal's own precedent.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(
-            clippy::unused_self,
-            reason = "the mac arm keeps the one signature the callers share; it has no shell to act on (macos-build mb-2)"
-        )
-    )]
     fn dispatch_shell_verb(
         &mut self,
         action: TermAction,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        // The shell half is Linux's (mb-2): everywhere else no shell
-        // can have adopted the pane, so the verb takes the walk
-        // harness's own honest arm — logged, never dispatched.
-        #[cfg(target_os = "linux")]
-        {
-            let Some(shell) = self.shell.as_ref().and_then(gpui::WeakEntity::upgrade) else {
-                println!("dropterm: pane shell verb {action:?} (no shell in the walk harness)");
-                return;
-            };
-            let pane = self.id;
-            window.defer(cx, move |window, cx| {
-                shell.update(cx, |shell, cx| shell.shell_verb(action, pane, window, cx));
-            });
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (window, cx);
-            println!("dropterm: pane shell verb {action:?} (no shell on this platform)");
-        }
+        let Some(shell) = self.shell.as_ref().and_then(gpui::WeakEntity::upgrade) else {
+            println!("dropterm: pane shell verb {action:?} (no shell in the walk harness)");
+            return;
+        };
+        let pane = self.id;
+        window.defer(cx, move |window, cx| {
+            shell.update(cx, |shell, cx| shell.shell_verb(action, pane, window, cx));
+        });
     }
 
     /// One key press through the translation and its outcome.
