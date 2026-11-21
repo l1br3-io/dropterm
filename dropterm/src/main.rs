@@ -50,6 +50,8 @@ mod dbus;
 mod drawer;
 mod executor;
 mod images_panel;
+// Stays Linux-gated by decision (macos-surface ms-6): a dev harness
+// bound to LayerShell scenarios — no mac port.
 #[cfg(target_os = "linux")]
 mod kit_check;
 mod notify;
@@ -58,6 +60,8 @@ mod startup;
 mod status_bar;
 mod tab_bar;
 mod terminal;
+// Stays Linux-gated by decision (macos-surface ms-6): a dev harness
+// bound to LayerShell scenarios — no mac port.
 #[cfg(target_os = "linux")]
 mod terminal_walk;
 // The carried C4 generator (gpui-theme planning ruling: verbatim-plus-
