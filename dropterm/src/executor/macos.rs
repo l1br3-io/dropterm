@@ -105,6 +105,39 @@ pub(crate) struct DisplayArea {
     pub usable: UsableArea,
 }
 
+/// The seeded display list from the platform — the shell's one boot
+/// read: each display's id and its *usable* area
+/// ([`PlatformDisplay::visible_bounds`], the menu-bar/dock-excluded
+/// rect; the module's first implementation fact, evidence in the
+/// geometry mapper's docs). Primary first is the platform's own
+/// order; the executor's selection keeps it as the fallback.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "display px are non-negative and fit i32/u32 by any display standard"
+)]
+pub(crate) fn display_areas(cx: &gpui::App) -> Vec<DisplayArea> {
+    cx.displays()
+        .iter()
+        .map(|display| {
+            let usable = display.visible_bounds();
+            DisplayArea {
+                id: display.id(),
+                usable: UsableArea {
+                    origin: (
+                        usable.origin.x.as_f32().round() as i32,
+                        usable.origin.y.as_f32().round() as i32,
+                    ),
+                    size: (
+                        usable.size.width.as_f32().round() as u32,
+                        usable.size.height.as_f32().round() as u32,
+                    ),
+                },
+            }
+        })
+        .collect()
+}
+
 /// The display an intent's retained output names: the first whose
 /// usable area matches its size, else the first display. The shell
 /// seeds the list primary-first at boot, so the fallback is the

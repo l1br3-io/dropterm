@@ -15,4 +15,4 @@ mod layer_shell;
 pub(crate) use layer_shell::*;
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
