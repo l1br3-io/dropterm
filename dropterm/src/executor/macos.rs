@@ -18,6 +18,21 @@
 //! excluded — the platform reports it directly, so no inset is
 //! guessed). [`Action`] is inspectable like the layer-shell
 //! executor's, so the whole translation is headless-pinnable.
+//!
+//! The focus path is the shell's shared one, verified rather than
+//! re-wired (macos-surface ms-4): the Render-time activation poll
+//! reads `Window::is_window_active`, whose mac value the backend
+//! computes from `isKeyWindow` (gpui-pre-macos `window.rs:1849,
+//! 3221`) — the correct key status for a `NonactivatingPanel`, which
+//! takes the keyboard without activating the app — and the
+//! LOST-after-GAINED funnel (`activation_loss_queues`,
+//! `decide_focus_loss`) is target-independent core+shell code that
+//! compiles unchanged. Keyboard lands on show through the open-time
+//! grant: `WindowOptions::focus` makes the open `makeKeyAndOrderFront`
+//! (gpui-pre-macos `window.rs:1315-1319`), and both configured
+//! keyboard modes ride it identically — mac has no exclusive-grab
+//! knob, so `Exclusive` and `OnDemand` differ in nothing here, and a
+//! `Hold` change is honestly nothing (pinned in the tests below).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -597,6 +612,54 @@ mod tests {
         assert_eq!(exec.creation_of(handle).geometry, plain_geometry());
         exec.adopt(handle, fake_window(1));
         assert_eq!(exec.window_of(handle), fake_window(1));
+    }
+
+    #[test]
+    fn both_keyboard_modes_ride_the_same_open_time_grant() {
+        // ms-4's pin: mac has no exclusive-grab knob — the NonactivatingPanel
+        // plus the open-time makeKey grant is the whole keyboard story — so
+        // `Exclusive` and `OnDemand` derive identical options (the focus
+        // flag set, nothing else keyboard-shaped to differ). The distinction
+        // stays meaningful on the wayland side only; a Hold change is
+        // honestly nothing (the no-op test below).
+        let mut exclusive = show(SurfaceHandle::next(), plain_geometry(), (1512, 982));
+        let mut on_demand = exclusive;
+        if let (
+            SurfaceIntent::Show {
+                keyboard: keyboard_exclusive,
+                ..
+            },
+            SurfaceIntent::Show {
+                keyboard: keyboard_on_demand,
+                ..
+            },
+        ) = (&mut exclusive, &mut on_demand)
+        {
+            *keyboard_exclusive = KeyboardMode::Exclusive;
+            *keyboard_on_demand = KeyboardMode::OnDemand;
+        }
+        let exclusive_actions = exec().execute(exclusive);
+        let [
+            Action::OpenShaped {
+                options: exclusive_options,
+                ..
+            },
+        ] = exclusive_actions.as_slice()
+        else {
+            panic!("the exclusive show opens shaped");
+        };
+        let on_demand_actions = exec().execute(on_demand);
+        let [
+            Action::OpenShaped {
+                options: on_demand_options,
+                ..
+            },
+        ] = on_demand_actions.as_slice()
+        else {
+            panic!("the on-demand show opens shaped");
+        };
+        assert!(exclusive_options.focus);
+        assert_eq!(on_demand_options.focus, exclusive_options.focus);
     }
 
     #[test]
