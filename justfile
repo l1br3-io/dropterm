@@ -54,12 +54,19 @@ debug-bin := cargo-target-dir / 'debug' / name
 # entry simply never matches anything.
 export PATH := env('CARGO_HOME', home_directory() / '.cargo') / 'bin' + ':' + env('PATH', '')
 
-# Where the dev launcher lives. The launcher is a fence-wrapping
-# script (see `dev-install`), not a bare symlink, so every launch of
-# the dev identity rides the memory cap. It carries a `-dev` suffix
-# so it never shadows an installed release: `dropterm` on
-# PATH is always the installed copy, `dropterm-dev` always
-# the fenced dev build.
+# The host OS from just's own probe ('macos', 'linux', …). The dev
+# harness branches on it — the memory fence and the desktop file are
+# Linux organs with no mac counterpart — and `deps` makes the same
+# split inside its own shell (uname -s there, os() here).
+host-os := os()
+
+# Where the dev launcher lives. On Linux the launcher is a
+# fence-wrapping script (see `dev-install`), not a bare symlink, so
+# every launch of the dev identity rides the memory cap; on macOS
+# there is no fence, and the same path is a plain exec wrapper. It
+# carries a `-dev` suffix so it never shadows an installed release:
+# `dropterm` on PATH is always the installed copy, `dropterm-dev`
+# always the dev build.
 dev-bin-dir := env('XDG_BIN_HOME', home_directory() / '.local' / 'bin')
 dev-bin := dev-bin-dir / (name + '-dev')
 
@@ -92,6 +99,13 @@ dev-identity-args := '--features=dev-identity'
 dev-mem-max := env('DROPTERM_DEV_MEM_MAX', '4G')
 dev-mem-high := env('DROPTERM_DEV_MEM_HIGH', '3G')
 
+# The launcher's exec prefix, baked into `dev-install`'s heredoc: the
+# Linux fence (its caps above, baked as launch-time-overridable
+# literals) or a bare exec where no fence exists (macOS).
+dev-launcher-prefix := if host-os == "macos" { 'exec' } else {
+    'exec systemd-run --user --scope --quiet -p MemoryMax="${DROPTERM_DEV_MEM_MAX:-4G}" -p MemoryHigh="${DROPTERM_DEV_MEM_HIGH:-3G}" -p MemorySwapMax=0 --'
+}
+
 # Show all recipes when `just` is run with no arguments (without a
 # default recipe, just runs the first one — dev-image-install —
 # silently, under `set quiet`).
@@ -99,11 +113,19 @@ default:
     just --list --unsorted
 
 # Installs the freshly built dev-identity debug binary to the dev
-# image path. Every consumer of the dev identity (the launcher
-# symlink, `dev-reload`, the `act` recipes) runs the image, never
-# the shared debug bin.
+# image path. Every consumer of the dev identity (the launcher,
+# `dev-reload`, the `act` recipes) runs the image, never the shared
+# debug bin.
 dev-image-install:
-    install -Dm0755 {{debug-bin}} {{dev-image}}
+    #!/usr/bin/env sh
+    set -eu
+    # BSD install (macOS) has no -D; the image's parent target/debug
+    # exists by the time the build that produced debug-bin finished.
+    if [ "$(uname -s)" = "Darwin" ]; then
+        install -m0755 {{debug-bin}} {{dev-image}}
+    else
+        install -Dm0755 {{debug-bin}} {{dev-image}}
+    fi
 
 # `pkill -f` pattern matching only the dev instance — the launcher's
 # `-dev` name, the dev image's target path, or the debug binary's
@@ -145,6 +167,12 @@ ext-dst := clean(rootdir / prefix) / 'share' / 'gnome-shell' / 'extensions' / ex
 
 # Where the dev identity's desktop file lands.
 dev-data-dir := env('XDG_DATA_HOME', home_directory() / '.local' / 'share')
+
+# macOS only: the root the dev completions seat under — the
+# data_local_dir suggest.rs's walk reads first on this platform
+# (~/Library/Application Support). Linux seats under dev-data-dir
+# and never touches this.
+dev-mac-data-dir := home_directory() / 'Library' / 'Application Support'
 
 # The dev terminal's desktop file: the res/ original with the dev
 # name, Exec, and StartupWMClass, generated here so the desktop
@@ -547,13 +575,16 @@ run *args:
       -p MemoryHigh={{dev-mem-high}} -p MemorySwapMax=0 -- \
       cargo run {{args}}
 
-# Installs the dev launcher at `~/.local/bin/dropterm-dev` — a
-# fence-wrapping script, not a bare symlink, so EVERY launch of the
-# dev identity (a COSMIC shortcut, the act recipes' cold starts, a
-# manual run) rides the capped scope, not just the `just dev*`
-# recipes. The `-dev` name leaves an installed release's plain name
-# untouched. Also installs the dev identity's desktop file (see
-# `dev-desktop`).
+# Installs the dev launcher at `~/.local/bin/dropterm-dev` — on
+# Linux a fence-wrapping script (so EVERY launch of the dev identity
+# — a COSMIC shortcut, the act recipes' cold starts, a manual run —
+# rides the capped scope, not just the `just dev*` recipes), on
+# macOS a plain exec wrapper at the same path, where no fence
+# exists. The `-dev` name leaves an installed release's plain name
+# untouched. Also seats the identity's platform data: the dev
+# desktop file and both completions seats (Linux), or the `.Dev`
+# completions seat under Application Support (macOS — there is no
+# release install there for the walk to fall back to).
 dev-install: (build-debug dev-identity-args) dev-image-install
     #!/usr/bin/env sh
     set -eu
@@ -563,35 +594,51 @@ dev-install: (build-debug dev-identity-args) dev-image-install
     # (the 2026-11-18 recursion — every launch then exec'd the script
     # on itself). Removing before writing guarantees a regular file.
     rm -f {{dev-bin}}
-    # The fence's defaults are baked here as literals (launch-time
-    # env override in the script); the quoted heredoc keeps ${…} for
-    # the launcher itself while just bakes the image path in.
+    # The fence's defaults live in dev-launcher-prefix, baked as
+    # literals (launch-time env override in the script); the quoted
+    # heredoc keeps ${…} for the launcher itself while just
+    # interpolates the prefix and the image path in.
     cat > {{dev-bin}} <<'EOF'
     #!/bin/sh
-    exec systemd-run --user --scope --quiet \
-      -p MemoryMax="${DROPTERM_DEV_MEM_MAX:-4G}" \
-      -p MemoryHigh="${DROPTERM_DEV_MEM_HIGH:-3G}" \
-      -p MemorySwapMax=0 -- {{dev-image}} "$@"
+    {{dev-launcher-prefix}} "{{dev-image}}" "$@"
     EOF
     chmod 0755 {{dev-bin}}
-    install -d {{dev-data-dir / 'applications'}}
-    sed -e 's/^Name=.*/Name=DropTerm (Dev)/' -e 's/^Exec=.*/Exec={{name}}-dev/' -e 's/^StartupWMClass=.*/StartupWMClass={{appid}}.Dev/' -e '$a NoDisplay=true' {{desktop-src}} > {{dev-desktop}}
-    # The installed extended tier for the dev identity: both seats,
-    # so the .Dev walk's primary and its un-suffixed fallback both
-    # find what a release install stages.
-    install -Dm0644 {{completions-extended-src}} {{dev-data-dir / appid / 'completions-extended.toml'}}
-    install -Dm0644 {{completions-extended-src}} {{dev-data-dir / (appid + '.Dev') / 'completions-extended.toml'}}
+    if [ "$(uname -s)" = "Darwin" ]; then
+        # macOS: no desktop files, and no release install staged the
+        # un-suffixed seat — the dev identity seats only its own.
+        # Quoted: the path carries a space (Application Support).
+        install -d "{{dev-mac-data-dir / (appid + '.Dev')}}"
+        install -m0644 {{completions-extended-src}} "{{dev-mac-data-dir / (appid + '.Dev') / 'completions-extended.toml'}}"
+    else
+        install -d {{dev-data-dir / 'applications'}}
+        sed -e 's/^Name=.*/Name=DropTerm (Dev)/' -e 's/^Exec=.*/Exec={{name}}-dev/' -e 's/^StartupWMClass=.*/StartupWMClass={{appid}}.Dev/' -e '$a NoDisplay=true' {{desktop-src}} > {{dev-desktop}}
+        # The installed extended tier for the dev identity: both seats,
+        # so the .Dev walk's primary and its un-suffixed fallback both
+        # find what a release install stages.
+        install -Dm0644 {{completions-extended-src}} {{dev-data-dir / appid / 'completions-extended.toml'}}
+        install -Dm0644 {{completions-extended-src}} {{dev-data-dir / (appid + '.Dev') / 'completions-extended.toml'}}
+    fi
 
-# Kill the running dev instance and restart on the dev image, under
-# the memory fence: the systemd-run scope holds the instance and
-# every PTY child it spawns, so a runaway dies at the cgroup, host
-# untouched. An installed release keeps running — the two
+# Kill the running dev instance and restart on the dev image — under
+# the memory fence on Linux: the systemd-run scope holds the
+# instance and every PTY child it spawns, so a runaway dies at the
+# cgroup, host untouched (macOS has no fence; the instance detaches
+# the way the Linux scope detaches — dev-reload returns, the
+# instance lives on — with its output captured under target/, the
+# journal's stand-in). An installed release keeps running — the two
 # identities coexist, each answering its own launcher.
 dev-reload: (build-debug dev-identity-args) dev-image-install
-    -pkill -f '{{dev-kill-pattern}}'
+    #!/usr/bin/env bash
+    set -eu
+    # || true: nothing running is the normal first-run shape.
+    pkill -f '{{dev-kill-pattern}}' || true
     sleep 0.3
-    systemd-run --user --scope --quiet -p MemoryMax={{dev-mem-max}} \
-      -p MemoryHigh={{dev-mem-high}} -p MemorySwapMax=0 -- {{dev-image}}
+    if [ "$(uname -s)" = "Darwin" ]; then
+        nohup "{{dev-image}}" > "{{cargo-target-dir / 'dropterm-dev.log'}}" 2>&1 &
+    else
+        systemd-run --user --scope --quiet -p MemoryMax={{dev-mem-max}} \
+          -p MemoryHigh={{dev-mem-high}} -p MemorySwapMax=0 -- {{dev-image}}
+    fi
 
 # Build, install the launcher, and restart on the latest code in one step.
 dev: dev-install dev-reload
@@ -600,14 +647,23 @@ dev: dev-install dev-reload
 dev-watch:
     cargo watch -q -w src -w Cargo.toml -s 'just dev-reload'
 
-# Removes the dev footprint — the launcher and the dev terminal's
-# desktop file. The dev identity's config and session files
+# Removes the dev footprint — the launcher, and the platform's dev
+# data: the dev terminal's desktop file plus both completions seats
+# (Linux), or the `.Dev` completions seat under Application Support
+# (macOS). The dev identity's config and session files
 # (~/.config/io.github.l1br3_io.dropterm.Dev.ron,
 # ~/.local/state/io.github.l1br3_io.dropterm.Dev/) stay
 # behind for the user to keep or delete.
 dev-uninstall:
-    rm -f {{dev-bin}} {{dev-desktop}}
-    rm -rf {{dev-data-dir / appid}} {{dev-data-dir / (appid + '.Dev')}}
+    #!/usr/bin/env sh
+    set -eu
+    if [ "$(uname -s)" = "Darwin" ]; then
+        rm -f {{dev-bin}}
+        rm -rf "{{dev-mac-data-dir / (appid + '.Dev')}}"
+    else
+        rm -f {{dev-bin}} {{dev-desktop}}
+        rm -rf {{dev-data-dir / appid}} {{dev-data-dir / (appid + '.Dev')}}
+    fi
 
 clean:
     cargo clean
