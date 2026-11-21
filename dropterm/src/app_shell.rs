@@ -2460,6 +2460,14 @@ fn open_shaped_window(
     label: &str,
 ) {
     match cx.open_window(options, |window, cx| {
+        // The system-mode feeder's macOS arm (macos-parity mpar-3):
+        // the window's own appearance is the mac truth source — read
+        // once here (the portal watch's boot-read shape) and followed
+        // through the snapshot's appearance subscription. Every
+        // (re)open re-arms, so a recreated window cannot hold a
+        // stale mode.
+        #[cfg(target_os = "macos")]
+        dropterm::core::system_mode::arm_window_feeder(window);
         // The slide's canvas rule: the Kit styles the window root with
         // the theme background (WindowState's root styling) — a
         // full-window opaque backdrop in the terminal's own background
@@ -7803,11 +7811,15 @@ pub(crate) fn boot(
     // context bindings, registered once beside the Kit init — the Kit
     // Root's traversal binding eats an unclaimed bare Tab otherwise.
     view::bind_pane_keys(cx);
-    // The system-mode watch (theme-defaults td-2) spawns before the
-    // boot theme apply: fallback-then-correct — the apply below reads
-    // the cell (dark until the portal answers) and never blocks, and
-    // the app boots hidden, so a correction lands through the tick
-    // before any human sees a frame.
+    // The system-mode feeder (theme-defaults td-2, macos-parity
+    // mpar-3) arms before the boot theme apply: fallback-then-correct
+    // — the apply below reads the cell (dark until an answer lands)
+    // and never blocks, and the app boots hidden, so a correction
+    // lands through the tick before any human sees a frame. Linux
+    // spawns the portal watch here; macOS arms against the window at
+    // its open (`open_shaped_window`), reading the appearance once
+    // and following the snapshot's subscription.
+    #[cfg(not(target_os = "macos"))]
     dropterm::core::system_mode::spawn_watch();
     // The user schemes load before the boot theme apply (theme-files
     // F2): a stored user-scheme name resolves from the first frame.
