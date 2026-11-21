@@ -893,6 +893,30 @@ fn the_macos_argv_read_returns_the_own_process_argv() {
     );
 }
 
+#[test]
+fn the_live_cwd_read_follows_a_cd() {
+    // The suggest engine's live-cwd feed (path-suggest spec): the
+    // shell's own working directory read from the kernel's per-pid
+    // truth — `/proc/<pid>/cwd` on Linux, `PROC_PIDVNODEPATHINFO` on
+    // macOS — follows a cd within the poll bound.
+    let dir = std::env::temp_dir().join(format!("dropterm-cwd-pin-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("make the pin's temp dir");
+    // macOS's temp dir is a symlink (/var → /private/var): the
+    // kernel's cwd truth is the resolved path, so the pin cds to the
+    // canonical form — the one both OSes report.
+    let dir = dir.canonicalize().expect("canonicalize the pin's dir");
+    let mut terminal = autosuggest_terminal();
+    let go = format!("cd {}\r", dir.display());
+    terminal.input_no_scroll(go.into_bytes());
+    poll_update_until(
+        &mut terminal,
+        |t| t.working_directory() == Some(dir.clone()),
+        "the live cwd follows the cd",
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // --- autosuggest (autosuggest spec) ---
 //
 // The live pins ride the foreground_check harness: a real
@@ -2660,11 +2684,11 @@ fn a_tab_without_git_on_its_spawn_path_never_spawns() {
 /// One live terminal spawned inside `dir` with git resolvable on
 /// its spawn PATH — the engine-level generator harness: construction
 /// pre-warms, updates serve from cache, typing must spawn nothing.
-// Linux-only with the gated generator tests it serves (macos-build
-// mb-2): the pre-warm eligibility rides the live dash-prompt settle.
-#[cfg(target_os = "linux")]
+/// The `PS1`-pinned prompt harness (`autosuggest_terminal`'s ruling)
+/// keeps the shell settle deterministic on every unix.
 fn generator_terminal(dir: &Path) -> Terminal {
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
 
     let (tx, _rx) = mpsc::unbounded_channel();
     Terminal::new(
@@ -2676,7 +2700,7 @@ fn generator_terminal(dir: &Path) -> Terminal {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             working_directory: Some(dir.to_path_buf()),
             drain_on_exit: true,
-            ..Options::default()
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
         },
         &TerminalOptions {
             spawned_program: "/bin/sh".to_owned(),
@@ -2690,9 +2714,6 @@ fn generator_terminal(dir: &Path) -> Terminal {
 
 /// Waits until the construction pre-warm has fully landed — no
 /// worker in flight, all three argv cached — bounded at 10s.
-// Linux-only with the gated generator tests it serves (macos-build
-// mb-2).
-#[cfg(target_os = "linux")]
 fn wait_for_generator_prewarm(terminal: &Terminal) -> u64 {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -2714,9 +2735,6 @@ fn wait_for_generator_prewarm(terminal: &Terminal) -> u64 {
     }
 }
 
-// Linux-only (macos-build mb-2): pre-warm eligibility rides the
-// live dash-prompt settle — see the menu-open twin above.
-#[cfg(target_os = "linux")]
 #[test]
 fn plain_typing_never_spawns_a_generator() {
     // The hot path's own pin (the standing rule: spawns never on
@@ -2751,9 +2769,6 @@ fn plain_typing_never_spawns_a_generator() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Linux-only (macos-build mb-2): pre-warm eligibility rides the
-// live dash-prompt settle — mac's bash-3.2 sh never arms it.
-#[cfg(target_os = "linux")]
 #[test]
 fn menu_open_revalidates_the_generator_cache() {
     // The menu's open moment is the ruled trigger: with the pre-warm
