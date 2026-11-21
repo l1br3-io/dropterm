@@ -2,10 +2,18 @@
 
 //! Bell → desktop notification (gpui-parity Task 3): the libcosmic
 //! `src/notify.rs` gate and post over the same notify-rust transport
-//! — direct D-Bus `org.freedesktop.Notifications`, the interface
-//! COSMIC's own daemon serves (no portal). The finished-command
-//! notification rides the status module's own slice; this port
-//! carries the bell alone.
+//! — direct D-Bus `org.freedesktop.Notifications` on Linux, the
+//! interface COSMIC's own daemon serves (no portal); on macOS the
+//! same call rides notify-rust's `NSUserNotificationCenter` stack
+//! (deprecated on macOS 14+ but working, the backend's own word),
+//! degraded honestly: `appname` is a documented no-op there — the
+//! notification groups under whatever app delivers it — and no other
+//! hint is set by this port, so nothing else is lost. The backend's
+//! mac `show()` hands back a lazy handle and sends on its drop with
+//! errors swallowed, so the post's failure log below is the Linux
+//! arm in practice; whether a mac banner renders is the owner's C1
+//! walk row either way. The finished-command notification rides the
+//! status module's own slice; this port carries the bell alone.
 
 /// The bell notification's app name — what the notification daemon
 /// groups and displays the notification under. Identity-split: with a
@@ -82,5 +90,27 @@ mod tests {
     #[cfg(feature = "dev-identity")]
     fn the_dev_build_notifies_as_dropterm_dev() {
         assert_eq!(NOTIFY_APP_NAME, "DropTerm (Dev)");
+    }
+
+    /// mpar-4's verify-first probe (SPEC macos-parity decision 4):
+    /// notify-rust's mac backend in practice. `show()` returns a
+    /// lazy handle — the drop below is the actual send — so a pass
+    /// means the backend accepted the request through the whole
+    /// deprecated-NS stack (bundle defaulting included) without
+    /// panic or refusal; whether a banner renders is the owner's C1
+    /// walk row. Ignored by default: neither CI nor a plain
+    /// `cargo test` may ever post a real notification; run it by
+    /// hand with `just test the_mac_bell_backend -- --ignored`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "posts a real notification - run by hand, never in CI"]
+    fn the_mac_bell_backend_accepts_the_notification() {
+        let handle = notify_rust::Notification::new()
+            .appname(NOTIFY_APP_NAME)
+            .summary("mpar-4 probe")
+            .body("notify-rust mac backend probe - a banner here means the bell's transport posts.")
+            .show()
+            .expect("the mac backend accepts the notification request");
+        drop(handle);
     }
 }
