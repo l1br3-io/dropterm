@@ -28,6 +28,17 @@ pub const MIN_WIDTH_PERCENT: u8 = 30;
 /// Inclusive upper bound for `width_percent`.
 pub const MAX_WIDTH_PERCENT: u8 = 100;
 
+/// The default terminal font, per OS (SPEC macos-parity decision
+/// 2): `Menlo` ships with every stock macOS install, `Noto Sans
+/// Mono` with the Linux distributions the plan validates against.
+/// A user-set `font_name` is honored identically everywhere, and a
+/// name the renderer does not hold still falls back through it on
+/// either platform.
+#[cfg(target_os = "macos")]
+pub const DEFAULT_FONT: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_FONT: &str = "Noto Sans Mono";
+
 /// Which screen edge the drop-down is anchored to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edge {
@@ -550,7 +561,7 @@ impl Default for DropTermConfig {
             output: None,
             shell: None,
             args: Vec::new(),
-            font_name: "Noto Sans Mono".to_string(),
+            font_name: DEFAULT_FONT.to_string(),
             font_size: 14,
             color_scheme_dark: crate::core::theme_source::GITHUB_THEME_DARK.to_string(),
             color_scheme_light: crate::core::theme_source::GITHUB_THEME_LIGHT.to_string(),
