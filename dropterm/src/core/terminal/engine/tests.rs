@@ -2522,7 +2522,26 @@ fn a_two_branch_repo_yields_both_names_after_revalidation() {
         assert_eq!(state.spawns - spawns_before, 3, "one worker per argv");
     }
     let sets = poll_generator_sets(&runner, &dir);
+    // The three workers land independently: the first cached set can
+    // beat the others' retirement (observed as a full-suite flake
+    // under load), so the SWR bookkeeping asserts after a bounded
+    // drain — the poll's own shape — not at the first landing.
     {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let settled = {
+                let state = runner.lock_generator_state();
+                state.in_flight.is_empty() && state.cache.len() == 3
+            };
+            if settled {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "landed workers retire (and cache once per argv)"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
         let state = runner.lock_generator_state();
         assert!(state.in_flight.is_empty(), "landed workers retire");
         assert_eq!(state.cache.len(), 3, "one cache entry per argv");
