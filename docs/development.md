@@ -168,8 +168,17 @@ cargo check --locked --target x86_64-apple-darwin   # the second arch
 ```
 
 CI runs the same shape on a `macos-latest` runner beside the ubuntu jobs.
-The dev recipes below this section are Linux's own (systemd fences,
-`/proc`, the COSMIC desktop file) — they are not the Mac's workflow.
+
+`just dev` works here too: the launcher at `~/.local/bin/dropterm-dev`
+is a plain exec wrapper (the memory fence has no macOS counterpart),
+the dev desktop file and the un-suffixed completions seat are
+Linux-only (there is no release install on macOS for the completions
+walk to fall back to — the dev identity seats only its own `.Dev`
+file, under `~/Library/Application Support`), and `dev-reload`
+captures the instance's output under `target/dropterm-dev.log`
+instead of the journal. `run`, `mem-churn`, `stop-stale-release`,
+and the vm-* recipes stay Linux's own (systemd fences, `/proc`,
+libvirt).
 
 ## The COSMIC validation VM
 
