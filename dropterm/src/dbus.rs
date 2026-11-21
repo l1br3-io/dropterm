@@ -929,6 +929,83 @@ mod socket_service_tests {
     }
 
     #[test]
+    fn every_verb_delivers_over_the_socket_and_reconstructs() {
+        // mt-4's parity pin, the docs/cli.md table over the socket:
+        // every verb's forward delivers (the second launch exits 0,
+        // the outcome decision's Delivered), and the receiving
+        // instance reconstructs the exact action through the same
+        // clap definitions — one representative of every payload arm
+        // the encoder carries.
+        let sock = TempSocket::new("parity");
+        let SocketProbe::Owner(listener) =
+            transport::probe_socket(&sock.0).expect("a free test path binds")
+        else {
+            panic!("the test path must be free");
+        };
+        let served = spawn_socket_service(listener);
+        let verbs = vec![
+            Action::Toggle,
+            Action::Show,
+            Action::Hide,
+            Action::Quit,
+            Action::NewTab {
+                cwd: Some("/tmp".into()),
+                cmd: None,
+                profile: None,
+            },
+            Action::NewTab {
+                cwd: None,
+                cmd: Some("htop".into()),
+                profile: None,
+            },
+            Action::NewTab {
+                cwd: None,
+                cmd: None,
+                profile: Some("web-prod".into()),
+            },
+            Action::CloseTab { tab_index: None },
+            Action::CloseTab { tab_index: Some(2) },
+            Action::SelectTab { index: 2 },
+            Action::RenameTab {
+                title: "work in progress".into(),
+                tab_index: Some(2),
+            },
+            Action::RenameTab {
+                title: String::new(),
+                tab_index: None,
+            },
+            Action::DuplicateTab { tab_index: Some(3) },
+            Action::DuplicateTab { tab_index: None },
+            Action::SwitchProfileTab {
+                profile: "web-prod".into(),
+                tab_index: Some(2),
+            },
+        ];
+        // The forwards are the production sync calls — each builds
+        // its own throwaway runtime (the bus half's pattern), so they
+        // run on the test thread, outside any runtime: the service
+        // accepts every client on its own thread's runtime.
+        for action in &verbs {
+            let words = cli::forward_words(action);
+            let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+            let result =
+                transport::forward_to_running_socket(&sock.0, &action.to_string(), word_refs);
+            assert_eq!(result, Ok(()), "the {action} forward delivers");
+            assert!(matches!(
+                dropterm::core::transport::forward_outcome(&result),
+                dropterm::core::transport::ForwardOutcome::Delivered
+            ));
+        }
+        for expected in verbs {
+            let got = served
+                .verbs
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("the {expected} verb reached the queue"));
+            assert_eq!(got, expected, "the wire reconstructs the verb exactly");
+        }
+    }
+
+    #[test]
     fn a_forwarded_verb_over_the_socket_reaches_the_verb_queue() {
         // The drain half: an activation call over the socket decodes
         // into the action queue the render loop drains — the socket
