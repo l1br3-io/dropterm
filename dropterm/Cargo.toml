@@ -205,13 +205,18 @@ mlua = { version = "0.12", default-features = false, features = ["lua54", "vendo
 nucleo-matcher = "0.3.1"
 fuzzy-matcher = "=0.3.7"
 
-# The Linux-only direct deps (macos-build mb-1): they ride
-# wayland-sys, whose build script pkg-configs libwayland-client — a
-# library no macOS host carries. They resolve on Linux targets only;
-# every use site carries a paired non-Linux arm (mb-2's gates).
-# wl-clipboard-rs stays in the main table: main's key-delivery/clipboard
-# work carries it unconditionally, and a target-table copy would
-# duplicate it (mb-1's original move superseded by main).
+# The Linux-only direct dep (macos-build mb-1): wayland-client rides
+# wayland-sys, whose build script pkg-configs libwayland-client. The
+# gate's reason is honest scope, not a build wall — the crate compiles
+# on macOS as-is (wayland-sys's pkg-config probe only fires without
+# dlopen) — so the table declares the protocol boundary the dep lives
+# behind, keeps it out of the mac graph, and trips the build if a
+# future feature flip ever pulls a system-lib path in. Its use site
+# carries a paired non-Linux arm (mb-2's gates). Rationale correction
+# per the approach research (docs/research/macos-build-approach.md).
+# wl-clipboard-rs stays in the main table: main's key-delivery/
+# clipboard work carries it unconditionally, and a target-table copy
+# would duplicate it (mb-1's original move superseded by main).
 [target.'cfg(target_os = "linux")'.dependencies]
 # The layer-shell startup probe (gpui-scaffold Task 3): one registry
 # roundtrip before any surface exists, on this binary's own
