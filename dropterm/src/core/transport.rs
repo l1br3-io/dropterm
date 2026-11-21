@@ -157,6 +157,69 @@ pub fn forward_outcome(result: &Result<(), zbus::Error>) -> ForwardOutcome {
     }
 }
 
+// --- the mac control channel's address (macos-transport mt-1) -----------
+
+/// The unix-socket address capacity `bind` can ever accept on macOS:
+/// `sockaddr_un::sun_path` is 104 bytes including the NUL the kernel
+/// appends, so a path at or over this length can never bind — the
+/// resolver refuses it by name instead (SPEC-macos-transport
+/// decision 2's sanity check).
+const SOCKET_PATH_LIMIT: usize = 104;
+
+/// Why [`socket_path`] refused to compose an address.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SocketPathError {
+    /// The composed path is this many bytes — at or over
+    /// [`SOCKET_PATH_LIMIT`], so no `bind` could ever accept it
+    /// (a hand-mangled `$TMPDIR`; the launch cannot own its control
+    /// channel there).
+    TooLong(usize),
+}
+
+impl std::fmt::Display for SocketPathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLong(len) => write!(
+                f,
+                "the socket path is {len} bytes, at or over the \
+                 {SOCKET_PATH_LIMIT}-byte unix socket address limit"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SocketPathError {}
+
+/// The control socket's filename stem for this build's identity — the
+/// socket twin of the [`dbus_state::BUS_NAME`] release/dev split: the
+/// two identities coexist as two sockets, never contending for one
+/// (the same two-slot rule `APP_ID`/`APP_ID.Dev` carries on Linux).
+#[cfg(not(feature = "dev-identity"))]
+const SOCKET_STEM: &str = "dropterm";
+#[cfg(feature = "dev-identity")]
+const SOCKET_STEM: &str = "dropterm-dev";
+
+/// Resolve the mac control channel's address, pure so the truth table
+/// is unit-testable on every OS (SPEC-macos-transport decision 2):
+/// `$TMPDIR/dropterm[-dev].sock` — launchd's per-user scratch dir is
+/// short enough for the socket limit and per-user already — falling
+/// back to `/tmp/dropterm[-dev]-<uid>.sock` when `$TMPDIR` is unset
+/// or empty, the uid scoping this user's slot in the shared sticky
+/// `/tmp`. A composed path at or over [`SOCKET_PATH_LIMIT`] is
+/// [`SocketPathError::TooLong`] — the caller refuses the launch with
+/// that message rather than letting `bind` fail opaquely.
+pub fn socket_path(tmpdir: Option<&str>, uid: u32) -> Result<std::path::PathBuf, SocketPathError> {
+    let path = match tmpdir.filter(|dir| !dir.is_empty()) {
+        Some(dir) => std::path::Path::new(dir).join(format!("{SOCKET_STEM}.sock")),
+        None => std::path::Path::new("/tmp").join(format!("{SOCKET_STEM}-{uid}.sock")),
+    };
+    let len = path.as_os_str().len();
+    if len >= SOCKET_PATH_LIMIT {
+        return Err(SocketPathError::TooLong(len));
+    }
+    Ok(path)
+}
+
 /// The global a drop-down surface needs: the wlr layer-shell
 /// protocol's single registry name (every published version 1–4 binds
 /// through it; the version is negotiated at bind, not a separate
@@ -717,5 +780,118 @@ mod tests {
         assert!(Verdict::PlainWindow.is_window_mode());
         assert!(Verdict::X11Window.is_window_mode());
         assert!(!Verdict::LayerShell.is_window_mode());
+    }
+}
+
+#[cfg(test)]
+mod socket_path_tests {
+    use super::*;
+
+    // --- $TMPDIR set (the launchd-managed normal case) ---
+
+    #[test]
+    fn tmpdir_set_names_the_identity_socket_under_it() {
+        // launchd's $TMPDIR ends in a slash; the join must not double
+        // it (mac's real /var/folders/.../T/ shape).
+        let path =
+            socket_path(Some("/var/folders/ab/cd/T/"), 501).expect("a sane $TMPDIR resolves");
+        assert_eq!(
+            path,
+            std::path::PathBuf::from(format!("/var/folders/ab/cd/T/{SOCKET_STEM}.sock"))
+        );
+    }
+
+    #[test]
+    fn tmpdir_without_a_trailing_slash_resolves_the_same_address() {
+        let path = socket_path(Some("/tmp"), 501).expect("a sane $TMPDIR resolves");
+        assert_eq!(
+            path,
+            std::path::PathBuf::from(format!("/tmp/{SOCKET_STEM}.sock"))
+        );
+    }
+
+    // --- $TMPDIR unset or empty (the fallback arm) ---
+
+    #[test]
+    fn tmpdir_unset_falls_back_to_the_uid_scoped_tmp_slot() {
+        // The shared /tmp is sticky, so the uid is what scopes this
+        // user's slot: two users' instances never contend.
+        let path = socket_path(None, 501).expect("the fallback resolves");
+        assert_eq!(
+            path,
+            std::path::PathBuf::from(format!("/tmp/{SOCKET_STEM}-501.sock"))
+        );
+    }
+
+    #[test]
+    fn tmpdir_empty_resolves_like_unset() {
+        // An empty $TMPDIR names no directory; it is the unset case,
+        // not a relative socket beside the cwd.
+        assert_eq!(
+            socket_path(Some(""), 501),
+            socket_path(None, 501),
+            "an empty $TMPDIR must take the fallback arm"
+        );
+    }
+
+    // --- the identity split (the APP_ID/APP_ID.Dev pairing) ---
+
+    #[cfg(not(feature = "dev-identity"))]
+    #[test]
+    fn release_identity_names_the_plain_socket() {
+        // The pairing the two-identity rule carries: the release
+        // identity's socket is the plain stem, and it is this build's
+        // own APP_ID slot.
+        assert_eq!(SOCKET_STEM, "dropterm");
+        assert_eq!(crate::core::APP_ID, "io.github.l1br3_io.dropterm");
+    }
+
+    #[cfg(feature = "dev-identity")]
+    #[test]
+    fn dev_identity_names_the_dev_socket() {
+        // The dev identity gets its own slot — its own socket file —
+        // so release and dev instances coexist instead of contending
+        // for one address.
+        assert_eq!(SOCKET_STEM, "dropterm-dev");
+        assert_eq!(crate::core::APP_ID, "io.github.l1br3_io.dropterm.Dev");
+    }
+
+    // --- the path-length sanity check (the ~104-byte bind limit) ---
+
+    #[test]
+    fn a_path_one_byte_under_the_limit_resolves() {
+        // The boundary's pass side: the longest address bind accepts.
+        let suffix = format!("/{SOCKET_STEM}.sock");
+        let base = "a".repeat(SOCKET_PATH_LIMIT - suffix.len() - 1);
+        assert!(socket_path(Some(&base), 501).is_ok());
+    }
+
+    #[test]
+    fn a_path_at_the_limit_is_refused_by_length() {
+        // The boundary's refuse side, and the absurd case in one: a
+        // hand-mangled $TMPDIR composing an unbindable address is
+        // refused with the length named, never an opaque bind error
+        // later.
+        let suffix = format!("/{SOCKET_STEM}.sock");
+        let base = "a".repeat(SOCKET_PATH_LIMIT - suffix.len());
+        assert_eq!(
+            socket_path(Some(&base), 501),
+            Err(SocketPathError::TooLong(SOCKET_PATH_LIMIT))
+        );
+        let absurd = "a".repeat(300);
+        assert_eq!(
+            socket_path(Some(&absurd), 501),
+            Err(SocketPathError::TooLong(300 + suffix.len()))
+        );
+    }
+
+    #[test]
+    fn the_fallback_arm_can_never_refuse_by_length() {
+        // /tmp plus the stem, uid, and .sock is a few dozen bytes —
+        // the fallback is always bindable, so the length refusal can
+        // only ever name a $TMPDIR the environment set.
+        for uid in [0, 501, u32::MAX] {
+            assert!(socket_path(None, uid).is_ok());
+        }
     }
 }
