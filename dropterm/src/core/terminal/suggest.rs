@@ -1387,16 +1387,49 @@ const EXTENDED_FILE: &str = "completions-extended.toml";
 /// dropped, with the spec's own default when unset or empty — a
 /// Flatpak sandbox lists `/app/share` here, which is how the
 /// packaged file seats inside the sandbox without `DropTerm` knowing
-/// a Flatpak exists.
+/// a Flatpak exists. On mac no FHS default walks (SPEC macos-parity
+/// decision 1: the completions data seats under Application
+/// Support) — only an explicit `XDG_DATA_DIRS` adds seats beside
+/// the native base.
 fn xdg_data_dirs() -> Vec<PathBuf> {
-    std::env::var("XDG_DATA_DIRS")
-        .ok()
+    #[cfg(not(target_os = "macos"))]
+    let unset_default = "/usr/local/share:/usr/share";
+    #[cfg(target_os = "macos")]
+    let unset_default = "";
+    data_dirs_from(
+        std::env::var("XDG_DATA_DIRS").ok().as_deref(),
+        unset_default,
+    )
+}
+
+/// The `$XDG_DATA_DIRS` parse over its explicit inputs, so the
+/// rules are table-testable on both platforms: the colon list with
+/// blanks dropped, `unset_default` standing in only when the value
+/// is unset or empty — a *set* but blank-heavy value (`::`) is an
+/// honest empty walk, never the default.
+fn data_dirs_from(value: Option<&str>, unset_default: &str) -> Vec<PathBuf> {
+    value
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into())
+        .unwrap_or(unset_default)
         .split(':')
         .filter(|entry| !entry.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// The mac data-local root (SPEC macos-parity decision 1): an
+/// explicit absolute `XDG_DATA_HOME` still wins over the native
+/// Application Support base — the power-user hatch both platforms
+/// share; `dirs` reads no XDG variables on mac, so the hatch is
+/// layered here.
+#[cfg(target_os = "macos")]
+fn mac_data_local_root(
+    xdg: Option<std::ffi::OsString>,
+    native: Option<PathBuf>,
+) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
+        .filter(|base| base.is_absolute())
+        .or(native)
 }
 
 /// Where the extended tier lives (suggest-embed spec): the XDG data
@@ -1406,9 +1439,20 @@ fn xdg_data_dirs() -> Vec<PathBuf> {
 /// identity) also tries the un-suffixed release id per directory,
 /// so `just dev` finds a release install's data file. `None` is
 /// "not installed": the core floor answers, the settings caption
-/// says so.
+/// says so. On mac the walk is the same shape over the native
+/// Application Support base (the `XDG_DATA_HOME` hatch layered by
+/// [`mac_data_local_root`]) with no FHS default behind it.
 fn extended_completions_path() -> Option<PathBuf> {
-    resolve_extended_in(dirs::data_local_dir().as_deref(), &xdg_data_dirs())
+    #[cfg(not(target_os = "macos"))]
+    {
+        resolve_extended_in(dirs::data_local_dir().as_deref(), &xdg_data_dirs())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let data_local =
+            mac_data_local_root(std::env::var_os("XDG_DATA_HOME"), dirs::data_local_dir());
+        resolve_extended_in(data_local.as_deref(), &xdg_data_dirs())
+    }
 }
 
 /// The walk itself, over caller-supplied roots (the tests' seat).
