@@ -346,8 +346,24 @@ pub fn forward_to_running_socket(
         .enable_all()
         .build()
         .map_err(|err| zbus::Error::Handshake(format!("no runtime: {err}")))?;
-    runtime.block_on(async {
-        let deadline = std::time::Duration::from_secs(FORWARD_DEADLINE_SECS);
+    runtime.block_on(forward_within(
+        path,
+        action,
+        args,
+        std::time::Duration::from_secs(FORWARD_DEADLINE_SECS),
+    ))
+}
+
+/// The deadline-parameterized half the wedged-owner pin drives with
+/// a short bound (mt-4): the shipped forward always runs the
+/// [`FORWARD_DEADLINE_SECS`] bound, pinned beside the test.
+async fn forward_within(
+    path: &std::path::Path,
+    action: &str,
+    args: Vec<&str>,
+    deadline: std::time::Duration,
+) -> Result<(), zbus::Error> {
+    {
         let sent = async {
             let conn = connect_socket(path).await?;
             let proxy = dbus_state::ActivationInterfaceProxy::new(
@@ -366,7 +382,7 @@ pub fn forward_to_running_socket(
                 "no answer from the control socket owner within {FORWARD_DEADLINE_SECS} s"
             ))),
         }
-    })
+    }
 }
 
 /// The socket twin of [`query_visibility`] (mt-3): `Some(visible)`
@@ -1143,5 +1159,39 @@ mod socket_tests {
             visible: true,
             tab_count: 1,
         }))
+    }
+
+    #[test]
+    fn a_wedged_owner_refuses_past_the_deadline() {
+        // The sf-4 finding's socket twin (mt-4's acceptance): the
+        // peer's listener takes our connect into its backlog and
+        // never answers the handshake — silence past the deadline is
+        // the refusal, and the bound the shipped forward runs is the
+        // five seconds the contract names, pinned beside it.
+        let sock = TempSocket::new("wedged");
+        let black_hole =
+            std::os::unix::net::UnixListener::bind(&sock.0).expect("the wedged owner binds");
+        current_thread_runtime().block_on(async {
+            tokio::time::timeout(SOCKET_TEST_TIMEOUT, async {
+                let short = std::time::Duration::from_millis(300);
+                let result = forward_within(&sock.0, "toggle", vec![], short).await;
+                assert!(
+                    matches!(result, Err(zbus::Error::Handshake(_))),
+                    "silence past the deadline is the refusal, got {result:?}"
+                );
+            })
+            .await
+            .expect("the deadline must bound a wedged owner");
+        });
+        // The refusal is exit 1 through the unchanged outcome
+        // decision — the same call main runs.
+        assert!(matches!(
+            forward_outcome(&Err(zbus::Error::Handshake("wedged".into()))),
+            ForwardOutcome::Refused
+        ));
+        // And the bound itself: five seconds, the stale-binary window
+        // the Linux walks measured against.
+        assert_eq!(FORWARD_DEADLINE_SECS, 5);
+        drop(black_hole);
     }
 }
