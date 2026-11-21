@@ -2530,7 +2530,7 @@ fn a_two_branch_repo_yields_both_names_after_revalidation() {
         let state = runner.lock_generator_state();
         assert_eq!(state.spawns - spawns_before, 3, "one worker per argv");
     }
-    let sets = poll_generator_sets(&runner, &dir);
+    poll_generator_sets(&runner, &dir);
     // The three workers land independently: the first cached set can
     // beat the others' retirement (observed as a full-suite flake
     // under load), so the SWR bookkeeping asserts after a bounded
@@ -2555,6 +2555,13 @@ fn a_two_branch_repo_yields_both_names_after_revalidation() {
         assert!(state.in_flight.is_empty(), "landed workers retire");
         assert_eq!(state.cache.len(), 3, "one cache entry per argv");
     }
+    // The drain's lesson read end-to-end: the first landing's sets
+    // can predate a slow argv worker, so the content asserts read
+    // the post-drain cache — the settled whole, never a partial
+    // first set.
+    let sets = runner
+        .sets_for(Some(&dir))
+        .expect("the drained cache holds the dir's sets");
     assert!(sets.branches.iter().any(|name| name == "main"));
     assert!(sets.branches.iter().any(|name| name == "feature/x"));
     let _ = std::fs::remove_dir_all(&dir);
