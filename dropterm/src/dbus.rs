@@ -14,6 +14,13 @@
 //! loop beside it (the spike's proof, and the dropped-`_conn` lesson
 //! is why the connection is bound across the serve loop and verified
 //! with a `NameHasOwner` self-check row).
+//!
+//! The mac arm (macos-transport mt-2) is the same contract over a
+//! different binding: no session bus exists there, so the served loop
+//! binds the control socket the startup probe hands it and serves
+//! each accepted client over its own p2p connection — one mirror
+//! tending every live peer. The Linux D-Bus loop is byte-identical to
+//! what it was.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -89,6 +96,7 @@ impl Served {
 /// `dropterm:` prefixed like the shell's: the service-up line
 /// carries the unique name and the `NameHasOwner` self-check, the
 /// drainer logs every action it answers while the render loop renders.
+#[cfg(target_os = "linux")]
 pub(crate) fn spawn_service() -> Served {
     let (served, state, verbs_tx) = Served::new();
     let phase = Arc::clone(&served.phase);
@@ -117,6 +125,7 @@ fn visible_phase(phase: &Mutex<SurfacePhase>) -> SurfacePhase {
 /// taken without queueing, then the forwarded-verb drain — every step
 /// the libcosmic app's control-bus subscription runs, on this
 /// frontend's own runtime.
+#[cfg(target_os = "linux")]
 async fn serve(
     state: Arc<Mutex<dbus_state::State>>,
     verbs: Sender<Action>,
@@ -212,6 +221,7 @@ async fn serve(
 /// half): the shell's published phase and fleet size derive the
 /// served snapshot, a real flip writes it and emits the flipped
 /// property's changed signal — never a local guess.
+#[cfg(target_os = "linux")]
 async fn mirror(
     conn: zbus::Connection,
     state: Arc<Mutex<dbus_state::State>>,
@@ -270,6 +280,202 @@ async fn mirror(
                         eprintln!("dropterm: TabCount change emit failed: {err}");
                     });
             }
+        }
+    }
+}
+
+/// The plain-instance stand-in (the `COSMIC_SINGLE_INSTANCE` debug
+/// escape, Linux's own rule): the mirrors and the verb queue exist —
+/// the shell boots against them — but nothing serves, so this launch
+/// owns no control channel and forwards to nobody.
+#[cfg(target_os = "macos")]
+pub(crate) fn plain_served() -> Served {
+    let (served, _state, _verbs) = Served::new();
+    served
+}
+
+/// The mac serve arm (mt-2): the startup probe's bound listener,
+/// promoted to the served loop — the Linux `spawn_service`'s shape
+/// with the socket standing in for the session bus. The thread and
+/// runtime are the same pattern (zbus's tasks ride the runtime that
+/// built them, beside GPUI's executor).
+#[cfg(target_os = "macos")]
+pub(crate) fn spawn_socket_service(listener: std::os::unix::net::UnixListener) -> Served {
+    let (served, state, verbs_tx) = Served::new();
+    let phase = Arc::clone(&served.phase);
+    let tabs = Arc::clone(&served.tabs);
+    std::thread::spawn(move || {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(err) => return eprintln!("dropterm: tokio rt failed: {err:?}"),
+        };
+        runtime.block_on(serve_socket(listener, state, verbs_tx, phase, tabs));
+    });
+    served
+}
+
+/// The mac serve loop: accept every client on the probe's bound
+/// listener, serve each its own p2p connection (both interfaces at
+/// the one object path), drain the forwarded verbs into the render
+/// loop's queue, and let the one mirror below tend every live peer.
+/// The listener arrived bound from the probe — binding here would
+/// reopen the single-instance window the probe closed.
+#[cfg(target_os = "macos")]
+async fn serve_socket(
+    listener: std::os::unix::net::UnixListener,
+    state: Arc<Mutex<dbus_state::State>>,
+    verbs: Sender<Action>,
+    phase: Arc<Mutex<SurfacePhase>>,
+    tabs: Arc<Mutex<u32>>,
+) {
+    if let Err(err) = listener.set_nonblocking(true) {
+        return eprintln!("dropterm: control socket cannot go async: {err}");
+    }
+    let listener = match tokio::net::UnixListener::from_std(listener) {
+        Ok(listener) => listener,
+        Err(err) => return eprintln!("dropterm: control socket cannot register: {err}"),
+    };
+    let bound = listener
+        .local_addr()
+        .ok()
+        .and_then(|addr| as_path_string(&addr))
+        .unwrap_or_else(|| "(unnamed)".to_string());
+    let (tx, mut rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
+    let conns: Arc<Mutex<Vec<Arc<zbus::Connection>>>> = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(mirror_sockets(
+        Arc::clone(&conns),
+        Arc::clone(&state),
+        phase,
+        tabs,
+    ));
+    // The drain the Linux serve runs inline, on its own task here
+    // beside the accept loop: every forwarded verb decodes through
+    // the CLI's own definitions and queues for the render loop.
+    tokio::spawn(async move {
+        while let Some(forwarded) = rx.recv().await {
+            let Some(action) = decode(&forwarded) else {
+                eprintln!("dropterm: forwarded Open ignored: {forwarded:?}");
+                continue;
+            };
+            println!("dropterm: dbus action {action} forwarded to the surface loop");
+            // Unbounded and never blocking; a closed receiver means
+            // the render loop is gone and the forward is moot.
+            let _ = verbs.send(action);
+        }
+    });
+    println!("dropterm: control socket up: {bound}");
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                match dropterm::core::transport::serve_socket_stream(
+                    stream,
+                    Arc::clone(&state),
+                    tx.clone(),
+                )
+                .await
+                {
+                    Ok(conn) => conns
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(Arc::new(conn)),
+                    // A client that vanished mid-handshake; the next
+                    // one is a fresh accept away.
+                    Err(err) => {
+                        eprintln!("dropterm: control socket client handshake failed: {err}");
+                    }
+                }
+            }
+            // Transient (fd pressure, an interrupted accept): log and
+            // back off a tick rather than spin the error.
+            Err(err) => {
+                eprintln!("dropterm: control socket accept failed: {err}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+/// The bound address's path for the service-up line — `SocketAddr`
+/// carries no `Display`, and a pathname-less address (an abstract
+/// namespace, which this socket never is) still deserves a word.
+#[cfg(target_os = "macos")]
+fn as_path_string(addr: &tokio::net::unix::SocketAddr) -> Option<String> {
+    addr.as_pathname().map(|path| path.display().to_string())
+}
+
+/// The mac mirror: the Linux mirror's poll (`mirror`'s own rule —
+/// the shell's published truth, never a local guess) fanned out over
+/// every live peer instead of the one bus connection. A dead client
+/// fails its emit and is pruned, so a long-serving owner does not
+/// accumulate the sockets of forwards past.
+#[cfg(target_os = "macos")]
+async fn mirror_sockets(
+    conns: Arc<Mutex<Vec<Arc<zbus::Connection>>>>,
+    state: Arc<Mutex<dbus_state::State>>,
+    phase: Arc<Mutex<SurfacePhase>>,
+    tabs: Arc<Mutex<u32>>,
+) {
+    // The first snapshot mirrors whatever phase the shell has
+    // published — hidden at boot — before any comparison runs.
+    let mut mirrored = dbus_state::derive(visible_phase(&phase), 0);
+    loop {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Scoped: the guard never crosses an await (the future must
+        // stay Send).
+        let tab_count = {
+            let guard = tabs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard
+        };
+        let snapshot = dbus_state::derive(visible_phase(&phase), tab_count);
+        let diff = dbus_state::changed(mirrored, snapshot);
+        if !diff.visible && !diff.tab_count {
+            continue;
+        }
+        *state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
+        mirrored = snapshot;
+        if diff.visible {
+            println!(
+                "dropterm: surface phase mirrored -> visible={}",
+                snapshot.visible
+            );
+        }
+        let live = conns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let mut dead: Vec<Arc<zbus::Connection>> = Vec::new();
+        for conn in live {
+            let emit = async {
+                let iface_ref = conn
+                    .object_server()
+                    .interface::<_, dbus_state::V1>(dbus_state::OBJECT_PATH)
+                    .await?;
+                let iface = iface_ref.get().await;
+                if diff.visible {
+                    iface.visible_changed(iface_ref.signal_emitter()).await?;
+                }
+                if diff.tab_count {
+                    iface.tab_count_changed(iface_ref.signal_emitter()).await?;
+                }
+                Ok::<(), zbus::Error>(())
+            };
+            if let Err(err) = emit.await {
+                eprintln!("dropterm: control socket emit failed (client gone?): {err}");
+                dead.push(conn);
+            }
+        }
+        if !dead.is_empty() {
+            conns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|conn| !dead.iter().any(|gone| Arc::ptr_eq(gone, conn)));
         }
     }
 }
@@ -373,5 +579,204 @@ mod tests {
     fn open_stays_ignored() {
         // `Open` is served for contract completeness and ignored.
         assert_eq!(decode(&Forwarded::Open { uris: vec![] }), None);
+    }
+}
+
+// --- the socket service over a real unix socket (macos-transport mt-2) ---
+
+#[cfg(all(test, target_os = "macos"))]
+mod socket_service_tests {
+    use super::*;
+    use dropterm::core::transport::{self, SocketProbe};
+
+    /// Bounded so a broken path fails the test instead of hanging it.
+    const SERVICE_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    fn current_thread_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+    }
+
+    /// A per-test socket path, removed on drop.
+    struct TempSocket(std::path::PathBuf);
+
+    impl TempSocket {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Self(std::env::temp_dir().join(format!(
+                "dropterm-mt-svc-{tag}-{}-{seq}.sock",
+                std::process::id()
+            )))
+        }
+    }
+
+    impl Drop for TempSocket {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_socket_service_serves_and_mirrors_the_published_phase() {
+        // The production serve loop over a real socket: a client
+        // reads the boot state (hidden, no tabs), the shell publishes
+        // a phase flip and a fleet-size flip, and the mirror carries
+        // both across the socket — the changed signal arrives and the
+        // fresh read answers with the new values (the p2p
+        // PropertiesChanged question, answered for the socket).
+        let sock = TempSocket::new("mirror");
+        let SocketProbe::Owner(listener) =
+            transport::probe_socket(&sock.0).expect("a free test path binds")
+        else {
+            panic!("the test path must be free");
+        };
+        let served = spawn_socket_service(listener);
+
+        current_thread_runtime().block_on(async {
+            tokio::time::timeout(SERVICE_TEST_TIMEOUT, async {
+                let client = transport::connect_socket(&sock.0)
+                    .await
+                    .expect("client over the socket");
+                // Uncached: every read is a fresh Get on the wire.
+                let proxy = dbus_state::V1InterfaceProxy::builder(&client)
+                    .destination(dbus_state::BUS_NAME)
+                    .and_then(|builder| builder.path(dbus_state::OBJECT_PATH))
+                    .expect("identity names")
+                    .cache_properties(zbus::proxy::CacheProperties::No)
+                    .build()
+                    .await
+                    .expect("proxy");
+                assert_eq!(proxy.visible().await, Ok(false));
+                assert_eq!(proxy.tab_count().await, Ok(0));
+
+                // Signals off the raw message stream (the wire tests'
+                // pattern: a p2p peer stamps no sender, so a spawned
+                // task filters by interface and member instead).
+                let (signal_tx, mut signals) = tokio::sync::mpsc::channel(4);
+                let wire = client.clone();
+                tokio::spawn(async move {
+                    use futures::StreamExt;
+                    let mut stream = zbus::MessageStream::from(wire);
+                    while let Some(msg) = stream.next().await {
+                        let Ok(msg) = msg else {
+                            return;
+                        };
+                        let header = msg.header();
+                        if header.message_type() != zbus::message::Type::Signal
+                            || header.interface().map(ToString::to_string)
+                                != Some("org.freedesktop.DBus.Properties".to_string())
+                            || header.member().map(ToString::to_string)
+                                != Some("PropertiesChanged".to_string())
+                        {
+                            continue;
+                        }
+                        let parsed = msg.body().deserialize::<(
+                            String,
+                            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+                            Vec<String>,
+                        )>();
+                        let forwarded = match parsed {
+                            Ok((iface_name, changed, _invalidated)) => Ok((iface_name, changed)),
+                            Err(err) => Err(err.to_string()),
+                        };
+                        if signal_tx.send(forwarded).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+
+                // The shell publishes: shown, and a fleet of three.
+                *served.phase.lock().expect("phase lock") = SurfacePhase::Shown;
+                *served.tabs.lock().expect("tabs lock") = 3;
+
+                let mut saw_visible = false;
+                let mut saw_tab_count = false;
+                while !(saw_visible && saw_tab_count) {
+                    let (iface_name, changed) = signals
+                        .recv()
+                        .await
+                        .expect("PropertiesChanged")
+                        .expect("deserialized PropertiesChanged body");
+                    assert_eq!(iface_name, dbus_state::INTERFACE);
+                    for (name, value) in changed {
+                        match name.as_str() {
+                            "Visible" => {
+                                saw_visible = true;
+                                assert!(bool::try_from(value).expect("bool value"));
+                            }
+                            "TabCount" => {
+                                saw_tab_count = true;
+                                assert_eq!(u32::try_from(value).expect("u32 value"), 3);
+                            }
+                            other => panic!("unexpected property {other} changed"),
+                        }
+                    }
+                }
+
+                // Fresh reads answer with the mirrored state.
+                assert_eq!(proxy.visible().await, Ok(true));
+                assert_eq!(proxy.tab_count().await, Ok(3));
+            })
+            .await
+            .expect("socket service test timed out");
+        });
+    }
+
+    #[test]
+    fn a_forwarded_verb_over_the_socket_reaches_the_verb_queue() {
+        // The drain half: an activation call over the socket decodes
+        // into the action queue the render loop drains — the socket
+        // twin of the served loop's forward path.
+        let sock = TempSocket::new("verbs");
+        let SocketProbe::Owner(listener) =
+            transport::probe_socket(&sock.0).expect("a free test path binds")
+        else {
+            panic!("the test path must be free");
+        };
+        let served = spawn_socket_service(listener);
+
+        current_thread_runtime().block_on(async {
+            tokio::time::timeout(SERVICE_TEST_TIMEOUT, async {
+                let client = transport::connect_socket(&sock.0)
+                    .await
+                    .expect("client over the socket");
+                let activation = dbus_state::ActivationInterfaceProxy::new(
+                    &client,
+                    dbus_state::BUS_NAME,
+                    dbus_state::OBJECT_PATH,
+                )
+                .await
+                .expect("activation proxy");
+                activation
+                    .activate_action(
+                        "new-tab",
+                        vec!["--cwd", "/tmp"],
+                        std::collections::HashMap::new(),
+                    )
+                    .await
+                    .expect("activate_action over the socket");
+            })
+            .await
+            .expect("socket service test timed out");
+        });
+
+        // The drain task bridges the wire channel into the verb
+        // queue; give the service thread a beat, then the decoded
+        // action must be waiting.
+        let action = served
+            .verbs
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the forwarded verb reached the action queue");
+        assert_eq!(
+            action,
+            Action::NewTab {
+                cwd: Some("/tmp".into()),
+                cmd: None,
+                profile: None
+            }
+        );
     }
 }

@@ -221,6 +221,111 @@ pub fn socket_path(tmpdir: Option<&str>, uid: u32) -> Result<std::path::PathBuf,
     Ok(path)
 }
 
+/// [`socket_path`] against the real environment: launchd's `$TMPDIR`
+/// and this process's uid. Mac only — the socket is the mac control
+/// channel's binding.
+#[cfg(target_os = "macos")]
+pub fn socket_path_from_env() -> Result<std::path::PathBuf, SocketPathError> {
+    // SAFETY: getuid only reads the process's own identity; it
+    // modifies no state and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    socket_path(std::env::var("TMPDIR").ok().as_deref(), uid)
+}
+
+/// What a bind at the control socket's path found (SPEC
+/// decision 3's single-instance rule: the bind IS the ownership):
+/// the probe is the socket twin of [`bus_name_status`], asked once
+/// per launch before any surface exists.
+#[cfg(target_os = "macos")]
+pub enum SocketProbe {
+    /// Nobody was bound: this launch owns the control channel, and
+    /// the returned listener is already bound — serve on it, never
+    /// re-bind (no window between the probe and the serve for a
+    /// second launch to slip into).
+    Owner(std::os::unix::net::UnixListener),
+    /// A live owner answered the probe's connect: this launch is a
+    /// second launch and forwards (never a duplicate instance).
+    Live,
+    /// The socket file exists but nobody answers — the owner crashed.
+    /// The recovery (unlink and rebind) is the caller's.
+    Stale,
+}
+
+/// Ask the control socket's path who owns it: bind, and the bind
+/// itself is the ownership; a taken address is decided by whether a
+/// live listener answers behind it. Every bind failure other than a
+/// taken address (a missing parent directory, permissions) is the
+/// caller's error to report — not a forward-or-serve verdict. The
+/// bound socket file is tightened to user-only: launchd's `$TMPDIR`
+/// is per-user already, but the `/tmp` fallback lives beside every
+/// account on the machine, and connect permission on a unix socket
+/// is file permission.
+#[cfg(target_os = "macos")]
+pub fn probe_socket(path: &std::path::Path) -> std::io::Result<SocketProbe> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let listener = match UnixListener::bind(path) {
+        Ok(listener) => listener,
+        Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+            // A connect decides Live from Stale: a listener present
+            // completes the connect from its backlog even wedged
+            // (the forward's own deadline bounds that case), a
+            // crashed owner's leftover file refuses it.
+            return Ok(match UnixStream::connect(path) {
+                Ok(_answered) => SocketProbe::Live,
+                Err(_) => SocketProbe::Stale,
+            });
+        }
+        Err(err) => return Err(err),
+    };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(SocketProbe::Owner(listener))
+}
+
+/// The p2p server guid the control socket serves its handshake under
+/// — the `dbus_state` wire harness's own pattern (a connection
+/// identifier, not a secret; the 0600 socket file is the access
+/// boundary).
+#[cfg(target_os = "macos")]
+const SOCKET_SERVER_GUID: &str = "7c1e9a4b2d8f4e0ca6b5d3f7e2a8c4d1";
+
+/// Serve one accepted client on the control socket: both interfaces
+/// at the one object path over a p2p connection — the wire-test
+/// harness's per-connection shape (`dbus_state.rs`), promoted from
+/// socketpair to production. Each connection gets its own interface
+/// instances; the V1 getters share the one state, and every
+/// connection's activation feeds the one channel.
+#[cfg(target_os = "macos")]
+pub async fn serve_socket_stream(
+    stream: tokio::net::UnixStream,
+    state: std::sync::Arc<std::sync::Mutex<dbus_state::State>>,
+    verbs: tokio::sync::mpsc::Sender<dbus_state::Forwarded>,
+) -> zbus::Result<zbus::Connection> {
+    let guid: zbus::Guid = SOCKET_SERVER_GUID
+        .parse()
+        .expect("the fixed server guid is valid hex");
+    zbus::connection::Builder::unix_stream(stream)
+        .server(guid)?
+        .p2p()
+        .serve_at(dbus_state::OBJECT_PATH, dbus_state::V1::new(state))?
+        .serve_at(dbus_state::OBJECT_PATH, dbus_state::Activation::new(verbs))?
+        .build()
+        .await
+}
+
+/// The client half of the control socket: connect and complete the
+/// p2p handshake — the one connection every second-launch ask (a
+/// forward, an `--is-visible` read) speaks through, the socket twin
+/// of the session-bus connection the same asks ride on Linux.
+#[cfg(target_os = "macos")]
+pub async fn connect_socket(path: &std::path::Path) -> zbus::Result<zbus::Connection> {
+    let stream = tokio::net::UnixStream::connect(path).await?;
+    zbus::connection::Builder::unix_stream(stream)
+        .p2p()
+        .build()
+        .await
+}
+
 /// The global a drop-down surface needs: the wlr layer-shell
 /// protocol's single registry name (every published version 1–4 binds
 /// through it; the version is negotiated at bind, not a separate
@@ -635,5 +740,150 @@ mod socket_path_tests {
         for uid in [0, 501, u32::MAX] {
             assert!(socket_path(None, uid).is_ok());
         }
+    }
+}
+
+// --- the mac control channel's socket halves (macos-transport mt-2) ------
+
+#[cfg(all(test, target_os = "macos"))]
+mod socket_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// Bounded so a broken socket path fails the test instead of
+    /// hanging it (the wire tests' own rule).
+    const SOCKET_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// zbus's p2p support needs the tokio feature set (rt, net, time)
+    /// that arrives through zbus itself — build the runtime explicitly
+    /// instead of `#[tokio::test]` (the `dbus_state` wire tests' note).
+    fn current_thread_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+    }
+
+    /// A per-test socket path under the real temp dir, removed on
+    /// drop so a failed test cannot leak a live listener's file.
+    struct TempSocket(std::path::PathBuf);
+
+    impl TempSocket {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Self(std::env::temp_dir().join(format!(
+                "dropterm-mt-sock-{tag}-{}-{seq}.sock",
+                std::process::id()
+            )))
+        }
+    }
+
+    impl Drop for TempSocket {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_socket_serves_both_interfaces_to_a_real_client() {
+        // The wire harness promoted (mt-2's acceptance): the same V1
+        // and activation interfaces the wire tests serve over a
+        // socketpair, here over a real bound-and-connected unix socket
+        // — a client proxy reads the served state and a forward lands
+        // as its message, both through the one socket.
+        current_thread_runtime().block_on(async {
+            tokio::time::timeout(SOCKET_TEST_TIMEOUT, async {
+                let sock = TempSocket::new("serve");
+                let listener =
+                    tokio::net::UnixListener::bind(&sock.0).expect("bind the temp socket");
+                let state = Arc::new(Mutex::new(dbus_state::State {
+                    visible: true,
+                    tab_count: 2,
+                }));
+                let (tx, mut rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
+                let server = tokio::spawn(async move {
+                    let (stream, _) = listener.accept().await.expect("accept the client");
+                    serve_socket_stream(stream, state, tx).await
+                });
+                let client = connect_socket(&sock.0)
+                    .await
+                    .expect("the client half connects and handshakes");
+
+                let v1 = dbus_state::V1InterfaceProxy::new(
+                    &client,
+                    dbus_state::BUS_NAME,
+                    dbus_state::OBJECT_PATH,
+                )
+                .await
+                .expect("V1 proxy over the socket");
+                assert_eq!(v1.visible().await, Ok(true));
+                assert_eq!(v1.tab_count().await, Ok(2));
+
+                let activation = dbus_state::ActivationInterfaceProxy::new(
+                    &client,
+                    dbus_state::BUS_NAME,
+                    dbus_state::OBJECT_PATH,
+                )
+                .await
+                .expect("activation proxy over the socket");
+                activation
+                    .activate_action("toggle", vec![], std::collections::HashMap::new())
+                    .await
+                    .expect("activate_action over the socket");
+                assert_eq!(
+                    rx.recv().await,
+                    Some(dbus_state::Forwarded::ActivateAction {
+                        action: "toggle".to_string(),
+                        args: vec![]
+                    })
+                );
+                // The served connection closes with the test's scope.
+                let _ = server
+                    .await
+                    .expect("server task joins")
+                    .expect("the served connection built");
+            })
+            .await
+            .expect("socket test timed out");
+        });
+    }
+
+    #[test]
+    fn the_probe_owns_a_free_socket_and_marks_it_private() {
+        // The ownership rule's first arm, plus the one hardening the
+        // /tmp fallback needs: the bound socket file is this user
+        // only, so another account cannot connect even where the
+        // directory is traversable.
+        use std::os::unix::fs::PermissionsExt;
+        let sock = TempSocket::new("probe");
+        let SocketProbe::Owner(listener) = probe_socket(&sock.0).expect("a free path must bind")
+        else {
+            panic!("a free path must be owned, not probed live or stale");
+        };
+        let mode = std::fs::metadata(&sock.0)
+            .expect("the bound socket file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "the control socket is user-only");
+
+        // A live listener behind the path: the second launch's probe
+        // must see it and forward (never a duplicate instance).
+        assert!(matches!(probe_socket(&sock.0), Ok(SocketProbe::Live)));
+
+        // The owner died with the file lingering: nobody answers, so
+        // the path is stale — the unlink-and-rebind case (mt-3's
+        // recovery).
+        drop(listener);
+        assert!(matches!(probe_socket(&sock.0), Ok(SocketProbe::Stale)));
+    }
+
+    #[test]
+    fn a_probe_error_other_than_a_taken_name_propagates() {
+        // Only "the address is taken" is a decision; every other bind
+        // failure (here: no such directory) is the caller's error to
+        // report, not a forward-or-serve verdict.
+        let missing = std::env::temp_dir().join("dropterm-mt-no-such-dir/dropterm.sock");
+        assert!(probe_socket(&missing).is_err());
     }
 }

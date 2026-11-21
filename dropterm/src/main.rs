@@ -37,15 +37,16 @@
 //! parity modules inherit it rather than re-growing it.
 
 // The layer-shell frontend, Linux-only (mb-2): the two harnesses
-// boot the shell, and the served loop is the shell's wiring. The
-// shell and drawer themselves compile everywhere (macos-surface
-// ms-2's un-gating: the shell is toolkit-level, its executor and
-// apply sites cfg-split inside); the executor module dispatches to
-// the layer-shell translation on Linux and the PopUp translation on
-// mac.
+// boot the shell. The shell and drawer themselves compile everywhere
+// (macos-surface ms-2's un-gating: the shell is toolkit-level, its
+// executor and apply sites cfg-split inside); the executor module
+// dispatches to the layer-shell translation on Linux and the PopUp
+// translation on mac. The served loop rides both OSes
+// (macos-transport mt-2): the D-Bus loop is Linux's, the control
+// socket's p2p arm is the mac's.
 mod app_shell;
 mod context_menu;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod dbus;
 mod drawer;
 mod executor;
@@ -81,11 +82,15 @@ mod theme_gen;
 mod tray;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use clap::Parser;
 
 use dropterm::core::dbus_state;
+#[cfg(target_os = "macos")]
+use dropterm::core::transport;
+#[cfg(target_os = "macos")]
+use dropterm::core::transport::SocketProbe;
 #[cfg(target_os = "linux")]
 use dropterm::core::transport::Verdict;
 #[cfg(target_os = "linux")]
@@ -318,18 +323,63 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
     println!("dropterm: event loop exited cleanly");
 }
 
-/// The mac frontend boot (macos-surface ms-3): the surface half of
-/// the Linux boot, bus-less. The control bus is macos-transport's
-/// module — a local-socket seam, not D-Bus — so until it lands the
-/// phase/tabs mirrors and the verb queue stand up inline (empty:
-/// every forwarded-verb path waits for the transport), and the tray
-/// receiver drains empty (SNI is the Linux desktops' tray protocol).
-/// The startup verb's degradations are the Linux boot's own twins.
+/// The mac frontend boot (macos-surface ms-3, grown by
+/// macos-transport mt-2): the Linux boot's own shape with the
+/// control socket standing in for the bus — the probe's bind is the
+/// ownership ask, and the served loop rides the probe's bound
+/// listener. The forward against a live owner and the stale-socket
+/// recovery are the client half's tasks (mt-3); until they land those
+/// arms refuse, never a duplicate instance. The tray receiver drains
+/// empty (SNI is the Linux desktops' tray protocol). The startup
+/// verb's degradations are the Linux boot's own twins.
 #[cfg(target_os = "macos")]
 fn popup_boot_frontend(args: cli::Args) {
     let action = args.action.unwrap_or_default();
+    // The launch decision, the Linux boot's own order: own or forward
+    // first, the quit-with-no-instance check after — a quit against a
+    // live owner belongs to the forward path (mt-3).
+    let owned = if transport::single_instance_disabled() {
+        // The debug escape (Linux's own rule): a plain instance owns
+        // no control channel and forwards to nobody.
+        None
+    } else {
+        let path = match transport::socket_path_from_env() {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("dropterm: control socket address refused: {err}");
+                std::process::exit(1);
+            }
+        };
+        match transport::probe_socket(&path) {
+            Ok(SocketProbe::Owner(listener)) => Some((path, listener)),
+            Ok(SocketProbe::Live) => {
+                eprintln!(
+                    "dropterm: another instance owns the control socket; the socket \
+                     forward lands with macos-transport mt-3; refusing to start a \
+                     second instance"
+                );
+                std::process::exit(1);
+            }
+            Ok(SocketProbe::Stale) => {
+                eprintln!(
+                    "dropterm: the control socket is stale (owner crashed); recovery \
+                     lands with macos-transport mt-3"
+                );
+                std::process::exit(1);
+            }
+            Err(err) => {
+                eprintln!("dropterm: control socket probe failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    };
     if cli::first_launch_exits_zero(&action) {
         println!("dropterm: no running instance to quit");
+        // A bound-but-not-served launch leaves the file behind for
+        // the next launch to trip over — take it with us.
+        if let Some((path, _listener)) = owned {
+            let _ = std::fs::remove_file(path);
+        }
         return;
     }
     let startup = cli::startup_action(&action);
@@ -337,9 +387,13 @@ fn popup_boot_frontend(args: cli::Args) {
         println!("dropterm: {action} with no running instance: starting plain");
     }
     let surface_mode = startup::surface_mode_or_exit();
-    let phase = Arc::new(Mutex::new(dbus_state::SurfacePhase::Hidden));
-    let tabs = Arc::new(Mutex::new(0));
-    let (_verbs_tx, verbs) = std::sync::mpsc::channel::<cli::Action>();
+    let served = match owned {
+        Some((_path, listener)) => dbus::spawn_socket_service(listener),
+        None => dbus::plain_served(),
+    };
+    let phase = Arc::clone(&served.phase);
+    let tabs = Arc::clone(&served.tabs);
+    let verbs = served.verbs;
     let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
     let exit_after =
         app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
