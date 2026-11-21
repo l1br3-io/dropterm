@@ -365,9 +365,6 @@ fn foreground_check_reads_false_without_either_input() {
     assert!(!foreground_child_running(None, None));
 }
 
-// Linux-only (macos-build mb-2): pins tcgetpgrp-based
-// `foreground_child_running`, inert (false) off Linux by cfg.
-#[cfg(target_os = "linux")]
 #[test]
 fn foreground_check_tracks_a_live_pty_from_idle_to_child_and_back() {
     // The heaviest test in this module — the second in the
@@ -656,9 +653,6 @@ fn cell_metric_changes_after_settle_deviates_without_rebaselining() {
 
 /// Poll a live terminal's foreground check until it reads `want`,
 /// bounded at 10s (the chunk's flake guard).
-// Linux-only with the gated foreground tests it serves (macos-build
-// mb-2).
-#[cfg(target_os = "linux")]
 fn poll_until_foreground(terminal: &Terminal, want: bool, what: &str) {
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -3100,9 +3094,6 @@ fn an_osc94_report_arrives_as_a_progress_report_event() {
     poll_until_progress(&mut rx, (3, None), "the omitted-value report arrives");
 }
 
-// Linux-only (macos-build mb-2): the handoff observation rides the
-// tcgetpgrp arms, inert off Linux by cfg.
-#[cfg(target_os = "linux")]
 #[test]
 fn the_foreground_handoff_clears_a_standing_progress_report() {
     // The local edge (osc94-progress spec): the command that owned
@@ -3329,9 +3320,6 @@ fn an_osc7501_report_arrives_as_a_program_status_event() {
     poll_until_program_status(&mut rx, "state=working:progress=40", "the report arrives");
 }
 
-// Linux-only (macos-build mb-2): the handoff twin above's drop-set
-// walk, same machinery.
-#[cfg(target_os = "linux")]
 #[test]
 fn the_foreground_handoff_drops_working_and_blocked_only() {
     // The local edge (osc7501-status spec): the program ended —
