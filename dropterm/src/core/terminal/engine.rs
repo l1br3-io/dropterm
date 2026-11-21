@@ -360,14 +360,16 @@ fn convert_color(colors: &Colors, color: Color) -> cosmic_text::Color {
 /// `tcgetpgrp` on a dup of the PTY master against the shell's own
 /// process group. `None` inputs and any syscall failure read as
 /// `false` — the check fails open, never trapping a tab behind its
-/// own confirmation (criterion 7). Non-Linux reads `false` too: the
-/// master handle is only captured there.
+/// own confirmation (criterion 7). Non-unix reads `false` too: the
+/// master handle is only captured on unix. The pgrp gate itself is
+/// POSIX, not Linux (macos-process decision 1), so it runs on every
+/// unix target.
 pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Option<u32>) -> bool {
     let (Some(master), Some(shell_pid)) = (master, shell_pid) else {
         return false;
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
 
@@ -378,20 +380,20 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
         fg > 0 && shell_pgrp > 0 && fg != shell_pgrp
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (master, shell_pid);
         false
     }
 }
 
-/// The foreground process group's name — `/proc/<fg-pgid>/comm`,
-/// trimmed — for the status band's process segment (status-bar
-/// spec). `None` whenever the shell itself owns the foreground
-/// (idle), the inputs are missing, or the read fails (a group
-/// leader that already exited, a non-Linux target): the band's
-/// honest fallback is the recorded shell's basename, never a blank
-/// or stale name.
+/// The foreground process group's name — the per-OS comm read
+/// (`/proc/<fg-pgid>/comm` on Linux) — for the status band's
+/// process segment (status-bar spec). `None` whenever the shell
+/// itself owns the foreground (idle), the inputs are missing, or
+/// the read fails (a group leader that already exited, a non-unix
+/// target): the band's honest fallback is the recorded shell's
+/// basename, never a blank or stale name.
 pub fn foreground_process_name(
     master: Option<&std::fs::File>,
     shell_pid: Option<u32>,
@@ -400,7 +402,7 @@ pub fn foreground_process_name(
         return None;
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
 
@@ -413,7 +415,7 @@ pub fn foreground_process_name(
             .flatten()
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (master, shell_pid);
         None
@@ -430,11 +432,18 @@ fn read_comm(pid: i32) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// The ssh stand-in's destination token (status-remote spec):
-/// `/proc/<fg-pid>/cmdline` — NUL-split argv through
-/// [`ssh_destination`] — read only when the
-/// foreground group's own comm is `ssh` (any other comm never
-/// reaches the cmdline read). `None` whenever the shell owns the
+/// The macOS arm of the comm read, unwired until the libproc read
+/// lands (macos-process decision 2): every read is `None` — the
+/// band's fallback, never a guess.
+#[cfg(target_os = "macos")]
+fn read_comm(_pid: i32) -> Option<String> {
+    None
+}
+
+/// The ssh stand-in's destination token (status-remote spec): the
+/// foreground group's NUL-split argv through [`ssh_destination`],
+/// read only when the group's own comm is `ssh` (any other comm
+/// never reaches the argv read). `None` whenever the shell owns the
 /// foreground, the inputs are missing, or the argv is unreadable,
 /// non-UTF-8, or unparseable: the band keeps today's local path,
 /// never a wrong host.
@@ -446,7 +455,7 @@ pub fn foreground_ssh_destination(
         return None;
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
 
@@ -459,7 +468,7 @@ pub fn foreground_ssh_destination(
             .flatten()
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (master, shell_pid);
         None
@@ -494,6 +503,15 @@ fn read_ssh_destination(pid: i32) -> Option<String> {
     let text = String::from_utf8(raw).ok()?;
     let argv: Vec<&str> = text.split('\0').filter(|token| !token.is_empty()).collect();
     ssh_destination(&argv)
+}
+
+/// The macOS arm of the ssh destination read, unwired until the
+/// `KERN_PROCARGS2` argv read lands (macos-process decision 2):
+/// every read is `None` — the local path stands, never a wrong
+/// host.
+#[cfg(target_os = "macos")]
+fn read_ssh_destination(_pid: i32) -> Option<String> {
+    None
 }
 
 /// Per-cell rendering metadata (background, underline color, cell
@@ -1421,12 +1439,12 @@ impl Terminal {
         // The dup'd master handle foreground-process detection reads
         // (close-confirm criterion 2): cloned before `pty` moves into
         // the EventLoop, the same construction-time window that
-        // captures `shell_pid`. Non-Linux keeps `None` — the check
+        // captures `shell_pid`. Non-unix keeps `None` — the check
         // fails open there. A clone failure also reads as "no
         // process".
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let master_fd = pty.file().try_clone().ok();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         let master_fd = None;
 
         let pty_event_loop = EventLoop::new(
