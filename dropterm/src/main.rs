@@ -89,12 +89,14 @@ use clap::Parser;
 use dropterm::core::dbus_state;
 #[cfg(target_os = "macos")]
 use dropterm::core::transport;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use dropterm::core::transport::ForwardOutcome;
 #[cfg(target_os = "macos")]
 use dropterm::core::transport::SocketProbe;
 #[cfg(target_os = "linux")]
 use dropterm::core::transport::Verdict;
 #[cfg(target_os = "linux")]
-use dropterm::core::transport::{self, BusName, ForwardOutcome};
+use dropterm::core::transport::{self, BusName};
 
 // The CLI surface — surface verbs and tab verbs alike — lives in
 // `cli` (py-5): one clap truth the launch, the forward encoder, and
@@ -180,13 +182,21 @@ fn main() {
     // guard's probe: it creates no surfaces, and its not-running answer
     // is truthful because the guard keeps an unsupported session from
     // ever hosting an instance (the frontend's ordering, kept). On
-    // non-Linux there is no transport to ask yet — macos-transport
-    // mt-3 owns `--is-visible`'s mac binding — so the answer is the
-    // not-running `None` without asking anything.
+    // mac the same query rides the control socket (mt-3); every
+    // platform without a transport answers the not-running `None`
+    // without asking anything.
     if args.is_visible {
         #[cfg(target_os = "linux")]
         let answer = transport::query_visibility();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let answer = match transport::socket_path_from_env() {
+            Ok(path) => transport::query_visibility_socket(&path),
+            Err(err) => {
+                eprintln!("dropterm: control socket address refused: {err}");
+                None
+            }
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let answer = None;
         let (visible, code) = dbus_state::is_visible_decision(answer);
         println!("{visible}");
@@ -324,14 +334,14 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
 }
 
 /// The mac frontend boot (macos-surface ms-3, grown by
-/// macos-transport mt-2): the Linux boot's own shape with the
+/// macos-transport mt-2/mt-3): the Linux boot's own shape with the
 /// control socket standing in for the bus — the probe's bind is the
-/// ownership ask, and the served loop rides the probe's bound
-/// listener. The forward against a live owner and the stale-socket
-/// recovery are the client half's tasks (mt-3); until they land those
-/// arms refuse, never a duplicate instance. The tray receiver drains
-/// empty (SNI is the Linux desktops' tray protocol). The startup
-/// verb's degradations are the Linux boot's own twins.
+/// ownership ask, the served loop rides the probe's bound listener,
+/// a live owner takes the forward (same members, same exit codes),
+/// and a stale socket is unlinked and retaken before serving. The
+/// tray receiver drains empty (SNI is the Linux desktops' tray
+/// protocol). The startup verb's degradations are the Linux boot's
+/// own twins.
 #[cfg(target_os = "macos")]
 fn popup_boot_frontend(args: cli::Args) {
     let action = args.action.unwrap_or_default();
@@ -353,19 +363,38 @@ fn popup_boot_frontend(args: cli::Args) {
         match transport::probe_socket(&path) {
             Ok(SocketProbe::Owner(listener)) => Some((path, listener)),
             Ok(SocketProbe::Live) => {
-                eprintln!(
-                    "dropterm: another instance owns the control socket; the socket \
-                     forward lands with macos-transport mt-3; refusing to start a \
-                     second instance"
-                );
-                std::process::exit(1);
+                // The second launch's half, the Linux boot's own
+                // wording with the socket in the bus name's place:
+                // the payload words are owned here, borrowed for the
+                // one forward, then dropped with the launch.
+                let words = cli::forward_words(&action);
+                let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+                match transport::forward_outcome(&transport::forward_to_running_socket(
+                    &path,
+                    &action.to_string(),
+                    word_refs,
+                )) {
+                    ForwardOutcome::Delivered => std::process::exit(0),
+                    ForwardOutcome::Refused => {
+                        eprintln!(
+                            "dropterm: another instance owns the control socket but did \
+                             not answer (stale binary?); refusing to start a second instance"
+                        );
+                        std::process::exit(1);
+                    }
+                }
             }
             Ok(SocketProbe::Stale) => {
-                eprintln!(
-                    "dropterm: the control socket is stale (owner crashed); recovery \
-                     lands with macos-transport mt-3"
-                );
-                std::process::exit(1);
+                // The crashed owner's row (SPEC decision 3): the file
+                // lingers, nobody answers — take the slot back and
+                // serve on it like a first launch.
+                match transport::recover_stale_socket(&path) {
+                    Ok(listener) => Some((path, listener)),
+                    Err(err) => {
+                        eprintln!("dropterm: stale control socket recovery failed: {err}");
+                        std::process::exit(1);
+                    }
+                }
             }
             Err(err) => {
                 eprintln!("dropterm: control socket probe failed: {err}");
