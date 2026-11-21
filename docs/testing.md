@@ -354,6 +354,23 @@ The two pins' rows (owner ruling, 2026-11-29), on the build that carries them:
 - [ ] The pinned switches: on GNOME, open Settings (`Ctrl+Shift+I`). On the Dropdown page, **Slide animation** is disabled and reads off, its description saying the slide is not supported in window mode; on Advanced, **respect_panel** is disabled and reads on, its description saying the panel is always respected. Neither switch flips. Evidence: a screenshot of each row
 - [ ] The pins hold against a hand-written config: with `slide_animation_enabled: true` and `respect_panel: false` written into the config file, the terminal on GNOME still shows and hides at once and still rests below the top bar, and the two switches still read their forced states. Evidence: the file's lines, and a screencast of a show and a hide
 
+### macOS surface (the Mac walks — macos-surface)
+
+Owner-run on the Mac, one build from source (`cargo build` in the
+checkout, the binary at `target/debug/dropterm`; the distribution
+ruling is build-from-source, no `.app`). No summon path exists yet
+(the hotkey is `macos-hotkey`'s module, the verb transport
+`macos-transport`'s) — a launch boots showing, a re-show after a
+hide is a relaunch, and the toggle-coalescing rows below walk when a
+summon path lands.
+
+- [ ] Boot and map: a launch boots to a shown drawer at the configured edge/width/alignment, sized against the display's usable area (clear of the menu bar, no notch overlap), typing lands without a click
+- [ ] The panel class behaves: the drawer rides above a fullscreen window and stays visible across Spaces (switch Spaces with it shown); it takes the keyboard without activating the app (another app keeps its menu bar highlight while the drawer types — the spike-check-13 row)
+- [ ] `hide_on_focus_loss` on: clicking another app hides the drawer (one slide-out, no flash); relaunch restores it — the session row below
+- [ ] Drag-resize (the degraded drag, ms-5's ruling): the grab-bar drag applies at release — the drawer follows the pointer inertly and settles once at the released height (at the top edge the settle is one window swap, the house-proven path), the height persists across a relaunch
+- [ ] Live geometry edits: a width/alignment edit in the settings drawer recreates the drawer at the new placement (~140 ms, accepted); a height edit at the bottom edge resizes in place
+- [ ] Session restore: quit (the close-confirm chord) and relaunch — tabs, order, and the settled height come back
+
 ## The full checklist
 
 After building, check:
@@ -685,3 +702,10 @@ The standalone GNOME extension ask was retired by the `onboarding-extension` mod
 - [ ] Config store - the shell from the window: pick a shell in the Terminal page's dropdown and restart - the pick survives (stored as `shell: Some("...")`) and the next plain spawn runs it — substance walked green 2026-11-12: the pick stored as `shell: Some("...")`, survived a restart, and the next plain spawn ran it; the dropdown click is the window half (owner)
 - [ ] Config store - completions reload live: with a tab open, edit `completions.toml` in the config directory and save - the tab's next typed prefix reflects the edit with no restart and no settings change — partial 2026-11-12: the file is accepted live (no quarantine, no crash); the typed-prefix reflection needs an owner pass
 - [ ] Config store - the dev identity keeps its own directory: a `just dev-install` build reads and writes `~/.config/io.github.l1br3_io.dropterm.Dev/` and never touches the release build's directory — walked green 2026-11-12: the dev build created and used its own directory, the release directory stayed byte-identical, and both instances coexisted
+- [ ] macOS surface - boot and map (macos-surface): on a build-from-source Mac binary, the launch's first frame shows the drawer at the configured edge/width/alignment against the display's *usable* area — fully clear of the menu bar (and the notch on a built-in display), full width spanning the usable width — and typing lands in the pane without a click (the open-time `makeKey` grant; capture: the first frame screenshot plus one typed line)
+- [ ] macOS surface - the panel class (macos-surface): with a fullscreen window frontmost on the same Space, the drawer shows above it; with the drawer shown, switching Spaces keeps it visible on the destination; while the drawer holds the keyboard, the foreground app's menu bar highlight stays put (keyboard without activation — the `NonactivatingPanel` semantics, spike check 13; capture: one screenshot per state)
+- [ ] macOS surface - focus-loss hide (macos-surface): with `hide_on_focus_loss` on, a click into another app slides the drawer out once (no re-flash, no zombie surface); the same with it off leaves the drawer standing; a relaunch after a hide restores the surface (no summon path exists yet — `macos-hotkey` owns it)
+- [ ] macOS surface - drag-resize, the degraded drag (macos-surface, ms-5's ruling): the grab-bar drag tracks the pointer with no live resize (the drawer's own height stands mid-drag) and the release settles exactly at the released height — at the top edge the settle is one window swap (the anchor ruling: `setContentSize` would walk the top edge off its anchor), at the bottom edge an in-place resize; the settled height percent persists — a relaunch reopens at it; the settings drawer's height field matches the settled percent
+- [ ] macOS surface - live geometry edits (macos-surface): a width or alignment edit in the settings drawer recreates the drawer at the new placement in one ~140 ms swap (the accepted recreate path); a height-percent edit at the bottom edge resizes in place and at the top edge recreates; a `respect_panel` flip changes nothing visible (no exclusive zone on mac — the key parses and stays inert)
+- [ ] macOS surface - session restore (macos-surface): with the session persistence on and tabs open, quit through the close-confirm chord and relaunch — the tabs, their order, and the settled height restore; `--version` prints and every surface verb boots a fresh instance (the single-instance seam is `macos-transport`'s module, not yet landed — a second launch is a second instance today, the honest pre-transport state)
+- [ ] macOS surface - rapid toggles and re-show coalescing (macos-surface): *deferred — needs a summon path* (the hotkey or the verb transport); the row walks at that module's checkpoint, cited here so it is not forgotten
