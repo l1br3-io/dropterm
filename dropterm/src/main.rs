@@ -76,8 +76,8 @@ mod terminal_walk;
 mod theme_gen;
 mod tray;
 
-#[cfg(target_os = "linux")]
-use std::sync::Arc;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 
@@ -159,7 +159,9 @@ fn main() {
     setup_pane_env();
     #[cfg(target_os = "linux")]
     println!("dropterm: booting on the gpui-pre 0.3.12 pin (wayland)");
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    println!("dropterm: booting on the gpui-pre 0.3.12 pin (macos — popup backend)");
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     println!(
         "dropterm: booting on the gpui-pre 0.3.12 pin ({} — surface backend pending)",
         std::env::consts::OS
@@ -169,8 +171,9 @@ fn main() {
     // guard's probe: it creates no surfaces, and its not-running answer
     // is truthful because the guard keeps an unsupported session from
     // ever hosting an instance (the frontend's ordering, kept). On
-    // non-Linux no surface can exist at all, so the answer is the
-    // honest `None` without asking anything (mb-2).
+    // non-Linux there is no transport to ask yet — macos-transport
+    // mt-3 owns `--is-visible`'s mac binding — so the answer is the
+    // not-running `None` without asking anything.
     if args.is_visible {
         #[cfg(target_os = "linux")]
         let answer = transport::query_visibility();
@@ -184,18 +187,16 @@ fn main() {
     // probe takes its connection from the environment before the
     // platform reads it, and a session with no Wayland connection at
     // all never reaches the toolkit. The verdict it returns is the
-    // surface strategy the executor runs under. On non-Linux the
-    // arm inside refuses outright before any toolkit call (mb-2;
-    // macos-surface replaces it), so nothing below runs there.
-    let surface_mode = startup::surface_mode_or_exit();
-
+    // surface strategy the executor runs under. On mac the dispatch
+    // cannot refuse (macos-surface ms-3: the backend is cfg-picked);
+    // every platform without a backend still exits inside it.
     #[cfg(target_os = "linux")]
-    boot_frontend(args, surface_mode);
-    // Non-Linux never reaches the boot — the dispatch's arm above
-    // already refused and exited — but the binding still needs a
-    // consumer to stay warning-free under -D warnings.
-    #[cfg(not(target_os = "linux"))]
-    let _ = surface_mode;
+    {
+        let surface_mode = startup::surface_mode_or_exit();
+        boot_frontend(args, surface_mode);
+    }
+    #[cfg(target_os = "macos")]
+    popup_boot_frontend(args);
 }
 
 /// The Linux frontend boot (mb-2 extraction): everything past the
@@ -309,6 +310,50 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
                 surface_mode,
                 tray_actions,
             ),
+        });
+    println!("dropterm: event loop exited cleanly");
+}
+
+/// The mac frontend boot (macos-surface ms-3): the surface half of
+/// the Linux boot, bus-less. The control bus is macos-transport's
+/// module — a local-socket seam, not D-Bus — so until it lands the
+/// phase/tabs mirrors and the verb queue stand up inline (empty:
+/// every forwarded-verb path waits for the transport), and the tray
+/// receiver drains empty (SNI is the Linux desktops' tray protocol).
+/// The startup verb's degradations are the Linux boot's own twins.
+#[cfg(target_os = "macos")]
+fn popup_boot_frontend(args: cli::Args) {
+    let action = args.action.unwrap_or_default();
+    if cli::first_launch_exits_zero(&action) {
+        println!("dropterm: no running instance to quit");
+        return;
+    }
+    let startup = cli::startup_action(&action);
+    if startup != action {
+        println!("dropterm: {action} with no running instance: starting plain");
+    }
+    let surface_mode = startup::surface_mode_or_exit();
+    let phase = Arc::new(Mutex::new(dbus_state::SurfacePhase::Hidden));
+    let tabs = Arc::new(Mutex::new(0));
+    let (_verbs_tx, verbs) = std::sync::mpsc::channel::<cli::Action>();
+    let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
+    let exit_after =
+        app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
+    gpui_platform::application()
+        // The Kit's icon bundle, the Linux boot's own reason.
+        .with_assets(gpui_kit_assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            app_shell::boot(
+                cx,
+                exit_after,
+                &phase,
+                &tabs,
+                verbs,
+                startup,
+                surface_mode,
+                tray_actions,
+            );
         });
     println!("dropterm: event loop exited cleanly");
 }
