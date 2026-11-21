@@ -439,12 +439,13 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
 }
 
 /// The foreground process group's name — the per-OS comm read
-/// (`/proc/<fg-pgid>/comm` on Linux) — for the status band's
-/// process segment (status-bar spec). `None` whenever the shell
-/// itself owns the foreground (idle), the inputs are missing, or
-/// the read fails (a group leader that already exited, a non-unix
-/// target): the band's honest fallback is the recorded shell's
-/// basename, never a blank or stale name.
+/// (`/proc/<fg-pgid>/comm` on Linux, `proc_pidpath`'s basename on
+/// macOS) — for the status band's process segment (status-bar
+/// spec). `None` whenever the shell itself owns the foreground
+/// (idle), the inputs are missing, or the read fails (a group
+/// leader that already exited, a non-unix target): the band's
+/// honest fallback is the recorded shell's basename, never a blank
+/// or stale name.
 pub fn foreground_process_name(
     master: Option<&std::fs::File>,
     shell_pid: Option<u32>,
@@ -483,12 +484,32 @@ fn read_comm(pid: i32) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// The macOS arm of the comm read, unwired until the libproc read
-/// lands (macos-process decision 2): every read is `None` — the
-/// band's fallback, never a guess.
+/// The macOS arm of the comm read: the executable path's basename
+/// via `proc_pidpath` — the kernel's own name for the process, the
+/// `/proc/<pid>/comm` twin. An unreadable or empty entry reads
+/// `None`: the band's fallback, never a guess.
 #[cfg(target_os = "macos")]
-fn read_comm(_pid: i32) -> Option<String> {
-    None
+fn read_comm(pid: i32) -> Option<String> {
+    let mut buffer = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: proc_pidpath reads kernel process state and writes at
+    // most the passed buffer size into our buffer.
+    let len = unsafe {
+        libc::proc_pidpath(
+            pid,
+            buffer.as_mut_ptr().cast(),
+            u32::try_from(buffer.len()).expect("the path buffer is the 4096-byte ceiling"),
+        )
+    };
+    if len <= 0 {
+        return None;
+    }
+    // The returned length may or may not carry the trailing NUL —
+    // the first NUL inside it bounds the path either way.
+    let bytes = &buffer[..usize::try_from(len).ok()?];
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let path = std::str::from_utf8(&bytes[..end]).ok()?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// The ssh stand-in's destination token (status-remote spec): the
@@ -556,13 +577,113 @@ fn read_ssh_destination(pid: i32) -> Option<String> {
     ssh_destination(&argv)
 }
 
-/// The macOS arm of the ssh destination read, unwired until the
-/// `KERN_PROCARGS2` argv read lands (macos-process decision 2):
-/// every read is `None` — the local path stands, never a wrong
-/// host.
+/// The macOS arm of the ssh destination read: the comm gate
+/// (basename of `proc_pidpath`) before and after the argv read —
+/// the same pid-recycling guard as the Linux arm — around
+/// `KERN_PROCARGS2`'s argv through the pure parser
+/// ([`ssh_destination`]). Anything unreadable or unparseable reads
+/// `None`: the local path stands, never a wrong host.
 #[cfg(target_os = "macos")]
-fn read_ssh_destination(_pid: i32) -> Option<String> {
-    None
+fn read_ssh_destination(pid: i32) -> Option<String> {
+    if read_comm(pid).as_deref() != Some("ssh") {
+        return None;
+    }
+    let argv = read_cmdline_argv(pid)?;
+    // The comm gate and this read are not atomic: a process that
+    // exited in between can hand a recycled pid's argv to the
+    // parser — the re-check certifies the read before anything
+    // parses it, so the worst case stays the ruled degrade (the
+    // local path), never a wrong host.
+    if read_comm(pid).as_deref() != Some("ssh") {
+        return None;
+    }
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    ssh_destination(&argv)
+}
+
+/// `KERN_PROCARGS2`'s NUL-split argv — the macOS twin of
+/// `/proc/<pid>/cmdline`. The buffer (ps's own documented layout):
+/// a native-int `argc`, the saved `exec_path` string, a run of NUL
+/// padding, then that many NUL-terminated argv strings with the
+/// environment packed after — the parse skips the `exec_path` and
+/// padding exactly as ps does, so `argc` bounds it before the env.
+/// Strict UTF-8 per token; `None` on any failure or malformed
+/// layout.
+#[cfg(target_os = "macos")]
+#[expect(
+    clippy::similar_names,
+    reason = "argc/argv are the kernel layout's own names"
+)]
+fn read_cmdline_argv(pid: i32) -> Option<Vec<String>> {
+    // macOS's ARG_MAX — the ceiling on one process's argv+env, so
+    // the size probe can never make an unbounded allocation.
+    const MAX_ARG_BYTES: usize = 1024 * 1024;
+
+    let mut mib: [libc::c_int; 3] = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: the size probe reads kernel process state only and
+    // writes one size_t into ours; both pointers are valid for
+    // their lengths.
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            libc::c_uint::try_from(mib.len()).expect("the mib holds three ints"),
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(size),
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    if size == 0 || size > MAX_ARG_BYTES {
+        return None;
+    }
+    let mut buffer = vec![0u8; size];
+    // SAFETY: the read writes at most the probed size into our
+    // buffer and updates the size to the bytes actually written.
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            libc::c_uint::try_from(mib.len()).expect("the mib holds three ints"),
+            buffer.as_mut_ptr().cast(),
+            std::ptr::addr_of_mut!(size),
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    buffer.truncate(size);
+    let argc = usize::try_from(libc::c_int::from_ne_bytes(*buffer.first_chunk()?)).ok()?;
+    if argc == 0 {
+        return None;
+    }
+
+    // Skip the saved exec_path (the first string), then the NUL
+    // padding run before argv[0] — ps's own two skip loops.
+    let mut offset = std::mem::size_of::<libc::c_int>();
+    let exec_end = buffer.get(offset..)?.iter().position(|&b| b == 0)?;
+    offset += exec_end + 1;
+    while buffer.get(offset).is_some_and(|&b| b == 0) {
+        offset += 1;
+    }
+
+    let mut argv = Vec::with_capacity(argc);
+    while argv.len() < argc {
+        let rest = buffer.get(offset..)?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        if end == 0 {
+            // An empty slot inside argv — a malformed layout, not a
+            // token any parse should stand on.
+            return None;
+        }
+        argv.push(String::from_utf8(rest[..end].to_vec()).ok()?);
+        offset += end + 1;
+    }
+    Some(argv)
 }
 
 /// Per-cell rendering metadata (background, underline color, cell
@@ -5186,11 +5307,6 @@ impl ImageStore {
 /// value-taking options' arguments are skipped and a bare `--`
 /// ends the option walk. `None` when nothing survives: the local
 /// path stands, never a wrong host.
-// The one status-band caller is the Linux frontend's tick (mb-2's
-// gates); off Linux nothing calls it yet — macos-parity owns the
-// band's port — so the mac build allows the silence instead of
-// deleting or gating a tested engine fn.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn ssh_destination(argv: &[&str]) -> Option<String> {
     /// The short options whose *separate* next argument is a value,
     /// not an operand — ssh(1)'s own consuming set (the 9.6 usage

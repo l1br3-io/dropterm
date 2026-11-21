@@ -676,9 +676,6 @@ fn process_name_reads_none_without_inputs() {
     assert_eq!(foreground_process_name(Some(&master), None), None);
 }
 
-// Linux-only (macos-build mb-2): pins the /proc-backed
-// `foreground_process_name`, inert (None) off Linux by cfg.
-#[cfg(target_os = "linux")]
 #[test]
 fn process_name_tracks_a_live_pty_from_idle_to_child_and_back() {
     // The name variant of the bool check's live-pty pin: an idle
@@ -721,8 +718,6 @@ fn process_name_tracks_a_live_pty_from_idle_to_child_and_back() {
 
 /// Poll a live terminal's process name until it reads `want`,
 /// bounded at 10s (the bool check's own flake guard).
-// Linux-only with the gated /proc tests it serves (macos-build mb-2).
-#[cfg(target_os = "linux")]
 fn poll_until_process_name(terminal: &Terminal, want: Option<&str>, what: &str) {
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -754,9 +749,6 @@ fn ssh_destination_reads_none_without_inputs() {
     assert_eq!(foreground_ssh_destination(Some(&master), None), None);
 }
 
-// Linux-only (macos-build mb-2): asserts the live /proc comm read —
-// no /proc on the mac target.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_non_ssh_foreground_comm_yields_no_destination() {
     // The getter's gate (status-remote criterion 3): a live
@@ -800,10 +792,6 @@ fn a_non_ssh_foreground_comm_yields_no_destination() {
     assert_eq!(terminal.ssh_destination(), None);
 }
 
-// Linux-only (macos-build mb-2): asserts the live /proc comm+cmdline
-// reads — no /proc exists on the mac target (the engine arms read
-// None there by cfg).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_live_ssh_comm_reads_its_cmdline_destination() {
     // The positive path: a foreground process whose kernel comm is
@@ -817,6 +805,20 @@ fn a_live_ssh_comm_reads_its_cmdline_destination() {
     fs::create_dir_all(&dir).expect("make the pin's temp dir");
     let ssh = dir.join("ssh");
     fs::copy("/bin/sleep", &ssh).expect("copy sleep as an ssh-named binary");
+    // arm64 macOS kills a relocated copy of a platform binary at
+    // exec (signature validation), so the fixture re-signs its copy
+    // ad-hoc — the only OS where a copied binary needs it; the
+    // kernel still names the process by its path, which is the
+    // fixture's whole point.
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&ssh)
+            .status()
+            .expect("run codesign on the copy");
+        assert!(status.success(), "ad-hoc re-sign the ssh copy");
+    }
 
     let (tx, _rx) = mpsc::unbounded_channel();
     let terminal = Terminal::new(
@@ -851,8 +853,6 @@ fn a_live_ssh_comm_reads_its_cmdline_destination() {
 
 /// Poll a live terminal's ssh stand-in until it reads `want`,
 /// bounded at 10s (the foreground harness's own flake guard).
-// Linux-only with the gated /proc tests it serves (macos-build mb-2).
-#[cfg(target_os = "linux")]
 fn poll_until_ssh_destination(terminal: &Terminal, want: Option<&str>, what: &str) {
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -865,6 +865,32 @@ fn poll_until_ssh_destination(terminal: &Terminal, want: Option<&str>, what: &st
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+// The macOS read arms' own-process fixtures (mp-2): the same-user
+// scope libproc allows is exactly this — the test binary's own pid,
+// readable by construction.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_name_read_names_the_own_process() {
+    let pid = i32::try_from(std::process::id()).expect("the own pid fits c_int");
+    let name = super::read_comm(pid).expect("the own process is readable");
+    assert!(
+        name.starts_with("dropterm"),
+        "the test binary's pidpath basename: {name}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_argv_read_returns_the_own_process_argv() {
+    let pid = i32::try_from(std::process::id()).expect("the own pid fits c_int");
+    let argv = super::read_cmdline_argv(pid).expect("the own process is readable");
+    let argv0 = argv.first().expect("argc > 0 keeps argv[0]");
+    assert!(
+        argv0.contains("dropterm"),
+        "the test binary's own argv[0]: {argv0}"
+    );
 }
 
 // --- autosuggest (autosuggest spec) ---
