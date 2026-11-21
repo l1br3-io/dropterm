@@ -102,7 +102,9 @@ pub(crate) struct Showing {
 /// The generator provider's cached sets (suggest-generators spec):
 /// the post-processed, already-escaped names of the tab's git
 /// context — local branches, tags, and working-tree changes — keyed
-/// to the cwd the runner resolved (`/proc/{shell_pid}/cwd`) and
+/// to the cwd the runner resolved (the shell's live cwd:
+/// `/proc/{shell_pid}/cwd` on Linux, its kernel-reported vnode
+/// path on macOS) and
 /// cached stale-while-revalidate engine-side. Every name rode the
 /// shared escape tier at post-filter time; the model carves suffixes
 /// from the escaped forms verbatim and never escapes again.
@@ -133,7 +135,8 @@ pub(crate) struct Observation<'a> {
     /// static local provider): the spawned program is an allowlisted
     /// shell. Static local knowledge — path listings, PATH
     /// executables — describes the *local* machine: on a tab spawned
-    /// as ssh, `/proc/{shell_pid}/cwd` and this process's `$PATH`
+    /// as ssh, the shell's live cwd (`/proc/{shell_pid}/cwd` on
+    /// Linux, its vnode path on macOS) and this process's `$PATH`
     /// are the wrong machine's truth, so the providers behind this
     /// gate stay silent there and only grid-scraped history keeps
     /// suggesting (remote-truthful). A typed ssh session is already
