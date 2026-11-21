@@ -15,9 +15,12 @@
 //! Two sessions refuse, each with a message that names its cause, the
 //! known-issues link, and exit 1: one that names no display server at
 //! all, and one whose `WAYLAND_DISPLAY` the probe cannot reach.
+//! The mac arm (macos-surface ms-3) boots the cfg-picked `PopUp`
+//! backend — probe-free, refusal-free; every platform without a
+//! backend keeps the honest refusal.
 
 // The module itself is the Linux Err arm's wording source; the
-// `Verdict` type is shared by both arms.
+// `Verdict` type is shared by the arms.
 #[cfg(target_os = "linux")]
 use dropterm::core::transport;
 use dropterm::core::transport::Verdict;
@@ -68,26 +71,43 @@ pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     Ok(transport::verdict(&names))
 }
 
-/// The non-Linux arm (macos-build mb-2): no surface backend exists on
-/// this platform yet, so the verdict refuses — never a probe, never a
-/// false `Supported`. The message is the full startup error here (it
-/// does not ride core's layer-shell wording, which would name the
-/// wrong missing piece).
-#[cfg(not(target_os = "linux"))]
+/// The mac dispatch (macos-surface ms-3): the backend exists and is
+/// cfg-picked — the shell's executor is the `PopUp` translation — so
+/// the dispatch is probe-free and cannot refuse; the boot proceeds.
+/// The `Verdict` the Linux boot threads is a wayland-session
+/// question: mac returns the layer-shell value as a documented inert
+/// thread (nothing on mac reads it — every branch on it in the shell
+/// is cfg(linux)), keeping [`crate::app_shell::boot`]'s one
+/// signature.
+#[cfg(target_os = "macos")]
+// The `Result` is the dispatch contract the other arms share
+// (`surface_mode_or_exit` matches on it); the mac arm's `Ok` is
+// total by design — the backend exists.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the dispatch contract's shape; the mac arm never refuses (ms-3)"
+)]
+pub(crate) fn startup_verdict() -> Result<Verdict, String> {
+    Ok(Verdict::LayerShell)
+}
+
+/// The remaining stub arm (macos-build mb-2): every platform without
+/// a surface backend refuses — never a probe, never a false
+/// `Supported`. The message is the full startup error here (it does
+/// not ride core's layer-shell wording, which would name the wrong
+/// missing piece).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     Err(unsupported_platform_startup_error())
 }
 
-/// The macOS refusal — the marker `macos-surface` replaces (the
-/// spec's success criterion: `toggle` exits non-zero with a message
-/// naming macOS as not yet supported). Mirrors core's
-/// unsupported-startup error's shape: the platform named, the reason,
-/// the docs link.
-#[cfg(not(target_os = "linux"))]
+/// The no-backend refusal — the marker a future backend module
+/// replaces. Mirrors core's unsupported-startup error's shape: the
+/// platform named, the reason, the docs link.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn unsupported_platform_startup_error() -> String {
-    "dropterm: macOS is not yet supported — no surface backend exists \
-     here until the macos-surface module lands; see \
-     https://l1br3-io.github.io/dropterm/known-issues/"
+    "dropterm: this platform is not yet supported — no surface backend \
+     exists here; see https://l1br3-io.github.io/dropterm/known-issues/"
         .to_string()
 }
 
@@ -117,7 +137,13 @@ pub(crate) fn surface_mode_or_exit() -> Verdict {
         match startup_verdict() {
             Ok(mode) => mode,
             Err(reason) => {
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 eprintln!("{reason}");
+                // Unreachable on mac — the arm never refuses (ms-3) —
+                // but the binding still needs its consumer under
+                // -D warnings.
+                #[cfg(target_os = "macos")]
+                let _ = reason;
                 std::process::exit(1);
             }
         }
@@ -155,29 +181,20 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     #[test]
-    fn the_macos_arm_refuses_naming_the_platform_and_the_successor() {
-        // mb-2's pinned refusal path, the layer-shell-guard verdict
-        // test's shape on the mac side: the verdict is a refusal (a
-        // false Supported would let the boot run into a backend that
-        // does not exist), the message names the platform and the
-        // module that replaces it — the exact marker macos-surface
-        // swaps for the real dispatch.
-        let Err(reason) = startup_verdict() else {
-            panic!("the non-Linux arm must refuse, never report support");
+    fn the_macos_arm_boots_the_backend_and_never_refuses() {
+        // ms-3's pinned dispatch, the refusal test it replaces: the
+        // backend exists and is cfg-picked (the shell's executor is
+        // the PopUp translation), so the dispatch cannot refuse —
+        // what mb-2 guarded against was a false Supported letting the
+        // boot run into a backend that does not exist, and this is
+        // the state where it does. The verdict value itself is the
+        // documented inert thread: every branch on it in the shell is
+        // cfg(linux), structurally nothing on mac reads it.
+        let Ok(mode) = startup_verdict() else {
+            panic!("the mac arm must boot, never refuse");
         };
-        assert!(
-            reason.contains("macOS"),
-            "the refusal names the platform: {reason}"
-        );
-        assert!(
-            reason.contains("macos-surface"),
-            "the refusal names the module that replaces it: {reason}"
-        );
-        assert!(
-            reason.contains("https://l1br3-io.github.io/dropterm/known-issues/"),
-            "the refusal links the docs like core's does: {reason}"
-        );
+        assert_eq!(mode, Verdict::LayerShell);
     }
 }
