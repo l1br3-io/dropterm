@@ -2,9 +2,11 @@
 //! own-process sampler writing a bounded rotating log under XDG
 //! state, so daily-use growth shows as a curve instead of a crash —
 //! post-`ram-leak`, a flat curve is the regression signal. Std-only
-//! by design (the tooling record's no-new-crate verdict) and
-//! failure-safe throughout: a missing `/proc` field or an unwritable
-//! state dir skips the sample, telemetry never panics the app.
+//! by design (the tooling record's no-new-crate verdict; the macOS
+//! reads ride the already-present libc, still no new crate) and
+//! failure-safe throughout: a missing `/proc` field, a failed
+//! libproc read, or an unwritable state dir skips the sample,
+//! telemetry never panics the app.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -102,29 +104,87 @@ pub fn parse_smaps_rollup(text: &str) -> Option<RollupSample> {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn read_status() -> Option<StatusSample> {
     parse_status(&fs::read_to_string("/proc/self/status").ok()?)
 }
 
+/// The macOS arm: `PROC_PIDTASKINFO`'s resident total — the one
+/// measured field. The anon/file/swap breakdown has no macOS
+/// equivalent (SPEC-macos-process decision 2): those columns read
+/// zero, not measured, and the rollup degrades through its own
+/// None.
+#[cfg(target_os = "macos")]
+fn read_status() -> Option<StatusSample> {
+    Some(StatusSample {
+        vm_rss_kb: resident_size_kb(std::process::id())?,
+        rss_anon_kb: 0,
+        rss_file_kb: 0,
+        vm_swap_kb: 0,
+    })
+}
+
+#[cfg(target_os = "linux")]
 fn read_smaps_rollup() -> Option<RollupSample> {
     parse_smaps_rollup(&fs::read_to_string("/proc/self/smaps_rollup").ok()?)
 }
 
-/// One bounded status read per tracked child, no `/proc` scanning: a
-/// dead or unreadable pid contributes nothing.
+/// The macOS arm: no smaps equivalent exists (SPEC-macos-process
+/// decision 2) — always None, the rollup columns' dashed degrade.
+#[cfg(target_os = "macos")]
+fn read_smaps_rollup() -> Option<RollupSample> {
+    None
+}
+
+/// One pid's resident size (kB) via `PROC_PIDTASKINFO` — the macOS
+/// memory read, own process and tracked children alike; `None` for
+/// any unreadable or dead pid.
+#[cfg(target_os = "macos")]
+fn resident_size_kb(pid: u32) -> Option<u64> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: proc_pidinfo reads kernel process state and writes at
+    // most sizeof(proc_taskinfo) bytes into our zeroed struct.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKINFO,
+            0,
+            std::ptr::addr_of_mut!(info).cast(),
+            libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>())
+                .expect("the taskinfo struct fits c_int bytes"),
+        )
+    };
+    if usize::try_from(written).ok()? != std::mem::size_of::<libc::proc_taskinfo>() {
+        return None;
+    }
+    Some(info.pti_resident_size / 1024)
+}
+
+/// One bounded status read per tracked child, no process-list
+/// scanning: a dead or unreadable pid contributes nothing.
 fn children_stats(pids: &[u32]) -> ChildrenStats {
     let mut stats = ChildrenStats::default();
     for &pid in pids {
-        let path = Path::new("/proc").join(pid.to_string()).join("status");
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        if let Some(kb) = kb_field(&text, "VmRSS") {
+        if let Some(kb) = child_rss_kb(pid) {
             stats.count += 1;
             stats.rss_kb = stats.rss_kb.saturating_add(kb);
         }
     }
     stats
+}
+
+#[cfg(target_os = "linux")]
+fn child_rss_kb(pid: u32) -> Option<u64> {
+    let path = Path::new("/proc").join(pid.to_string()).join("status");
+    kb_field(&fs::read_to_string(path).ok()?, "VmRSS")
+}
+
+/// The macOS arm: the same resident read the own-process sample
+/// takes, per tracked child.
+#[cfg(target_os = "macos")]
+fn child_rss_kb(pid: u32) -> Option<u64> {
+    resident_size_kb(pid)
 }
 
 /// `$XDG_STATE_HOME/<app id>` — the config store's XDG-override

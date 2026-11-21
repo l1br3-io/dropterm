@@ -1977,10 +1977,16 @@ impl Terminal {
         // spec): an eligible tab's first revalidation pre-warms the
         // cache at the spawn cwd, so the first Ctrl+Space serves
         // real rows — background workers under the deadline, never
-        // blocking construction, never per keystroke.
-        terminal
-            .generator
-            .revalidate(terminal.working_directory().as_deref());
+        // blocking construction, never per keystroke. The master
+        // suggest flag gates the onset: a suggest-off tab never
+        // spawns the workers (a later menu open revalidates lazily
+        // if one ever comes), which also keeps the machinery's
+        // threads out of determinism-gated gpui pane pins.
+        if options.autosuggestions_enabled {
+            terminal
+                .generator
+                .revalidate(terminal.working_directory().as_deref());
+        }
         Ok(terminal)
     }
 
@@ -2231,7 +2237,43 @@ impl Terminal {
             fs::read_link(format!("/proc/{shell_pid}/cwd")).ok()
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let pid = i32::try_from(self.shell_pid?).ok()?;
+            let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+            // SAFETY: proc_pidinfo reads kernel process state and
+            // writes at most sizeof(proc_vnodepathinfo) bytes into
+            // our zeroed struct.
+            let written = unsafe {
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDVNODEPATHINFO,
+                    0,
+                    std::ptr::addr_of_mut!(info).cast(),
+                    libc::c_int::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>())
+                        .expect("the vnodepathinfo struct fits c_int bytes"),
+                )
+            };
+            if usize::try_from(written).ok()? != std::mem::size_of::<libc::proc_vnodepathinfo>() {
+                return None;
+            }
+            // pvi_cdir carries the current directory's own path, a
+            // NUL-terminated MAXPATHLEN buffer (libc models it as
+            // nested c_char arrays); an empty first byte reads as no
+            // cwd — a deleted directory — same as read_link failing.
+            let chars = info.pvi_cdir.vip_path.iter().flatten();
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "a path byte above 127 is negative as c_char; the cast is the bit-faithful u8"
+            )]
+            let bytes: Vec<u8> = chars.map_while(|&c| (c != 0).then_some(c as u8)).collect();
+            (!bytes.is_empty())
+                .then(|| String::from_utf8(bytes).ok())
+                .flatten()
+                .map(PathBuf::from)
+        }
+
+        #[cfg(not(unix))]
         {
             None
         }
