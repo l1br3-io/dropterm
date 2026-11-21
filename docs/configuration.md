@@ -10,7 +10,7 @@ DropTerm keeps every setting in plain RON files under one directory and reloads 
 └── completions.toml  optional: your own completions
 ```
 
-The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset). Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
+The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`, with an absolute `$XDG_CONFIG_HOME` still winning on either platform. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
