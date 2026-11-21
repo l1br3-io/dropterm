@@ -42,7 +42,7 @@ use gpui::{
     WindowOptions, point, px,
 };
 
-use dropterm::core::config::{KeyboardMode, Layer};
+use dropterm::core::config::{Edge, KeyboardMode, Layer};
 use dropterm::core::geometry::{self, Geometry, UsableArea};
 use dropterm::core::intent::{
     ExclusiveZone, ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
@@ -236,21 +236,16 @@ pub(crate) struct Creation {
     pub display: DisplayArea,
 }
 
-/// What a [`SurfaceIntent::Shape`] resolves against a live surface:
-/// an in-place resize when only the height changed, a recreate when
-/// anything the mapper fixes besides height moved. That fixed set is
-/// the anchored edge plus the derived x-origin and width — at full
-/// width every alignment derives the same x, so the alignment is
-/// moot there exactly as on the layer-shell side. `setContentSize:`
-/// keeps the bottom-left origin and no public move API exists at
-/// this pin, so a moved x (or edge, or display) can only ride a
-/// recreate; a height change rides the resize even at the bottom
-/// edge, where growing upward is precisely what the fixed
-/// bottom-left corner does.
-fn anchoring_basis(
-    geometry: Geometry,
-    display: DisplayArea,
-) -> (dropterm::core::config::Edge, i32, u32) {
+/// The creation-fixed basis a shape intent reconciles against: the
+/// anchored edge plus the derived x-origin and width — everything
+/// the mapper fixes besides height. At full width every alignment
+/// derives the same x, so the alignment is moot there exactly as on
+/// the layer-shell side. `setContentSize:` keeps the bottom-left
+/// origin and no public move API exists at this pin, so a moved x
+/// (or edge, or display) can only ride a recreate; which height
+/// changes may ride the resize is the anchor ruling [`reconcile`]
+/// carries (bottom edge only).
+fn anchoring_basis(geometry: Geometry, display: DisplayArea) -> (Edge, i32, u32) {
     let bounds = geometry::popup_bounds(geometry, display.usable, 1);
     (geometry.edge, bounds.origin.0, bounds.size.0)
 }
@@ -273,11 +268,21 @@ pub(crate) fn reconcile(
     displays: &[DisplayArea],
 ) -> ShapePlan {
     let display = display_for(displays, output);
-    if display.id == live.display.id
-        && anchoring_basis(live.geometry, live.display) == anchoring_basis(geometry, display)
-    {
-        let (_, usable_h) = display.usable.size;
-        let height = height_px(geometry, usable_h, height);
+    let basis_equal = display.id == live.display.id
+        && anchoring_basis(live.geometry, live.display) == anchoring_basis(geometry, display);
+    let (_, usable_h) = display.usable.size;
+    let height = height_px(geometry, usable_h, height);
+    // The anchor ruling (ms-5, the open question's preference order
+    // resolved): `setContentSize:` keeps the bottom-left corner, so
+    // an in-place height change grows upward — exactly right at the
+    // bottom edge, and exactly wrong at the top, where the surface
+    // must stand at the usable top while its bottom extends. A
+    // height change rides the resize at the bottom edge (or not at
+    // all — an unchanged height moves nothing, the moot-at-fill
+    // alignment flip's case); a top-anchored height change recreates
+    // at the anchored bounds.
+    let height_can_ride = geometry.edge == Edge::Bottom || height == live.height_px;
+    if basis_equal && height_can_ride {
         ShapePlan::ResizeInPlace {
             width: geometry::popup_bounds(geometry, display.usable, height)
                 .size
@@ -285,7 +290,13 @@ pub(crate) fn reconcile(
             height,
         }
     } else {
-        ShapePlan::Recreate(Box::new(popup_options(geometry, display, height)))
+        // The recreate lands the already-resolved height exactly — no
+        // re-resolution through the percent language.
+        ShapePlan::Recreate(Box::new(popup_options(
+            geometry,
+            display,
+            ShapeHeight::Pixels(height),
+        )))
     }
 }
 
@@ -700,16 +711,56 @@ mod tests {
     }
 
     #[test]
-    fn a_height_only_edit_resizes_in_place() {
-        // The config-edit reshape: 40% -> 60% of 982 (589) with the
-        // anchoring unmoved — one in-place resize, width concrete
-        // (fill is the usable width, there is no compositor-fill
-        // convention on mac).
+    fn a_top_edge_height_edit_recreates_at_the_anchored_top() {
+        // ms-5's anchor ruling: `setContentSize:` fixes the
+        // bottom-left corner, so a top-anchored surface's height
+        // change would walk its top edge off the usable top (grow
+        // upward, past the anchor) — only a recreate lands the new
+        // height with the top standing. 40% -> 60% of 982 is 589,
+        // origin unmoved at the top.
         let mut exec = exec();
         let handle = SurfaceHandle::next();
         exec.execute(show(handle, plain_geometry(), (1512, 982)));
         exec.adopt(handle, fake_window(2));
         let mut edited = plain_geometry();
+        edited.height_percent = 60;
+        let actions = exec.execute(SurfaceIntent::Shape {
+            handle,
+            geometry: edited,
+            output: (1512, 982),
+            height: dropterm::core::intent::ShapeHeight::Percent,
+        });
+        let [
+            Action::SwapWindow {
+                options, reason, ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("a top-edge height edit recreates: {actions:?}");
+        };
+        assert!(matches!(reason, SwapReason::AnchorEdit));
+        let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+            panic!("the swap carries windowed bounds");
+        };
+        assert_eq!(bounds.origin, point(px(0.), px(0.)), "the top stands");
+        assert_eq!(bounds.size, Size::new(px(1512.), px(589.)));
+        assert_eq!(exec.creation_of(handle).height_px, 589);
+    }
+
+    #[test]
+    fn a_bottom_edge_height_edit_resizes_in_place() {
+        // The anchor ruling's other half: `setContentSize:` fixing
+        // the bottom-left corner is exactly the bottom-anchored grow
+        // direction — the one edge whose height changes ride the
+        // resize. Width stays concrete (no compositor-fill
+        // convention on mac).
+        let mut exec = exec();
+        let handle = SurfaceHandle::next();
+        let mut bottom = plain_geometry();
+        bottom.edge = Edge::Bottom;
+        exec.execute(show(handle, bottom, (1512, 982)));
+        exec.adopt(handle, fake_window(3));
+        let mut edited = bottom;
         edited.height_percent = 60;
         let actions = exec.execute(SurfaceIntent::Shape {
             handle,
@@ -725,7 +776,7 @@ mod tests {
             },
         ] = actions.as_slice()
         else {
-            panic!("a height-only edit resizes in place: {actions:?}");
+            panic!("a bottom-edge height edit resizes in place: {actions:?}");
         };
         assert_eq!(*h, handle);
         assert_eq!((*width, *height), (1512, 589));
@@ -733,23 +784,42 @@ mod tests {
     }
 
     #[test]
-    fn live_drag_pixels_resize_in_place() {
-        // The drag cadence's language lands the same way: only the
-        // height's pixels move.
+    fn drag_pixels_split_by_edge_like_the_percent_edits() {
+        // The drag language lands on the same edge split: live pixels
+        // at the bottom edge grow upward through the resize, and at
+        // the top edge they recreate like the percent edit above —
+        // which is why the mac drag applies at release (one swap per
+        // drag, the ruled degraded drag).
         let mut exec = exec();
         let handle = SurfaceHandle::next();
+        let mut bottom = plain_geometry();
+        bottom.edge = Edge::Bottom;
+        exec.execute(show(handle, bottom, (1512, 982)));
+        exec.adopt(handle, fake_window(4));
+        let actions = exec.execute(SurfaceIntent::Shape {
+            handle,
+            geometry: bottom,
+            output: (1512, 982),
+            height: dropterm::core::intent::ShapeHeight::Pixels(500),
+        });
+        let [Action::Resize { width, height, .. }] = actions.as_slice() else {
+            panic!("a bottom-edge drag resize resizes in place: {actions:?}");
+        };
+        assert_eq!((*width, *height), (1512, 500));
+
+        let handle = SurfaceHandle::next();
         exec.execute(show(handle, plain_geometry(), (1512, 982)));
-        exec.adopt(handle, fake_window(3));
+        exec.adopt(handle, fake_window(5));
         let actions = exec.execute(SurfaceIntent::Shape {
             handle,
             geometry: plain_geometry(),
             output: (1512, 982),
             height: dropterm::core::intent::ShapeHeight::Pixels(500),
         });
-        let [Action::Resize { width, height, .. }] = actions.as_slice() else {
-            panic!("a drag resize resizes in place: {actions:?}");
-        };
-        assert_eq!((*width, *height), (1512, 500));
+        assert!(
+            matches!(actions.as_slice(), [Action::SwapWindow { .. }]),
+            "a top-edge drag recreates: {actions:?}"
+        );
     }
 
     #[test]

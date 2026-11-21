@@ -1077,6 +1077,56 @@ fn the_trailing_apply_lands_the_throttled_target_without_re_arming() {
 }
 
 #[test]
+fn pointer_tracking_without_applies_feeds_the_release_settle() {
+    // The release-only drag's core half (macos-surface ms-5's
+    // ruling): a backend whose live height applies walk the surface
+    // off its anchor feeds moves as pointer tracking only — no
+    // cadence, no intents — and the release settles at the tracked
+    // pointer exactly as a live drag would have.
+    let handle = SurfaceHandle::next();
+    let mut machine = hidden_machine(Some((1920, 1080)));
+    machine.state = SurfaceState::Shown(handle);
+    let inputs = plain_inputs(true);
+    let pressed = std::time::Instant::now();
+
+    // The press arms the drag the usual way (the standing 540
+    // applies — a no-op at the anchored height).
+    let armed = machine.drag_move(30.0, pressed, inputs);
+    assert_eq!(armed.applied, Some(540));
+
+    // Tracked moves apply nothing and report nothing.
+    machine.drag_pointer(130.0);
+    machine.drag_pointer(200.0);
+
+    // The release settles at the tracked pointer: 170 px past the
+    // press — 710 of 1080 — quantizing to 66%.
+    let (intents, settled, write) = machine.drag_release(inputs);
+    assert_eq!(settled.height_percent, 66);
+    assert_eq!(write, Some(66));
+    assert_eq!(
+        intents,
+        vec![SurfaceIntent::Shape {
+            handle,
+            geometry: settled,
+            output: (1920, 1080),
+            height: ShapeHeight::Percent,
+        }]
+    );
+}
+
+#[test]
+fn pointer_tracking_never_arms_a_drag() {
+    // Tracking is bookkeeping on an armed drag, never an arming
+    // path: a stray move with no press arms nothing.
+    let handle = SurfaceHandle::next();
+    let mut machine = hidden_machine(Some((1920, 1080)));
+    machine.state = SurfaceState::Shown(handle);
+
+    machine.drag_pointer(100.0);
+    assert!(machine.drag.is_none());
+}
+
+#[test]
 fn a_trailing_fire_after_the_release_does_nothing() {
     // The release settles and clears the drag; a late trailing
     // fire finds nothing armed and does nothing.
