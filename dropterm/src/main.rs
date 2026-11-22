@@ -622,6 +622,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_platform_switches_arm_both_backends() {
+        // The mpar-6 lesson (the owner's first mac walk): gpui-pre's
+        // own `font-kit` feature is an empty marker — the
+        // consumer-side switches the backends actually read live on
+        // gpui-pre-platform, whose `wayland` enters the Linux wayland
+        // backend and whose `font-kit` enters the mac crate's
+        // CoreText text system. A platform line missing `font-kit`
+        // compiles cleanly on every OS and boots a mac that holds no
+        // fonts at all: every family "not held", no glyph ever
+        // rasterized, and gpui's construction-time log::warn!
+        // swallowed by the loggerless boot. Pinned here — on both
+        // CI jobs, ungated — so the manifest cannot quietly drop a
+        // switch again.
+        let text = manifest();
+        let platform = text
+            .lines()
+            .find(|l| l.contains("package = \"gpui-pre-platform\""))
+            .expect("a gpui-pre-platform dependency line in the manifest");
+        for switch in ["wayland", "font-kit"] {
+            assert!(
+                platform.contains(&format!("\"{switch}\"")),
+                "the platform line must carry the {switch} switch: {platform}"
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_carried_copy_is_the_patched_kit() {
