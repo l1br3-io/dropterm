@@ -39,12 +39,15 @@ path = "src/lib.rs"
 # the same way). font-kit stays, the Kit's own set. The switch that
 # compiles the X11 backend is the platform crate's `x11`
 # (`gpui_linux/x11`); the `gpui` crate's own `x11` is only
-# `scap?/x11`, empty without screen capture. The macOS and Windows
-# features stay out. gpui-pre-platform rides the same exact version;
-# each of its feature words is the consumer-side switch into the
-# Linux crate's backend of that name.
+# `scap?/x11`, empty without screen capture. gpui-pre-platform rides
+# the same exact version, and ITS features are the consumer-side
+# switches the backends actually read: `wayland` and `x11` enter the
+# Linux crate's backends, `font-kit` enters the mac crate's CoreText
+# text system (macos-parity mpar-6: without it MacPlatform builds
+# NoopTextSystem and no glyph ever rasterizes). Each is a
+# target-gated no-op on the other OS.
 gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["wayland", "x11", "font-kit"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11", "font-kit"] }
 
 # The Kit (plan item 7's adoption, kit-pass C2b/C3): gpui-component
 # exact at 0.9.1, component-only — default features off, never the
