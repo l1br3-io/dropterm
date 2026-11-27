@@ -57,6 +57,12 @@ mod images_panel;
 // bound to LayerShell scenarios — no mac port.
 #[cfg(target_os = "linux")]
 mod kit_check;
+// The mac summon-hotkey registration shell (macos-hotkey): the
+// portable parser lives in core; this module converts onto the
+// Carbon-backed binding crate and feeds the toggle. mh-2 seats the
+// hand-run registration probe here; the shell itself lands mh-3.
+#[cfg(target_os = "macos")]
+mod hotkey;
 mod notify;
 // The summon-key onboarding walks the Linux desktops' shortcut
 // pages; its snapshot rides the linux-gated core::global_shortcut
