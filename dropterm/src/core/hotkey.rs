@@ -301,6 +301,33 @@ impl fmt::Display for Hotkey {
     }
 }
 
+/// Where the summon key's registration stands (macos-hotkey mh-3) —
+/// the state the registration shell tracks and the drawer's field
+/// shows. Portable and pinned headless on both OSes; the shell's
+/// registrar produces the outcomes this maps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistrationState {
+    /// No registration attempted — Linux's inert half, or before
+    /// the shell arms.
+    Inert,
+    /// The spec is registered, carried verbatim for the drawer.
+    Registered(String),
+    /// The registration refused: the spec and the reason (the key
+    /// taken by another app, a parse miss) — the honest state the
+    /// drawer's field shows, the CLI verbs unaffected.
+    Refused(String, String),
+}
+
+/// The registration outcome's mapping onto the state — the pure
+/// transition the shell applies on every attempt (boot's first
+/// registration and every echo-driven re-registration alike).
+pub fn registration_state(spec: &str, outcome: &Result<(), String>) -> RegistrationState {
+    match outcome {
+        Ok(()) => RegistrationState::Registered(spec.to_string()),
+        Err(reason) => RegistrationState::Refused(spec.to_string(), reason.clone()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,5 +461,38 @@ mod tests {
             let hotkey = parse_hotkey(spec).expect("the spec parses");
             assert_eq!(parse_hotkey(&hotkey.to_string()), Ok(hotkey));
         }
+    }
+
+    #[test]
+    fn a_registration_outcome_maps_onto_the_honest_state() {
+        assert_eq!(
+            registration_state("Alt+Space", &Ok(())),
+            RegistrationState::Registered("Alt+Space".to_string())
+        );
+        assert_eq!(
+            registration_state(
+                "Alt+F9",
+                &Err("the hotkey is already registered".to_string())
+            ),
+            RegistrationState::Refused(
+                "Alt+F9".to_string(),
+                "the hotkey is already registered".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_refused_chord_flips_back_to_registered_when_it_lands() {
+        // The edit → re-register cycle's pin: the refused state is
+        // not a tombstone — the next successful attempt replaces it.
+        let refused = registration_state("Alt+Space", &Err("taken".to_string()));
+        assert_eq!(
+            refused,
+            RegistrationState::Refused("Alt+Space".into(), "taken".into())
+        );
+        assert_eq!(
+            registration_state("Ctrl+Q", &Ok(())),
+            RegistrationState::Registered("Ctrl+Q".to_string())
+        );
     }
 }
