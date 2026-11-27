@@ -6341,6 +6341,9 @@ impl Shell {
                     self.pending_dialog = Some(spec);
                     cx.notify();
                 }
+                dropterm::core::lua_host::HostEvent::OutputOpen { plugin, name } => {
+                    println!("dropterm: plugins: output channel '{name}' opened by '{plugin}'");
+                }
                 dropterm::core::lua_host::HostEvent::PanelViewsSync { views } => {
                     self.note_panel_views(views, cx);
                 }
