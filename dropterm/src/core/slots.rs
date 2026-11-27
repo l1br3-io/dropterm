@@ -2457,7 +2457,7 @@ end)";
     /// fails the pin until the row follows. The backticked form is
     /// required, so a bare word elsewhere in the prose cannot
     /// satisfy the check.
-    const DOCUMENTED_KEYS: [&str; 34] = [
+    const DOCUMENTED_KEYS: [&str; 37] = [
         // the answer table's words
         "kind",
         "spans",
@@ -2502,6 +2502,10 @@ end)";
         "output",
         "line",
         "clear",
+        // the state store's words (plugin-storage)
+        "state",
+        "get",
+        "set",
     ];
 
     /// The typed-answers section of docs/plugins.md, split to its own
@@ -2849,6 +2853,23 @@ end)";
                 "line build: compile started".to_owned(),
             ],
             "the docs' handler example must open the channel under its own plugin and write its line"
+        );
+    }
+
+    // --- the state store's docs pins (plugin-storage, STO4) ---
+
+    /// The plugin-storage spec's Lua example, verbatim.
+    const STATE_EXAMPLE: &str = "\
+local dropterm = require('dropterm')
+local runs = dropterm.state.get('runs') or 0
+dropterm.state.set('runs', runs + 1)
+dropterm.state.set('last-run', { at = os.time(), ok = true })";
+
+    #[test]
+    fn the_docs_carry_the_state_example_verbatim() {
+        assert!(
+            typed_answers_section().contains(STATE_EXAMPLE),
+            "the plugin-storage spec's Lua example must appear verbatim in the docs"
         );
     }
 }
