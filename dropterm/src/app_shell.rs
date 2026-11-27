@@ -6133,15 +6133,40 @@ impl Shell {
     /// One channel's open (output-channels spec): the seat is taken
     /// — idempotent, the store's own rule — and the log lines the
     /// open costs come back for the drain to print: the creation
-    /// line, on the seat's first open only.
+    /// line, on the seat's first open only, and — once per session —
+    /// the notice that the rail's gate is off, since a section may
+    /// stand where nothing shows it.
     fn open_output_channel(&mut self, plugin: &str, name: &str) -> Vec<String> {
         let mut lines = Vec::new();
         if self.output_channels.open(plugin, name) {
             lines.push(format!(
                 "dropterm: plugins: output channel '{name}' opened by '{plugin}'"
             ));
+            if !self.config.panel_rail_enabled && self.output_channels.note_opened_unseen() {
+                lines.push(
+                    "dropterm: plugins: output channels are not visible: the rail is off (panel_rail_enabled)"
+                        .to_owned(),
+                );
+            }
         }
         lines
+    }
+
+    /// The channels whose plugin left the last scan (output-channels
+    /// spec): swept, and the one line their leaving costs when any
+    /// dropped — a sweep with nothing to drop is quiet.
+    fn sweep_output_channels(&mut self) -> Option<String> {
+        let swept = self.output_channels.sweep(
+            self.plugin_manifests
+                .iter()
+                .map(|plugin| plugin.id.as_str()),
+        );
+        (swept > 0).then(|| {
+            format!(
+                "dropterm: plugins: {swept} output channel{} swept: their plugins left the scan",
+                if swept == 1 { "" } else { "s" }
+            )
+        })
     }
 
     /// The commands registry's sync (script-commands spec): the
@@ -6287,6 +6312,13 @@ impl Shell {
             println!("dropterm: plugins: {line}");
         }
         self.plugin_manifests = scan.plugins;
+        // The channels outlive the interpreter, never the plugin: a
+        // plugin the scan no longer sees takes its channels with it
+        // (output-channels spec).
+        if let Some(line) = self.sweep_output_channels() {
+            println!("{line}");
+            cx.notify();
+        }
         // The manifest sheets feed the engine (style-engine SE3):
         // the whole scan's rules, dir order — chrome restyles from
         // launch and on every watcher reload, no interpreter.
@@ -7070,6 +7102,14 @@ impl Shell {
             id: None,
             inline: &[],
         });
+        // Every channel line is the same `output-line` node: resolved
+        // once for them all.
+        let line_style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+            element: "output-line",
+            classes: &[],
+            id: None,
+            inline: &[],
+        });
         let sections = self.panel_rail.sections_laid(&engine);
         let rail = div()
             .id("panel-rail")
@@ -7180,7 +7220,9 @@ impl Shell {
                         }))
                     }),
                 );
+                let section_id = section.id.clone();
                 let mut section_div = gpui::div()
+                    .debug_selector(move || format!("panel-view-{section_id}"))
                     .flex()
                     .flex_col()
                     .gap(gpui::px(4.))
@@ -7190,6 +7232,54 @@ impl Shell {
                     section_div = section_div.bg(background);
                 }
                 if let Some(color) = paint(view.color.as_ref()) {
+                    section_div = section_div.text_color(color);
+                }
+                section_div
+            }))
+            // The output channels follow the views (output-channels
+            // spec): one titled section per channel.
+            .children(self.output_channels.sections().map(|section| {
+                // The section is one `output-channel` node: its id the
+                // channel's name, its resolved values on the container.
+                let node = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                    element: "output-channel",
+                    classes: &[],
+                    id: Some(section.name),
+                    inline: &[],
+                });
+                let title = gpui::div()
+                    .text_size(gpui::px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(section.name.to_owned());
+                let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
+                    section.lines.iter().enumerate().map(|(index, line)| {
+                        // Each line is one `output-line` row of plain
+                        // wrapping text.
+                        let name = section.name;
+                        let mut row = gpui::div()
+                            .debug_selector(move || format!("output-line-{name}-{index}"))
+                            .child(line.clone());
+                        if let Some(background) = paint(line_style.background.as_ref()) {
+                            row = row.bg(background);
+                        }
+                        if let Some(color) = paint(line_style.color.as_ref()) {
+                            row = row.text_color(color);
+                        }
+                        row
+                    }),
+                );
+                let section_name = section.name;
+                let mut section_div = gpui::div()
+                    .debug_selector(move || format!("output-channel-{section_name}"))
+                    .flex()
+                    .flex_col()
+                    .gap(gpui::px(4.))
+                    .child(title)
+                    .child(rows);
+                if let Some(background) = paint(node.background.as_ref()) {
+                    section_div = section_div.bg(background);
+                }
+                if let Some(color) = paint(node.color.as_ref()) {
                     section_div = section_div.text_color(color);
                 }
                 section_div
@@ -15249,21 +15339,27 @@ end)";
         }
     }
 
-    /// A Shell over a plugins dir holding one plugin, `toolkit`,
-    /// whose script is the port line plus `script`, with the host's
-    /// first work item sent: the load runs on the host's own thread
-    /// from here.
-    fn shell_over_output_plugin(script: &str, cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+    /// A Shell over a plugins dir holding the given plugins — each an
+    /// (id, script) pair, the script the port line plus its body —
+    /// with the host's first work item sent: the loads run on the
+    /// host's own thread from here, in id order. The plugins dir comes
+    /// back for the pins that edit it.
+    fn shell_over_output_plugins(
+        plugins: &[(&str, &str)],
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, std::path::PathBuf) {
         let dir = ScratchDir::new("output-channels");
-        let plugins = dir.0.join("plugins");
-        std::fs::create_dir_all(plugins.join("toolkit")).expect("the plugin dir");
-        std::fs::write(
-            plugins.join("toolkit").join("plugin.lua"),
-            format!("local d = require('dropterm')\n{script}"),
-        )
-        .expect("the fixture writes");
+        let root = dir.0.join("plugins");
+        for (id, script) in plugins {
+            std::fs::create_dir_all(root.join(id)).expect("the plugin dir");
+            std::fs::write(
+                root.join(id).join("plugin.lua"),
+                format!("local d = require('dropterm')\n{script}"),
+            )
+            .expect("the fixture writes");
+        }
         keep_scratch(dir);
-        let shell = shell_over_plugins(plugins, cx);
+        let shell = shell_over_plugins(root.clone(), cx);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 shell
@@ -15274,7 +15370,7 @@ end)";
                     });
             });
         });
-        shell
+        (shell, root)
     }
 
     /// The sentinel every channel fixture opens last.
@@ -15291,11 +15387,14 @@ end)";
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
-        let shell = shell_over_output_plugin(
-            "d.output('build')\n\
-             d.output('build')\n\
-             d.output('deploy')\n\
-             d.output('zz-sentinel')",
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "d.output('build')\n\
+                 d.output('build')\n\
+                 d.output('deploy')\n\
+                 d.output('zz-sentinel')",
+            )],
             cx,
         );
         assert!(
@@ -15330,6 +15429,10 @@ end)";
         let shell = shell_over_plugins(plugins, cx);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
+                // The gate stands on: the lines an open costs here are
+                // the creation's alone — the gate-off notice has its
+                // own pin.
+                shell.config.panel_rail_enabled = true;
                 assert_eq!(
                     shell.open_output_channel("toolkit", "build"),
                     vec![
@@ -15366,19 +15469,22 @@ end)";
     #[gpui::test]
     fn lines_and_clears_reach_the_channel_store_through_the_drain(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
-        let shell = shell_over_output_plugin(
-            "local build = d.output('build')\n\
-             build:line('compile started')\n\
-             build:line('compile done in 12.4s')\n\
-             d.output('build'):line('via a second handle')\n\
-             local deploy = d.output('deploy')\n\
-             deploy:line(42)\n\
-             deploy:clear()\n\
-             deploy:line('after the clear')\n\
-             local cleared = d.output('cleared')\n\
-             cleared:line('goes away')\n\
-             cleared:clear()\n\
-             d.output('zz-sentinel')",
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "local build = d.output('build')\n\
+                 build:line('compile started')\n\
+                 build:line('compile done in 12.4s')\n\
+                 d.output('build'):line('via a second handle')\n\
+                 local deploy = d.output('deploy')\n\
+                 deploy:line(42)\n\
+                 deploy:clear()\n\
+                 deploy:line('after the clear')\n\
+                 local cleared = d.output('cleared')\n\
+                 cleared:line('goes away')\n\
+                 cleared:clear()\n\
+                 d.output('zz-sentinel')",
+            )],
             cx,
         );
         assert!(
@@ -15420,6 +15526,338 @@ end)";
                 !shell.config.panel_rail_enabled,
                 "the rail's gate stands off: the lines accumulate host-side anyway"
             );
+        });
+    }
+
+    // --- the rail's channel sections (output-channels, OC3) ---
+
+    /// A window root that paints one Shell's rail column around an
+    /// empty column — the rail's headless render proof, since a real
+    /// Shell render needs a live pane and every pane carries a PTY
+    /// reader thread. The root and the column carry the selectors the
+    /// pins read the column's bounds from.
+    struct RailProbe {
+        shell: Entity<Shell>,
+    }
+
+    impl gpui::Render for RailProbe {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let column = div()
+                .size_full()
+                .debug_selector(|| "probe-column".to_string());
+            let rail_column = self
+                .shell
+                .update(cx, |shell, cx| shell.rail_column(column, cx));
+            div()
+                .size_full()
+                .debug_selector(|| "probe-root".to_string())
+                .child(rail_column)
+        }
+    }
+
+    /// Paint the probe window once, so the selectors' bounds are the
+    /// frame's.
+    fn draw_a_frame(visual: &mut gpui::VisualTestContext) {
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// Open a probe window over the shell and paint one frame.
+    fn draw_rail_probe(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        let probe = cx.update(|cx| {
+            cx.new(|_| RailProbe {
+                shell: shell.clone(),
+            })
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(1000.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                |_window, _cx| probe.clone(),
+            )
+            .expect("the window opens")
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        draw_a_frame(&mut visual);
+        visual
+    }
+
+    /// A Shell over one plugin that docks a view and opens a channel
+    /// of two lines, drained until both stand — the rail's two tenants
+    /// for the render pins.
+    fn shell_with_a_view_and_a_channel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+                 return { rows = { { text = 'ship the review' } } }\n\
+                 end)\n\
+                 local build = d.output('build')\n\
+                 build:line('compile started')\n\
+                 build:line('compile done in 12.4s')\n\
+                 d.output('zz-sentinel')",
+            )],
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the channel's events land once the load ran"
+        );
+        // The view's content comes from the host's ask, which the
+        // paneless shell has no pump to send: the registry's report
+        // arms the boot ask, and this is the tick that sends it.
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "tasks")
+            }),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "tasks")
+            }),
+            "the view's answer lands"
+        );
+        shell
+    }
+
+    /// The surface pin (output-channels spec): with the gate on, one
+    /// registered view and one channel, the channel's section lays
+    /// out below the view's, both in the rail beside the column.
+    #[gpui::test]
+    fn the_channel_section_lays_out_below_the_view_section(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        let view = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("the view section painted");
+        let channel = visual
+            .debug_bounds("output-channel-build")
+            .expect("the channel section painted");
+        assert!(
+            column.size.width < root.size.width,
+            "the rail takes its width from the column: {column:?} inside {root:?}"
+        );
+        let rail_left = column.origin.x + column.size.width;
+        assert!(
+            view.origin.x >= rail_left && channel.origin.x >= rail_left,
+            "both sections stand in the rail, right of the column: {view:?} {channel:?} {column:?}"
+        );
+        assert!(
+            channel.origin.y >= view.origin.y + view.size.height,
+            "the channel section lays out below the view section: {channel:?} under {view:?}"
+        );
+    }
+
+    /// Each line is one row of plain wrapping text, in order, inside
+    /// its section: a line longer than the rail is wide wraps to a
+    /// taller row instead of running past the rail.
+    #[gpui::test]
+    fn a_channel_line_wraps_inside_the_rail(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "local wide = d.output('wide')\n\
+                 wide:line('short')\n\
+                 wide:line(string.rep('w', 300))\n\
+                 d.output('zz-sentinel')",
+            )],
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the channel's events land once the load ran"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let section = visual
+            .debug_bounds("output-channel-wide")
+            .expect("the section painted");
+        let short = visual
+            .debug_bounds("output-line-wide-0")
+            .expect("the first line painted");
+        let long = visual
+            .debug_bounds("output-line-wide-1")
+            .expect("the second line painted");
+        assert!(
+            long.origin.y >= short.origin.y + short.size.height,
+            "the lines lay out in order, one row each: {long:?} under {short:?}"
+        );
+        assert!(
+            long.size.height > short.size.height,
+            "a line past the rail's width wraps to a taller row: {long:?} vs {short:?}"
+        );
+        for row in [short, long] {
+            assert!(
+                row.origin.x >= section.origin.x
+                    && row.origin.x + row.size.width <= section.origin.x + section.size.width,
+                "a row stays inside its section: {row:?} in {section:?}"
+            );
+        }
+    }
+
+    /// With the gate off (output-channels spec), `rail_column`
+    /// returns the column unchanged — the early return — so no
+    /// section paints, while the channels keep accumulating
+    /// host-side.
+    #[gpui::test]
+    fn with_the_rail_off_the_column_passes_through_unchanged(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(
+            column, root,
+            "gate off: the column comes back as the whole root"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-tasks").is_none(),
+            "no view section paints"
+        );
+        assert!(
+            visual.debug_bounds("output-channel-build").is_none(),
+            "no channel section paints"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(!shell.config.panel_rail_enabled, "the gate stands off");
+            assert_eq!(
+                output_lines(shell, "toolkit", "build"),
+                Some(vec![
+                    "compile started".to_owned(),
+                    "compile done in 12.4s".to_owned()
+                ]),
+                "the lines accumulated host-side anyway"
+            );
+        });
+    }
+
+    /// A channel opening while the rail is off costs one notice per
+    /// session: the section stands where nothing shows it.
+    #[gpui::test]
+    fn a_channel_opening_with_the_rail_off_says_so_once_a_session(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("output-rail-off");
+        let plugins = dir.0.join("plugins");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(!shell.config.panel_rail_enabled, "the gate stands off");
+                assert_eq!(
+                    shell.open_output_channel("toolkit", "build"),
+                    vec![
+                        "dropterm: plugins: output channel 'build' opened by 'toolkit'".to_owned(),
+                        "dropterm: plugins: output channels are not visible: the rail is off (panel_rail_enabled)".to_owned(),
+                    ],
+                    "the creation line, then the notice"
+                );
+                assert_eq!(
+                    shell.open_output_channel("toolkit", "deploy"),
+                    vec![
+                        "dropterm: plugins: output channel 'deploy' opened by 'toolkit'".to_owned()
+                    ],
+                    "the next creation says its line; the notice is spent"
+                );
+                assert!(
+                    shell.open_output_channel("toolkit", "build").is_empty(),
+                    "a standing seat costs nothing"
+                );
+            });
+        });
+    }
+
+    /// The rescan sweeps the channels of a plugin that left the scan —
+    /// the survivor keeps its seat and lines — and says so in one line
+    /// when any dropped.
+    #[gpui::test]
+    fn a_rescan_sweeps_the_channels_of_a_plugin_that_left(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, plugins) = shell_over_output_plugins(
+            &[
+                ("a", "local log = d.output('a-log')\nlog:line('a wrote')"),
+                (
+                    "b",
+                    "local log = d.output('b-log')\n\
+                     log:line('b wrote')\n\
+                     d.output('zz-sentinel')",
+                ),
+            ],
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the channels land once the loads ran"
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                output_seats(shell.read(cx)),
+                vec![
+                    ("a".to_owned(), "a-log".to_owned()),
+                    ("b".to_owned(), "b-log".to_owned()),
+                    ("b".to_owned(), OUTPUT_SENTINEL.to_owned())
+                ]
+            );
+        });
+        std::fs::remove_dir_all(plugins.join("b")).expect("b leaves the plugins dir");
+        cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                output_seats(shell),
+                vec![("a".to_owned(), "a-log".to_owned())],
+                "b's two channels left with b; a's stands"
+            );
+            assert_eq!(
+                output_lines(shell, "a", "a-log"),
+                Some(vec!["a wrote".to_owned()]),
+                "the survivor keeps its lines"
+            );
+        });
+        // The line a sweep costs, by the count of channels it took.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.plugin_manifests.clear();
+                shell.open_output_channel("a", "deploy");
+                assert_eq!(
+                    shell.sweep_output_channels().as_deref(),
+                    Some("dropterm: plugins: 2 output channels swept: their plugins left the scan"),
+                    "a's two channels, one line"
+                );
+                assert!(
+                    shell.sweep_output_channels().is_none(),
+                    "a sweep with nothing to drop is quiet"
+                );
+            });
         });
     }
 }
