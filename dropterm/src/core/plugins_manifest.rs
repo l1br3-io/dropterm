@@ -1000,17 +1000,30 @@ pub struct PluginGroup {
     pub id: String,
     pub display_name: String,
     pub rows: Vec<PluginSettingRow>,
+    /// The profiles the plugin offers (profile-contrib PR3), in
+    /// declaration order, each read against the user's live profiles.
+    pub profiles: Vec<ProfileOffer>,
 }
 
 /// The Plugins page's row source (PM5): the scan's declared rows over
 /// the store's current values, one group per plugin that declares at
-/// least one row, in dir order — no interpreter, no host state. The
-/// page renders from this and nothing else, so the headless pins cover
-/// everything the window can show.
-pub fn settings_rows(manifests: &[ScannedPlugin], values: &StoreValues) -> Vec<PluginGroup> {
+/// least one row or one offered profile (profile-contrib PR3), in dir
+/// order — no interpreter, no host state. The offers' statuses read
+/// the user's live `profiles`, `default`, and `user_schemes` — the
+/// profile form's planner's own arguments — so the page never holds a
+/// status the list has moved past. The page renders from this and
+/// nothing else, so the headless pins cover everything the window can
+/// show.
+pub fn settings_rows(
+    manifests: &[ScannedPlugin],
+    values: &StoreValues,
+    profiles: &[Profile],
+    default: Option<&str>,
+    user_schemes: &[UserScheme],
+) -> Vec<PluginGroup> {
     manifests
         .iter()
-        .filter(|plugin| !plugin.settings.is_empty())
+        .filter(|plugin| !plugin.settings.is_empty() || !plugin.profiles.is_empty())
         .map(|plugin| {
             let stored = values.get(&plugin.id);
             let rows = plugin
@@ -1034,6 +1047,7 @@ pub fn settings_rows(manifests: &[ScannedPlugin], values: &StoreValues) -> Vec<P
                     .clone()
                     .unwrap_or_else(|| plugin.id.clone()),
                 rows,
+                profiles: plugin_offers(plugin, profiles, default, user_schemes),
             }
         })
         .collect()
@@ -2084,7 +2098,7 @@ mod tests {
                 SettingKind::Boolean { default: false },
             ),
         ];
-        let groups = settings_rows(&manifests, &StoreValues::new());
+        let groups = settings_rows(&manifests, &StoreValues::new(), &[], None, &[]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].id, "uptime-helpers");
         assert_eq!(groups[0].display_name, "Uptime helpers");
@@ -2108,7 +2122,7 @@ mod tests {
             BTreeMap::from([("enabled".to_owned(), json!(true))]),
         );
         assert_eq!(
-            settings_rows(&manifests, &values)[0].rows[0].value,
+            settings_rows(&manifests, &values, &[], None, &[])[0].rows[0].value,
             json!(true)
         );
         // Stored and wrong-typed: the default stands.
@@ -2117,13 +2131,13 @@ mod tests {
             BTreeMap::from([("enabled".to_owned(), json!("yes"))]),
         );
         assert_eq!(
-            settings_rows(&manifests, &values)[0].rows[0].value,
+            settings_rows(&manifests, &values, &[], None, &[])[0].rows[0].value,
             json!(false)
         );
         // Unset: the default.
         values.remove("p");
         assert_eq!(
-            settings_rows(&manifests, &values)[0].rows[0].value,
+            settings_rows(&manifests, &values, &[], None, &[])[0].rows[0].value,
             json!(false)
         );
     }
@@ -2137,7 +2151,7 @@ mod tests {
             silent,
             plugin_with_row("loud", None, "k", SettingKind::Boolean { default: false }),
         ];
-        let groups = settings_rows(&manifests, &StoreValues::new());
+        let groups = settings_rows(&manifests, &StoreValues::new(), &[], None, &[]);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].id, "loud");
     }
@@ -2791,6 +2805,137 @@ mod tests {
         assert_eq!(
             offers[0].status,
             OfferStatus::Refused("Not one of the built-in schemes".to_owned())
+        );
+    }
+
+    // --- the row source carries the offers (profile-contrib PR3) ---
+
+    /// A plugin declaring the profiles `offers` — `(id, name, command)`
+    /// triples — and no settings rows.
+    fn plugin_offering(
+        id: &str,
+        name: Option<&str>,
+        offers: &[(&str, &str, &str)],
+    ) -> ScannedPlugin {
+        ScannedPlugin {
+            id: id.to_owned(),
+            display_name: name.map(std::borrow::ToOwned::to_owned),
+            has_script: false,
+            has_manifest: true,
+            activation: Activation::Lazy,
+            commands: Vec::new(),
+            settings: Vec::new(),
+            styles: Vec::new(),
+            profiles: offers
+                .iter()
+                .map(|(id, name, command)| DeclaredProfile {
+                    id: (*id).to_owned(),
+                    profile: user_profile(name, command),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_row_source_carries_each_plugins_offers_in_declaration_order() {
+        // A plugin may declare both: its group holds its rows and its
+        // offers side by side, offers in declaration order.
+        let both = {
+            let mut plugin = plugin_with_row(
+                "both",
+                Some("Both helpers"),
+                "enabled",
+                SettingKind::Boolean { default: false },
+            );
+            plugin.profiles = vec![DeclaredProfile {
+                id: "web-prod".to_owned(),
+                profile: user_profile("web-prod", "ssh web-prod"),
+            }];
+            plugin
+        };
+        let offering = plugin_offering(
+            "ops",
+            Some("Ops helpers"),
+            &[
+                ("web-prod", "web-prod", "ssh web-prod"),
+                ("db", "db", "psql"),
+            ],
+        );
+        let rows_only = plugin_with_row(
+            "loud",
+            None,
+            "enabled",
+            SettingKind::Boolean { default: false },
+        );
+        let groups = settings_rows(
+            &[both, offering, rows_only],
+            &StoreValues::new(),
+            &[],
+            None,
+            &[],
+        );
+        let ids: Vec<(&str, usize, usize)> = groups
+            .iter()
+            .map(|group| (group.id.as_str(), group.rows.len(), group.profiles.len()))
+            .collect();
+        assert_eq!(ids, vec![("both", 1, 1), ("ops", 0, 2), ("loud", 1, 0)]);
+        let offered: Vec<&str> = groups[1]
+            .profiles
+            .iter()
+            .map(|offer| offer.declared.id.as_str())
+            .collect();
+        assert_eq!(offered, vec!["web-prod", "db"]);
+        assert_eq!(groups[1].profiles[1].plugin_id, "ops");
+        assert_eq!(groups[1].profiles[1].display_name, "Ops helpers");
+    }
+
+    #[test]
+    fn the_row_source_includes_a_plugin_that_only_offers() {
+        // The spec's assumption 8: a plugin with offers and no
+        // settings rows still gets a card.
+        let offering = plugin_offering("ops", None, &[("web-prod", "web-prod", "ssh web-prod")]);
+        let groups = settings_rows(
+            std::slice::from_ref(&offering),
+            &StoreValues::new(),
+            &[],
+            None,
+            &[],
+        );
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].display_name, "ops");
+        assert!(groups[0].rows.is_empty());
+        assert_eq!(groups[0].profiles.len(), 1);
+    }
+
+    #[test]
+    fn the_row_source_reads_each_offers_status_against_the_users_profiles() {
+        // The page's statuses are live: the same scan reads Addable
+        // against an empty list and Added against the profile.
+        let offering = plugin_offering(
+            "ops",
+            None,
+            &[("fresh", "fresh", "htop"), ("same", "same", "htop")],
+        );
+        let statuses = |profiles: &[Profile]| -> Vec<OfferStatus> {
+            settings_rows(
+                std::slice::from_ref(&offering),
+                &StoreValues::new(),
+                profiles,
+                None,
+                &[],
+            )[0]
+            .profiles
+            .iter()
+            .map(|offer| offer.status.clone())
+            .collect()
+        };
+        assert_eq!(
+            statuses(&[]),
+            vec![OfferStatus::Addable, OfferStatus::Addable]
+        );
+        assert_eq!(
+            statuses(&[user_profile("same", "htop")]),
+            vec![OfferStatus::Addable, OfferStatus::Added]
         );
     }
 }
