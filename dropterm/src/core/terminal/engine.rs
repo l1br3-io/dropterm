@@ -1478,6 +1478,23 @@ struct GeneratorRunner {
     shared: Arc<Mutex<GenShared>>,
 }
 
+/// Whether the generator worker may nudge the app on a landed
+/// fetch. The gpui view-test suite turns this off: the nudge wakes
+/// the event channel's receiver waker from a worker thread, and the
+/// test scheduler treats any foreign-thread wake as nondeterminism,
+/// aborting whichever test is mid-flight. The assertions poll the
+/// cache directly, no pin reads the nudge, and the app never
+/// touches the switch.
+static GENERATOR_WAKEUPS_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Silence the generator worker's landed-fetch wakeup — the gpui
+/// view-test suite's accommodation (the owner's ruling,
+/// 2026-11-28). See [`GENERATOR_WAKEUPS_ENABLED`].
+pub fn suppress_generator_wakeups() {
+    GENERATOR_WAKEUPS_ENABLED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl GeneratorRunner {
     /// The runner for a fresh terminal: spawn truth only — the
     /// shell gate, the resolved binary, the spawn HOME, and the
@@ -1587,8 +1604,17 @@ impl GeneratorRunner {
             drop(state);
             // The landed-fetch wakeup: one nudge so the app drives
             // the update that serves the fresh cache (a dying tab's
-            // closed channel drops it silently).
-            if let Some((tab_id, tx)) = wake {
+            // closed channel drops it silently). The view-test
+            // suite's suppression switch sits below — the send wakes
+            // the channel's receiver waker from this worker thread,
+            // and a gpui test scheduler treats any foreign-thread
+            // wake as nondeterminism, aborting whichever test is
+            // mid-flight (three distinct view tests hit across four
+            // full-suite runs after the suggest-parity fold; the
+            // owner's ruling, 2026-11-28).
+            if GENERATOR_WAKEUPS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+                && let Some((tab_id, tx)) = wake
+            {
                 let _ = tx.send((tab_id, Event::Wakeup));
             }
         });
