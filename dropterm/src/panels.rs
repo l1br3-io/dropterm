@@ -354,6 +354,8 @@ impl PanelRail {
             slot: view_id.to_owned(),
             element_id: row_id.to_owned(),
             kind: "press".to_owned(),
+            request_id: None,
+            value: None,
         })
     }
 
@@ -596,6 +598,8 @@ mod rail_tests {
                 slot: "tasks".to_owned(),
                 element_id: "3".to_owned(),
                 kind: "press".to_owned(),
+                request_id: None,
+                value: None,
             },
             "the payload's four keys, exactly"
         );

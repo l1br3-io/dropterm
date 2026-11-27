@@ -13,7 +13,7 @@
 
 use std::rc::Rc;
 
-use dropterm::core::slots::{DialogSpec, SlotColor};
+use dropterm::core::slots::{DialogButton, DialogKind, DialogSpec, SlotColor};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, div,
 };
@@ -120,33 +120,37 @@ impl DialogSlot {
             ),
             palette,
         );
-        let button_paints = spec
-            .buttons
-            .iter()
-            .map(|button| {
-                let classes: Vec<&str> = button
-                    .class
-                    .as_deref()
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .collect();
-                let resolved = engine.resolve(&StyleNode {
-                    element: "dialog-button",
-                    classes: &classes,
-                    id: Some(&button.id),
-                    inline: &button.style,
-                });
-                let paint = |value: Option<&SlotColor>| match value {
-                    Some(SlotColor::Token(token)) => palette.color(token),
-                    Some(SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
-                    None => None,
-                };
-                ButtonPaint {
-                    background: paint(resolved.background.as_ref()),
-                    color: paint(resolved.color.as_ref()),
-                }
-            })
-            .collect();
+        // The other two kinds carry no buttons to paint; their
+        // surfaces resolve their own hooks.
+        let button_paints = match &spec.kind {
+            DialogKind::Buttons(buttons) => buttons
+                .iter()
+                .map(|button| {
+                    let classes: Vec<&str> = button
+                        .class
+                        .as_deref()
+                        .unwrap_or_default()
+                        .split_whitespace()
+                        .collect();
+                    let resolved = engine.resolve(&StyleNode {
+                        element: "dialog-button",
+                        classes: &classes,
+                        id: Some(&button.id),
+                        inline: &button.style,
+                    });
+                    let paint = |value: Option<&SlotColor>| match value {
+                        Some(SlotColor::Token(token)) => palette.color(token),
+                        Some(SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
+                        None => None,
+                    };
+                    ButtonPaint {
+                        background: paint(resolved.background.as_ref()),
+                        color: paint(resolved.color.as_ref()),
+                    }
+                })
+                .collect(),
+            DialogKind::Input { .. } | DialogKind::Pick { .. } => Vec::new(),
+        };
         Self {
             spec,
             container_focus,
@@ -220,7 +224,10 @@ impl Render for DialogSlot {
                 match event.keystroke.key.as_str() {
                     "tab" => {
                         cx.stop_propagation();
-                        let count = this.spec.buttons.len();
+                        let DialogKind::Buttons(buttons) = &this.spec.kind else {
+                            return;
+                        };
+                        let count = buttons.len();
                         if count == 0 {
                             return;
                         }
@@ -233,9 +240,12 @@ impl Render for DialogSlot {
                         cx.notify();
                     }
                     "enter" | "space" => {
+                        let DialogKind::Buttons(buttons) = &this.spec.kind else {
+                            return;
+                        };
                         if let Some(index) = this.focused {
                             cx.stop_propagation();
-                            let id = this.spec.buttons[index].id.clone();
+                            let id = buttons[index].id.clone();
                             (this.on_press)(&id, window, cx);
                         }
                     }
@@ -281,27 +291,57 @@ impl Render for DialogSlot {
                             }),
                         ),
                     )
-                    // The buttons: one Kit Button each, the accent
-                    // flag the primary variant, the focused one
-                    // hairlined for the keyboard's hand.
-                    .child(self.button_row(cx, fg)),
+                    // What the dialog asks: the button row, or the
+                    // other two kinds as plain text until their own
+                    // surfaces land.
+                    .child(self.kind_row(cx, fg)),
             )
     }
 }
 
 impl DialogSlot {
+    /// The dialog's kind under the body.
+    fn kind_row(&self, cx: &mut Context<Self>, fg: gpui::Hsla) -> gpui::AnyElement {
+        match &self.spec.kind {
+            DialogKind::Buttons(buttons) => self.button_row(buttons, cx, fg),
+            DialogKind::Input { placeholder, value } => gpui::div()
+                .child(
+                    value
+                        .clone()
+                        .or_else(|| placeholder.clone())
+                        .unwrap_or_default(),
+                )
+                .into_any_element(),
+            DialogKind::Pick { items } => gpui::div()
+                .flex()
+                .flex_col()
+                .gap(gpui::px(2.))
+                .children(
+                    items
+                        .iter()
+                        .map(|item| gpui::div().child(item.label.clone()).into_any_element()),
+                )
+                .into_any_element(),
+        }
+    }
+
     /// The dialog's button row: one Kit Button per spec button, the
     /// press sinking through the shell's slot-event emit. The paint
     /// is the resolved cascade (SE2): anything resolved rides the
     /// Kit's custom variant, the rest keep the Kit secondary — the
     /// accent look is the builtin `dialog-button.accent` rule now.
-    fn button_row(&self, cx: &mut Context<Self>, fg: gpui::Hsla) -> gpui::AnyElement {
+    fn button_row(
+        &self,
+        buttons: &[DialogButton],
+        cx: &mut Context<Self>,
+        fg: gpui::Hsla,
+    ) -> gpui::AnyElement {
         gpui::div()
             .flex()
             .flex_row()
             .gap(gpui::px(8.))
             .justify_end()
-            .children(self.spec.buttons.iter().enumerate().map(|(index, button)| {
+            .children(buttons.iter().enumerate().map(|(index, button)| {
                 let id = button.id.clone();
                 let press = Rc::clone(&self.on_press);
                 let focused = self.focused == Some(index);
@@ -366,7 +406,8 @@ mod tests {
         DialogSpec {
             title: "Build finished".to_owned(),
             body: Vec::new(),
-            buttons: vec![
+            request_id: None,
+            kind: DialogKind::Buttons(vec![
                 DialogButton {
                     id: "restart".to_owned(),
                     label: "Restart".to_owned(),
@@ -379,7 +420,7 @@ mod tests {
                     class: None,
                     style: Vec::new(),
                 },
-            ],
+            ]),
         }
     }
 

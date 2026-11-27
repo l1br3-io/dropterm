@@ -25,6 +25,16 @@ use crate::core::style_engine::Declaration;
 /// 16); raising it is an additive release.
 pub const MAX_SPANS_PER_ANSWER: usize = 16;
 
+/// One pick list's item budget (input-slot spec): a pick carries one
+/// to this many items. Fifty rows need no virtualization; raising it
+/// is an additive release.
+pub const MAX_PICK_ITEMS: usize = 50;
+
+/// A dialog `request_id`'s character budget (input-slot spec): the
+/// house id length, so a correlation key echoes in every event
+/// without inflating them.
+pub const MAX_REQUEST_ID_CHARS: usize = 64;
+
 /// The icon vocabulary's source note: the status band's existing
 /// Lucide names — the set `segment_icon` already maps (`core/status.rs`),
 /// not a new catalog. A name outside it renders nothing (the band's
@@ -339,24 +349,46 @@ pub fn validate(content: &SlotContent) -> Result<(), SlotError> {
     Ok(())
 }
 
-/// One interactive slot's report, riding [`SLOT_EVENT`] over the bus:
-/// which surface's slot, which element inside its content, which
-/// interaction. The payload's four keys are closed — a handler
-/// receives exactly these and nothing else (the headless proof is
-/// this module's event-path test).
-/// One plugin-opened dialog (dialog-slot spec): a title, a message
-/// of spans, and one to three buttons. Closed keyset — new keys join
-/// as additive releases, existing keys never change meaning (the
-/// contract's evolution rule, one more tenant).
+/// One plugin-opened dialog (dialog-slot spec, grown by input-slot):
+/// a title, a message of spans, and what it asks, its [`DialogKind`].
+/// A closed keyset per kind — new keys join as additive releases,
+/// existing keys never change meaning (the contract's evolution
+/// rule, one more tenant).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DialogSpec {
     /// The modal's title bar text.
     pub title: String,
     /// The message: spans, the slot contract's own styled runs.
     pub body: Vec<Span>,
-    /// The buttons, one to three, unique non-empty ids — a press
-    /// carries the id back over [`SLOT_EVENT`].
-    pub buttons: Vec<DialogButton>,
+    /// The script's correlation key, echoed in every event this
+    /// dialog emits; absent when the script gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// What the dialog asks. Under the button kind: one to three
+    /// buttons with unique non-empty ids, and a press carries the id
+    /// back over [`SLOT_EVENT`].
+    pub kind: DialogKind,
+}
+
+/// What a dialog asks. Exactly one kind per dialog: the button row
+/// (a table with no `kind` word), a text field, or a single-select
+/// list. An enum rather than optional fields beside `buttons`, so a
+/// table cannot be two kinds at once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum DialogKind {
+    /// The button row: a press carries the pressed id back.
+    Buttons(Vec<DialogButton>),
+    /// One text field, seeded with `value` and hinted by
+    /// `placeholder`; Enter submits the typed text.
+    Input {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placeholder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
+    /// A single-select list in declaration order; a pick carries the
+    /// chosen item's id back.
+    Pick { items: Vec<DialogItem> },
 }
 
 /// One dialog button. The id doubles as the style hook's `#id`; the
@@ -378,12 +410,29 @@ pub struct DialogButton {
     pub style: Vec<Declaration>,
 }
 
+/// One pick item (input-slot): the id doubles as the style hook's
+/// `#id` and rides a pick back as the event's `element_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DialogItem {
+    /// The pick event's `element_id`, the handler's address.
+    pub id: String,
+    /// The visible row text.
+    pub label: String,
+    /// Space-separated class names — the selector's `.class` parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// The row's inline declarations (the `style` table), parsed by
+    /// the engine's validator at the boundary.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub style: Vec<Declaration>,
+}
+
 /// One dialog spec's failure, typed — the script's bug, one log
 /// line, nothing opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogError {
-    /// A key outside the closed vocabulary — on the dialog or a
-    /// button.
+    /// A key outside the closed vocabulary — on the dialog, a
+    /// button, or a pick item.
     UnknownKey(String),
     /// A known key held the wrong shape. The payload is the key's
     /// name (`dialog` itself for a non-object).
@@ -396,6 +445,22 @@ pub enum DialogError {
     EmptyButtonId,
     /// A body span failed the slot contract's own rules.
     Body(SlotError),
+    /// The `kind` word is neither `input` nor `pick`. A table with
+    /// no `kind` is the button dialog, so the button kind has no
+    /// word of its own.
+    BadDialogKind(String),
+    /// The items list stood outside one to [`MAX_PICK_ITEMS`].
+    BadItemCount(usize),
+    /// Two items shared an id, so picks would be ambiguous.
+    DuplicateItem(String),
+    /// An item id stood empty.
+    EmptyItemId,
+    /// The `request_id` stood empty: an id that echoes nothing is
+    /// no correlation key.
+    EmptyRequestId,
+    /// The `request_id` ran past [`MAX_REQUEST_ID_CHARS`]. The
+    /// payload is the length it had.
+    LongRequestId(usize),
 }
 
 impl std::fmt::Display for DialogError {
@@ -411,23 +476,91 @@ impl std::fmt::Display for DialogError {
             }
             DialogError::EmptyButtonId => write!(f, "a button id is empty"),
             DialogError::Body(error) => write!(f, "the body: {error}"),
+            DialogError::BadDialogKind(kind) => {
+                write!(f, "the kind '{kind}' is neither 'input' nor 'pick'")
+            }
+            DialogError::BadItemCount(count) => {
+                write!(f, "{count} items — a pick carries one to {MAX_PICK_ITEMS}")
+            }
+            DialogError::DuplicateItem(id) => {
+                write!(f, "two items share the id '{id}'")
+            }
+            DialogError::EmptyItemId => write!(f, "an item id is empty"),
+            DialogError::EmptyRequestId => write!(f, "the request_id is empty"),
+            DialogError::LongRequestId(len) => {
+                write!(
+                    f,
+                    "the request_id is {len} characters; a request_id carries at most \
+                     {MAX_REQUEST_ID_CHARS}"
+                )
+            }
         }
     }
 }
 
-/// Parse one dialog spec from its serde form (dialog-slot, DS1):
-/// the closed keyset, the one-to-three button rule, unique non-empty
-/// ids, the body's spans under the slot contract's own rules. The
-/// removed styling keys' drops land in `drops` (the caller logs).
+/// The `kind` word as read off a dialog table. It decides which
+/// closed keyset the table answers to, so it is read before anything
+/// else on the table is.
+#[derive(Clone, Copy)]
+enum KindWord {
+    /// A table with no `kind` word: the button dialog, which has no
+    /// word of its own.
+    Buttons,
+    Input,
+    Pick,
+}
+
+impl KindWord {
+    fn read(map: &serde_json::Map<String, serde_json::Value>) -> Result<Self, DialogError> {
+        match map.get("kind") {
+            None => Ok(Self::Buttons),
+            Some(raw) => match raw.as_str() {
+                Some("input") => Ok(Self::Input),
+                Some("pick") => Ok(Self::Pick),
+                Some(word) => Err(DialogError::BadDialogKind(word.to_owned())),
+                None => Err(DialogError::WrongType("kind")),
+            },
+        }
+    }
+
+    /// The keys the dialog table takes under this kind. A key of
+    /// another kind is an unknown key here.
+    fn keyset(self) -> &'static [&'static str] {
+        const BUTTONS: &[&str] = &["title", "body", "buttons", "request_id"];
+        const INPUT: &[&str] = &[
+            "title",
+            "body",
+            "kind",
+            "request_id",
+            "placeholder",
+            "value",
+        ];
+        const PICK: &[&str] = &["title", "body", "kind", "request_id", "items"];
+        match self {
+            Self::Buttons => BUTTONS,
+            Self::Input => INPUT,
+            Self::Pick => PICK,
+        }
+    }
+}
+
+/// Parse one dialog spec from its serde form (dialog-slot DS1,
+/// input-slot IS1). The `kind` word picks the closed keyset; then
+/// the title, the body's spans under the slot contract's own rules,
+/// and the optional `request_id`; then the kind's own part. That is
+/// the one-to-three button rule with unique non-empty ids, the two
+/// optional input strings, or the one-to-[`MAX_PICK_ITEMS`] item
+/// rule with unique non-empty ids. The removed styling keys' drops
+/// land in `drops` (the caller logs).
 pub fn parse_dialog(
     value: &serde_json::Value,
     drops: &mut Vec<String>,
 ) -> Result<DialogSpec, DialogError> {
-    const DIALOG_KEYS: [&str; 3] = ["title", "body", "buttons"];
-    const BUTTON_KEYS: [&str; 4] = ["id", "label", "class", "style"];
     let map = value.as_object().ok_or(DialogError::WrongType("dialog"))?;
+    let word = KindWord::read(map)?;
+    let keyset = word.keyset();
     for key in map.keys() {
-        if !DIALOG_KEYS.contains(&key.as_str()) {
+        if !keyset.contains(&key.as_str()) {
             return Err(DialogError::UnknownKey(key.clone()));
         }
     }
@@ -442,6 +575,32 @@ pub fn parse_dialog(
         Some(raw) => parse_spans(raw, drops).map_err(DialogError::Body)?,
         None => Vec::new(),
     };
+    let request_id = parse_request_id(map.get("request_id"))?;
+    let kind = match word {
+        KindWord::Buttons => DialogKind::Buttons(parse_buttons(map, drops)?),
+        KindWord::Input => DialogKind::Input {
+            placeholder: optional_string(map, "placeholder")?,
+            value: optional_string(map, "value")?,
+        },
+        KindWord::Pick => DialogKind::Pick {
+            items: parse_items(map.get("items"), drops)?,
+        },
+    };
+    Ok(DialogSpec {
+        title: title.to_owned(),
+        body,
+        request_id,
+        kind,
+    })
+}
+
+/// The button kind's part of a dialog table: the `buttons` list,
+/// one to three, unique non-empty ids.
+fn parse_buttons(
+    map: &serde_json::Map<String, serde_json::Value>,
+    drops: &mut Vec<String>,
+) -> Result<Vec<DialogButton>, DialogError> {
+    const BUTTON_KEYS: [&str; 4] = ["id", "label", "class", "style"];
     let Some(buttons) = map.get("buttons") else {
         return Err(DialogError::WrongType("buttons"));
     };
@@ -486,23 +645,7 @@ pub fn parse_dialog(
             .get("label")
             .and_then(serde_json::Value::as_str)
             .ok_or(DialogError::WrongType("label"))?;
-        let class = match map.get("class") {
-            Some(raw) => Some(
-                raw.as_str()
-                    .ok_or(DialogError::WrongType("class"))?
-                    .to_owned(),
-            ),
-            None => None,
-        };
-        let mut style = Vec::new();
-        if let Some(table) = map.get("style") {
-            if table.as_object().is_none() {
-                return Err(DialogError::WrongType("style"));
-            }
-            let parsed = crate::core::style_engine::parse_declarations(table);
-            drops.extend(parsed.drops);
-            style = parsed.declarations;
-        }
+        let (class, style) = parse_hooks(map, drops)?;
         parsed.push(DialogButton {
             id: id.to_owned(),
             label: label.to_owned(),
@@ -510,11 +653,125 @@ pub fn parse_dialog(
             style,
         });
     }
-    Ok(DialogSpec {
-        title: title.to_owned(),
-        body,
-        buttons: parsed,
-    })
+    Ok(parsed)
+}
+
+/// The pick kind's part of a dialog table: the `items` list, one to
+/// [`MAX_PICK_ITEMS`], unique non-empty ids, in declaration order.
+fn parse_items(
+    raw: Option<&serde_json::Value>,
+    drops: &mut Vec<String>,
+) -> Result<Vec<DialogItem>, DialogError> {
+    const ITEM_KEYS: [&str; 4] = ["id", "label", "class", "style"];
+    let Some(raw) = raw else {
+        return Err(DialogError::WrongType("items"));
+    };
+    // Lua's empty table rides as an empty object (see
+    // [`parse_spans`]), so zero items lands on the count rule's own
+    // error.
+    let items = match raw {
+        serde_json::Value::Array(items) => items,
+        serde_json::Value::Object(map) if map.is_empty() => {
+            return Err(DialogError::BadItemCount(0));
+        }
+        _ => return Err(DialogError::WrongType("items")),
+    };
+    // The count rule runs before any allocation, so an oversized
+    // list costs nothing to refuse.
+    if items.is_empty() || items.len() > MAX_PICK_ITEMS {
+        return Err(DialogError::BadItemCount(items.len()));
+    }
+    let mut parsed = Vec::with_capacity(items.len());
+    let mut seen = std::collections::HashSet::new();
+    for item in items {
+        let map = item.as_object().ok_or(DialogError::WrongType("item"))?;
+        for key in map.keys() {
+            if !ITEM_KEYS.contains(&key.as_str()) {
+                return Err(DialogError::UnknownKey(key.clone()));
+            }
+        }
+        let id = map
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(DialogError::WrongType("id"))?;
+        if id.is_empty() {
+            return Err(DialogError::EmptyItemId);
+        }
+        if !seen.insert(id.to_owned()) {
+            return Err(DialogError::DuplicateItem(id.to_owned()));
+        }
+        let label = map
+            .get("label")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(DialogError::WrongType("label"))?;
+        let (class, style) = parse_hooks(map, drops)?;
+        parsed.push(DialogItem {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            class,
+            style,
+        });
+    }
+    Ok(parsed)
+}
+
+/// The optional `request_id`: a non-empty string of at most
+/// [`MAX_REQUEST_ID_CHARS`] characters.
+fn parse_request_id(raw: Option<&serde_json::Value>) -> Result<Option<String>, DialogError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let id = raw.as_str().ok_or(DialogError::WrongType("request_id"))?;
+    if id.is_empty() {
+        return Err(DialogError::EmptyRequestId);
+    }
+    let length = id.chars().count();
+    if length > MAX_REQUEST_ID_CHARS {
+        return Err(DialogError::LongRequestId(length));
+    }
+    Ok(Some(id.to_owned()))
+}
+
+/// An optional string key: absent is `None`, and anything but a
+/// string is the key's own type error.
+fn optional_string(
+    map: &serde_json::Map<String, serde_json::Value>,
+    key: &'static str,
+) -> Result<Option<String>, DialogError> {
+    match map.get(key) {
+        Some(raw) => raw
+            .as_str()
+            .map(|text| Some(text.to_owned()))
+            .ok_or(DialogError::WrongType(key)),
+        None => Ok(None),
+    }
+}
+
+/// The style hooks a button and a pick item share: the optional
+/// `class` and the inline `style` table, parsed by the engine's one
+/// validator. A bad entry drops its line, the rest stands.
+fn parse_hooks(
+    map: &serde_json::Map<String, serde_json::Value>,
+    drops: &mut Vec<String>,
+) -> Result<(Option<String>, Vec<Declaration>), DialogError> {
+    let class = match map.get("class") {
+        Some(raw) => Some(
+            raw.as_str()
+                .ok_or(DialogError::WrongType("class"))?
+                .to_owned(),
+        ),
+        None => None,
+    };
+    let mut style = Vec::new();
+    if let Some(table) = map.get("style") {
+        if table.as_object().is_none() {
+            return Err(DialogError::WrongType("style"));
+        }
+        let parsed = crate::core::style_engine::parse_declarations(table);
+        drops.extend(parsed.drops);
+        style = parsed.declarations;
+    }
+    Ok((class, style))
 }
 
 /// One panel view's row (panel-slot spec): the row's spans — the
@@ -683,6 +940,13 @@ pub fn parse_panel_content(
     Ok(PanelContent::Rows { rows: parsed })
 }
 
+/// One interactive slot's report, riding [`SLOT_EVENT`] over the bus:
+/// which surface's slot, which element inside its content, which
+/// interaction. The payload's four keys are closed — a handler
+/// receives exactly these and nothing else (the headless proof is
+/// this module's event-path test). A dialog's answer adds up to two
+/// optional keys and carries neither on any other event (the second
+/// event-path test).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotEvent {
     /// The slot surface that produced the event (`"status"`,
@@ -695,6 +959,14 @@ pub struct SlotEvent {
     /// The interaction kind — the consumer surfaces grow their own
     /// closed sets (`press`, `dismiss`, …) as they land.
     pub kind: String,
+    /// The dialog's `request_id`, echoed in every event that dialog
+    /// emits; absent when the script gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// What the user typed, riding `input:submit` only; absent on
+    /// every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 #[cfg(test)]
@@ -1224,6 +1496,8 @@ end)";
             slot: "net".to_owned(),
             element_id: "toggle".to_owned(),
             kind: "press".to_owned(),
+            request_id: None,
+            value: None,
         };
         // The existing LuaHostHandle::emit arm — the event-hooks
         // precedent, no new inbound host command.
@@ -1241,6 +1515,77 @@ end)";
                 .iter()
                 .any(|line| line.contains("slot-event payload exact")),
             "the handler must receive exactly the four documented keys with their values: {lines:?}"
+        );
+    }
+
+    /// The input and pick words' fixture: one `slot-event` listener
+    /// that prints each payload's kind and its sorted key list, so
+    /// the Rust side asserts the count and the names in Lua, where
+    /// both are observable.
+    const KEY_LIST_LISTENER: &str = "\
+d.on('slot-event', function(p)
+  local keys = {}
+  for key in pairs(p) do keys[#keys + 1] = key end
+  table.sort(keys)
+  print(p.kind .. ' carries ' .. table.concat(keys, ' '))
+end)";
+
+    #[test]
+    fn the_input_and_pick_words_cross_the_bus_with_their_documented_keys() {
+        let dir = TempDir::new("dialog-kinds");
+        fs::create_dir_all(dir.0.join("listener")).expect("the plugin dir");
+        fs::write(
+            dir.0.join("listener").join("plugin.lua"),
+            format!("{PORT}\n{KEY_LIST_LISTENER}"),
+        )
+        .expect("the fixture writes");
+        let host = LuaHost::new(&dir.0);
+        let dialog_event = |kind: &str, request_id: Option<&str>, value: Option<&str>| SlotEvent {
+            surface: "dialog".to_owned(),
+            slot: "dialog".to_owned(),
+            element_id: String::new(),
+            kind: kind.to_owned(),
+            request_id: request_id.map(str::to_owned),
+            value: value.map(str::to_owned),
+        };
+        let events = [
+            dialog_event("input:submit", Some("new-branch"), Some("feature/x")),
+            dialog_event("input:dismiss", Some("new-branch"), None),
+            dialog_event("pick:select", Some("pick-target"), None),
+            dialog_event("pick:dismiss", Some("pick-target"), None),
+            dialog_event("input:submit", None, Some("feature/x")),
+            dialog_event("pick:select", None, None),
+            dialog_event("press", None, None),
+        ];
+        for event in &events {
+            host.handle().emit(
+                SLOT_EVENT,
+                serde_json::to_value(event).expect("the payload serializes"),
+            );
+        }
+        // The host thread dispatches in order, so the last word ends
+        // the run: `press` is the only event carrying that kind.
+        let lines = log_until(
+            &host,
+            |line| line.contains("press carries"),
+            Duration::from_secs(5),
+        );
+        let carried: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| line.split_once(" carries ").map(|(_, keys)| keys))
+            .collect();
+        assert_eq!(
+            carried,
+            [
+                "element_id kind request_id slot surface value",
+                "element_id kind request_id slot surface",
+                "element_id kind request_id slot surface",
+                "element_id kind request_id slot surface",
+                "element_id kind slot surface value",
+                "element_id kind slot surface",
+                "element_id kind slot surface",
+            ],
+            "each word carries exactly its documented keys, in dispatch order"
         );
     }
 
@@ -1271,13 +1616,16 @@ end)";
             spec.body[0].style,
             vec![Declaration::Color(SlotColor::Token("green".to_owned()))]
         );
-        assert_eq!(spec.buttons.len(), 2);
+        let DialogKind::Buttons(buttons) = &spec.kind else {
+            panic!("a table with no kind word is the button dialog");
+        };
+        assert_eq!(buttons.len(), 2);
         assert_eq!(
-            spec.buttons[0].class,
+            buttons[0].class,
             Some("accent".to_owned()),
             "the accent class parses"
         );
-        assert!(spec.buttons[1].class.is_none());
+        assert!(buttons[1].class.is_none());
         assert_eq!(
             drops,
             vec![
@@ -1301,7 +1649,10 @@ end)";
         )
         .expect("parses");
         assert!(spec.body.is_empty());
-        assert_eq!(spec.buttons.len(), 1);
+        let DialogKind::Buttons(buttons) = &spec.kind else {
+            panic!("a table with no kind word is the button dialog");
+        };
+        assert_eq!(buttons.len(), 1);
     }
 
     #[test]
@@ -1426,6 +1777,365 @@ end)";
             serde_json::from_slice(&serde_json::to_vec(&spec).expect("serializes"))
                 .expect("round-trips");
         assert_eq!(back, spec);
+    }
+
+    // --- the input and pick kinds (input-slot, IS1) ---
+
+    #[test]
+    fn an_input_dialog_parses_with_its_placeholder_and_request_id() {
+        // The input-slot spec's own example.
+        let mut drops = Vec::new();
+        let spec = parse_dialog(
+            &json!({
+                "kind": "input",
+                "title": "New branch",
+                "body": [{ "text": "The branch will track origin/main." }],
+                "placeholder": "feature/…",
+                "request_id": "new-branch",
+            }),
+            &mut drops,
+        )
+        .expect("the spec's input example parses");
+        assert!(drops.is_empty(), "{drops:?}");
+        assert_eq!(spec.title, "New branch");
+        assert_eq!(spec.body[0].text, "The branch will track origin/main.");
+        assert_eq!(spec.request_id.as_deref(), Some("new-branch"));
+        assert_eq!(
+            spec.kind,
+            DialogKind::Input {
+                placeholder: Some("feature/…".to_owned()),
+                value: None,
+            }
+        );
+    }
+
+    #[test]
+    fn an_input_dialog_seeds_its_field_from_value() {
+        let spec = parse_dialog(
+            &json!({ "kind": "input", "title": "Rename", "value": "main" }),
+            &mut Vec::new(),
+        )
+        .expect("parses");
+        assert_eq!(
+            spec.kind,
+            DialogKind::Input {
+                placeholder: None,
+                value: Some("main".to_owned()),
+            }
+        );
+        assert_eq!(spec.request_id, None, "the request_id is optional");
+    }
+
+    #[test]
+    fn a_pick_dialog_parses_its_items_in_declaration_order() {
+        // The input-slot spec's own example, with the style hooks on
+        // the second row: the class carries, the inline table parses
+        // by the engine's one validator (a bad entry drops its line).
+        let mut drops = Vec::new();
+        let spec = parse_dialog(
+            &json!({
+                "kind": "pick",
+                "title": "Deploy where?",
+                "items": [
+                    { "id": "staging", "label": "Staging" },
+                    { "id": "prod", "label": "Production", "class": "danger",
+                      "style": { "font-weight": "bold", "frob": "y" } },
+                ],
+                "request_id": "pick-target",
+            }),
+            &mut drops,
+        )
+        .expect("the spec's pick example parses");
+        assert_eq!(spec.request_id.as_deref(), Some("pick-target"));
+        let DialogKind::Pick { items } = &spec.kind else {
+            panic!("a pick table parses as Pick");
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "staging");
+        assert_eq!(items[0].label, "Staging");
+        assert_eq!(items[0].class, None);
+        assert_eq!(items[0].style, Vec::new());
+        assert_eq!(items[1].id, "prod");
+        assert_eq!(items[1].label, "Production");
+        assert_eq!(items[1].class, Some("danger".to_owned()));
+        assert_eq!(
+            items[1].style,
+            vec![Declaration::Weight(
+                crate::core::style_engine::FontWeight::Bold
+            )]
+        );
+        assert_eq!(
+            drops,
+            vec!["ignoring unknown style property 'frob'".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_button_dialog_takes_a_request_id_and_none_of_the_new_kinds_keys() {
+        let spec = parse_dialog(
+            &json!({
+                "title": "Ping",
+                "request_id": "ping-1",
+                "buttons": [{ "id": "ok", "label": "OK" }],
+            }),
+            &mut Vec::new(),
+        )
+        .expect("the request_id is optional on the button kind too");
+        assert_eq!(spec.request_id.as_deref(), Some("ping-1"));
+        assert!(matches!(spec.kind, DialogKind::Buttons(buttons) if buttons.len() == 1));
+        for key in ["placeholder", "value", "items"] {
+            let mut table = json!({
+                "title": "Ping",
+                "buttons": [{ "id": "ok", "label": "OK" }],
+            });
+            table[key] = json!(1);
+            assert_eq!(
+                parse_dialog(&table, &mut Vec::new()).expect_err("a new kind's key rejects"),
+                DialogError::UnknownKey(key.to_owned()),
+                "'{key}' belongs to another kind"
+            );
+        }
+    }
+
+    #[test]
+    fn every_input_and_pick_bad_shape_yields_its_typed_error() {
+        let rejected = |table: serde_json::Value| {
+            parse_dialog(&table, &mut Vec::new()).expect_err("a bad shape rejects")
+        };
+
+        // The kind word: one outside the closed two, the button
+        // kind's non-existent word, and a non-string.
+        assert_eq!(
+            rejected(json!({ "kind": "text", "title": "t" })),
+            DialogError::BadDialogKind("text".to_owned())
+        );
+        assert_eq!(
+            rejected(json!({
+                "kind": "buttons", "title": "t",
+                "buttons": [{ "id": "a", "label": "A" }],
+            })),
+            DialogError::BadDialogKind("buttons".to_owned())
+        );
+        assert_eq!(
+            rejected(json!({ "kind": 3, "title": "t" })),
+            DialogError::WrongType("kind")
+        );
+
+        // A key that belongs to another kind.
+        assert_eq!(
+            rejected(json!({
+                "kind": "input", "title": "t",
+                "buttons": [{ "id": "a", "label": "A" }],
+            })),
+            DialogError::UnknownKey("buttons".to_owned())
+        );
+        assert_eq!(
+            rejected(json!({
+                "kind": "pick", "title": "t", "items": [{ "id": "a", "label": "A" }],
+                "buttons": [{ "id": "b", "label": "B" }],
+            })),
+            DialogError::UnknownKey("buttons".to_owned())
+        );
+        assert_eq!(
+            rejected(json!({
+                "kind": "pick", "title": "t", "items": [{ "id": "a", "label": "A" }],
+                "placeholder": "hint",
+            })),
+            DialogError::UnknownKey("placeholder".to_owned())
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "input", "title": "t", "items": [] })),
+            DialogError::UnknownKey("items".to_owned())
+        );
+
+        // The items list: missing, wrong-typed, a non-empty object.
+        assert_eq!(
+            rejected(json!({ "kind": "pick", "title": "t" })),
+            DialogError::WrongType("items")
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "pick", "title": "t", "items": "staging" })),
+            DialogError::WrongType("items")
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "pick", "title": "t", "items": { "a": 1 } })),
+            DialogError::WrongType("items")
+        );
+
+        // One item: not an object, an unknown key, the id and label rules.
+        assert_eq!(
+            rejected(json!({ "kind": "pick", "title": "t", "items": ["staging"] })),
+            DialogError::WrongType("item")
+        );
+        assert_eq!(
+            rejected(json!({
+                "kind": "pick", "title": "t",
+                "items": [{ "id": "a", "label": "A", "bogus": 1 }],
+            })),
+            DialogError::UnknownKey("bogus".to_owned())
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "pick", "title": "t", "items": [{ "label": "A" }] })),
+            DialogError::WrongType("id")
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "pick", "title": "t", "items": [{ "id": "a" }] })),
+            DialogError::WrongType("label")
+        );
+        assert_eq!(
+            rejected(json!({
+                "kind": "pick", "title": "t",
+                "items": [{ "id": "a", "label": "A" }, { "id": "a", "label": "B" }],
+            })),
+            DialogError::DuplicateItem("a".to_owned())
+        );
+        assert_eq!(
+            rejected(
+                json!({ "kind": "pick", "title": "t", "items": [{ "id": "", "label": "A" }] })
+            ),
+            DialogError::EmptyItemId
+        );
+        assert_eq!(
+            rejected(json!({
+                "kind": "pick", "title": "t",
+                "items": [{ "id": "a", "label": "A", "class": ["danger"] }],
+            })),
+            DialogError::WrongType("class")
+        );
+
+        // The input's two options and the request_id, wrong-typed.
+        assert_eq!(
+            rejected(json!({ "kind": "input", "title": "t", "placeholder": 3 })),
+            DialogError::WrongType("placeholder")
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "input", "title": "t", "value": ["main"] })),
+            DialogError::WrongType("value")
+        );
+        assert_eq!(
+            rejected(json!({
+                "title": "t", "request_id": 7,
+                "buttons": [{ "id": "a", "label": "A" }],
+            })),
+            DialogError::WrongType("request_id")
+        );
+
+        // An empty request_id is no correlation key.
+        assert_eq!(
+            rejected(json!({
+                "title": "t", "request_id": "",
+                "buttons": [{ "id": "a", "label": "A" }],
+            })),
+            DialogError::EmptyRequestId
+        );
+        assert_eq!(
+            rejected(json!({ "kind": "input", "title": "t", "request_id": "" })),
+            DialogError::EmptyRequestId
+        );
+    }
+
+    #[test]
+    fn the_item_count_rule_bounds_a_pick_at_one_to_fifty() {
+        assert_eq!(MAX_PICK_ITEMS, 50, "the picked cap stands");
+        let pick = |count: usize| {
+            json!({
+                "kind": "pick",
+                "title": "t",
+                "items": (0..count)
+                    .map(|n| json!({ "id": format!("item-{n}"), "label": "row" }))
+                    .collect::<Vec<_>>(),
+            })
+        };
+        assert!(
+            parse_dialog(&pick(MAX_PICK_ITEMS), &mut Vec::new()).is_ok(),
+            "exactly the cap parses"
+        );
+        assert_eq!(
+            parse_dialog(&pick(MAX_PICK_ITEMS + 1), &mut Vec::new())
+                .expect_err("one past the cap rejects"),
+            DialogError::BadItemCount(MAX_PICK_ITEMS + 1)
+        );
+        // Zero, in both forms a script can write: the empty array and
+        // Lua's empty table (see `parse_spans`).
+        assert_eq!(
+            parse_dialog(
+                &json!({ "kind": "pick", "title": "t", "items": [] }),
+                &mut Vec::new()
+            )
+            .expect_err("an empty array rejects"),
+            DialogError::BadItemCount(0)
+        );
+        assert_eq!(
+            parse_dialog(
+                &json!({ "kind": "pick", "title": "t", "items": {} }),
+                &mut Vec::new()
+            )
+            .expect_err("the Lua empty table rejects"),
+            DialogError::BadItemCount(0)
+        );
+    }
+
+    #[test]
+    fn the_request_id_rule_bounds_it_at_sixty_four_characters() {
+        assert_eq!(MAX_REQUEST_ID_CHARS, 64, "the house id length stands");
+        let button = |request_id: String| {
+            json!({
+                "title": "t", "request_id": request_id,
+                "buttons": [{ "id": "ok", "label": "OK" }],
+            })
+        };
+        assert!(
+            parse_dialog(&button("r".repeat(MAX_REQUEST_ID_CHARS)), &mut Vec::new()).is_ok(),
+            "exactly the cap parses"
+        );
+        assert_eq!(
+            parse_dialog(
+                &button("r".repeat(MAX_REQUEST_ID_CHARS + 1)),
+                &mut Vec::new()
+            )
+            .expect_err("one past the cap rejects"),
+            DialogError::LongRequestId(MAX_REQUEST_ID_CHARS + 1)
+        );
+        // The cap counts characters, not bytes.
+        assert!(
+            parse_dialog(&button("é".repeat(MAX_REQUEST_ID_CHARS)), &mut Vec::new()).is_ok(),
+            "sixty-four multibyte characters parse"
+        );
+    }
+
+    #[test]
+    fn an_input_and_a_pick_spec_round_trip_through_serde() {
+        for table in [
+            json!({
+                "kind": "input", "title": "New branch", "placeholder": "feature/…",
+                "value": "main", "request_id": "new-branch",
+            }),
+            json!({
+                "kind": "pick", "title": "Deploy where?",
+                "items": [{ "id": "prod", "label": "Production", "class": "danger" }],
+            }),
+        ] {
+            let spec = parse_dialog(&table, &mut Vec::new()).expect("parses");
+            let back: DialogSpec =
+                serde_json::from_slice(&serde_json::to_vec(&spec).expect("serializes"))
+                    .expect("round-trips");
+            assert_eq!(back, spec, "for {table}");
+        }
+    }
+
+    #[test]
+    fn an_absent_request_id_serializes_absent_not_null() {
+        let spec = parse_dialog(
+            &json!({ "title": "Ping", "buttons": [{ "id": "ok", "label": "OK" }] }),
+            &mut Vec::new(),
+        )
+        .expect("parses");
+        let bytes = serde_json::to_vec(&spec).expect("serializes");
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("request_id"),
+            "an unset key is absent, never a null: {}",
+            String::from_utf8_lossy(&bytes)
+        );
     }
 
     // --- the panel vocabulary (panel-slot, PS1) ---
@@ -1648,6 +2358,8 @@ end)";
             slot: "net".to_owned(),
             element_id: "toggle".to_owned(),
             kind: "press".to_owned(),
+            request_id: None,
+            value: None,
         };
         let value = serde_json::to_value(&event).expect("serializes");
         let keys: Vec<&str> = value
@@ -1659,6 +2371,81 @@ end)";
         assert_eq!(keys, ["surface", "slot", "element_id", "kind"]);
         let back: SlotEvent = serde_json::from_value(value).expect("round-trips");
         assert_eq!(back, event);
+    }
+
+    #[test]
+    fn a_submit_event_serializes_exactly_its_six_keys() {
+        let event = SlotEvent {
+            surface: "dialog".to_owned(),
+            slot: "dialog".to_owned(),
+            element_id: String::new(),
+            kind: "input:submit".to_owned(),
+            request_id: Some("new-branch".to_owned()),
+            value: Some("feature/x".to_owned()),
+        };
+        let value = serde_json::to_value(&event).expect("serializes");
+        let keys: Vec<&str> = value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "surface",
+                "slot",
+                "element_id",
+                "kind",
+                "request_id",
+                "value"
+            ]
+        );
+        let back: SlotEvent = serde_json::from_value(value).expect("round-trips");
+        assert_eq!(back, event);
+    }
+
+    #[test]
+    fn a_pick_event_serializes_exactly_its_five_keys() {
+        let event = SlotEvent {
+            surface: "dialog".to_owned(),
+            slot: "dialog".to_owned(),
+            element_id: "prod".to_owned(),
+            kind: "pick:select".to_owned(),
+            request_id: Some("pick-target".to_owned()),
+            value: None,
+        };
+        let value = serde_json::to_value(&event).expect("serializes");
+        let keys: Vec<&str> = value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            ["surface", "slot", "element_id", "kind", "request_id"]
+        );
+    }
+
+    #[test]
+    fn a_submit_without_a_request_id_serializes_exactly_its_five_keys() {
+        let event = SlotEvent {
+            surface: "dialog".to_owned(),
+            slot: "dialog".to_owned(),
+            element_id: String::new(),
+            kind: "input:submit".to_owned(),
+            request_id: None,
+            value: Some("feature/x".to_owned()),
+        };
+        let value = serde_json::to_value(&event).expect("serializes");
+        let keys: Vec<&str> = value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["surface", "slot", "element_id", "kind", "value"]);
     }
 
     // --- the vocabulary pin (the every_config_key_is_documented
