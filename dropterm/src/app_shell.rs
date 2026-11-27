@@ -2029,7 +2029,7 @@ impl Shell {
     /// the decision inputs moved. The dir is a parameter so a pin can
     /// aim the reload at a scratch store, never the real one.
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
-        let config = DropTermConfig::load_from(dir);
+        let config = DropTermConfig::reload_from(dir, &self.config);
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -10734,6 +10734,101 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::X11Window);
+    /// The live reload's law (`docs/configuration.md`, "How edits
+    /// apply"): a section file that does not parse right now changes
+    /// nothing while the app runs. The last good values stay in
+    /// effect, the file stays where the editor left it, and nothing
+    /// is moved aside: the startup read's quarantine is the startup
+    /// read's alone.
+    #[gpui::test]
+    fn a_live_reload_keeps_the_last_good_config_over_a_file_that_does_not_parse(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let config = DropTermConfig {
+            panel_rail_enabled: true,
+            ..DropTermConfig::default()
+        };
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, config);
+        let store = ScratchDir::new("live-reload-broken");
+        let section = store.0.join("config.ron");
+        std::fs::write(&section, "((").expect("the fixture writes the broken file");
+
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+
+        let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(rail_stands, "the last good values stay in effect");
+        let on_disk = std::fs::read_to_string(&section).expect("the file is still there");
+        assert_eq!(on_disk, "((", "the file stays where the editor left it");
+        assert!(
+            !store.0.join("config.ron.bak").exists(),
+            "nothing is moved aside while the app runs"
+        );
+    }
+
+    /// The same law for a deleted file: nothing changes until the
+    /// next start, and the reload writes nothing back.
+    #[gpui::test]
+    fn a_live_reload_keeps_the_last_good_config_over_a_deleted_file(cx: &mut gpui::TestAppContext) {
+        let config = DropTermConfig {
+            panel_rail_enabled: true,
+            ..DropTermConfig::default()
+        };
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, config);
+        let store = ScratchDir::new("live-reload-deleted");
+
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+
+        let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(rail_stands, "the last good values stay in effect");
+        assert!(
+            !store.0.join("config.ron").exists(),
+            "the reload writes nothing back"
+        );
+    }
+
+    /// The other half of the law: the hold ends the moment the file
+    /// parses again, and the corrected values apply.
+    #[gpui::test]
+    fn a_live_reload_applies_the_file_once_it_parses_again(cx: &mut gpui::TestAppContext) {
+        let config = DropTermConfig {
+            panel_rail_enabled: true,
+            ..DropTermConfig::default()
+        };
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, config);
+        let store = ScratchDir::new("live-reload-corrected");
+        let section = store.0.join("config.ron");
+        std::fs::write(&section, "((").expect("the fixture writes the broken file");
+
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+        let held = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(held, "held while the file does not parse");
+
+        dropterm::core::config::store::save_atomic(&section, &DropTermConfig::default())
+            .expect("the editor saves a file that parses");
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+
+        let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(!rail_stands, "the corrected file's values apply");
     }
 
     #[test]
