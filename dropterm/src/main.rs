@@ -273,9 +273,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     // The manifest/graph pins (gpui-scaffold Task 1): the ruled pin is
-    // exact, wayland-only, and the dependency graph never grows an
-    // edge to the Kit's aggregates — so a careless bump fails `just
-    // check` instead of shipping.
+    // exact with both Linux backends, and the dependency graph never
+    // grows an edge to the Kit's aggregates — so a careless bump fails
+    // `just check` instead of shipping.
 
     use super::{check_mode_from_env, setup_pane_env};
     use std::process::Command;
@@ -331,14 +331,17 @@ mod tests {
     }
 
     #[test]
-    fn the_ruled_gpui_pins_are_exact_and_wayland_only() {
+    fn the_ruled_gpui_pins_are_exact_with_both_backends() {
         let text = manifest();
         // The pin (plan open question item 8, ruled 2026-11-13):
         // published crates, never a zed git pin — gpui-pre exact at
-        // 0.3.12, default features off, wayland + font-kit only, and
-        // the platform crate exact at the same version with wayland
-        // (the consumer-side switch into the Linux crate's wayland
-        // backend).
+        // 0.3.12, default features off. The feature set is ruling S3's
+        // (2026-11-27) over that ruling's "wayland only": the x11
+        // backend is compiled in beside wayland, so an X11 session
+        // boots window mode. Each list is pinned whole, so a dropped
+        // word and a stray one fail alike — and the stray one to keep
+        // out is `windows-manifest`, which gpui-pre's default set
+        // carries.
         let gpui = text
             .lines()
             .find(|l| l.contains("package = \"gpui-pre\""))
@@ -349,11 +352,11 @@ mod tests {
         );
         assert!(
             gpui.contains("default-features = false"),
-            "defaults off (x11 & friends never enter): {gpui}"
+            "defaults off (the default set carries windows-manifest): {gpui}"
         );
         assert!(
-            gpui.contains("features = [\"wayland\", \"font-kit\"]"),
-            "wayland + font-kit, the Kit's own set: {gpui}"
+            gpui.contains("features = [\"wayland\", \"x11\", \"font-kit\"]"),
+            "wayland + x11 + font-kit, the whole list and nothing else: {gpui}"
         );
         let platform = text
             .lines()
@@ -364,14 +367,9 @@ mod tests {
             "platform pin rides the same exact version: {platform}"
         );
         assert!(
-            platform.contains("\"wayland\""),
-            "the wayland backend is selected: {platform}"
+            platform.contains("features = [\"wayland\", \"x11\"]"),
+            "both backends are selected — the platform crate's x11 is the switch that compiles it: {platform}"
         );
-        // The spec's boundary: never GPUI's x11/macOS features —
-        // Phase 4–5 own those.
-        for line in text.lines().filter(|l| l.contains("gpui-pre")) {
-            assert!(!line.contains("x11"), "no x11 feature: {line}");
-        }
     }
 
     #[test]
