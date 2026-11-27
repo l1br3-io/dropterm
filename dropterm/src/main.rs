@@ -129,15 +129,23 @@ fn setup_pane_env() {
     alacritty_terminal::tty::setup_env();
 }
 
+/// The launch's first log line. It is printed once the startup
+/// dispatch has decided, so that it can name the surface strategy the
+/// launch boots under. A `--is-visible` query exits before that point
+/// and prints nothing but its answer.
+fn boot_line(verdict: transport::Verdict) -> String {
+    format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
+}
+
 fn main() {
     pin_malloc_trim_threshold();
     setup_pane_env();
-    println!("dropterm: booting on the gpui-pre 0.3.12 pin (wayland)");
     let args = cli::Args::parse();
     // The query path exits before any bus-name attempt and before the
-    // guard's probe: it creates no surfaces, and its not-running answer
-    // is truthful because the guard keeps an unsupported session from
-    // ever hosting an instance (the frontend's ordering, kept).
+    // dispatch reads the environment: it creates no surfaces, and its
+    // not-running answer is truthful because the dispatch keeps an
+    // unbootable session from ever hosting an instance (the
+    // frontend's ordering, kept).
     if args.is_visible {
         let (visible, code) = dbus_state::is_visible_decision(transport::query_visibility());
         println!("{visible}");
@@ -145,10 +153,12 @@ fn main() {
     }
     // The startup dispatch, before any GPUI initialization — the
     // probe takes its connection from the environment before the
-    // platform reads it, and a session with no Wayland connection at
-    // all never reaches the toolkit. The verdict it returns is the
-    // surface strategy the executor runs under.
+    // platform reads it, and a session that names no display server,
+    // or names a Wayland display the probe cannot reach, never
+    // reaches the toolkit. The verdict it returns is the surface
+    // strategy the executor runs under.
     let surface_mode = startup::surface_mode_or_exit();
+    println!("{}", boot_line(surface_mode));
 
     // The control bus's launch half: on a throwaway connection decide
     // whether this launch is the instance (the ownership itself is
@@ -369,6 +379,26 @@ mod tests {
         assert!(
             platform.contains("features = [\"wayland\", \"x11\"]"),
             "both backends are selected — the platform crate's x11 is the switch that compiles it: {platform}"
+        );
+    }
+
+    #[test]
+    fn the_boot_line_names_the_verdict_the_launch_boots_under() {
+        // The launch's first log line says which surface strategy this
+        // launch runs, on every desktop, because it is printed once
+        // the dispatch has decided.
+        use dropterm::core::transport::Verdict;
+        assert_eq!(
+            super::boot_line(Verdict::LayerShell),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (LayerShell)"
+        );
+        assert_eq!(
+            super::boot_line(Verdict::PlainWindow),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (PlainWindow)"
+        );
+        assert_eq!(
+            super::boot_line(Verdict::X11Window),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (X11Window)"
         );
     }
 

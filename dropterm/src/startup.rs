@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The GPUI frontend's startup dispatch: the surface-strategy
-//! decision, run before any GPUI initialization — the registry probe
-//! on this binary's own wayland-client connection, core's verdict,
-//! and the refuse-and-exit branch for the one unbootable session (no
-//! Wayland connection at all), with the same message and exit code
-//! the guard era kept. A Wayland session without
-//! `zwlr_layer_shell_v1` returns [`Verdict::PlainWindow`] and boots
-//! the plain-window strategy; only the probe's error arm refuses.
+//! decision, run before any GPUI initialization. It asks the
+//! session's two variables first, the way GPUI's own backend choice
+//! does, and only a Wayland session is probed:
+//!
+//! - `WAYLAND_DISPLAY` set: the registry probe on this binary's own
+//!   wayland-client connection, and core's verdict. A session without
+//!   `zwlr_layer_shell_v1` returns [`Verdict::PlainWindow`] and boots
+//!   window mode.
+//! - else `DISPLAY` set: [`Verdict::X11Window`], with no probe of any
+//!   kind. GPUI connects to the X server itself.
+//!
+//! Two sessions refuse, each with a message that names its cause, the
+//! known-issues link, and exit 1: one that names no display server at
+//! all, and one whose `WAYLAND_DISPLAY` the probe cannot reach.
 
 use wayland_client::globals::{self, GlobalListContents};
 use wayland_client::protocol::wl_registry;
@@ -36,9 +43,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for RegistryProbe {
 
 /// Probe the session before any surface or toolkit exists: connect to
 /// Wayland, enumerate the registry once, and hand the interface names
-/// to core's verdict. A failure to connect or roundtrip is an error —
-/// a session with no Wayland at all is one of the unsupported cases,
-/// so the reason travels back with the verdict for the startup error.
+/// to core's verdict. A failure to connect or roundtrip is an error:
+/// the dispatch reports it as the unreachable-display refusal, so the
+/// reason travels back with the verdict.
 pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     let conn = Connection::connect_to_env().map_err(|err| err.to_string())?;
     let (globals, _queue) =
@@ -51,17 +58,21 @@ pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     Ok(transport::verdict(&names))
 }
 
-/// The startup dispatch: probe the session and return the surface
-/// strategy it boots under. Refuses — core's unsupported-startup
-/// error naming the missing protocol, linking the docs, carrying the
-/// probe's reason, then exit 1 — only where the probe could not even
-/// ask: a session with no Wayland connection at all. Both verdicts
-/// are bootable; the caller threads the choice into the executor.
+/// The startup dispatch: read the session, decide, and return the
+/// surface strategy it boots under. This is the launch path's one
+/// read of the environment, and the caller reaches it only after the
+/// `--is-visible` query has exited, so the query never reads it. The
+/// decision itself is core's and pure; the probe is this module's.
+/// Either refusal prints its message and exits 1.
 pub(crate) fn surface_mode_or_exit() -> Verdict {
-    match startup_verdict() {
+    let session = transport::detect_session(
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+        std::env::var_os("DISPLAY").as_deref(),
+    );
+    match transport::dispatch(session, startup_verdict) {
         Ok(mode) => mode,
-        Err(reason) => {
-            eprintln!("{}", transport::unsupported_startup_error(Some(&reason)));
+        Err(refusal) => {
+            eprintln!("{}", refusal.message());
             std::process::exit(1);
         }
     }
@@ -72,21 +83,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_dispatch_refusal_is_core_message_plus_exit_one_shape() {
-        // The refusal (now the probe's error arm alone) keeps the
-        // guard-era contract: the message is exactly core's —
-        // protocol named, docs linked, the probe reason riding only
-        // when the probe could not even ask — and the exit is 1. The
-        // refuse arm itself calls exit(1), so what is testable
-        // headless is that each refusal message is core's function of
-        // its reason arm.
-        let asked_and_no = transport::unsupported_startup_error(None);
-        assert!(asked_and_no.contains("zwlr_layer_shell_v1"));
-        assert!(
-            !asked_and_no.contains("(probe:"),
-            "no probe reason: {asked_and_no}"
-        );
-        let cannot_ask = transport::unsupported_startup_error(Some("no wayland socket"));
-        assert!(cannot_ask.contains("(probe: no wayland socket)"));
+    fn both_refusals_share_the_startup_refusals_shape() {
+        // The refuse arm prints the message and exits 1. The exit is
+        // not testable headless; the message is. Both refusals read
+        // as one line of DropTerm's: it opens with the program's name
+        // and ends at the known-issues page. Their wording is pinned
+        // beside `Refusal` in core.
+        let refusals = [
+            transport::Refusal::NoDisplay,
+            transport::Refusal::UnreachableWaylandDisplay {
+                reason: "no wayland socket".into(),
+            },
+        ];
+        for refusal in refusals {
+            let message = refusal.message();
+            assert!(message.starts_with("dropterm: "), "{message}");
+            assert!(
+                message.ends_with("https://l1br3-io.github.io/dropterm/known-issues/"),
+                "{message}"
+            );
+        }
     }
 }
