@@ -6868,6 +6868,7 @@ mod tests {
                    local s = d.state\n\
                    print('runs', s.get('runs'))\n\
                    print('ratio', s.get('ratio'))\n\
+                   print('whole', s.get('whole'))\n\
                    print('ok', s.get('ok'))\n\
                    print('name', s.get('name'))\n\
                    local tags = s.get('tags')\n\
@@ -6886,6 +6887,7 @@ mod tests {
             &[
                 ("runs", serde_json::json!(4)),
                 ("ratio", serde_json::json!(2.5)),
+                ("whole", serde_json::json!(3.0)),
                 ("ok", serde_json::json!(true)),
                 ("name", serde_json::json!("x")),
                 ("tags", serde_json::json!(["a", 1])),
@@ -6906,6 +6908,7 @@ mod tests {
             [
                 "runs\t4",
                 "ratio\t2.5",
+                "whole\t3.0",
                 "ok\ttrue",
                 "name\tx",
                 "tags\t2\ta\t1",
@@ -6915,7 +6918,7 @@ mod tests {
                 "never set\tnil",
             ]
             .map(str::to_owned),
-            "every storable type comes back as itself; an integer stays an integer: {lines:?}"
+            "every storable type comes back as itself; an integer stays an integer and a whole float stays a float: {lines:?}"
         );
     }
 
@@ -7857,6 +7860,196 @@ mod tests {
         assert!(
             !state_file(&root).exists(),
             "a unit that wrote nothing costs no write: {lines:?}"
+        );
+    }
+
+    /// The orphan rule (plugin-storage spec): nothing deletes stored
+    /// data because a directory went missing — a block whose plugin is
+    /// gone stays through another plugin's write — while a plugin that
+    /// deletes its own last key takes its own block with it.
+    #[test]
+    fn a_removed_plugins_block_stays_and_an_emptied_block_leaves() {
+        let root = TempDir::new("state-orphans");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a value', function() d.state.set('x', 1) end)\n\
+                 d.command('drop', 'Delete it', function() d.state.set('x', nil) end)"
+            ),
+        );
+        seed_state(&root, "gone", &[("k", serde_json::json!(1))]);
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        logs_until_quiet(&host);
+        let mut expected = state_of("gone", &[("k", serde_json::json!(1))]);
+        expected.extend(state_of("toolkit", &[("x", serde_json::json!(1))]));
+        assert_eq!(
+            state_on_disk(&root),
+            expected,
+            "a missing directory costs a plugin nothing, through another plugin's write"
+        );
+        run(&host, "drop");
+        logs_until_quiet(&host);
+        assert_eq!(
+            state_on_disk(&root),
+            state_of("gone", &[("k", serde_json::json!(1))]),
+            "the emptied block leaves the file; the removed plugin's stays"
+        );
+    }
+
+    // --- the owner's walk fixture, run headlessly (plugin-storage spec, STO4) ---
+
+    /// The docs' State example, lifted from docs/plugins.md: the
+    /// first fenced Lua block of its State section, so the walk fixture
+    /// runs what the docs teach and not a copy that could drift.
+    fn docs_state_example() -> &'static str {
+        let docs = include_str!("../../../docs/plugins.md");
+        let (_, rest) = docs
+            .split_once("\n## State\n")
+            .expect("the docs carry the State section");
+        let (_, block) = rest
+            .split_once("```lua\n")
+            .expect("the section opens with its example");
+        block
+            .split_once("```")
+            .expect("the example's fence closes")
+            .0
+            .trim_end()
+    }
+
+    /// One walk fixture plugin, the files the chunk's handoff shows: a
+    /// manifest declaring one command, and a script whose handler runs
+    /// the docs' State example — the example's first line is the
+    /// script's header — and prints the count it just stored.
+    fn walk_plugin(plugins: &Path, id: &str, name: &str, command: &str) {
+        let (header, example) = docs_state_example()
+            .split_once('\n')
+            .expect("the example is several lines");
+        let dir = plugins.join(id);
+        fs::create_dir_all(&dir).expect("create the plugin dir");
+        fs::write(
+            dir.join(plugins_manifest::MANIFEST_FILE_NAME),
+            format!(
+                "{{\n  \"name\": \"{name}\",\n  \"commands\": [\n    {{ \"id\": \"{command}\", \"description\": \"{name}: {command}\" }}\n  ]\n}}\n"
+            ),
+        )
+        .expect("write the manifest");
+        fs::write(
+            dir.join(SCRIPT_FILE_NAME),
+            format!(
+                "{header}\n\n\
+                 dropterm.command('{command}', '{name}: {command}', function()\n\
+                 {example}\n\
+                 print('runs', dropterm.state.get('runs'))\n\
+                 end)\n"
+            ),
+        )
+        .expect("write the script");
+    }
+
+    /// The walk of Checkpoint STO-C, headlessly: three presses, a
+    /// quit, a relaunch, a fourth press — 1, 2, 3, then 4 — and a
+    /// second plugin with the same handler and the same key starting
+    /// from its own 1; the file holds both plugins' blocks.
+    #[test]
+    fn the_walk_fixture_counts_per_plugin_and_across_a_relaunch() {
+        let root = TempDir::new("state-walk-fixture");
+        let plugins = state_plugins(&root);
+        walk_plugin(&plugins, "state-walk", "State walk", "run");
+        walk_plugin(&plugins, "state-walk-two", "State walk two", "run-too");
+
+        let host = LuaHost::new(&plugins);
+        for _ in 0..3 {
+            run(&host, "run");
+        }
+        let mut lines = logs_until_quiet(&host);
+        // Quit, and relaunch over the same plugins dir.
+        drop(host);
+        let host = LuaHost::new(&plugins);
+        run(&host, "run");
+        run(&host, "run-too");
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            prints(&lines),
+            ["runs\t1", "runs\t2", "runs\t3", "runs\t4", "runs\t1",].map(str::to_owned),
+            "three presses, a relaunch, a fourth; then the second plugin's own first: {lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("state-walk: activating for command 'run'"))
+                .count(),
+            2,
+            "each launch's first press pays the load, on the lazy activation path the owner's press takes: {lines:?}"
+        );
+        let on_disk = state_on_disk(&root);
+        assert_eq!(
+            on_disk.keys().collect::<Vec<_>>(),
+            ["state-walk", "state-walk-two"]
+        );
+        assert_eq!(
+            on_disk["state-walk"]["runs"],
+            serde_json::json!(4),
+            "an integer in the file: {on_disk:?}"
+        );
+        assert_eq!(on_disk["state-walk-two"]["runs"], serde_json::json!(1));
+        let last_run = on_disk["state-walk"]["last-run"]
+            .as_object()
+            .expect("the example stores a table");
+        assert_eq!(
+            last_run.len(),
+            2,
+            "the example's last-run shape, in whatever order the script's table yielded it: {last_run:?}"
+        );
+        assert!(
+            last_run["at"].is_i64(),
+            "os.time() stays an integer: {last_run:?}"
+        );
+        assert_eq!(last_run["ok"], serde_json::json!(true));
+    }
+
+    /// Walk row 3, headlessly: a handler whose whole body is one bad
+    /// `set` costs exactly one line per press, and the press leaves the
+    /// file as it found it.
+    #[test]
+    fn the_walks_wrong_shape_row_costs_one_line_and_leaves_the_file_as_it_was() {
+        let root = TempDir::new("state-walk-bad-shape");
+        let plugins = state_plugins(&root);
+        walk_plugin(&plugins, "state-walk", "State walk", "run");
+        let host = LuaHost::new(&plugins);
+        // One good press first, so the file holds something to keep.
+        run(&host, "run");
+        logs_until_quiet(&host);
+        let before = fs::read(state_file(&root)).expect("the file holds the first press");
+
+        // The handoff's edit, and the reload a save triggers in the app.
+        fs::write(
+            plugins.join("state-walk").join(SCRIPT_FILE_NAME),
+            format!(
+                "{PORT}\n\
+                 d.command('run', 'State walk: run', function() d.state.set('x', print) end)\n"
+            ),
+        )
+        .expect("the edited handler");
+        host.send(HostCommand::Reload);
+        logs_until_quiet(&host);
+
+        run(&host, "run");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            lines,
+            ["dropterm: plugins: state set rejected for 'state-walk' ('x'): a value of type function cannot be stored"]
+                .map(str::to_owned),
+            "one press, one dropterm: line, and it is the refusal itself: {lines:?}"
+        );
+        let after = fs::read(state_file(&root)).expect("the file still stands");
+        assert_eq!(
+            after, before,
+            "the refused press leaves the file as it found it"
         );
     }
 

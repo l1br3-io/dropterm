@@ -517,6 +517,137 @@ A channel shows whatever a plugin writes, under a title the plugin
 chooses. That is the full-trust model again, with nothing at stake
 beyond the rail's space.
 
+## State
+
+`dropterm.state` is a plugin's own key-value store, kept by the host: a
+script remembers something across dispatches, across reloads, and
+across restarts without writing a file itself.
+
+```lua
+local dropterm = require('dropterm')
+local runs = dropterm.state.get('runs') or 0
+dropterm.state.set('runs', runs + 1)
+dropterm.state.set('last-run', { at = os.time(), ok = true })
+```
+
+`state` is the store's name on the port, and it has two calls:
+
+| Call | Does |
+|---|---|
+| `get` | `state.get(key)` returns the plugin's stored value for `key`, or `nil` when it never set one |
+| `set` | `state.set(key, value)` stores `value` under `key`, replacing what stood |
+
+`state.set(key, nil)` deletes the key, and so does a `set` with no
+value; deleting a key that was never set costs nothing. A key is a
+string - anything else costs one `dropterm:` line and reads or writes
+nothing.
+
+State is each plugin's own. A call inside a handler belongs to the
+plugin that registered the handler, even when another plugin's handler
+called it - the rule [output channels](#output-channels) follow. Two
+plugins may both keep `runs`, and each counts its own.
+
+A table `get` hands back is the plugin's own copy: changing it changes
+nothing in the store. Change it, then `set` it back.
+
+### What a value may be
+
+A stored value is JSON, so the shapes are closed. These store:
+
+| Lua value | Stored as | Reads back as |
+|---|---|---|
+| `true`, `false` | a JSON boolean | `true`, `false` |
+| an integer (`7`, `os.time()`) | a JSON integer | an integer |
+| a finite number (`2.5`, `3.0`) | a JSON number | a number - `3.0` reads back as `3.0`, not `3` |
+| a UTF-8 string | a JSON string | the same string |
+| `{}` | `{}` | an empty table |
+| `{1, 2, 'x'}` | `[1, 2, "x"]` | an array |
+| `{ a = 1, b = 'x' }` | `{"a": 1, "b": "x"}` | a table with string keys |
+| tables nested in either shape | nested JSON | the same shape |
+
+and these cost one `dropterm:` line each and store nothing:
+
+| Lua value | The line says |
+|---|---|
+| a function, a coroutine | a value of type function (or thread) cannot be stored |
+| a table mixing an array and keyed parts, as `{1, x = 2}` | a table must be an array (keys exactly 1..n) or an object (string keys only) |
+| integer keys off `1..n`, as `{[0] = 'z'}` | the same |
+| a key that is not a string, as `{[true] = 1}` | the same |
+| `0/0`, `1/0`, `-1/0` | a number must be finite |
+| a string that is not UTF-8 text | a string must be UTF-8 text |
+| a table that contains itself | a table that contains itself cannot be stored |
+| a value nested past 125 tables | a value may nest at most 125 tables deep |
+
+Every refusal names the plugin and the key, and the handler runs on
+past it.
+
+### The caps
+
+| Cap | Limit |
+|---|---|
+| keys per plugin | 256 |
+| one key | 128 bytes |
+| one value | 64 KiB of JSON |
+
+Past a cap the `set` costs one `dropterm:` line and writes nothing. At
+the key-count cap an overwrite passes; only a new key refuses.
+
+### The file, and when a write lands
+
+State lives in `plugins-state.json` under the config dir, beside
+`plugins/` and `plugins-settings.json`:
+
+```json
+{
+  "uptime-helpers": {
+    "last-run": {
+      "at": 1735000000,
+      "ok": true
+    },
+    "runs": 4
+  }
+}
+```
+
+The host loads it once at startup and never watches it, so a hand edit
+loads at the next launch. Only the host writes it, atomically (a
+sibling temp file, then a rename).
+
+A `set` lands in the host's memory at once and on disk when the
+dispatch that made it ends - one write per dispatch, however many `set`
+calls it made. The write comes before the host waits for its next
+command, before it rebuilds the interpreter after a runaway script, and
+when it shuts down, so a value survives a hot reload, a hard-cap
+teardown, and a restart.
+
+Two limits follow. A process killed mid-dispatch loses that dispatch's
+writes, and only those. A script blocked inside a C call never ends its
+dispatch, so its writes never land - the full-trust limit [the timeout
+section](#timeouts-and-reloads) states.
+
+Removing a plugin's directory leaves its block in the file: nothing
+deletes stored data because a directory went missing. Delete the block
+by hand to reclaim it. A plugin that deletes its own last key takes its
+block with it.
+
+### Settings and state
+
+| | Settings | State |
+|---|---|---|
+| Who declares it | the manifest's `settings` rows | nothing - any key, any time |
+| Who writes it | you, on the Plugins page | the plugin, through `state.set` |
+| Who reads it | the plugin, on every dispatch's ctx | the plugin, through `state.get` |
+| Its shape | typed rows with defaults | JSON under string keys |
+| Its file | `plugins-settings.json` | `plugins-state.json` |
+
+Settings are config the user owns; state is memory the plugin owns.
+
+### Nothing here protects a secret
+
+The file is plain JSON, readable by anything that runs as you. Do not
+keep a token, a password, or a key in state - a plugin can already read
+and write your files, and this is one of them.
+
 ## Timeouts and reloads
 
 Every unit of Lua work runs under a soft bound (100 ms) and a hard cap
