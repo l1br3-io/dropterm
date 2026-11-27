@@ -17,7 +17,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::core::config::{Edge, StatusToggles, TabPosition};
-use crate::core::slots::{SlotColor, SlotContent};
+use crate::core::slots::{SlotColor, SlotContent, SlotEvent};
 
 /// The band's height in logical pixels — one notch below the tab
 /// strip's 32 px, for callers that reserve room for it outside the
@@ -1568,6 +1568,30 @@ pub fn copy_text(id: SegmentId, segments: &StatusSegments) -> String {
 pub fn click_jumps(id: SegmentId) -> bool {
     matches!(id, SegmentId::Scrolled | SegmentId::Pasted)
 }
+
+/// The cancel a click on `id` asks for (progress-slot spec): `Some`
+/// for the script progress chip while its item is cancellable, `None`
+/// for every other click. The chip's verb forks on the item, which
+/// the id alone cannot say ([`click_jumps`] is the id's), so the
+/// release route asks this first: `Some` emits the event and does
+/// nothing else, `None` falls through to the jump and the copy. The
+/// event is an intent: the script decides what stopping means, and
+/// the chip stays until the script finishes the item.
+pub fn progress_cancel(id: SegmentId, segments: &StatusSegments) -> Option<SlotEvent> {
+    segments
+        .script_progress
+        .as_ref()
+        .filter(|item| id == SegmentId::ScriptProgress && item.cancellable)
+        .map(|item| SlotEvent {
+            surface: "band".to_owned(),
+            slot: "progress".to_owned(),
+            element_id: item.id.clone(),
+            kind: "cancel".to_owned(),
+            request_id: None,
+            value: None,
+        })
+}
+
 /// The armed frame's path display — the band's fit with the
 /// branch's seat lent to the path (the branch stays beside its
 /// path but yields it while the path is examined, v1's priority
