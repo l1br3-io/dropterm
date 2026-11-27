@@ -14,6 +14,7 @@
 //! manifest costs its plugin, never a sibling.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,11 @@ pub const MANIFEST_FILE_NAME: &str = "plugin.json";
 /// dir `plugins/` lives in. User config: the settings window is its
 /// only writer, scripts never touch it.
 pub const STORE_FILE_NAME: &str = "plugins-settings.json";
+
+/// The state store's file name, under the config dir — the same dir
+/// `plugins/` and `plugins-settings.json` live in. Script-owned
+/// state: the host thread is its only writer.
+pub const STATE_FILE_NAME: &str = "plugins-state.json";
 
 /// One command a manifest declares, before any interpreter exists:
 /// the slug (the same charset the runtime port enforces, gated by
@@ -592,6 +598,14 @@ pub type StoreValues = BTreeMap<String, BTreeMap<String, serde_json::Value>>;
 /// (the first run), a malformed file or a wrong-shaped entry is one
 /// log line and the rest of the store still loads.
 pub fn read_store(path: &Path) -> (StoreValues, Vec<String>) {
+    read_values(path, STORE_FILE_NAME)
+}
+
+/// Read a store file of the two stores' one shape, tolerantly: a
+/// missing file is the empty store (the first run), a malformed file,
+/// a non-object root, or a wrong-shaped entry is one log line naming
+/// the file and the rest of the store still loads.
+fn read_values(path: &Path, file_name: &str) -> (StoreValues, Vec<String>) {
     let bytes = match fs::read_to_string(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -600,9 +614,7 @@ pub fn read_store(path: &Path) -> (StoreValues, Vec<String>) {
         Err(err) => {
             return (
                 StoreValues::new(),
-                vec![format!(
-                    "{STORE_FILE_NAME} unreadable: {err}; starting empty"
-                )],
+                vec![format!("{file_name} unreadable: {err}; starting empty")],
             );
         }
     };
@@ -612,7 +624,7 @@ pub fn read_store(path: &Path) -> (StoreValues, Vec<String>) {
             return (
                 StoreValues::new(),
                 vec![format!(
-                    "{STORE_FILE_NAME} is not valid JSON: {err}; starting empty"
+                    "{file_name} is not valid JSON: {err}; starting empty"
                 )],
             );
         }
@@ -620,9 +632,7 @@ pub fn read_store(path: &Path) -> (StoreValues, Vec<String>) {
     let Some(root) = root.as_object() else {
         return (
             StoreValues::new(),
-            vec![format!(
-                "{STORE_FILE_NAME} is not an object; starting empty"
-            )],
+            vec![format!("{file_name} is not an object; starting empty")],
         );
     };
     let mut values = StoreValues::new();
@@ -630,7 +640,7 @@ pub fn read_store(path: &Path) -> (StoreValues, Vec<String>) {
     for (plugin_id, entry) in root {
         let Some(rows) = entry.as_object() else {
             logs.push(format!(
-                "{STORE_FILE_NAME}: dropping '{plugin_id}' entries (expected an object)"
+                "{file_name}: dropping '{plugin_id}' entries (expected an object)"
             ));
             continue;
         };
@@ -646,16 +656,105 @@ pub fn read_store(path: &Path) -> (StoreValues, Vec<String>) {
 ///
 /// The serialization or the filesystem's write/rename, verbatim.
 pub fn write_store(path: &Path, values: &StoreValues) -> io::Result<()> {
+    write_values(path, values, STORE_FILE_NAME)
+}
+
+/// Write one store file atomically: serialize, write the sibling temp
+/// file, rename over the target — a torn write never lands. `file_name`
+/// is the fallback that names the temp file for a path without one.
+fn write_values(path: &Path, values: &StoreValues, file_name: &str) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(values)?;
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or(STORE_FILE_NAME);
+        .unwrap_or(file_name);
     let temp = path.with_file_name(format!("{file_name}.tmp"));
     fs::write(&temp, bytes)?;
     fs::rename(&temp, path)?;
     Ok(())
 }
+
+/// The state store's shape: `{ "<plugin-id>": { "<key>": <value> } }`,
+/// the settings store's own shape over a different file.
+pub type StateValues = BTreeMap<String, BTreeMap<String, serde_json::Value>>;
+
+/// Read the state file, tolerantly — the settings store's own rules
+/// over its own file: a missing file is the empty store, a malformed
+/// file, a non-object root, or a wrong-shaped plugin entry is one log
+/// line naming the file and the rest still loads.
+pub fn read_state(path: &Path) -> (StateValues, Vec<String>) {
+    read_values(path, STATE_FILE_NAME)
+}
+
+/// Write the state file atomically, the settings store's own
+/// discipline: serialize, write the sibling temp file, rename over the
+/// target — a torn write never lands.
+///
+/// # Errors
+///
+/// The serialization or the filesystem's write/rename, verbatim.
+pub fn write_state(path: &Path, values: &StateValues) -> io::Result<()> {
+    write_values(path, values, STATE_FILE_NAME)
+}
+
+/// The state store's caps, per plugin: at most
+/// [`MAX_STATE_KEYS_PER_PLUGIN`] keys, a key at most
+/// [`MAX_STATE_KEY_BYTES`] of UTF-8, a value at most
+/// [`MAX_STATE_VALUE_BYTES`] of serialized JSON. Past one: one log
+/// line and nothing written.
+pub const MAX_STATE_KEYS_PER_PLUGIN: usize = 256;
+/// The most bytes one state key may carry.
+pub const MAX_STATE_KEY_BYTES: usize = 128;
+/// The most bytes of serialized JSON one state value may carry.
+pub const MAX_STATE_VALUE_BYTES: usize = 64 * 1024;
+
+/// The cap a state `set` would break — the reason its one log line
+/// carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateCap {
+    /// The key is past [`MAX_STATE_KEY_BYTES`].
+    KeyBytes,
+    /// The value serializes past [`MAX_STATE_VALUE_BYTES`].
+    ValueBytes,
+    /// The write would leave the plugin past [`MAX_STATE_KEYS_PER_PLUGIN`].
+    KeyCount,
+}
+
+impl fmt::Display for StateCap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::KeyBytes => write!(f, "a key is at most {MAX_STATE_KEY_BYTES} bytes"),
+            Self::ValueBytes => {
+                write!(
+                    f,
+                    "a value is at most {MAX_STATE_VALUE_BYTES} bytes of JSON"
+                )
+            }
+            Self::KeyCount => {
+                write!(f, "a plugin keeps at most {MAX_STATE_KEYS_PER_PLUGIN} keys")
+            }
+        }
+    }
+}
+
+/// The first cap a state `set` would break, in key, value, count
+/// order — `None` when the write fits. `keys_after` is the plugin's
+/// key count once the write lands: a new key adds one, an overwritten
+/// key adds none.
+pub fn state_cap_broken(
+    key: &str,
+    value: &serde_json::Value,
+    keys_after: usize,
+) -> Option<StateCap> {
+    if key.len() > MAX_STATE_KEY_BYTES {
+        return Some(StateCap::KeyBytes);
+    }
+    if value.to_string().len() > MAX_STATE_VALUE_BYTES {
+        return Some(StateCap::ValueBytes);
+    }
+    (keys_after > MAX_STATE_KEYS_PER_PLUGIN).then_some(StateCap::KeyCount)
+}
+
 /// One declared row resolved against the store (plugin-manifest PM5):
 /// the row as the Plugins page and the ctx carry both read it — the
 /// stored value when it matches the row's type, the row's default
@@ -1414,6 +1513,233 @@ mod tests {
             "no temp file left behind: {leftovers:?}"
         );
     }
+
+    // --- the state store and its caps (plugin-storage STO1) ---
+
+    /// One store of a single plugin holding one key, the shape the
+    /// write tests hand back and forth.
+    fn one_key_state(plugin: &str, key: &str, value: serde_json::Value) -> StateValues {
+        StateValues::from([(plugin.to_owned(), BTreeMap::from([(key.to_owned(), value)]))])
+    }
+
+    #[test]
+    fn missing_state_reads_empty_silently() {
+        let dir = TempDir::new("state-missing");
+        let (values, logs) = read_state(&dir.0.join(STATE_FILE_NAME));
+        assert!(values.is_empty());
+        assert!(logs.is_empty());
+    }
+
+    #[test]
+    fn malformed_state_reads_empty_with_one_line_naming_the_file() {
+        let dir = TempDir::new("state-bad");
+        dir.write(STATE_FILE_NAME, "{");
+        let (values, logs) = read_state(&dir.0.join(STATE_FILE_NAME));
+        assert!(values.is_empty());
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        assert!(
+            logs[0].starts_with("plugins-state.json is not valid JSON: "),
+            "{logs:?}"
+        );
+    }
+
+    #[test]
+    fn non_object_state_root_reads_empty_with_one_line_naming_the_file() {
+        let dir = TempDir::new("state-array");
+        dir.write(STATE_FILE_NAME, r#"["p"]"#);
+        let (values, logs) = read_state(&dir.0.join(STATE_FILE_NAME));
+        assert!(values.is_empty());
+        assert_eq!(
+            logs,
+            vec!["plugins-state.json is not an object; starting empty".to_owned()]
+        );
+    }
+
+    #[test]
+    fn wrong_shaped_state_entries_are_one_line_each_and_the_rest_loads() {
+        let dir = TempDir::new("state-entry");
+        dir.write(
+            STATE_FILE_NAME,
+            r#"{ "good": { "runs": 3, "last-run": { "at": 7, "ok": true } },
+                "bad": 5, "worse": [] }"#,
+        );
+        let (values, logs) = read_state(&dir.0.join(STATE_FILE_NAME));
+        assert_eq!(values.keys().collect::<Vec<_>>(), vec!["good"]);
+        assert_eq!(values["good"]["runs"], json!(3));
+        assert_eq!(values["good"]["last-run"], json!({ "at": 7, "ok": true }));
+        assert_eq!(
+            logs,
+            vec![
+                "plugins-state.json: dropping 'bad' entries (expected an object)".to_owned(),
+                "plugins-state.json: dropping 'worse' entries (expected an object)".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn state_round_trips_every_storable_type_and_writes_pretty() {
+        let dir = TempDir::new("state-roundtrip");
+        let path = dir.0.join(STATE_FILE_NAME);
+        let plugin = BTreeMap::from([
+            ("runs".to_owned(), json!(4)),
+            ("ratio".to_owned(), json!(2.5)),
+            ("ok".to_owned(), json!(true)),
+            ("name".to_owned(), json!("x")),
+            ("tags".to_owned(), json!(["a", 1])),
+            (
+                "last-run".to_owned(),
+                json!({ "at": 1_735_000_000_i64, "ok": true }),
+            ),
+            ("nothing".to_owned(), json!({})),
+        ]);
+        let mut values = StateValues::new();
+        values.insert("uptime-helpers".to_owned(), plugin);
+        values.insert("quiet".to_owned(), BTreeMap::new());
+
+        write_state(&path, &values).expect("write state");
+        let text = fs::read_to_string(&path).expect("read the file back");
+        assert!(
+            text.starts_with(concat!(
+                "{\n  \"quiet\": {},\n  \"uptime-helpers\": {\n",
+                "    \"last-run\": {\n      \"at\": 1735000000,\n      \"ok\": true\n    },\n",
+                "    \"name\": \"x\",\n    \"nothing\": {},\n",
+            )),
+            "pretty-printed, two-space indent, keys sorted: {text:?}"
+        );
+        let (read_back, logs) = read_state(&path);
+        assert!(logs.is_empty(), "{logs:?}");
+        assert_eq!(read_back, values);
+    }
+
+    #[test]
+    fn state_write_replaces_whole_and_leaves_no_temp_file() {
+        let dir = TempDir::new("state-atomic");
+        let path = dir.0.join(STATE_FILE_NAME);
+        let first = one_key_state("p", "k", json!("first"));
+        write_state(&path, &first).expect("first write");
+        let second = one_key_state("q", "k", json!("second"));
+        write_state(&path, &second).expect("second write");
+
+        let (values, logs) = read_state(&path);
+        assert!(logs.is_empty(), "{logs:?}");
+        assert_eq!(values, second, "the rename replaced the file whole");
+        let entries: Vec<String> = fs::read_dir(&dir.0)
+            .expect("read dir")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .into_string()
+                    .expect("a UTF-8 name")
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            vec![STATE_FILE_NAME.to_owned()],
+            "no temp file left behind"
+        );
+    }
+
+    #[test]
+    fn a_state_write_that_cannot_start_leaves_the_target_untouched() {
+        let dir = TempDir::new("state-torn");
+        let path = dir.0.join(STATE_FILE_NAME);
+        let first = one_key_state("p", "k", json!("first"));
+        write_state(&path, &first).expect("first write");
+        // The temp path occupied by a directory: the write fails before
+        // any byte of the target moves.
+        fs::create_dir_all(dir.0.join(format!("{STATE_FILE_NAME}.tmp")))
+            .expect("the temp path as a dir");
+        let second = one_key_state("p", "k", json!("second"));
+
+        assert!(
+            write_state(&path, &second).is_err(),
+            "the temp file cannot be written over a directory"
+        );
+        let (values, logs) = read_state(&path);
+        assert!(logs.is_empty(), "{logs:?}");
+        assert_eq!(values, first, "a failed write never touches the target");
+    }
+
+    #[test]
+    fn the_state_caps_are_the_ruled_numbers() {
+        assert_eq!(MAX_STATE_KEYS_PER_PLUGIN, 256);
+        assert_eq!(MAX_STATE_KEY_BYTES, 128);
+        assert_eq!(MAX_STATE_VALUE_BYTES, 64 * 1024);
+    }
+
+    #[test]
+    fn a_state_key_of_128_bytes_passes_and_one_byte_more_refuses() {
+        let fits = "k".repeat(MAX_STATE_KEY_BYTES);
+        assert_eq!(state_cap_broken(&fits, &json!(1), 1), None);
+        assert_eq!(
+            state_cap_broken(&"k".repeat(MAX_STATE_KEY_BYTES + 1), &json!(1), 1),
+            Some(StateCap::KeyBytes)
+        );
+        // Bytes, not characters: two-byte letters count double.
+        assert_eq!(state_cap_broken(&"é".repeat(64), &json!(1), 1), None);
+        assert_eq!(
+            state_cap_broken(&"é".repeat(65), &json!(1), 1),
+            Some(StateCap::KeyBytes)
+        );
+    }
+
+    #[test]
+    fn a_state_value_of_64_kib_passes_and_one_byte_more_refuses() {
+        // A JSON string of n plain characters serializes to n + 2 bytes.
+        let fits = json!("x".repeat(MAX_STATE_VALUE_BYTES - 2));
+        assert_eq!(state_cap_broken("k", &fits, 1), None);
+        let over = json!("x".repeat(MAX_STATE_VALUE_BYTES - 1));
+        assert_eq!(state_cap_broken("k", &over, 1), Some(StateCap::ValueBytes));
+    }
+
+    #[test]
+    fn a_plugins_256th_key_passes_and_a_257th_refuses() {
+        assert_eq!(
+            state_cap_broken("k", &json!(1), MAX_STATE_KEYS_PER_PLUGIN),
+            None
+        );
+        assert_eq!(
+            state_cap_broken("k", &json!(1), MAX_STATE_KEYS_PER_PLUGIN + 1),
+            Some(StateCap::KeyCount)
+        );
+    }
+
+    #[test]
+    fn a_broken_cap_is_reported_alone_in_key_value_count_order() {
+        // Every cap broken at once still costs its one line: the first
+        // in check order.
+        assert_eq!(
+            state_cap_broken(
+                &"k".repeat(MAX_STATE_KEY_BYTES + 1),
+                &json!("x".repeat(MAX_STATE_VALUE_BYTES)),
+                MAX_STATE_KEYS_PER_PLUGIN + 1,
+            ),
+            Some(StateCap::KeyBytes)
+        );
+        assert_eq!(
+            state_cap_broken(
+                "k",
+                &json!("x".repeat(MAX_STATE_VALUE_BYTES)),
+                MAX_STATE_KEYS_PER_PLUGIN + 1,
+            ),
+            Some(StateCap::ValueBytes)
+        );
+    }
+
+    #[test]
+    fn each_cap_names_itself_for_its_log_line() {
+        assert_eq!(StateCap::KeyBytes.to_string(), "a key is at most 128 bytes");
+        assert_eq!(
+            StateCap::ValueBytes.to_string(),
+            "a value is at most 65536 bytes of JSON"
+        );
+        assert_eq!(
+            StateCap::KeyCount.to_string(),
+            "a plugin keeps at most 256 keys"
+        );
+    }
+
     // --- the row source (plugin-manifest PM5) ---
 
     fn plugin_with_row(
