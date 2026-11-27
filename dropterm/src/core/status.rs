@@ -534,15 +534,17 @@ pub enum ProgressOpen {
     Replaced(ProgressItem),
 }
 
-/// Why a progress verb changed nothing. Each is one log line at the
-/// port, and no event.
+/// `open`'s refusal: the id it named is already standing, and the
+/// standing item is untouched. One log line at the port, and no event.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProgressRefusal {
-    /// `open` named the id already standing.
-    Standing(String),
-    /// `advance` or `finish` named an id nothing stands for.
-    Unknown(String),
-}
+pub struct ItemStanding(pub String);
+
+/// `advance`'s and `finish`'s refusal: the id they named has no item
+/// standing. One log line at the port, and no event. A refusal per
+/// verb, so the port's matches name what each verb can refuse and
+/// nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemMissing(pub String);
 
 /// The one live script progress item (progress-slot spec): the pure
 /// state behind `dropterm.progress`, one seat per interpreter
@@ -561,10 +563,10 @@ impl ProgressSeat {
         &mut self,
         id: impl Into<String>,
         opts: ProgressOptions,
-    ) -> Result<ProgressOpen, ProgressRefusal> {
+    ) -> Result<ProgressOpen, ItemStanding> {
         let id = id.into();
         if self.item.as_ref().is_some_and(|item| item.id == id) {
-            return Err(ProgressRefusal::Standing(id));
+            return Err(ItemStanding(id));
         }
         let item = ProgressItem {
             title: opts.title.unwrap_or_else(|| id.clone()),
@@ -582,7 +584,7 @@ impl ProgressSeat {
     /// Move `id`'s item forward by `by`, clamped at its total. An
     /// indeterminate item has nothing to move: `Ok(None)`, the quiet
     /// no-op the port answers with neither a line nor an event.
-    pub fn advance(&mut self, id: &str, by: u32) -> Result<Option<u32>, ProgressRefusal> {
+    pub fn advance(&mut self, id: &str, by: u32) -> Result<Option<u32>, ItemMissing> {
         let item = self.standing_mut(id)?;
         let Some(total) = item.total else {
             return Ok(None);
@@ -592,7 +594,7 @@ impl ProgressSeat {
     }
 
     /// Remove `id`'s item from the seat.
-    pub fn finish(&mut self, id: &str) -> Result<(), ProgressRefusal> {
+    pub fn finish(&mut self, id: &str) -> Result<(), ItemMissing> {
         self.standing_mut(id)?;
         self.item = None;
         Ok(())
@@ -605,11 +607,11 @@ impl ProgressSeat {
 
     /// The standing item `id` names: the refusal when nothing stands,
     /// or when another id's item does.
-    fn standing_mut(&mut self, id: &str) -> Result<&mut ProgressItem, ProgressRefusal> {
+    fn standing_mut(&mut self, id: &str) -> Result<&mut ProgressItem, ItemMissing> {
         self.item
             .as_mut()
             .filter(|item| item.id == id)
-            .ok_or_else(|| ProgressRefusal::Unknown(id.to_owned()))
+            .ok_or_else(|| ItemMissing(id.to_owned()))
     }
 }
 
