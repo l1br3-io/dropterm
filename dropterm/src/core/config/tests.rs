@@ -1022,6 +1022,36 @@ fn status_bar_show_scrollback_defaults_on() {
 }
 
 #[test]
+fn status_bar_show_script_progress_defaults_on_and_folds_into_the_toggles() {
+    // The chip ships visible (progress-slot spec), the default-on
+    // ruling every status-bar key follows, and the fold carries the
+    // key into the resolver's toggle set on both sides.
+    let on = DropTermConfig::default();
+    assert!(on.status_bar_show_script_progress);
+    assert!(on.status_toggles().script_progress);
+
+    // A present off key is honored, not defaulted over, across a
+    // write and load.
+    let dir = TempDir::new("script-progress-off");
+    let stored = DropTermConfig {
+        status_bar_show_script_progress: false,
+        ..DropTermConfig::default()
+    };
+    save_sections(&dir, &stored);
+    let loaded = load_config(&dir);
+    assert_eq!(loaded, stored);
+    assert!(!loaded.status_toggles().script_progress);
+
+    // A settings section from before the key: the section's
+    // `#[serde(default)]` backfills it on, so an old config sees the
+    // chip.
+    let dir = TempDir::new("script-progress-absent");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+    let before_the_key = load_config(&dir);
+    assert!(before_the_key.status_toggles().script_progress);
+}
+
+#[test]
 fn tab_bar_border_defaults_on() {
     // The border ships visible — the default-on ruling (the
     // `status_bar_enabled` precedent: the feature is the point, so

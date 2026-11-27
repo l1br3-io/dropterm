@@ -4629,7 +4629,7 @@ mod tests {
 
     #[test]
     fn status_ctx_mirrors_the_pinned_status_inputs_fields() {
-        use crate::core::status::StatusInputs;
+        use crate::core::status::{ProgressItem, StatusInputs};
         use crate::core::terminal::{
             ProgramState, ProgramStatus, ProgressState, ReportedCwd, ReportedProgress,
         };
@@ -4669,6 +4669,15 @@ mod tests {
             missed_activity: true,
             attention_red: None,
             attention_bright_red: None,
+            // An item stands and does not cross: the ctx mirrors the
+            // band's inputs, and the chip is the item's own seat.
+            script_progress: Some(&ProgressItem {
+                id: "deploy".to_owned(),
+                title: "Deploying".to_owned(),
+                total: Some(10),
+                done: 3,
+                cancellable: true,
+            }),
         };
         assert_eq!(
             status_ctx(&full),
@@ -4727,6 +4736,7 @@ mod tests {
             missed_activity: false,
             attention_red: None,
             attention_bright_red: None,
+            script_progress: None,
         };
         assert_eq!(
             status_ctx(&bare),
