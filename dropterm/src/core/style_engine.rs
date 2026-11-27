@@ -1005,7 +1005,7 @@ mod tests {
 
     /// The styling page's element+class words: the addressable
     /// tree's names, the pin's second half.
-    const DOCUMENTED_TREE_WORDS: [&str; 25] = [
+    const DOCUMENTED_TREE_WORDS: [&str; 28] = [
         "band",
         "band.left",
         "band.right",
@@ -1027,6 +1027,9 @@ mod tests {
         "dialog",
         "dialog-button",
         "dialog-button.accent",
+        "dialog-input",
+        "dialog-item",
+        "dialog-item.selected",
         "panel",
         "panel-view",
         "span",

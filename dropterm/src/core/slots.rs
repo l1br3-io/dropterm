@@ -2457,7 +2457,7 @@ end)";
     /// fails the pin until the row follows. The backticked form is
     /// required, so a bare word elsewhere in the prose cannot
     /// satisfy the check.
-    const DOCUMENTED_KEYS: [&str; 23] = [
+    const DOCUMENTED_KEYS: [&str; 31] = [
         // the answer table's words
         "kind",
         "spans",
@@ -2483,6 +2483,16 @@ end)";
         "buttons",
         "id",
         "label",
+        // the input and pick kinds' words (input-slot); `kind` above
+        // is the same key on the dialog table
+        "request_id",
+        "placeholder",
+        "value",
+        "items",
+        "input:submit",
+        "input:dismiss",
+        "pick:select",
+        "pick:dismiss",
         // the panel's words (panel-slot)
         "panel_view",
         "container",
@@ -2575,6 +2585,129 @@ end)";
         assert!(
             typed_answers_section().contains(DIALOG_EXAMPLE),
             "the dialog spec's Lua example must appear verbatim in the docs"
+        );
+    }
+
+    // --- the input and pick kinds' docs pins (input-slot, IS4) ---
+
+    /// The input-slot spec's Lua example, verbatim.
+    const INPUT_EXAMPLE: &str = "\
+dropterm.dialog({
+  kind = 'input',
+  title = 'New branch',
+  body = { { text = 'The branch will track origin/main.' } },
+  placeholder = 'feature/…',
+  request_id = 'new-branch',
+})
+dropterm.on('slot-event', function(p)
+  if p.request_id == 'new-branch' and p.kind == 'input:submit' then
+    print('creating branch ' .. p.value)
+  end
+end)";
+
+    /// The input-slot spec's pick example, verbatim.
+    const PICK_EXAMPLE: &str = "\
+dropterm.dialog({
+  kind = 'pick',
+  title = 'Deploy where?',
+  items = {
+    { id = 'staging', label = 'Staging' },
+    { id = 'prod', label = 'Production', class = 'danger' },
+  },
+  request_id = 'pick-target',
+})
+dropterm.on('slot-event', function(p)
+  if p.kind == 'pick:select' and p.element_id == 'prod' then
+    print('deploying to production')
+  end
+end)";
+
+    #[test]
+    fn the_docs_carry_the_input_example_verbatim() {
+        assert!(
+            typed_answers_section().contains(INPUT_EXAMPLE),
+            "the input-slot spec's Lua example must appear verbatim in the docs"
+        );
+    }
+
+    #[test]
+    fn the_docs_carry_the_pick_example_verbatim() {
+        assert!(
+            typed_answers_section().contains(PICK_EXAMPLE),
+            "the input-slot spec's pick example must appear verbatim in the docs"
+        );
+    }
+
+    /// Run a docs example's Lua as a plugin script and return the
+    /// dialog it opens: the docs must teach a shape the port accepts,
+    /// not merely one that reads well.
+    fn dialog_opened_by(example: &str) -> DialogSpec {
+        let dir = TempDir::new("docs-example");
+        fs::create_dir_all(dir.0.join("example")).expect("the plugin dir");
+        fs::write(
+            dir.0.join("example").join("plugin.lua"),
+            format!("dropterm = require('dropterm')\n{example}"),
+        )
+        .expect("the fixture writes");
+        let host = LuaHost::new(&dir.0);
+        // Any work item loads the scripts; the example's top-level
+        // call opens its dialog as it loads.
+        host.handle().emit(SLOT_EVENT, serde_json::json!({}));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match host.try_event() {
+                Some(HostEvent::OpenDialog { spec }) => return spec,
+                Some(_) => {}
+                None => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the example opens no dialog: {example}"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_docs_input_example_opens_the_dialog_it_shows() {
+        let spec = dialog_opened_by(INPUT_EXAMPLE);
+        assert_eq!(spec.title, "New branch");
+        assert_eq!(spec.body[0].text, "The branch will track origin/main.");
+        assert_eq!(spec.request_id.as_deref(), Some("new-branch"));
+        assert_eq!(
+            spec.kind,
+            DialogKind::Input {
+                placeholder: Some("feature/…".to_owned()),
+                value: None,
+            }
+        );
+    }
+
+    #[test]
+    fn the_docs_pick_example_opens_the_dialog_it_shows() {
+        use crate::core::slots::DialogItem;
+        let spec = dialog_opened_by(PICK_EXAMPLE);
+        assert_eq!(spec.title, "Deploy where?");
+        assert_eq!(spec.request_id.as_deref(), Some("pick-target"));
+        assert_eq!(
+            spec.kind,
+            DialogKind::Pick {
+                items: vec![
+                    DialogItem {
+                        id: "staging".to_owned(),
+                        label: "Staging".to_owned(),
+                        class: None,
+                        style: Vec::new(),
+                    },
+                    DialogItem {
+                        id: "prod".to_owned(),
+                        label: "Production".to_owned(),
+                        class: Some("danger".to_owned()),
+                        style: Vec::new(),
+                    },
+                ],
+            }
         );
     }
 
