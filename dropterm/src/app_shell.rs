@@ -648,12 +648,12 @@ pub(crate) struct Shell {
     /// The open dialog (dialog-slot spec): the script-opened modal —
     /// one live seat, the second open replacing the first, logged.
     pub(crate) dialog: Option<gpui::Entity<crate::dialog_slot::DialogSlot>>,
-    /// A departed dialog's focus handle: the render's repair reads it
-    /// the palette's own way.
-    dialog_focus: Option<gpui::FocusHandle>,
+    /// Every handle the open dialog's keyboard can rest on, captured
+    /// at open: the render's repair reads them the palette's own way.
+    dialog_focus: Vec<gpui::FocusHandle>,
     /// The close-time repair slot (the palette's shape: captured at
     /// open, moved at close, consumed by the render).
-    dialog_focus_repair: Option<gpui::FocusHandle>,
+    dialog_focus_repair: Vec<gpui::FocusHandle>,
     /// The drain's landed spec, waiting for the render's mount: the
     /// pump has no window, and the entity's focus work is the
     /// first-paint repair's own (sr-1: window work never runs in the
@@ -1195,8 +1195,8 @@ impl Shell {
             palette: None,
             palette_focus_repair: None,
             dialog: None,
-            dialog_focus: None,
-            dialog_focus_repair: None,
+            dialog_focus: Vec::new(),
+            dialog_focus_repair: Vec::new(),
             pending_dialog: None,
             palette_focus: None,
             modal_focus,
@@ -3598,9 +3598,10 @@ impl Shell {
         let dialog = cx.new(|cx| {
             crate::dialog_slot::DialogSlot::new(spec, &palette, &engine, on_outcome, window, cx)
         });
-        // The close path's repair handle, captured while the read is
-        // safe (the palette's own shape).
-        self.dialog_focus = Some(dialog.read(cx).container_focus());
+        // The close path's repair handles, captured while the read is
+        // safe (the palette's own shape): every one the keyboard can
+        // rest on, so the repair starts from whichever holds it.
+        self.dialog_focus = dialog.read(cx).keyboard_holds();
         println!(
             "dropterm: plugins: dialog opened at +{}ms",
             self.boot.elapsed().as_millis()
@@ -3615,24 +3616,43 @@ impl Shell {
     /// and the repair. `true` when a dialog actually closed (the
     /// caller notifies).
     /// A departed modal's repair (the palette's and the dialog's one
-    /// shape): the keyboard returns to the active pane, the slot
-    /// dropping once anything else holds it.
+    /// shape): where the keyboard returns is the target, the active
+    /// pane's handle. The slot drops once anything else holds the
+    /// keyboard.
     fn repair_modal_focus(
         departed: &mut Option<gpui::FocusHandle>,
-        pane: Option<&Entity<TerminalPane>>,
+        target: Option<&gpui::FocusHandle>,
         window: &mut Window,
         cx: &mut App,
     ) {
         if let Some(handle) = departed.take()
             && handle.is_focused(window)
         {
-            if let Some(pane) = pane {
-                pane.read(cx).focus_handle().focus(window, cx);
+            if let Some(target) = target {
+                target.focus(window, cx);
             }
             // Keep watching until the repair lands (anything else
             // holding the keyboard needs no repair).
             if handle.is_focused(window) {
                 *departed = Some(handle);
+            }
+        }
+    }
+
+    /// Every departed handle of one modal through the repair: the
+    /// dialog's keyboard can rest on more than one, and the hand-back
+    /// must start from whichever holds it.
+    fn repair_modal_focus_many(
+        departed: &mut Vec<gpui::FocusHandle>,
+        target: Option<&gpui::FocusHandle>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for handle in std::mem::take(departed) {
+            let mut slot = Some(handle);
+            Self::repair_modal_focus(&mut slot, target, window, cx);
+            if let Some(handle) = slot {
+                departed.push(handle);
             }
         }
     }
@@ -3647,7 +3667,7 @@ impl Shell {
         if self.dialog.take().is_none() {
             return false;
         }
-        self.dialog_focus_repair = self.dialog_focus.take();
+        self.dialog_focus_repair = std::mem::take(&mut self.dialog_focus);
         println!(
             "dropterm: plugins: dialog closed at +{}ms",
             self.boot.elapsed().as_millis()
@@ -7370,15 +7390,16 @@ impl gpui::Render for Shell {
         // The palette's repair: a dismissed palette's list handle
         // dangles the same way a departed rename input's does — the
         // keyboard returns to the active pane, the slot dropping once
-        // anything else holds it.
-        let pane = self.active_pane();
+        // anything else holds it. The dialog's repair walks its own
+        // slot the same way, one handle at a time.
+        let pane_focus = self.active_pane().map(|pane| pane.read(cx).focus_handle());
         let Self {
             palette_focus_repair,
             dialog_focus_repair,
             ..
         } = self;
-        Self::repair_modal_focus(palette_focus_repair, pane.as_ref(), window, cx);
-        Self::repair_modal_focus(dialog_focus_repair, pane.as_ref(), window, cx);
+        Self::repair_modal_focus(palette_focus_repair, pane_focus.as_ref(), window, cx);
+        Self::repair_modal_focus_many(dialog_focus_repair, pane_focus.as_ref(), window, cx);
         let pending = self.pending_close;
         let mut band = self.sliding_band(cx).into_any_element();
         if self.dialog.is_some() {
@@ -13560,6 +13581,297 @@ end)";
             "the button dialog's press carries exactly four keys"
         );
     }
+    // --- the keyboard's return (input-slot, IS2) ---
+
+    /// The slot a close seeds, read after the close: the repair slot
+    /// must hold exactly the handles the dialog could hold, and the
+    /// live capture must be empty.
+    fn repair_slot_after_close(
+        cx: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+        dialog: &Entity<crate::dialog_slot::DialogSlot>,
+        path: &str,
+    ) {
+        let holds = cx.update(|_window, cx| dialog.read(cx).keyboard_holds());
+        cx.update(|_window, cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell.dialog.is_none(),
+                "{path}: the close must leave the seat empty"
+            );
+            assert!(
+                shell.dialog_focus.is_empty(),
+                "{path}: the live capture must be spent"
+            );
+            assert_eq!(
+                shell.dialog_focus_repair, holds,
+                "{path}: the repair slot must hold every handle the dialog could hold"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn mounting_an_input_dialog_captures_the_field_and_the_container(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        let (captured, holds) = cx.update(|_window, cx| {
+            (
+                shell.read(cx).dialog_focus.clone(),
+                dialog.read(cx).keyboard_holds(),
+            )
+        });
+        assert_eq!(holds.len(), 2, "the input kind holds two handles");
+        assert_eq!(
+            captured, holds,
+            "the shell captures every handle at open, so the repair can start from the field"
+        );
+    }
+
+    #[gpui::test]
+    fn mounting_a_button_dialog_captures_the_container_alone(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::slots::{DialogButton, DialogKind};
+        let spec = dropterm::core::slots::DialogSpec {
+            title: "Ping".to_owned(),
+            body: Vec::new(),
+            request_id: None,
+            kind: DialogKind::Buttons(vec![DialogButton {
+                id: "ok".to_owned(),
+                label: "OK".to_owned(),
+                class: None,
+                style: Vec::new(),
+            }]),
+        };
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, spec);
+        let (captured, holds) = cx.update(|_window, cx| {
+            (
+                shell.read(cx).dialog_focus.clone(),
+                dialog.read(cx).keyboard_holds(),
+            )
+        });
+        assert_eq!(
+            holds.len(),
+            1,
+            "the button kind holds one handle, as shipped"
+        );
+        assert_eq!(captured, holds);
+    }
+
+    #[gpui::test]
+    fn the_enter_close_seeds_the_repair_with_the_field_and_the_container(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        cx.simulate_input("feature/x");
+        cx.simulate_keystrokes("enter");
+        repair_slot_after_close(&mut cx, &shell, &dialog, "Enter");
+    }
+
+    #[gpui::test]
+    fn the_escape_close_seeds_the_repair_with_the_field_and_the_container(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        cx.simulate_keystrokes("escape");
+        repair_slot_after_close(&mut cx, &shell, &dialog, "Escape");
+    }
+
+    #[gpui::test]
+    fn the_scrim_close_seeds_the_repair_with_the_field_and_the_container(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        // Bare scrim: below the top-centered panel (48px down, the
+        // 1000px window's left edge).
+        cx.simulate_click(gpui::point(px(20.), px(700.)), gpui::Modifiers::default());
+        repair_slot_after_close(&mut cx, &shell, &dialog, "the scrim's press");
+    }
+
+    #[gpui::test]
+    fn the_focus_escape_close_seeds_the_repair_with_the_field_and_the_container(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The fourth close is the pump's: the dialog's own render
+        // latches the escape, and the pump closes the seat.
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        let outside = cx.update(|_window, cx| cx.focus_handle());
+        cx.update(|window, cx| outside.focus(window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.update(|_window, cx| dialog.read(cx).focus_escaped()),
+            "the keyboard leaving both handles latches the escape"
+        );
+        pump_and_apply(&shell, &mut cx);
+        repair_slot_after_close(&mut cx, &shell, &dialog, "the focus escape");
+    }
+
+    #[gpui::test]
+    fn the_repair_hands_the_keyboard_to_the_pane_from_whichever_handle_holds_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        // The pane's own handle, and a dialog's two.
+        let pane = cx.update(|_window, cx| cx.focus_handle());
+        let field = cx.update(|_window, cx| cx.focus_handle());
+        let container = cx.update(|_window, cx| cx.focus_handle());
+        for departed in [&field, &container] {
+            cx.update(|window, cx| departed.focus(window, cx));
+            let mut repair = vec![field.clone(), container.clone()];
+            cx.update(|window, cx| {
+                Shell::repair_modal_focus_many(&mut repair, Some(&pane), window, cx);
+                assert!(
+                    pane.is_focused(window),
+                    "the keyboard on {:?} returns to the pane",
+                    std::ptr::from_ref(departed)
+                );
+                assert!(
+                    repair.is_empty(),
+                    "nothing holds either handle any more, so both drop"
+                );
+            });
+        }
+        // A departed handle nothing holds needs no repair: the
+        // keyboard stays where it is.
+        let elsewhere = cx.update(|_window, cx| cx.focus_handle());
+        cx.update(|window, cx| {
+            elsewhere.focus(window, cx);
+            let mut repair = vec![field.clone(), container.clone()];
+            Shell::repair_modal_focus_many(&mut repair, Some(&pane), window, cx);
+            assert!(
+                elsewhere.is_focused(window),
+                "a handle nothing holds steals nothing"
+            );
+            assert!(repair.is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn with_no_pane_a_still_held_departed_handle_keeps_waiting(cx: &mut gpui::TestAppContext) {
+        // The repair's watching rule, for a shell with no active
+        // pane: a departed handle that still holds the keyboard stays
+        // in the slot until something else takes the keyboard.
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let field = cx.update(|_window, cx| cx.focus_handle());
+        let container = cx.update(|_window, cx| cx.focus_handle());
+        cx.update(|window, cx| {
+            field.focus(window, cx);
+            let mut repair = vec![field.clone(), container.clone()];
+            Shell::repair_modal_focus_many(&mut repair, None, window, cx);
+            assert_eq!(
+                repair,
+                vec![field.clone()],
+                "the unheld container drops; the held field keeps waiting"
+            );
+        });
+    }
+
+    /// A paneless Shell as a window's root under the Kit Root, the
+    /// production wrap, with the given dialog mounted: the shell's
+    /// own render composes it.
+    fn mount_shell_rooted(
+        cx: &mut gpui::TestAppContext,
+        spec: dropterm::core::slots::DialogSpec,
+    ) -> (gpui::VisualTestContext, Entity<Shell>) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("dialog-frame");
+        let plugins = dir.0.join("plugins");
+        std::fs::create_dir_all(&plugins).expect("the plugins dir");
+        let shell = shell_over_plugins(plugins, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::StartupMark { elapsed_ms: 0 });
+            });
+        });
+        let window = cx.update(|cx| {
+            cx.bind_keys([gpui::KeyBinding::new(
+                "escape",
+                DismissDialog,
+                Some("dialog"),
+            )]);
+            crate::dialog_slot::bind_input_keys(cx);
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(1000.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    shell.update(cx, |shell, cx| shell.mount_dialog(spec, window, cx));
+                    cx.new(|cx| gpui_component::Root::new(shell.clone(), window, cx))
+                },
+            )
+            .expect("the window opens")
+        });
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        (cx, shell)
+    }
+
+    #[gpui::test]
+    fn a_shell_frame_walks_a_closed_dialogs_handles_through_the_repair(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The render's own glue: the dialog's repair slot reaches the
+        // repair on the next frame. With no pane to receive the
+        // keyboard, the watching rule shows: the handle still holding
+        // it keeps waiting, the other drops, and the first one drops
+        // once the keyboard moves on.
+        let (mut cx, shell) = mount_shell_rooted(cx, input_dialog_spec());
+        let (field, container) = cx.update(|_window, cx| {
+            let dialog = shell
+                .read(cx)
+                .dialog
+                .clone()
+                .expect("the dialog is mounted");
+            let mut holds = dialog.read(cx).keyboard_holds().into_iter();
+            (
+                holds.next().expect("the field"),
+                holds.next().expect("the container"),
+            )
+        });
+        cx.simulate_input("feature/x");
+        cx.simulate_keystrokes("enter");
+        // The shell's frame after the close sends both handles through
+        // the repair.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (slot, field_holds) = cx.update(|window, cx| {
+            (
+                shell.read(cx).dialog_focus_repair.clone(),
+                field.is_focused(window),
+            )
+        });
+        assert!(field_holds, "the keyboard is still on the departed field");
+        assert_eq!(
+            slot,
+            vec![field.clone()],
+            "the frame sent both handles through the repair: the unheld container dropped, the held field keeps waiting with no pane to take it"
+        );
+        let onwards = cx.update(|_window, cx| cx.focus_handle());
+        assert!(
+            !slot.contains(&container),
+            "a handle nothing holds drops on the first frame"
+        );
+        cx.update(|window, cx| {
+            onwards.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|_window, cx| {
+            assert!(
+                shell.read(cx).dialog_focus_repair.is_empty(),
+                "the keyboard moved on, so the last departed handle dropped"
+            );
+        });
+    }
+
     // --- the Plugins page's write path (plugin-manifest PM5) ---
 
     #[gpui::test]
