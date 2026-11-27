@@ -121,6 +121,10 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::ScrollbackLines
         | ConfigKey::CommandFinishNotificationAfterSecs
         | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
+        // The summon hotkey's field (macos-hotkey mh-4, mac only):
+        // the parser-validated text row in the Dropdown section.
+        #[cfg(target_os = "macos")]
+        ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
         // exactly the toggle set.
@@ -506,6 +510,11 @@ impl SettingsWindow {
             TextField::CommandFinishNotificationAfterSecs,
             TextField::AutosuggestionsDelayMs,
             TextField::DefaultCwd,
+            // The summon hotkey's draft (macos-hotkey mh-4): the
+            // generic submit/blur machinery handles it — submit_write
+            // runs the parser's gate, the blur revert is the refusal.
+            #[cfg(target_os = "macos")]
+            TextField::Hotkey,
         ] {
             let seeded = SettingsBuffer::default().text(field, config);
             let state = cx.new(|cx| InputState::new(window, cx).default_value(seeded));
@@ -833,6 +842,33 @@ impl SettingsWindow {
                 let Some((_, state)) = self.inputs.iter().find(|(f, _)| *f == field) else {
                     return placeholder_row(key).into_any_element();
                 };
+                // The summon hotkey's honest state (macos-hotkey mh-4,
+                // decision 4): the registration verdict rides under
+                // the input — the chord's own display when registered,
+                // the refusal's reason when not. Invalid drafts need
+                // no line: the blur revert is their refusal.
+                #[cfg(target_os = "macos")]
+                if key == ConfigKey::Hotkey {
+                    let state_text = match &self.shell.read(cx).hotkey_state {
+                        dropterm::core::hotkey::RegistrationState::Registered(spec) => {
+                            Some(format!("registered: {spec}"))
+                        }
+                        dropterm::core::hotkey::RegistrationState::Refused(spec, reason) => {
+                            Some(format!("not registered ({spec}): {reason}"))
+                        }
+                        dropterm::core::hotkey::RegistrationState::Inert => None,
+                    };
+                    let mut column = v_flex().w_full().gap_1().child(Input::new(state).w_full());
+                    if let Some(text) = state_text {
+                        column = column.child(
+                            gpui::div()
+                                .text_size(gpui::px(12.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(text),
+                        );
+                    }
+                    return column.into_any_element();
+                }
                 Input::new(state).w_full().into_any_element()
             }
             ControlKind::FontPicker => Select::new(&self.font_picker.state)
@@ -2000,6 +2036,9 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         }
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
+        // The summon hotkey's field (macos-hotkey mh-4, mac only).
+        #[cfg(target_os = "macos")]
+        ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
     };
     Some(field)
