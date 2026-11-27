@@ -3573,12 +3573,13 @@ impl Shell {
                     surface: "dialog".to_owned(),
                     slot: "dialog".to_owned(),
                     element_id: match &outcome {
-                        DialogOutcome::Press(id) => id.clone(),
+                        DialogOutcome::Press(id) | DialogOutcome::Select(id) => id.clone(),
                         DialogOutcome::Submit(_) | DialogOutcome::Dismiss => String::new(),
                     },
                     kind: match &outcome {
                         DialogOutcome::Press(_) => "press",
                         DialogOutcome::Submit(_) => "input:submit",
+                        DialogOutcome::Select(_) => "pick:select",
                         DialogOutcome::Dismiss => dismiss_word,
                     }
                     .to_owned(),
@@ -8200,9 +8201,9 @@ pub(crate) fn boot(
     // context bindings, registered once beside the Kit init — the Kit
     // Root's traversal binding eats an unclaimed bare Tab otherwise.
     view::bind_pane_keys(cx);
-    // The dialog slot's input kind claims Tab the same way
-    // (input-slot): the Root's traversal would take it off the field.
-    crate::dialog_slot::bind_input_keys(cx);
+    // The dialog slot claims Tab the same way (input-slot): the Root's
+    // traversal would otherwise take the key off a dialog's field or list.
+    crate::dialog_slot::bind_dialog_keys(cx);
     // The system-mode watch (theme-defaults td-2) spawns before the
     // boot theme apply: fallback-then-correct — the apply below reads
     // the cell (dark until the portal answers) and never blocks, and
@@ -13581,6 +13582,64 @@ end)";
             "the button dialog's press carries exactly four keys"
         );
     }
+    /// A pick dialog spec carrying a `request_id`, the spec's example.
+    fn pick_dialog_spec() -> dropterm::core::slots::DialogSpec {
+        use dropterm::core::slots::{DialogItem, DialogKind};
+        dropterm::core::slots::DialogSpec {
+            title: "Deploy where?".to_owned(),
+            body: Vec::new(),
+            request_id: Some("pick-target".to_owned()),
+            kind: DialogKind::Pick {
+                items: vec![
+                    DialogItem {
+                        id: "staging".to_owned(),
+                        label: "Staging".to_owned(),
+                        class: None,
+                        style: Vec::new(),
+                    },
+                    DialogItem {
+                        id: "prod".to_owned(),
+                        label: "Production".to_owned(),
+                        class: Some("danger".to_owned()),
+                        style: Vec::new(),
+                    },
+                ],
+            },
+        }
+    }
+
+    #[gpui::test]
+    fn a_select_reaches_the_bus_as_pick_select_with_its_id_and_request_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, pick_dialog_spec());
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some(
+                "element_id kind request_id slot surface | pick:select | prod | pick-target | -"
+                    .to_owned()
+            ),
+            "Down and Enter are one pick:select, five keys, the row's id and the request_id"
+        );
+        repair_slot_after_close(&mut cx, &shell, &dialog, "a pick");
+    }
+
+    #[gpui::test]
+    fn an_escape_on_a_pick_dialog_reaches_the_bus_as_pick_dismiss(cx: &mut gpui::TestAppContext) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, pick_dialog_spec());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some(
+                "element_id kind request_id slot surface | pick:dismiss |  | pick-target | -"
+                    .to_owned()
+            ),
+            "Escape on a pick is one pick:dismiss, five keys, and no value"
+        );
+        repair_slot_after_close(&mut cx, &shell, &dialog, "a pick's Escape");
+    }
+
     // --- the keyboard's return (input-slot, IS2) ---
 
     /// The slot a close seeds, read after the close: the repair slot
@@ -13792,7 +13851,7 @@ end)";
                 DismissDialog,
                 Some("dialog"),
             )]);
-            crate::dialog_slot::bind_input_keys(cx);
+            crate::dialog_slot::bind_dialog_keys(cx);
             cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {

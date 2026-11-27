@@ -19,7 +19,7 @@ use std::rc::Rc;
 use dropterm::core::slots::{DialogButton, DialogKind, DialogSpec, SlotColor};
 use gpui::{
     AppContext as _, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, div,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::Sizable as _;
@@ -29,18 +29,21 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use crate::app_shell::{DismissDialog, KeepKeyboard};
 use crate::status_bar;
 
-/// The input kind's Tab claim, registered once beside the Kit init
-/// (the pane's own claim's shape, `view::bind_pane_keys`). gpui
-/// offers a keystroke to matched bindings before raw key listeners,
-/// and the Kit's single-line field propagates Tab, so unclaimed the
-/// Root's Tab traversal takes the key, moves the keyboard off the
-/// dialog, and the next frame reads a focus escape. The claim sits
-/// on the field's own frame, deeper than every ancestor.
-pub(crate) fn bind_input_keys(cx: &mut gpui::App) {
-    const FIELD: &str = "dialog-input";
+/// The dialog's Tab claims, registered once beside the Kit init (the
+/// pane's own claim's shape, `view::bind_pane_keys`). gpui offers a
+/// keystroke to matched bindings before raw key listeners, and the
+/// Kit window root binds Tab to its focus traversal, so an unclaimed
+/// Tab moves the keyboard off the dialog and the next frame reads a
+/// focus escape. The input kind's field propagates Tab, so its own
+/// frame claims it (`dialog-input`, deeper than every ancestor); the
+/// pick kind keeps the keyboard on the container, so the container's
+/// context claims it and lets the key through for the other kinds.
+pub(crate) fn bind_dialog_keys(cx: &mut gpui::App) {
     cx.bind_keys([
-        gpui::KeyBinding::new("tab", KeepKeyboard, Some(FIELD)),
-        gpui::KeyBinding::new("shift-tab", KeepKeyboard, Some(FIELD)),
+        gpui::KeyBinding::new("tab", KeepKeyboard, Some("dialog-input")),
+        gpui::KeyBinding::new("shift-tab", KeepKeyboard, Some("dialog-input")),
+        gpui::KeyBinding::new("tab", KeepKeyboard, Some("dialog")),
+        gpui::KeyBinding::new("shift-tab", KeepKeyboard, Some("dialog")),
     ]);
 }
 
@@ -54,7 +57,10 @@ pub(crate) enum DialogOutcome {
     Press(String),
     /// The input kind, on Enter or OK: the field's text, whole.
     Submit(String),
-    /// Escape, the scrim's press, or the input kind's Cancel.
+    /// The pick kind, on Enter or a row's click: the chosen row's id.
+    Select(String),
+    /// Escape, the scrim's press, Cancel, or a focus escape (which
+    /// the shell's pump reports for the surface).
     Dismiss,
 }
 
@@ -72,6 +78,8 @@ pub(crate) struct DialogSlot {
     container_focus: gpui::FocusHandle,
     /// The input kind's text field; `None` for the other kinds.
     field: Option<InputField>,
+    /// The pick kind's list; `None` for the other kinds.
+    pick: Option<PickState>,
     /// The button kind's keyboard index (`None` while the container
     /// holds the keyboard itself); Tab cycles, Enter presses.
     focused: Option<usize>,
@@ -87,7 +95,7 @@ pub(crate) struct DialogSlot {
     /// Each button's resolved paint (SE2): the cascade's background
     /// and color, palette-mapped at construction — the Kit custom
     /// variant when anything resolves, the Kit secondary otherwise.
-    button_paints: Vec<ButtonPaint>,
+    button_paints: Vec<ResolvedPaint>,
     /// The `dialog` root's resolved paint (SE4): the card's
     /// background and color, `None` leaving the theme's look.
     dialog_background: Option<gpui::Hsla>,
@@ -113,6 +121,33 @@ struct InputField {
     _subscriptions: [gpui::Subscription; 2],
 }
 
+/// The pick kind's list: its rows with their two resolved looks, the
+/// highlighted row's index, and the scroll handle of a list taller
+/// than the card shows.
+struct PickState {
+    rows: Vec<PickRow>,
+    highlighted: usize,
+    scroll: gpui::ScrollHandle,
+}
+
+/// One pick row: its address and text, and its resolved paint in
+/// both states.
+struct PickRow {
+    id: String,
+    label: String,
+    paint: PickPaint,
+}
+
+/// One pick row's resolved paint (SE2's shape), twice: as the row
+/// stands, and under the `selected` class the highlighted row
+/// carries. Resolved once at construction, like the rest of the
+/// dialog's look.
+#[derive(Debug, Clone, Copy)]
+struct PickPaint {
+    plain: ResolvedPaint,
+    selected: ResolvedPaint,
+}
+
 /// One resolved color through the palette: a theme token's paint, a
 /// `#rrggbb` literal's, nothing for an unset value.
 fn paint_color(
@@ -126,11 +161,12 @@ fn paint_color(
     }
 }
 
-/// One button's resolved paint (SE2): the cascade's background and
-/// color through the palette — the Kit custom variant when anything
-/// resolves, the Kit secondary otherwise (today's quiet look).
+/// One node's resolved paint (SE2): the cascade's background and
+/// color through the palette. For a button it rides the Kit custom
+/// variant when anything resolves, the Kit secondary otherwise; for a
+/// pick row it is the row's own background and text color.
 #[derive(Debug, Clone, Copy)]
-struct ButtonPaint {
+struct ResolvedPaint {
     background: Option<gpui::Hsla>,
     color: Option<gpui::Hsla>,
 }
@@ -194,7 +230,7 @@ impl DialogSlot {
                         id: Some(&button.id),
                         inline: &button.style,
                     });
-                    ButtonPaint {
+                    ResolvedPaint {
                         background: paint_color(palette, resolved.background.as_ref()),
                         color: paint_color(palette, resolved.color.as_ref()),
                     }
@@ -203,10 +239,12 @@ impl DialogSlot {
             DialogKind::Input { .. } | DialogKind::Pick { .. } => Vec::new(),
         };
         let field = Self::input_field(&spec.kind, &container_focus, palette, engine, window, cx);
+        let pick = Self::pick_state(&spec.kind, palette, engine);
         Self {
             spec,
             container_focus,
             field,
+            pick,
             focused: None,
             escaped: false,
             body_runs,
@@ -306,6 +344,84 @@ impl DialogSlot {
         holds
     }
 
+    /// The pick kind's list, when the kind says so: every row's two
+    /// resolved looks through the engine, the `dialog-item` node with
+    /// its `class` hook, its `#id`, and its inline `style` table (the
+    /// rail rows' shape), the highlighted row carrying the `selected`
+    /// class. The first row starts highlighted.
+    fn pick_state(
+        kind: &DialogKind,
+        palette: &status_bar::ScriptPalette,
+        engine: &dropterm::core::style_engine::StyleSet,
+    ) -> Option<PickState> {
+        use dropterm::core::style_engine::StyleNode;
+        let DialogKind::Pick { items } = kind else {
+            return None;
+        };
+        let rows = items
+            .iter()
+            .map(|item| {
+                let mut classes: Vec<&str> = item
+                    .class
+                    .as_deref()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect();
+                let resolve = |classes: &[&str]| {
+                    let resolved = engine.resolve(&StyleNode {
+                        element: "dialog-item",
+                        classes,
+                        id: Some(&item.id),
+                        inline: &item.style,
+                    });
+                    ResolvedPaint {
+                        background: paint_color(palette, resolved.background.as_ref()),
+                        color: paint_color(palette, resolved.color.as_ref()),
+                    }
+                };
+                let plain = resolve(&classes);
+                classes.push("selected");
+                PickRow {
+                    id: item.id.clone(),
+                    label: item.label.clone(),
+                    paint: PickPaint {
+                        plain,
+                        selected: resolve(&classes),
+                    },
+                }
+            })
+            .collect();
+        Some(PickState {
+            rows,
+            highlighted: 0,
+            scroll: gpui::ScrollHandle::new(),
+        })
+    }
+
+    /// The highlighted pick row's id, when the dialog is a pick.
+    fn highlighted_item(&self) -> Option<String> {
+        let pick = self.pick.as_ref()?;
+        pick.rows.get(pick.highlighted).map(|row| row.id.clone())
+    }
+
+    /// Move the pick's highlight one row up (`step` below zero) or
+    /// down, clamped to the list. `true` when it moved.
+    fn move_highlight(&mut self, step: isize) -> bool {
+        let Some(pick) = self.pick.as_mut() else {
+            return false;
+        };
+        let last = pick.rows.len().saturating_sub(1);
+        let target = match step {
+            ..=-1 => pick.highlighted.saturating_sub(1),
+            _ => pick.highlighted.saturating_add(1).min(last),
+        };
+        if target == pick.highlighted {
+            return false;
+        }
+        pick.highlighted = target;
+        true
+    }
+
     /// Whether the keyboard sits on one of the dialog's own handles:
     /// the container, or the input kind's field. A blur that lands
     /// here is a move inside the dialog, never an escape (the
@@ -328,6 +444,7 @@ impl Render for DialogSlot {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let hairline = theme.border;
+        let quiet = theme.secondary;
         let fg = self.dialog_color.unwrap_or(theme.foreground);
         let card = self.dialog_background.unwrap_or(theme.background);
         // The keyboard's first-paint repair (the palette's own
@@ -371,38 +488,17 @@ impl Render for DialogSlot {
             .on_action(move |_: &DismissDialog, window, cx| {
                 on_outcome(DialogOutcome::Dismiss, window, cx);
             })
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "tab" => {
-                        cx.stop_propagation();
-                        let DialogKind::Buttons(buttons) = &this.spec.kind else {
-                            return;
-                        };
-                        let count = buttons.len();
-                        if count == 0 {
-                            return;
-                        }
-                        this.focused = match (this.focused, event.keystroke.modifiers.shift) {
-                            (None, false) => Some(0),
-                            (None, true) => Some(count - 1),
-                            (Some(index), false) => Some((index + 1) % count),
-                            (Some(index), true) => Some((index + count - 1) % count),
-                        };
-                        cx.notify();
-                    }
-                    "enter" | "space" => {
-                        let DialogKind::Buttons(buttons) = &this.spec.kind else {
-                            return;
-                        };
-                        if let Some(index) = this.focused {
-                            cx.stop_propagation();
-                            let id = buttons[index].id.clone();
-                            (this.on_outcome)(DialogOutcome::Press(id), window, cx);
-                        }
-                    }
-                    _ => {}
+            // The Tab claim in this context serves the pick kind,
+            // whose keyboard rests on the container. The other kinds
+            // let the key through: the input kind's field claims it
+            // on its own frame first, and the buttons' Tab cycling
+            // rides the key listener below.
+            .on_action(cx.listener(|this, _: &KeepKeyboard, _window, cx| {
+                if this.pick.is_none() {
+                    cx.propagate();
                 }
             }))
+            .on_key_down(cx.listener(Self::on_key_down))
             // The scrim's press dismisses (the panel's occlusion keeps
             // its own presses — the buttons included — off this
             // listener).
@@ -445,35 +541,141 @@ impl Render for DialogSlot {
                         ),
                     )
                     // What the dialog asks: the button row, the text
-                    // field over its verb pair, or the pick list as
-                    // plain text until its own surface lands.
-                    .child(self.kind_row(cx, fg)),
+                    // field over its verb pair, or the pick list.
+                    .child(self.kind_row(cx, fg, quiet)),
             )
     }
 }
 
 impl DialogSlot {
+    /// The container's keys, for the kinds whose keyboard rests on it:
+    /// Up and Down move the pick's highlight, Tab cycles the buttons,
+    /// Enter selects the highlighted row or presses the armed button.
+    /// The input kind's field handles its own keys; Enter reaches
+    /// here for it too and does nothing (`highlighted_item` is none
+    /// and so is the button row), so one press is one submit.
+    fn on_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "up" | "down" => {
+                let step = if event.keystroke.key == "up" { -1 } else { 1 };
+                if self.move_highlight(step) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
+            "tab" => {
+                cx.stop_propagation();
+                let DialogKind::Buttons(buttons) = &self.spec.kind else {
+                    return;
+                };
+                let count = buttons.len();
+                if count == 0 {
+                    return;
+                }
+                self.focused = match (self.focused, event.keystroke.modifiers.shift) {
+                    (None, false) => Some(0),
+                    (None, true) => Some(count - 1),
+                    (Some(index), false) => Some((index + 1) % count),
+                    (Some(index), true) => Some((index + count - 1) % count),
+                };
+                cx.notify();
+            }
+            "enter" | "space" => {
+                if event.keystroke.key == "enter"
+                    && let Some(id) = self.highlighted_item()
+                {
+                    cx.stop_propagation();
+                    (self.on_outcome)(DialogOutcome::Select(id), window, cx);
+                    return;
+                }
+                let DialogKind::Buttons(buttons) = &self.spec.kind else {
+                    return;
+                };
+                if let Some(index) = self.focused {
+                    cx.stop_propagation();
+                    let id = buttons[index].id.clone();
+                    (self.on_outcome)(DialogOutcome::Press(id), window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The dialog's kind under the body.
-    fn kind_row(&self, cx: &mut Context<Self>, fg: gpui::Hsla) -> gpui::AnyElement {
+    fn kind_row(
+        &self,
+        cx: &mut Context<Self>,
+        fg: gpui::Hsla,
+        quiet: gpui::Hsla,
+    ) -> gpui::AnyElement {
         match &self.spec.kind {
             DialogKind::Buttons(buttons) => self.button_row(buttons, cx, fg),
-            // The field exists whenever the kind says so (`new` is
-            // the one constructor); with none, the row renders empty.
+            // The field and the list exist whenever the kind says so
+            // (`new` is the one constructor); with none, the row
+            // renders empty.
             DialogKind::Input { .. } => self.field.as_ref().map_or_else(
                 || gpui::div().into_any_element(),
                 |field| self.field_row(field),
             ),
-            DialogKind::Pick { items } => gpui::div()
-                .flex()
-                .flex_col()
-                .gap(gpui::px(2.))
-                .children(
-                    items
-                        .iter()
-                        .map(|item| gpui::div().child(item.label.clone()).into_any_element()),
-                )
-                .into_any_element(),
+            DialogKind::Pick { .. } => self.pick.as_ref().map_or_else(
+                || gpui::div().into_any_element(),
+                |pick| self.pick_row(pick, quiet),
+            ),
         }
+    }
+
+    /// The pick kind: its rows in declaration order, one addressable
+    /// node each (`dialog-item`, the highlighted row under the
+    /// `selected` class), a click on a row selecting it. A row with no
+    /// rule of its own shows the highlight in the theme's quiet
+    /// background, the rail rows' hover look. The list scrolls inside
+    /// the card once it outgrows its height; the keyboard stays on the
+    /// container, so a press on a row moves nothing.
+    fn pick_row(&self, pick: &PickState, quiet: gpui::Hsla) -> gpui::AnyElement {
+        let rows = pick.rows.iter().enumerate().map(|(index, row)| {
+            let selected = index == pick.highlighted;
+            let paint = if selected {
+                row.paint.selected
+            } else {
+                row.paint.plain
+            };
+            let id = row.id.clone();
+            let on_outcome = Rc::clone(&self.on_outcome);
+            let mut div = gpui::div()
+                .id(gpui::ElementId::Name(
+                    format!("dialog-item-{}", row.id).into(),
+                ))
+                .cursor_pointer()
+                .hover(|style| style.bg(quiet))
+                .rounded_sm()
+                .px(gpui::px(8.))
+                .py(gpui::px(4.))
+                .on_click(move |_: &gpui::ClickEvent, window, cx| {
+                    on_outcome(DialogOutcome::Select(id.clone()), window, cx);
+                });
+            if let Some(background) = paint.background.or(selected.then_some(quiet)) {
+                div = div.bg(background);
+            }
+            if let Some(color) = paint.color {
+                div = div.text_color(color);
+            }
+            div.child(row.label.clone())
+        });
+        gpui::div()
+            .id("dialog-items")
+            .track_scroll(&pick.scroll)
+            .max_h(gpui::px(300.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(gpui::px(2.))
+            .children(rows)
+            .into_any_element()
     }
 
     /// The input kind: the field over the host's OK / Cancel pair
@@ -490,7 +692,7 @@ impl DialogSlot {
         let submit = Rc::clone(&self.on_outcome);
         let dismiss = Rc::clone(&self.on_outcome);
         frame
-            // The Tab claim's context (`bind_input_keys`): the action
+            // The Tab claim's context (`bind_dialog_keys`): the action
             // is handled without propagating, so the key dies here.
             .key_context("dialog-input")
             .on_action(|_: &KeepKeyboard, _window, _cx| {})
@@ -599,7 +801,7 @@ pub(crate) fn builtin_rules() -> Vec<dropterm::core::style_engine::Rule> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dropterm::core::slots::DialogButton;
+    use dropterm::core::slots::{DialogButton, DialogItem};
     use gpui::{Entity, px};
     use std::cell::RefCell;
 
@@ -670,7 +872,7 @@ mod tests {
                 DismissDialog,
                 Some("dialog"),
             )]);
-            bind_input_keys(cx);
+            bind_dialog_keys(cx);
         });
         let log = Rc::new(RefCell::new(Vec::new()));
         let sink_log = Rc::clone(&log);
@@ -698,6 +900,7 @@ mod tests {
                                 let line = match outcome {
                                     DialogOutcome::Press(id) => format!("press {id}"),
                                     DialogOutcome::Submit(text) => format!("submit {text}"),
+                                    DialogOutcome::Select(id) => format!("select {id}"),
                                     DialogOutcome::Dismiss => "dismiss".to_owned(),
                                 };
                                 sink_log.borrow_mut().push(line);
@@ -1026,10 +1229,40 @@ mod tests {
         );
     }
 
+    /// The Root harness's content: one tab stop behind the dialog, as
+    /// the band's controls sit behind the scrim in production, then
+    /// the dialog over it. The Root's Tab traversal can only take the
+    /// keyboard somewhere when a stop exists to take it to, so a pin
+    /// on an unclaimed Tab needs this stop to mean anything. The stop
+    /// flag lives on the handle (an element with an explicit
+    /// `track_focus` ignores the element-level `tab_stop`).
+    struct RootedDialog {
+        dialog: Entity<DialogSlot>,
+        behind: gpui::FocusHandle,
+    }
+
+    impl gpui::Render for RootedDialog {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("behind-stop")
+                        .track_focus(&self.behind)
+                        .tab_stop(true),
+                )
+                .child(self.dialog.clone())
+        }
+    }
+
     /// The dialog under the real Kit Root, as production mounts it:
     /// `Root` owns the key context stack's base and its Tab
-    /// traversal binding. Returns the root-less free dialog handle
-    /// for the assertions.
+    /// traversal binding. Returns the dialog's own handle for the
+    /// assertions.
     fn mount_under_kit_root(
         cx: &mut gpui::TestAppContext,
         spec: DialogSpec,
@@ -1045,7 +1278,7 @@ mod tests {
                 DismissDialog,
                 Some("dialog"),
             )]);
-            bind_input_keys(cx);
+            bind_dialog_keys(cx);
         });
         let log = Rc::new(RefCell::new(Vec::new()));
         let sink_log = Rc::clone(&log);
@@ -1075,6 +1308,7 @@ mod tests {
                                 let line = match outcome {
                                     DialogOutcome::Press(id) => format!("press {id}"),
                                     DialogOutcome::Submit(text) => format!("submit {text}"),
+                                    DialogOutcome::Select(id) => format!("select {id}"),
                                     DialogOutcome::Dismiss => "dismiss".to_owned(),
                                 };
                                 sink_log.borrow_mut().push(line);
@@ -1084,7 +1318,11 @@ mod tests {
                         )
                     });
                     *sink_slot.borrow_mut() = Some(dialog.clone());
-                    cx.new(|cx| gpui_component::Root::new(dialog, window, cx))
+                    let content = cx.new(|cx| RootedDialog {
+                        dialog,
+                        behind: cx.focus_handle().tab_stop(true),
+                    });
+                    cx.new(|cx| gpui_component::Root::new(content, window, cx))
                 },
             )
             .expect("the window opens")
@@ -1179,6 +1417,354 @@ mod tests {
             Some(status_bar::parse_hex("#1f9e7b").expect("a hex parses")),
             "a `dialog-input` rule paints the field's text"
         );
+    }
+
+    // --- the pick kind (input-slot, IS3) ---
+
+    /// The input-slot spec's own pick example.
+    fn pick_spec() -> DialogSpec {
+        DialogSpec {
+            title: "Deploy where?".to_owned(),
+            body: Vec::new(),
+            request_id: Some("pick-target".to_owned()),
+            kind: DialogKind::Pick {
+                items: vec![
+                    DialogItem {
+                        id: "staging".to_owned(),
+                        label: "Staging".to_owned(),
+                        class: None,
+                        style: Vec::new(),
+                    },
+                    DialogItem {
+                        id: "prod".to_owned(),
+                        label: "Production".to_owned(),
+                        class: Some("danger".to_owned()),
+                        style: Vec::new(),
+                    },
+                ],
+            },
+        }
+    }
+
+    /// The pick's rows as the frame lists them: id, label, and
+    /// whether the row is the highlighted one.
+    fn pick_rows(
+        cx: &mut gpui::VisualTestContext,
+        entity: &Entity<DialogSlot>,
+    ) -> Vec<(String, String, bool)> {
+        cx.update(|_window, cx| {
+            let pick = entity
+                .read(cx)
+                .pick
+                .as_ref()
+                .expect("the pick kind owns its list");
+            pick.rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (row.id.clone(), row.label.clone(), index == pick.highlighted))
+                .collect()
+        })
+    }
+
+    /// How far the pick's list can scroll down.
+    fn pick_scroll_max(
+        cx: &mut gpui::VisualTestContext,
+        entity: &Entity<DialogSlot>,
+    ) -> gpui::Pixels {
+        cx.update(|_window, cx| {
+            entity
+                .read(cx)
+                .pick
+                .as_ref()
+                .expect("the pick kind owns its list")
+                .scroll
+                .max_offset()
+                .y
+        })
+    }
+
+    /// The centers of the first two pick rows, second then first. The
+    /// first row is highlighted, so it paints the quiet highlight; the
+    /// second sits one row height and one gap below it.
+    fn pick_row_centers(
+        cx: &mut gpui::VisualTestContext,
+    ) -> (gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>) {
+        let (first, row_height) = cx.update(|window, cx| {
+            use gpui_component::ActiveTheme as _;
+            let scale = window.scale_factor();
+            let highlight: gpui::Background = cx.theme().secondary.into();
+            let highlighted: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.background == highlight
+                        && quad.bounds.size.width > gpui::px(300.).scale(scale)
+                })
+                .collect();
+            assert_eq!(
+                highlighted.len(),
+                1,
+                "exactly one row paints the highlight's background"
+            );
+            let bounds = highlighted[0].bounds;
+            let center = bounds.center();
+            (
+                gpui::point(
+                    gpui::px(center.x.as_f32() / scale),
+                    gpui::px(center.y.as_f32() / scale),
+                ),
+                bounds.size.height.as_f32() / scale,
+            )
+        });
+        (
+            gpui::point(first.x, gpui::px(first.y.as_f32() + row_height + 2.)),
+            first,
+        )
+    }
+
+    #[gpui::test]
+    fn a_pick_dialog_lists_its_rows_in_order_with_the_first_highlighted(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, entity, _log) = mount(cx, pick_spec());
+        assert_eq!(
+            pick_rows(&mut cx, &entity),
+            [
+                ("staging".to_owned(), "Staging".to_owned(), true),
+                ("prod".to_owned(), "Production".to_owned(), false),
+            ],
+            "one row per item, in declaration order, the first highlighted"
+        );
+    }
+
+    #[gpui::test]
+    fn down_then_enter_selects_the_second_row(cx: &mut gpui::TestAppContext) {
+        let (mut cx, _entity, log) = mount(cx, pick_spec());
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(
+            *log.borrow(),
+            ["select prod"],
+            "Down moves the highlight, Enter selects the highlighted row"
+        );
+    }
+
+    #[gpui::test]
+    fn enter_selects_the_highlighted_row_without_moving(cx: &mut gpui::TestAppContext) {
+        let (mut cx, _entity, log) = mount(cx, pick_spec());
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*log.borrow(), ["select staging"]);
+    }
+
+    #[gpui::test]
+    fn up_at_the_top_and_down_at_the_bottom_move_nothing(cx: &mut gpui::TestAppContext) {
+        let (mut cx, entity, _log) = mount(cx, pick_spec());
+        cx.simulate_keystrokes("up");
+        assert!(
+            pick_rows(&mut cx, &entity)[0].2,
+            "Up at the top keeps the first row highlighted"
+        );
+        cx.simulate_keystrokes("down down down up");
+        let rows = pick_rows(&mut cx, &entity);
+        assert!(
+            rows[0].2,
+            "Down stops at the last row, so one Up returns to the first"
+        );
+        assert!(!rows[1].2);
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_row_selects_its_own_id(cx: &mut gpui::TestAppContext) {
+        let (mut cx, _entity, log) = mount(cx, pick_spec());
+        let (second, first) = pick_row_centers(&mut cx);
+        cx.simulate_click(second, gpui::Modifiers::default());
+        cx.simulate_click(first, gpui::Modifiers::default());
+        assert_eq!(
+            *log.borrow(),
+            ["select prod", "select staging"],
+            "a click selects the row it landed on"
+        );
+    }
+
+    #[gpui::test]
+    fn escape_and_the_scrim_each_dismiss_a_pick_dialog(cx: &mut gpui::TestAppContext) {
+        let (mut cx, _entity, log) = mount(cx, pick_spec());
+        cx.simulate_keystrokes("escape");
+        cx.simulate_click(gpui::point(px(20.), px(700.)), gpui::Modifiers::default());
+        assert_eq!(
+            *log.borrow(),
+            ["dismiss", "dismiss"],
+            "Escape and the scrim's press each dismiss once, and select nothing"
+        );
+    }
+
+    #[gpui::test]
+    fn a_focus_escape_latches_for_the_pick_kind(cx: &mut gpui::TestAppContext) {
+        let (mut cx, entity, log) = mount(cx, pick_spec());
+        cx.run_until_parked();
+        let outside = cx.update(|_window, cx| cx.focus_handle());
+        cx.update(|window, cx| outside.focus(window, cx));
+        later_frame(&mut cx);
+        assert!(
+            cx.update(|_window, cx| entity.read(cx).focus_escaped()),
+            "the keyboard leaving the container sets the escape latch"
+        );
+        assert!(
+            log.borrow().is_empty(),
+            "the entity itself never emits, the shell closes"
+        );
+    }
+
+    #[gpui::test]
+    fn a_long_pick_list_scrolls_inside_the_card(cx: &mut gpui::TestAppContext) {
+        let (mut cx, short, _log) = mount(cx, pick_spec());
+        later_frame(&mut cx);
+        assert_eq!(
+            pick_scroll_max(&mut cx, &short),
+            px(0.),
+            "two rows fit, so there is nothing to scroll"
+        );
+        let long = DialogSpec {
+            title: "Pick one".to_owned(),
+            body: Vec::new(),
+            request_id: None,
+            kind: DialogKind::Pick {
+                items: (0..20)
+                    .map(|n| DialogItem {
+                        id: format!("row-{n}"),
+                        label: format!("Row {n}"),
+                        class: None,
+                        style: Vec::new(),
+                    })
+                    .collect(),
+            },
+        };
+        let (mut cx, long, _log) = mount(&mut cx, long);
+        later_frame(&mut cx);
+        assert!(
+            pick_scroll_max(&mut cx, &long) > px(0.),
+            "twenty rows overflow the list's height, and the list scrolls"
+        );
+    }
+
+    #[gpui::test]
+    fn dialog_item_rules_paint_their_rows_in_both_states(cx: &mut gpui::TestAppContext) {
+        // The three hooks on a row: the element, the `selected` class
+        // on the highlighted row, the `class` hook, the `#id` hook,
+        // and the inline `style` table.
+        use dropterm::core::slots::SlotColor;
+        use dropterm::core::style_engine::{
+            Declaration, Rule, RuleOrigin, parse_declarations, parse_selector,
+        };
+        let mut set = dropterm::core::style_engine::StyleSet::default();
+        let rule = |selector: &str, declarations: serde_json::Value| {
+            let parsed = parse_declarations(&declarations);
+            assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
+            Rule {
+                origin: RuleOrigin::Manifest {
+                    plugin: "styler".to_owned(),
+                },
+                selector: parse_selector(selector).expect("the rule's selector parses"),
+                declarations: parsed.declarations,
+            }
+        };
+        set.replace_manifest(vec![
+            rule("dialog-item", serde_json::json!({ "color": "#1f9e7b" })),
+            rule(
+                "dialog-item.selected",
+                serde_json::json!({ "background": "#00ff00" }),
+            ),
+            // An id out-specifies a class, so the staging row keeps its
+            // own background even while highlighted.
+            rule(
+                "dialog-item#staging",
+                serde_json::json!({ "background": "#0000ff" }),
+            ),
+        ]);
+        let mut spec = pick_spec();
+        let DialogKind::Pick { items } = &mut spec.kind else {
+            panic!("a pick spec");
+        };
+        items.push(DialogItem {
+            id: "local".to_owned(),
+            label: "Local".to_owned(),
+            class: None,
+            // An inline declaration wins outright, in both states.
+            style: vec![Declaration::Background(SlotColor::Hex(
+                "#ff00ff".to_owned(),
+            ))],
+        });
+        let (mut cx, entity, _log) = mount_over(cx, spec, &set);
+        let hex = |raw: &str| status_bar::parse_hex(raw).expect("a hex parses");
+        let paints = cx.update(|_window, cx| {
+            entity
+                .read(cx)
+                .pick
+                .as_ref()
+                .expect("the pick kind owns its list")
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.paint.plain.background,
+                        row.paint.selected.background,
+                        row.paint.plain.color,
+                        row.paint.selected.color,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            paints,
+            [
+                (
+                    Some(hex("#0000ff")),
+                    Some(hex("#0000ff")),
+                    Some(hex("#1f9e7b")),
+                    Some(hex("#1f9e7b"))
+                ),
+                (
+                    None,
+                    Some(hex("#00ff00")),
+                    Some(hex("#1f9e7b")),
+                    Some(hex("#1f9e7b"))
+                ),
+                (
+                    Some(hex("#ff00ff")),
+                    Some(hex("#ff00ff")),
+                    Some(hex("#1f9e7b")),
+                    Some(hex("#1f9e7b"))
+                ),
+            ],
+            "the element rule colors every row, the selected class paints the highlighted row, the id rule out-specifies the class, and the inline table wins"
+        );
+    }
+
+    #[gpui::test]
+    fn tab_in_a_pick_dialog_keeps_the_keyboard_on_the_container_under_the_kit_root(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The pick kind keeps the keyboard on the container, where the
+        // Root's Tab traversal binding would otherwise take the key
+        // (bindings run before raw key listeners) and move the
+        // keyboard off the dialog. The container claims Tab for this
+        // kind alone.
+        let (mut cx, entity, log) = mount_under_kit_root(cx, pick_spec());
+        cx.simulate_keystrokes("tab shift-tab");
+        later_frame(&mut cx);
+        assert!(
+            cx.update(|window, cx| entity.read(cx).container_focus.is_focused(window)),
+            "Tab and Shift-Tab leave the keyboard on the container"
+        );
+        cx.update(|_window, cx| {
+            assert!(!entity.read(cx).focus_escaped(), "and latch no escape");
+        });
+        assert!(
+            log.borrow().is_empty(),
+            "and reach no outcome: {:?}",
+            log.borrow()
+        );
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*log.borrow(), ["select staging"]);
     }
 }
 
