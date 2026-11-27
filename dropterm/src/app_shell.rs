@@ -659,6 +659,11 @@ pub(crate) struct Shell {
     /// first-paint repair's own (sr-1: window work never runs in the
     /// pump; the mount carries none — creation only).
     pending_dialog: Option<dropterm::core::slots::DialogSpec>,
+    /// The standing dialog's dismissal payload, built at open. The
+    /// pump emits it when a focus escape closes the dialog (the
+    /// entity's latch path, where no sink runs), and every close
+    /// clears it.
+    dialog_dismiss: Option<dropterm::core::slots::SlotEvent>,
     /// A dismissed palette's departed list handle: the render's
     /// repair hands the keyboard back to the active pane while the
     /// dead handle holds it — the rename input's own repair shape.
@@ -1198,6 +1203,7 @@ impl Shell {
             dialog_focus: Vec::new(),
             dialog_focus_repair: Vec::new(),
             pending_dialog: None,
+            dialog_dismiss: None,
             palette_focus: None,
             modal_focus,
             status: dropterm::core::status::StatusSegments::default(),
@@ -1719,13 +1725,20 @@ impl Shell {
         self.forward_lua_focus_flips();
         // The dialog's focus escape (dialog-slot): the dialog's own
         // render latched it, the pump closes — the seat and the
-        // repair, never a render-time state change (sr-1).
+        // repair, never a render-time state change (sr-1). The close
+        // is the kind's dismissal, as Escape and the scrim's press
+        // are: it emits, where no sink runs to.
         let escaped = self
             .dialog
             .as_ref()
             .is_some_and(|dialog| dialog.read(cx).focus_escaped());
-        if escaped && self.close_dialog_quiet() {
-            cx.notify();
+        if escaped {
+            if let Some(event) = self.dialog_dismiss.take() {
+                self.emit_slot_event(&event);
+            }
+            if self.close_dialog_quiet() {
+                cx.notify();
+            }
         }
         self.drain_lua_host(cx);
         // The watcher's shell-side wake (plugin-manifest): the same
@@ -3556,17 +3569,28 @@ impl Shell {
         let bg = tab_bar::hsla(pane_background.r, pane_background.g, pane_background.b);
         let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
         let shell = cx.entity();
-        // The kind's dismiss word and the correlation key, read before
-        // the spec rides into the entity: the shell is the one place
-        // a payload is built.
-        let dismiss_word = match spec.kind {
-            dropterm::core::slots::DialogKind::Buttons(_) => "dismiss",
-            dropterm::core::slots::DialogKind::Input { .. } => "input:dismiss",
-            dropterm::core::slots::DialogKind::Pick { .. } => "pick:dismiss",
+        // The kind's dismissal, built before the spec rides into the
+        // entity: the shell is the one place a payload is built. The
+        // sink reports it for Escape, the scrim and Cancel; the pump
+        // reports it for a focus escape, where no sink runs.
+        let dismiss = dropterm::core::slots::SlotEvent {
+            surface: "dialog".to_owned(),
+            slot: "dialog".to_owned(),
+            element_id: String::new(),
+            kind: match spec.kind {
+                dropterm::core::slots::DialogKind::Buttons(_) => "dismiss",
+                dropterm::core::slots::DialogKind::Input { .. } => "input:dismiss",
+                dropterm::core::slots::DialogKind::Pick { .. } => "pick:dismiss",
+            }
+            .to_owned(),
+            request_id: spec.request_id.clone(),
+            value: None,
         };
-        let request_id = spec.request_id.clone();
+        self.dialog_dismiss = Some(dismiss.clone());
+        let request_id = dismiss.request_id.clone();
         let on_outcome: crate::dialog_slot::DialogOutcomeFn = std::rc::Rc::new({
             let shell = shell.clone();
+            let dismiss_word = dismiss.kind;
             move |outcome, _window, cx| {
                 use crate::dialog_slot::DialogOutcome;
                 let event = dropterm::core::slots::SlotEvent {
@@ -3580,7 +3604,7 @@ impl Shell {
                         DialogOutcome::Press(_) => "press",
                         DialogOutcome::Submit(_) => "input:submit",
                         DialogOutcome::Select(_) => "pick:select",
-                        DialogOutcome::Dismiss => dismiss_word,
+                        DialogOutcome::Dismiss => dismiss_word.as_str(),
                     }
                     .to_owned(),
                     request_id: request_id.clone(),
@@ -3665,6 +3689,9 @@ impl Shell {
     }
 
     fn close_dialog_quiet(&mut self) -> bool {
+        // The pump's dismissal dies with the seat: a later close path
+        // emits its own event, or nothing (a replacement).
+        self.dialog_dismiss = None;
         if self.dialog.take().is_none() {
             return false;
         }
@@ -12420,6 +12447,22 @@ mod tests {
     /// best-effort on drop (the lua-host suite's own shape).
     struct ScratchDir(std::path::PathBuf);
 
+    thread_local! {
+        /// The scratch dirs the mount harnesses build their fixtures
+        /// in, kept for the test thread's own life. A `ScratchDir`
+        /// removes itself on drop, and the interpreter loads a plugin
+        /// on its own thread after the mount returns: a dir that was a
+        /// harness local was gone before the scan, and the host found
+        /// an empty plugins dir and no listener.
+        static KEPT_SCRATCH: std::cell::RefCell<Vec<ScratchDir>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Hand a scratch dir to the keeper: it lives as long as the test.
+    fn keep_scratch(dir: ScratchDir) {
+        KEPT_SCRATCH.with(|kept| kept.borrow_mut().push(dir));
+    }
+
     impl ScratchDir {
         fn new(tag: &str) -> Self {
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -13437,11 +13480,22 @@ end)";
         std::fs::create_dir_all(plugins.join("listener")).expect("the plugin dir");
         std::fs::write(plugins.join("listener").join("plugin.lua"), SLOT_ECHO)
             .expect("the fixture writes");
+        keep_scratch(dir);
         let shell = shell_over_plugins(plugins, cx);
         // The startup mark, as the pump sends it: the interpreter
-        // holds its startup window for it before it takes work.
+        // holds its startup window for it before it takes work. The
+        // shell is then marked as having sent it, so a pumped test's
+        // pump sends no second mark: on a host whose scripts are
+        // already scanned, a mark requests an interpreter reload
+        // (`lua_host.rs`), which is not what these pins test. The
+        // scaffold's startup Toggle comes out for the same reason: it
+        // would close a standing dialog on the first pump, while in
+        // production the startup action fires once at boot, before
+        // any dialog exists.
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
+                shell.pending_startup = None;
+                shell.startup_marked = true;
                 shell
                     .lua_host
                     .send(dropterm::core::lua_host::HostCommand::StartupMark { elapsed_ms: 0 });
@@ -13753,14 +13807,7 @@ end)";
         // The fourth close is the pump's: the dialog's own render
         // latches the escape, and the pump closes the seat.
         let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
-        let outside = cx.update(|_window, cx| cx.focus_handle());
-        cx.update(|window, cx| outside.focus(window, cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(
-            cx.update(|_window, cx| dialog.read(cx).focus_escaped()),
-            "the keyboard leaving both handles latches the escape"
-        );
-        pump_and_apply(&shell, &mut cx);
+        focus_escape_through_the_pump(&mut cx, &shell, &dialog);
         repair_slot_after_close(&mut cx, &shell, &dialog, "the focus escape");
     }
 
@@ -13837,6 +13884,7 @@ end)";
         let dir = ScratchDir::new("dialog-frame");
         let plugins = dir.0.join("plugins");
         std::fs::create_dir_all(&plugins).expect("the plugins dir");
+        keep_scratch(dir);
         let shell = shell_over_plugins(plugins, cx);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
@@ -13929,6 +13977,86 @@ end)";
                 "the keyboard moved on, so the last departed handle dropped"
             );
         });
+    }
+
+    /// Drive a focus escape to its end on a mounted dialog: the
+    /// keyboard leaves for a foreign handle, the dialog's own frame
+    /// latches it, and the pump acts on the latch. The pump's window
+    /// intents are not applied: the escape arm runs inside the pump,
+    /// and applying them opens a real window whose render would take
+    /// the echo this harness reads.
+    fn focus_escape_through_the_pump(
+        cx: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+        dialog: &Entity<crate::dialog_slot::DialogSlot>,
+    ) {
+        let outside = cx.update(|_window, cx| cx.focus_handle());
+        cx.update(|window, cx| {
+            outside.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.update(|_window, cx| dialog.read(cx).focus_escaped()),
+            "the keyboard leaving the dialog's handles latches the escape"
+        );
+        let _ = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+    }
+
+    #[gpui::test]
+    fn a_focus_escape_on_an_input_dialog_reaches_the_bus_as_input_dismiss(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        focus_escape_through_the_pump(&mut cx, &shell, &dialog);
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some(
+                "element_id kind request_id slot surface | input:dismiss |  | new-branch | -"
+                    .to_owned()
+            ),
+            "a focus escape on an input dialog is one input:dismiss"
+        );
+    }
+
+    #[gpui::test]
+    fn a_focus_escape_on_a_pick_dialog_reaches_the_bus_as_pick_dismiss(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, pick_dialog_spec());
+        focus_escape_through_the_pump(&mut cx, &shell, &dialog);
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some(
+                "element_id kind request_id slot surface | pick:dismiss |  | pick-target | -"
+                    .to_owned()
+            ),
+            "a focus escape on a pick dialog is one pick:dismiss"
+        );
+    }
+
+    #[gpui::test]
+    fn a_focus_escape_on_a_button_dialog_reaches_the_bus_as_dismiss(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::slots::{DialogButton, DialogKind};
+        // The shipped page's promise for the button dialog: "Escape,
+        // the scrim's press, and a focus escape each emit `dismiss`".
+        let spec = dropterm::core::slots::DialogSpec {
+            title: "Ping".to_owned(),
+            body: Vec::new(),
+            request_id: None,
+            kind: DialogKind::Buttons(vec![DialogButton {
+                id: "ok".to_owned(),
+                label: "OK".to_owned(),
+                class: None,
+                style: Vec::new(),
+            }]),
+        };
+        let (mut cx, shell, dialog) = mount_dialog_in_shell(cx, spec);
+        focus_escape_through_the_pump(&mut cx, &shell, &dialog);
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some("element_id kind slot surface | dismiss |  | - | -".to_owned()),
+            "a focus escape on a button dialog is one dismiss"
+        );
     }
 
     // --- the Plugins page's write path (plugin-manifest PM5) ---
