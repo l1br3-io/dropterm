@@ -6,12 +6,11 @@
 //! platform-data dictionary (moved from the frontend's `main.rs`
 //! beside the contract they serve — both frontends serve the same
 //! activation shape, so the halves live where the contract does), and
-//! the layer-shell startup verdict (moved from the libcosmic
-//! frontend's `layer_shell` module at gpui-scaffold Task 3: both
-//! frontends refuse identically where the session offers no
-//! `zwlr_layer_shell_v1`, so the verdict function lives where both
-//! reach it; the registry probe itself stays per-frontend, a
-//! wayland-client connection each toolkit wires its own way).
+//! the startup decision in its pure halves: which display server the
+//! session names, the verdict a Wayland registry earns, and the
+//! dispatch from one to the other with its two refusals. The registry
+//! probe itself is the frontend's, a wayland-client connection it
+//! wires its own way.
 
 use crate::core::dbus_state;
 
@@ -164,8 +163,8 @@ pub fn forward_outcome(result: &Result<(), zbus::Error>) -> ForwardOutcome {
 /// global).
 const LAYER_SHELL_GLOBAL: &str = "zwlr_layer_shell_v1";
 
-/// The docs page the unsupported error links: the known-issues row
-/// explaining the verdict.
+/// The docs page both refusals link: the known-issues rows that
+/// explain them.
 const UNSUPPORTED_DOCS_URL: &str = "https://l1br3-io.github.io/dropterm/known-issues/";
 
 /// Which surface strategy this session's compositor satisfies (the
@@ -173,9 +172,9 @@ const UNSUPPORTED_DOCS_URL: &str = "https://l1br3-io.github.io/dropterm/known-is
 /// layer-shell guard's verdict, extended from support-or-refuse to a
 /// choice between bootable surfaces): on Wayland, a registry that
 /// roundtripped either advertises [`LAYER_SHELL_GLOBAL`] or it does
-/// not; an X11 session is the third. The refusal lives in the probe's
-/// error channel alone (no Wayland connection at all), which
-/// [`unsupported_startup_error`] still word-for-word reports.
+/// not; an X11 session is the third. The refusals are not verdicts:
+/// [`dispatch`] reports a session that names no display server, or a
+/// Wayland display the probe cannot reach, as a [`Refusal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// The registry advertises [`LAYER_SHELL_GLOBAL`] (COSMIC, sway):
@@ -232,23 +231,86 @@ pub fn verdict(globals: &[&str]) -> Verdict {
     }
 }
 
-/// The startup error for the probe's error channel — the only refusal
-/// left: names the missing protocol and links the docs (the spec's
-/// always-boundary). `reason` — present when the probe could not even
-/// ask (no Wayland session, a broken connection) — rides along after
-/// that text.
-pub fn unsupported_startup_error(reason: Option<&str>) -> String {
-    let mut msg = format!(
-        "dropterm: this session offers no {LAYER_SHELL_GLOBAL} \
-         (the Wayland layer-shell protocol a drop-down terminal's surface \
-         needs), so DropTerm cannot start here; see {UNSUPPORTED_DOCS_URL}"
-    );
-    if let Some(reason) = reason {
-        // write! into a String cannot fail; clippy::format_push_string
-        // prefers it over push_str(&format!(..)).
-        let _ = std::fmt::Write::write_fmt(&mut msg, format_args!(" (probe: {reason})"));
+/// Which display server the session names, read the way GPUI's own
+/// `select_backend` reads it (gpui-pre-linux 0.3.12,
+/// `src/linux/display_connection.rs:23`): Wayland when
+/// `WAYLAND_DISPLAY` is set and non-empty, else X11 when `DISPLAY`
+/// is. The dispatch has to connect where GPUI will, so it asks the
+/// same two variables in the same order and never infers a backend
+/// from a connection that happened to succeed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session {
+    Wayland,
+    X11,
+    /// Neither variable names a display: the one unbootable session.
+    None,
+}
+
+/// Pure, so the decision is a table test: no I/O, the caller reads
+/// the environment. "Set" means non-empty, and whitespace counts as
+/// set, because GPUI tests emptiness alone.
+pub fn detect_session(
+    wayland_display: Option<&std::ffi::OsStr>,
+    x11_display: Option<&std::ffi::OsStr>,
+) -> Session {
+    let is_set = |value: Option<&std::ffi::OsStr>| value.is_some_and(|value| !value.is_empty());
+    if is_set(wayland_display) {
+        Session::Wayland
+    } else if is_set(x11_display) {
+        Session::X11
+    } else {
+        Session::None
     }
-    msg
+}
+
+/// Why the dispatch refused to boot this session. Each is one line on
+/// stderr, then exit 1; neither is a verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// Neither `WAYLAND_DISPLAY` nor `DISPLAY` names a display server.
+    NoDisplay,
+    /// `WAYLAND_DISPLAY` names a display, but the registry probe could
+    /// not reach it.
+    UnreachableWaylandDisplay {
+        /// The probe's own reason.
+        reason: String,
+    },
+}
+
+impl Refusal {
+    /// The line to print before exit 1. Each names its cause, so a
+    /// person on a console can tell a session with no display server
+    /// from a Wayland display that is down, and each links the
+    /// known-issues page.
+    pub fn message(&self) -> String {
+        match self {
+            Refusal::NoDisplay => format!(
+                "dropterm: this session names no display server (WAYLAND_DISPLAY and DISPLAY \
+                 are both unset or empty), so DropTerm cannot start here; see \
+                 {UNSUPPORTED_DOCS_URL}"
+            ),
+            Refusal::UnreachableWaylandDisplay { reason } => format!(
+                "dropterm: WAYLAND_DISPLAY names a display DropTerm cannot reach (probe: \
+                 {reason}), so DropTerm cannot start here; see {UNSUPPORTED_DOCS_URL}"
+            ),
+        }
+    }
+}
+
+/// The dispatch: the surface strategy a session boots under, from the
+/// session and the Wayland registry probe. Pure in the session. The
+/// probe runs on the Wayland arm alone, and once: an X11 session is
+/// decided by its variable and connects nowhere until GPUI does, and
+/// a session naming no display has nothing to probe.
+pub fn dispatch(
+    session: Session,
+    probe: impl FnOnce() -> Result<Verdict, String>,
+) -> Result<Verdict, Refusal> {
+    match session {
+        Session::Wayland => probe().map_err(|reason| Refusal::UnreachableWaylandDisplay { reason }),
+        Session::X11 => Ok(Verdict::X11Window),
+        Session::None => Err(Refusal::NoDisplay),
+    }
 }
 
 /// libcosmic's debug escape hatch, kept (control-transport) and moved
@@ -399,24 +461,165 @@ mod verdict_tests {
             assert_eq!(verdict(globals), *expected, "case: {name}");
         }
     }
+}
+
+// --- the session decision and the dispatch (x11-window Task 4) --------
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use std::ffi::OsStr;
 
     #[test]
-    fn the_unsupported_startup_error_names_the_protocol_and_links_the_docs() {
-        // The spec's always-boundary: whatever the session, the error
-        // names the missing protocol and points at the docs.
-        let msg = unsupported_startup_error(None);
-        assert!(msg.contains(LAYER_SHELL_GLOBAL));
-        assert!(msg.contains(UNSUPPORTED_DOCS_URL));
+    fn the_session_follows_the_two_variables_the_way_gpui_reads_them() {
+        // GPUI's `select_backend` picks Wayland when WAYLAND_DISPLAY is
+        // set and non-empty, else X11 when DISPLAY is. The dispatch
+        // reads the same two in the same order, so it connects where
+        // GPUI will. The nine cases are every pairing of set, empty,
+        // and unset.
+        use Variable::{Empty, Set, Unset};
+        let cases: &[(&str, Variable, Variable, Session)] = &[
+            (
+                "both set, every XWayland desktop",
+                Set,
+                Set,
+                Session::Wayland,
+            ),
+            ("wayland set, display empty", Set, Empty, Session::Wayland),
+            ("wayland set, display unset", Set, Unset, Session::Wayland),
+            ("wayland empty, display set", Empty, Set, Session::X11),
+            ("both empty", Empty, Empty, Session::None),
+            ("wayland empty, display unset", Empty, Unset, Session::None),
+            ("wayland unset, display set", Unset, Set, Session::X11),
+            ("wayland unset, display empty", Unset, Empty, Session::None),
+            ("both unset", Unset, Unset, Session::None),
+        ];
+        for (name, wayland_display, x11_display, session) in cases {
+            assert_eq!(
+                detect_session(wayland_display.get(), x11_display.get()),
+                *session,
+                "{name}"
+            );
+        }
     }
 
     #[test]
-    fn the_unsupported_startup_error_carries_the_probe_reason_when_there_is_one() {
-        // A session with no Wayland at all: the reason rides along,
-        // and the protocol + docs boundary still holds.
-        let msg = unsupported_startup_error(Some("no wayland socket"));
-        assert!(msg.contains("no wayland socket"));
-        assert!(msg.contains(LAYER_SHELL_GLOBAL));
-        assert!(msg.contains(UNSUPPORTED_DOCS_URL));
+    fn a_whitespace_wayland_display_still_counts_as_set() {
+        // GPUI tests emptiness alone, so whitespace is a value. The
+        // dispatch must not be stricter than the backend it predicts.
+        assert_eq!(
+            detect_session(Some(OsStr::new(" ")), Some(OsStr::new(":0"))),
+            Session::Wayland
+        );
+    }
+
+    #[test]
+    fn an_x11_session_yields_the_x11_window_and_runs_no_probe() {
+        // No X11 connect probe. A `DISPLAY` that names an unreachable
+        // server is GPUI's own startup panic, before any window
+        // exists. The closure panics if the dispatch runs it.
+        let verdict = dispatch(Session::X11, || panic!("the X11 arm runs no probe"));
+        assert_eq!(verdict, Ok(Verdict::X11Window));
+    }
+
+    #[test]
+    fn a_wayland_session_is_whatever_its_probe_decides() {
+        // With `WAYLAND_DISPLAY` set the dispatch is the landed one:
+        // the registry probe decides between the two Wayland verdicts.
+        assert_eq!(
+            dispatch(Session::Wayland, || Ok(Verdict::LayerShell)),
+            Ok(Verdict::LayerShell)
+        );
+        assert_eq!(
+            dispatch(Session::Wayland, || Ok(Verdict::PlainWindow)),
+            Ok(Verdict::PlainWindow)
+        );
+    }
+
+    #[test]
+    fn a_wayland_session_runs_its_probe_exactly_once() {
+        let mut probes = 0;
+        let verdict = dispatch(Session::Wayland, || {
+            probes += 1;
+            Ok(Verdict::PlainWindow)
+        });
+        assert_eq!(verdict, Ok(Verdict::PlainWindow));
+        assert_eq!(probes, 1);
+    }
+
+    #[test]
+    fn an_unreachable_wayland_display_is_that_refusal_with_the_probes_reason() {
+        let refusal = dispatch(Session::Wayland, || Err("no wayland socket".to_string()));
+        assert_eq!(
+            refusal,
+            Err(Refusal::UnreachableWaylandDisplay {
+                reason: "no wayland socket".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn a_session_naming_no_display_is_the_no_display_refusal_and_runs_no_probe() {
+        // The one unbootable session. Nothing is probed, because
+        // there is no display named to probe.
+        let refusal = dispatch(Session::None, || panic!("no display is named to probe"));
+        assert_eq!(refusal, Err(Refusal::NoDisplay));
+    }
+
+    #[test]
+    fn the_no_display_refusal_names_both_variables_and_blames_no_protocol() {
+        // The message says what is wrong with the session. It is not
+        // the missing layer-shell protocol, which a Wayland-less
+        // session was told until window mode existed.
+        let msg = Refusal::NoDisplay.message();
+        for needle in ["WAYLAND_DISPLAY", "DISPLAY", UNSUPPORTED_DOCS_URL] {
+            assert!(msg.contains(needle), "{msg:?} must name {needle}");
+        }
+        assert!(
+            !msg.contains(LAYER_SHELL_GLOBAL),
+            "{msg:?} must not blame the protocol"
+        );
+        assert!(!msg.contains("(probe:"), "nothing was probed: {msg:?}");
+    }
+
+    #[test]
+    fn the_unreachable_display_refusal_names_the_variable_and_carries_the_reason() {
+        // A `WAYLAND_DISPLAY` the probe cannot reach is said so, with
+        // the probe's reason, instead of the missing protocol.
+        let reason = "No such file or directory (os error 2)";
+        let msg = Refusal::UnreachableWaylandDisplay {
+            reason: reason.to_string(),
+        }
+        .message();
+        for needle in ["WAYLAND_DISPLAY", UNSUPPORTED_DOCS_URL] {
+            assert!(msg.contains(needle), "{msg:?} must name {needle}");
+        }
+        assert!(
+            msg.contains(&format!("(probe: {reason})")),
+            "{msg:?} must carry the probe's reason"
+        );
+        assert!(
+            !msg.contains(LAYER_SHELL_GLOBAL),
+            "{msg:?} must not blame the protocol"
+        );
+    }
+
+    /// The three states one display variable can be in.
+    #[derive(Debug, Clone, Copy)]
+    enum Variable {
+        Set,
+        Empty,
+        Unset,
+    }
+
+    impl Variable {
+        fn get(self) -> Option<&'static OsStr> {
+            match self {
+                Variable::Set => Some(OsStr::new("wayland-0")),
+                Variable::Empty => Some(OsStr::new("")),
+                Variable::Unset => None,
+            }
+        }
     }
 }
 
