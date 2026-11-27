@@ -417,8 +417,10 @@ pub(crate) struct Shell {
     hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
     #[cfg(target_os = "macos")]
     hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
+    /// The registration verdict the drawer's field reads (mh-4's
+    /// honest state) — pub(crate) for the settings window's row.
     #[cfg(target_os = "macos")]
-    hotkey_state: dropterm::core::hotkey::RegistrationState,
+    pub(crate) hotkey_state: dropterm::core::hotkey::RegistrationState,
     #[cfg(target_os = "macos")]
     hotkey_applied: Option<String>,
     /// The panes by tab id: one live terminal per record; the active
