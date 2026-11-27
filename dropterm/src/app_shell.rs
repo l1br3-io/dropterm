@@ -2021,17 +2021,15 @@ impl Shell {
             // window: nothing to reload, nothing to log.
             return;
         }
-        self.apply_config_echo(
-            &DropTermConfig::load_from(&dropterm::core::config::store::store_dir()),
-            actions,
-        );
+        self.apply_config_reload(&dropterm::core::config::store::store_dir(), actions);
     }
 
-    /// The echo's apply half: everything a signaled reload does with
-    /// the config it loaded. It takes that config in hand, split from
-    /// the load, because the load reads the real store directory and
-    /// a unit test must not depend on what is there.
-    fn apply_config_echo(&mut self, config: &DropTermConfig, actions: &mut Vec<Action>) {
+    /// The reload half of the config echo: re-read the store at
+    /// `dir`, stage what the new snapshot changes, and reshape when
+    /// the decision inputs moved. The dir is a parameter so a pin can
+    /// aim the reload at a scratch store, never the real one.
+    fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
+        let config = DropTermConfig::load_from(dir);
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -2052,9 +2050,7 @@ impl Shell {
         // current before the theme stage compares (and a deleted
         // worn scheme's GitHub-pair fallback re-themes through the
         // colors arm of the identity).
-        self.user_schemes = dropterm::core::theme_files::load_dir(
-            &dropterm::core::config::store::store_dir().join("themes"),
-        );
+        self.user_schemes = dropterm::core::theme_files::load_dir(&dir.join("themes"));
         // gpui-theme Task 2: a scheme edit re-themes — resolved here,
         // applied at the tick's apply point before the next frame.
         // theme-defaults td-2: the funnel is shared with the
@@ -10489,10 +10485,16 @@ mod tests {
     fn slide_after_a_config_echo(cx: &mut gpui::TestAppContext, mode: Verdict) -> bool {
         let ((shell, _verbs, _tray, _phase), cx) =
             shell_with_verb_wire_in_mode(cx, sliding_test_config(), mode);
+        let store = ScratchDir::new("slide-config-echo");
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+            &sliding_test_config(),
+        )
+        .expect("the fixture writes the armed section");
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 let mut actions = Vec::new();
-                shell.apply_config_echo(&sliding_test_config(), &mut actions);
+                shell.apply_config_reload(&store.0, &mut actions);
                 shell.inputs.slide_animation_enabled
             })
         })
@@ -10555,10 +10557,16 @@ mod tests {
             slide_animation_enabled: false,
             ..window_test_config()
         };
+        let store = ScratchDir::new("placement-config-echo");
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+            &moved,
+        )
+        .expect("the fixture writes the moved section");
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 let mut actions = Vec::new();
-                shell.apply_config_echo(&moved, &mut actions);
+                shell.apply_config_reload(&store.0, &mut actions);
             });
         });
 
