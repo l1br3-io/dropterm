@@ -1,188 +1,161 @@
 use super::*;
 use std::collections::BTreeMap;
 
+use crate::core::theme_source::scheme_names;
+
 fn section_keys() -> Vec<ConfigKey> {
-    Section::ALL
+    // Across the pages, not the sections directly: the pin the
+    // settings window carries is every exposed key exactly once
+    // across the nine pages.
+    SettingsPage::ALL
         .iter()
+        .filter_map(|page| page_section(*page))
         .flat_map(|section| section.keys().iter().copied())
         .collect()
 }
 
-// --- the drawer pane's width (drawer-resize T1) ---
+// --- the page regrouping (settings-window SW1) ---
 
 #[test]
-fn drawer_width_defaults_to_616_where_the_cap_allows() {
-    // Spec drawer-resize criterion 1: never dragged (`None`)
-    // renders the wider default — 616px (560 grown 10% by the
-    // veil-less drawer revisit) on any surface wide enough that
-    // half of it reaches 616 (surfaces ≥ 1232px).
-    assert_eq!(drawer_width(None, 2000.0), 616.0);
-    assert_eq!(drawer_width(None, 1232.0), 616.0);
-}
-
-#[test]
-fn drawer_width_caps_the_default_at_half_the_surface() {
-    // Between 688px and 1232px the 50% cap wins over the
-    // default: the drawer never covers more than half the
-    // drop-down surface.
-    assert_eq!(drawer_width(None, 900.0), 450.0);
-    assert_eq!(drawer_width(None, 728.0), 364.0);
-    assert_eq!(drawer_width(None, 688.0), 344.0);
-}
-
-#[test]
-fn drawer_width_floors_at_344_on_narrow_surfaces() {
-    // Below 688px (2 × the floor) the cap falls under the
-    // floor; the floor wins and the overlay clamps the pane to
-    // the surface — the settings-drawer OQ-3 behavior carries
-    // over unchanged.
-    assert_eq!(drawer_width(None, 600.0), 344.0);
-    assert_eq!(drawer_width(None, 0.0), 344.0);
-}
-
-#[test]
-fn drawer_width_clamps_a_stored_preference_into_the_band() {
-    // Criterion 4: a stale or hand-edited stored width can
-    // never overflow the surface or crush the settings content
-    // — render clamps whatever it finds, both directions.
-    // 65_535 is `u16::MAX`, the largest a stored value can be.
-    assert_eq!(drawer_width(Some(100), 2000.0), 344.0);
-    assert_eq!(drawer_width(Some(65_535), 2000.0), 1000.0);
-    assert_eq!(drawer_width(Some(65_535), 728.0), 364.0);
-    assert_eq!(drawer_width(Some(400), 2000.0), 400.0);
-}
-
-#[test]
-fn drawer_width_writes_floor_at_the_minimum_only() {
-    // The write path's half of the width policy: the floor is
-    // static, so `clamped` enforces it; the cap needs the
-    // surface width this pure seam never sees, so render owns
-    // it (see `drawer_width`). `None` — the double-click reset
-    // — passes through untouched.
+fn the_pages_partition_every_section_exactly_once() {
+    // The pages are a view-only regrouping: the seven section
+    // pages each host exactly one Section — Profiles and
+    // Keybindings host none — so every Section is exactly one
+    // page's and the union is Section::ALL. Pinned so regrouping
+    // can never drop or duplicate a card.
     assert_eq!(
-        PlannedWrite::SettingsDrawerWidth(Some(100)).clamped(),
-        PlannedWrite::SettingsDrawerWidth(Some(DRAWER_MIN_WIDTH))
+        page_section(SettingsPage::Appearance),
+        Some(Section::Appearance)
+    );
+    assert_eq!(page_section(SettingsPage::Window), Some(Section::Window));
+    assert_eq!(page_section(SettingsPage::Tabs), Some(Section::Tabs));
+    assert_eq!(
+        page_section(SettingsPage::StatusBar),
+        Some(Section::StatusBar)
     );
     assert_eq!(
-        PlannedWrite::SettingsDrawerWidth(Some(600)).clamped(),
-        PlannedWrite::SettingsDrawerWidth(Some(600))
+        page_section(SettingsPage::Dropdown),
+        Some(Section::Dropdown)
     );
     assert_eq!(
-        PlannedWrite::SettingsDrawerWidth(None).clamped(),
-        PlannedWrite::SettingsDrawerWidth(None)
-    );
-}
-
-#[test]
-fn drawer_drag_targets_the_pointer_absolutely() {
-    // Criterion 2: the pane is pinned to the surface's right
-    // edge, so the drag's width is the pointer's window-absolute
-    // distance from that edge — rounded to whole px, clamped
-    // through the same policy as render, so a live drag can
-    // never leave the band either.
-    assert_eq!(drawer_drag_px(1440.0, 2000.0), 560);
-    // Sub-px motion rounds, it doesn't tear.
-    assert_eq!(drawer_drag_px(1440.4, 2000.0), 560);
-    assert_eq!(drawer_drag_px(1439.6, 2000.0), 560);
-    // Beyond the cap (width 1100 > 1000) and below the floor
-    // (width 100) clamp exactly like render.
-    assert_eq!(drawer_drag_px(900.0, 2000.0), 1000);
-    assert_eq!(drawer_drag_px(1900.0, 2000.0), 344);
-    // A fling past the surface's right edge saturates low and
-    // floors — never negative, never a panic.
-    assert_eq!(drawer_drag_px(2100.0, 2000.0), 344);
-}
-
-#[test]
-fn drawer_release_commits_only_real_drags() {
-    // Criterion 3: one write per drag release — and no write at
-    // all without one. A plain click on the handle arms no live
-    // value; a drag that lands back on the stored px rewrites
-    // nothing (no file churn); only a real change persists.
-    assert_eq!(drawer_release_write(None, None), None);
-    assert_eq!(drawer_release_write(None, Some(480)), None);
-    assert_eq!(
-        drawer_release_write(Some(600), Some(600)),
-        None,
-        "dragged back to the stored width — no write"
+        page_section(SettingsPage::Terminal),
+        Some(Section::Terminal)
     );
     assert_eq!(
-        drawer_release_write(Some(600), None),
-        Some(PlannedWrite::SettingsDrawerWidth(Some(600)))
+        page_section(SettingsPage::Advanced),
+        Some(Section::Advanced)
     );
-    assert_eq!(
-        drawer_release_write(Some(600), Some(500)),
-        Some(PlannedWrite::SettingsDrawerWidth(Some(600)))
-    );
-}
-
-// --- the tab regrouping (settings-tabs ST-1) ---
-
-#[test]
-fn the_tabs_partition_every_section_exactly_once() {
-    // The tabs are a view-only regrouping (criterion 2): every
-    // Section appears in exactly one tab, the union is
-    // Section::ALL, and each tab's display order is pinned so
-    // the page composition cannot silently reshuffle. The
-    // Profiles and Keybindings tabs host no Section card — their
-    // pages are the manager and the editor.
-    assert_eq!(
-        tab_sections(SettingsTab::Appearance),
-        &[Section::Appearance, Section::Window]
-    );
-    assert_eq!(
-        tab_sections(SettingsTab::Behavior),
-        &[
-            Section::Tabs,
-            Section::StatusBar,
-            Section::Dropdown,
-            Section::Terminal,
-        ]
-    );
-    assert_eq!(tab_sections(SettingsTab::Profiles), &[]);
-    assert_eq!(tab_sections(SettingsTab::Keybindings), &[]);
-    assert_eq!(tab_sections(SettingsTab::Advanced), &[Section::Advanced]);
-    let across_tabs: Vec<Section> = SettingsTab::ALL
+    assert_eq!(page_section(SettingsPage::Profiles), None);
+    assert_eq!(page_section(SettingsPage::Keybindings), None);
+    let across_pages: Vec<Section> = SettingsPage::ALL
         .iter()
-        .flat_map(|tab| tab_sections(*tab).iter().copied())
+        .filter_map(|page| page_section(*page))
         .collect();
-    assert_eq!(across_tabs.len(), Section::ALL.len());
+    assert_eq!(across_pages.len(), Section::ALL.len());
     for section in Section::ALL {
         assert_eq!(
-            across_tabs
+            across_pages
                 .iter()
                 .filter(|listed| **listed == section)
                 .count(),
             1,
-            "{section:?} must appear in exactly one tab"
+            "{section:?} must appear in exactly one page"
         );
     }
 }
 
 #[test]
-fn tab_headers_are_the_strip_labels() {
-    // Hardcoded English like every label in this drawer — no
-    // fluent/i18n in this repo.
-    assert_eq!(tab_header(SettingsTab::Appearance), "Appearance");
-    assert_eq!(tab_header(SettingsTab::Behavior), "Behavior");
-    assert_eq!(tab_header(SettingsTab::Profiles), "Profiles");
-    assert_eq!(tab_header(SettingsTab::Keybindings), "Keybindings");
-    assert_eq!(tab_header(SettingsTab::Advanced), "Advanced");
+fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
+    // The sidebar's headers: the eight section pages in page
+    // order under Terminal, the two manager pages under
+    // "Profiles & keys", then the plugin-declared rows' page under
+    // "Plugins". The flattened list is ALL — the page
+    // order the palette's Settings rows follow.
+    assert_eq!(
+        NAV_GROUPS,
+        [
+            (
+                "Terminal",
+                &[
+                    SettingsPage::Appearance,
+                    SettingsPage::Window,
+                    SettingsPage::Tabs,
+                    SettingsPage::StatusBar,
+                    SettingsPage::Dropdown,
+                    SettingsPage::Terminal,
+                    SettingsPage::AutoComplete,
+                    SettingsPage::Advanced,
+                ][..],
+            ),
+            (
+                "Profiles & keys",
+                &[SettingsPage::Profiles, SettingsPage::Keybindings][..],
+            ),
+            ("Plugins", &[SettingsPage::Plugins][..]),
+        ]
+    );
+    let flattened: Vec<SettingsPage> = NAV_GROUPS
+        .iter()
+        .flat_map(|(_, pages)| pages.iter().copied())
+        .collect();
+    assert_eq!(flattened, SettingsPage::ALL);
 }
 
-// --- the drawer's lifecycle transitions (settings-drawer T3) ---
+#[test]
+fn page_group_names_the_header_each_page_sits_under() {
+    // The per-page view of NAV_GROUPS: one lookup, no second copy
+    // of the grouping.
+    for (header, pages) in NAV_GROUPS {
+        for page in pages {
+            assert_eq!(page_group(*page), header, "{page:?}'s group");
+        }
+    }
+}
 
 #[test]
-fn an_explicit_drawer_close_clears_the_buffer_for_a_fresh_reopen() {
-    // Criterion 8's close rule: Escape, the repeat toggle, and
-    // the Close button are explicit closes — the next open
-    // renders purely from config, the reopen-fresh rule the
-    // settings window carried.
+fn page_titles_are_the_strip_labels() {
+    // The section pages title themselves after their section (the
+    // card's heading is the page's label); the two manager pages
+    // carry their own. Hardcoded English like every label here —
+    // no fluent/i18n in this repo.
+    assert_eq!(page_title(SettingsPage::Appearance), "Appearance");
+    assert_eq!(page_title(SettingsPage::Window), "Window");
+    assert_eq!(page_title(SettingsPage::Tabs), "Tabs");
+    assert_eq!(page_title(SettingsPage::StatusBar), "Status bar");
+    assert_eq!(page_title(SettingsPage::Dropdown), "Dropdown");
+    assert_eq!(page_title(SettingsPage::Terminal), "Terminal");
+    assert_eq!(page_title(SettingsPage::Advanced), "Advanced");
+    assert_eq!(page_title(SettingsPage::Profiles), "Profiles");
+    assert_eq!(page_title(SettingsPage::Keybindings), "Keybindings");
+}
+
+// --- the close's terminal effect (settings-window SW2) ---
+
+#[test]
+fn a_user_close_returns_the_terminal_and_a_supersede_returns_nothing() {
+    // The exclusive pair's response rule: the user closed the
+    // window — the title bar's ✕, Escape at the top layer, the
+    // settings chord inside the window — so the drop-down returns;
+    // the terminal's own re-show closed it, there is nothing to
+    // return.
+    assert_eq!(terminal_effect(CloseCause::User), TerminalEffect::Return);
+    assert_eq!(
+        terminal_effect(CloseCause::Superseded),
+        TerminalEffect::None
+    );
+}
+
+#[test]
+fn a_close_clears_the_buffer_for_a_fresh_reopen() {
+    // The close-clears rule the window carries: the buffer's own
+    // `clear` is the whole story — the next open renders purely
+    // from config, the reopen-fresh rule. A hide preserves by
+    // default: nothing runs, the drafts stand for the next show.
     let config = DropTermConfig::default();
     let mut buffer = SettingsBuffer::default();
     buffer.set_text(TextField::Shell, "/bin/tcsh".to_string());
     buffer.set_slider(ConfigKey::Opacity, 42.0);
-    buffer.apply_drawer_transition(DrawerTransition::ExplicitClose);
+    buffer.clear();
     assert_eq!(
         buffer.text(TextField::Shell, &config),
         config.shell.clone().unwrap_or_default()
@@ -194,18 +167,13 @@ fn an_explicit_drawer_close_clears_the_buffer_for_a_fresh_reopen() {
 }
 
 #[test]
-fn a_focus_loss_hide_preserves_drafts_for_the_next_show() {
-    // Criterion 8's hide rule: the surface hiding — focus loss
-    // or an explicit hide, whatever re-shows later — never
-    // touches the drawer's state; the next show renders the
-    // drawer exactly as it was, drafts intact.
-    let config = DropTermConfig::default();
-    let mut buffer = SettingsBuffer::default();
-    buffer.set_text(TextField::Shell, "/bin/tcsh".to_string());
-    buffer.set_slider(ConfigKey::Opacity, 42.0);
-    buffer.apply_drawer_transition(DrawerTransition::FocusLossHide);
-    assert_eq!(buffer.text(TextField::Shell, &config), "/bin/tcsh");
-    assert_eq!(buffer.slider_value(ConfigKey::Opacity, &config), 42.0);
+fn the_exactly_once_count_is_62() {
+    // The rich-input rebuild (RI-1) sat the map at 63; the shell
+    // integration's kill switch (SI-1) adds its row, and the editor's
+    // departure (suggest-overlay SO-9) takes the strip's dock and the
+    // highlight back out — one planned-write variant per exposed key,
+    // each in exactly one section.
+    assert_eq!(section_keys().len(), 62);
 }
 
 #[test]
@@ -222,25 +190,32 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::FontSize(14),
         PlannedWrite::Opacity(100),
         PlannedWrite::HideOnFocusLoss(true),
+        PlannedWrite::SettingsCoexist(false),
         PlannedWrite::SessionPersistenceEnabled(true),
         PlannedWrite::SlideAnimationEnabled(true),
         PlannedWrite::BellNotificationEnabled(true),
         PlannedWrite::CommandFinishNotificationEnabled(true),
         PlannedWrite::CommandFinishNotificationAfterSecs(5),
-        PlannedWrite::AutosuggestionsEnabled(true),
+        PlannedWrite::InputMode(InputMode::Native),
+        PlannedWrite::InputGhost(true),
+        PlannedWrite::InputMenu(true),
+        PlannedWrite::InputAutoPopup(true),
+        PlannedWrite::InputDescriptions(true),
+        PlannedWrite::InputBadges(true),
+        PlannedWrite::InputIcons(true),
+        PlannedWrite::InputArgumentHint(true),
+        PlannedWrite::InputCompactRows(false),
         PlannedWrite::AutosuggestionsPathsEnabled(true),
         PlannedWrite::AutosuggestionsCommandsEnabled(true),
         PlannedWrite::AutosuggestionsCompletionsExtended(true),
-        PlannedWrite::AutosuggestionsMenuEnabled(true),
-        PlannedWrite::AutosuggestionsMenuAuto(false),
         PlannedWrite::AutosuggestionsDelayMs(0),
         PlannedWrite::ImagesEnabled(true),
+        PlannedWrite::ShellIntegration(true),
         PlannedWrite::TabTitleMode(TabTitleMode::Shell),
         PlannedWrite::TabBarMinTabs(2),
         PlannedWrite::NewTabAfterCurrent(true),
         PlannedWrite::NewTabCwd(NewTabCwd::Inherit),
         PlannedWrite::CloseConfirmationEnabled(true),
-        PlannedWrite::SettingsDrawerClickClose(true),
         PlannedWrite::DefaultCwd(None),
         PlannedWrite::Shell(String::new()),
         PlannedWrite::Args(Vec::new()),
@@ -299,6 +274,7 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::FontSize, "font_size"),
         (ConfigKey::Opacity, "opacity"),
         (ConfigKey::HideOnFocusLoss, "hide_on_focus_loss"),
+        (ConfigKey::SettingsCoexist, "settings_coexist"),
         (
             ConfigKey::SessionPersistenceEnabled,
             "session_persistence_enabled",
@@ -316,7 +292,15 @@ fn key_names_match_the_config_file_fields() {
             ConfigKey::CommandFinishNotificationAfterSecs,
             "command_finish_notification_after_secs",
         ),
-        (ConfigKey::AutosuggestionsEnabled, "autosuggestions_enabled"),
+        (ConfigKey::InputMode, "input_mode"),
+        (ConfigKey::InputGhost, "input_ghost"),
+        (ConfigKey::InputMenu, "input_menu"),
+        (ConfigKey::InputAutoPopup, "input_auto_popup"),
+        (ConfigKey::InputDescriptions, "input_descriptions"),
+        (ConfigKey::InputBadges, "input_badges"),
+        (ConfigKey::InputIcons, "input_icons"),
+        (ConfigKey::InputArgumentHint, "input_argument_hint"),
+        (ConfigKey::InputCompactRows, "input_compact_rows"),
         (
             ConfigKey::AutosuggestionsPathsEnabled,
             "autosuggestions_paths_enabled",
@@ -340,10 +324,6 @@ fn key_names_match_the_config_file_fields() {
             ConfigKey::CloseConfirmationEnabled,
             "close_confirmation_enabled",
         ),
-        (
-            ConfigKey::SettingsDrawerClickClose,
-            "settings_drawer_click_close",
-        ),
         (ConfigKey::Shell, "shell"),
         (ConfigKey::Args, "args"),
         (ConfigKey::ScrollbackLines, "scrollback_lines"),
@@ -353,11 +333,11 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::ColorSchemeDark, "color_scheme_dark"),
         (ConfigKey::ColorSchemeLight, "color_scheme_light"),
         (ConfigKey::ThemePreference, "theme_preference"),
-        (ConfigKey::SettingsDrawerWidth, "settings_drawer_width"),
         (ConfigKey::TabBarMinTabs, "tab_bar_min_tabs"),
         (ConfigKey::TabBarBorder, "tab_bar_border"),
         (ConfigKey::StatusBarBorder, "status_bar_border"),
         (ConfigKey::StatusBarActivityMark, "status_bar_activity_mark"),
+        (ConfigKey::OnboardingDismissed, "onboarding_dismissed"),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -414,49 +394,6 @@ fn planned_writes_clamp_the_ranged_keys_and_pass_others_through() {
     assert_eq!(unchanged.clamped(), unchanged);
     let enum_key = PlannedWrite::TabPosition(TabPosition::Bottom);
     assert_eq!(enum_key.clamped(), enum_key);
-}
-
-#[test]
-fn a_bare_height_write_cancels_a_pending_drag_write_back() {
-    assert!(bare_write_cancels_pending_drag(
-        ConfigKey::HeightPercent,
-        true
-    ));
-}
-
-#[test]
-fn a_bare_write_without_a_pending_drag_write_cancels_nothing() {
-    assert!(!bare_write_cancels_pending_drag(
-        ConfigKey::HeightPercent,
-        false
-    ));
-}
-
-#[test]
-fn a_bare_write_of_a_non_geometry_key_never_touches_pending_drag_state() {
-    for key in [
-        ConfigKey::FontName,
-        ConfigKey::Opacity,
-        ConfigKey::SlideAnimationEnabled,
-    ] {
-        assert!(
-            !bare_write_cancels_pending_drag(key, true),
-            "{} must not cancel a pending height write",
-            key.key_name()
-        );
-    }
-}
-
-#[test]
-fn a_bare_width_write_leaves_a_pending_height_settle_alone() {
-    // Width is a geometry key but not *the drag's* key: the race
-    // rule cancels per key ("for the same key"), so moving the
-    // width slider while a height settle is debouncing does not
-    // drop it — the settle still lands.
-    assert!(!bare_write_cancels_pending_drag(
-        ConfigKey::WidthPercent,
-        true
-    ));
 }
 
 // --- parsing, timing copy, and buffer semantics ---
@@ -725,15 +662,15 @@ fn dropdown_selections_round_trip_through_their_options() {
         ConfigKey::ThemePreference,
         ConfigKey::NewTabCwd,
     ] {
-        let selected =
-            dropdown_selected(key, &config).unwrap_or_else(|| panic!("{key:?} has no selection"));
+        let selected = dropdown_selected(key, &config, &[])
+            .unwrap_or_else(|| panic!("{key:?} has no selection"));
         let write =
-            dropdown_write(key, selected).unwrap_or_else(|| panic!("{key:?} pick vanished"));
+            dropdown_write(key, selected, &[]).unwrap_or_else(|| panic!("{key:?} pick vanished"));
         // Re-selecting the current index reproduces the current
         // config value — the dropdown can never invent one.
-        let back = dropdown_selected(key, &config).unwrap();
+        let back = dropdown_selected(key, &config, &[]).unwrap();
         assert_eq!(
-            dropdown_write(key, back).unwrap(),
+            dropdown_write(key, back, &[]).unwrap(),
             write,
             "{key:?} round trip"
         );
@@ -752,7 +689,7 @@ fn dropdown_picks_out_of_range_reject_instead_of_panicking() {
         ConfigKey::ColorSchemeLight,
         ConfigKey::ThemePreference,
     ] {
-        assert!(dropdown_write(key, 99).is_none(), "{key:?}");
+        assert!(dropdown_write(key, 99, &[]).is_none(), "{key:?}");
     }
 }
 
@@ -762,9 +699,9 @@ fn dropdown_writes_reject_keys_without_dropdowns() {
     // its own planner — so it is no longer among the static-table
     // rejections; the other text and slider keys stay off the
     // dropdown paths entirely.
-    assert!(dropdown_write(ConfigKey::FontName, 0).is_none());
-    assert!(dropdown_write(ConfigKey::Opacity, 0).is_none());
-    assert!(dropdown_selected(ConfigKey::FontName, &DropTermConfig::default()).is_none());
+    assert!(dropdown_write(ConfigKey::FontName, 0, &[]).is_none());
+    assert!(dropdown_write(ConfigKey::Opacity, 0, &[]).is_none());
+    assert!(dropdown_selected(ConfigKey::FontName, &DropTermConfig::default(), &[]).is_none());
 }
 
 // --- the shell picker (default-spawn DS-2) ---
@@ -992,7 +929,10 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
     // The Terminal card: the global shell defaults every profile
     // falls back to — shell, arguments, and the plain spawn's
     // default directory (default-spawn DS-1) — with the bell and
-    // its finished-command sibling, terminal behavior, last.
+    // its finished-command sibling, terminal behavior, last. The
+    // prompt-line surfaces moved to their own card (rich-input
+    // RI-1): the culled three are gone, the provider knobs ride the
+    // Auto complete card below.
     assert_eq!(
         Section::Terminal.keys(),
         &[
@@ -1003,26 +943,45 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
             ConfigKey::BellNotificationEnabled,
             ConfigKey::CommandFinishNotificationEnabled,
             ConfigKey::CommandFinishNotificationAfterSecs,
-            ConfigKey::AutosuggestionsEnabled,
+            ConfigKey::ImagesEnabled,
+            ConfigKey::ShellIntegration,
+        ]
+    );
+    assert_eq!(
+        Section::AutoComplete.keys(),
+        &[
+            ConfigKey::InputMode,
+            ConfigKey::InputGhost,
+            ConfigKey::InputMenu,
+            ConfigKey::InputAutoPopup,
+            ConfigKey::InputDescriptions,
+            ConfigKey::InputBadges,
+            ConfigKey::InputIcons,
+            ConfigKey::InputArgumentHint,
+            ConfigKey::InputCompactRows,
             ConfigKey::AutosuggestionsPathsEnabled,
             ConfigKey::AutosuggestionsCommandsEnabled,
             ConfigKey::AutosuggestionsCompletionsExtended,
-            ConfigKey::AutosuggestionsMenuEnabled,
-            ConfigKey::AutosuggestionsMenuAuto,
             ConfigKey::AutosuggestionsDelayMs,
-            ConfigKey::ImagesEnabled,
         ]
     );
     assert_eq!(
         toggle_write(ConfigKey::BellNotificationEnabled, false),
         Some(PlannedWrite::BellNotificationEnabled(false))
     );
-    // The autosuggest kill switch rides the same card, flipping live
-    // through the same single planned-write path — and the path
+    // The integration's kill switch rides the Terminal card too —
+    // the toggle is the one write path (SI-1: vocabulary first, no
+    // behavior behind it yet).
+    assert_eq!(
+        toggle_write(ConfigKey::ShellIntegration, false),
+        Some(PlannedWrite::ShellIntegration(false))
+    );
+    // The ghost's own toggle rides the Auto complete card, flipping
+    // live through the same single planned-write path — and the path
     // provider's own toggle rides beside it.
     assert_eq!(
-        toggle_write(ConfigKey::AutosuggestionsEnabled, false),
-        Some(PlannedWrite::AutosuggestionsEnabled(false))
+        toggle_write(ConfigKey::InputGhost, false),
+        Some(PlannedWrite::InputGhost(false))
     );
     assert_eq!(
         toggle_write(ConfigKey::AutosuggestionsPathsEnabled, false),
@@ -1035,16 +994,17 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
 }
 
 #[test]
-fn the_dropdown_card_hosts_the_dropdown_mechanics_and_click_close() {
-    // The Dropdown card: the drop-down's own mechanics — the
-    // focus-loss hide and the slide — plus the drawer's click-close
-    // row, un-parked by the veil-less drawer revisit.
+fn the_dropdown_card_hosts_the_dropdown_mechanics() {
+    // The Dropdown page: the drop-down's own mechanics — the
+    // focus-loss hide, the Settings window's coexist sever (the
+    // exclusive pair's opt-out), and the slide. The drawer's
+    // click-close row retired with the drawer (settings-window SW6).
     assert_eq!(
         Section::Dropdown.keys(),
         &[
             ConfigKey::HideOnFocusLoss,
-            ConfigKey::SlideAnimationEnabled,
-            ConfigKey::SettingsDrawerClickClose,
+            ConfigKey::SettingsCoexist,
+            ConfigKey::SlideAnimationEnabled
         ]
     );
 }
@@ -1059,15 +1019,9 @@ fn the_status_bar_card_hosts_the_master_toggle_border_activity_mark_and_thirteen
     // "Show …" row per segment — each under its exact file spelling,
     // each flipping through the single planned-write path, all Live.
     assert_eq!(
-        SettingsTab::Behavior,
-        SettingsTab::ALL[1], // the Behavior page exists where the strip puts it
-    );
-    assert_eq!(
-        tab_sections(SettingsTab::Behavior)
-            .iter()
-            .position(|section| matches!(section, Section::StatusBar)),
-        Some(1),
-        "the Status bar card sits directly after Tabs on Behavior"
+        page_section(SettingsPage::StatusBar),
+        Some(Section::StatusBar),
+        "the Status bar page hosts its section outright"
     );
     assert_eq!(
         Section::StatusBar.keys(),
@@ -1264,15 +1218,15 @@ fn new_tab_cwd_picks_round_trip_and_out_of_range_rejects() {
     // invent a value; indices past the table (including exactly
     // len) reject instead of panicking.
     assert_eq!(
-        dropdown_write(ConfigKey::NewTabCwd, 0),
+        dropdown_write(ConfigKey::NewTabCwd, 0, &[]),
         Some(PlannedWrite::NewTabCwd(NewTabCwd::Inherit))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::NewTabCwd, 1),
+        dropdown_write(ConfigKey::NewTabCwd, 1, &[]),
         Some(PlannedWrite::NewTabCwd(NewTabCwd::Default))
     );
-    assert_eq!(dropdown_write(ConfigKey::NewTabCwd, 2), None);
-    assert_eq!(dropdown_write(ConfigKey::NewTabCwd, 99), None);
+    assert_eq!(dropdown_write(ConfigKey::NewTabCwd, 2, &[]), None);
+    assert_eq!(dropdown_write(ConfigKey::NewTabCwd, 99, &[]), None);
     assert_eq!(
         PlannedWrite::NewTabCwd(NewTabCwd::Default).key(),
         ConfigKey::NewTabCwd
@@ -1285,9 +1239,15 @@ fn new_tab_cwd_selection_mirrors_the_config_value() {
     // re-selects its own position, so the dropdown opens on the
     // file's current value.
     let mut config = DropTermConfig::default();
-    assert_eq!(dropdown_selected(ConfigKey::NewTabCwd, &config), Some(0));
+    assert_eq!(
+        dropdown_selected(ConfigKey::NewTabCwd, &config, &[]),
+        Some(0)
+    );
     config.new_tab_cwd = NewTabCwd::Default;
-    assert_eq!(dropdown_selected(ConfigKey::NewTabCwd, &config), Some(1));
+    assert_eq!(
+        dropdown_selected(ConfigKey::NewTabCwd, &config, &[]),
+        Some(1)
+    );
 }
 
 // --- the Terminal default-directory row (default-spawn DS-1) ---
@@ -1378,19 +1338,19 @@ fn theme_preference_picks_round_trip_and_out_of_range_rejects() {
     // invent a value; indices past the table (including exactly
     // len) reject instead of panicking.
     assert_eq!(
-        dropdown_write(ConfigKey::ThemePreference, 0),
+        dropdown_write(ConfigKey::ThemePreference, 0, &[]),
         Some(PlannedWrite::ThemePreference(ThemePreference::System))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::ThemePreference, 1),
+        dropdown_write(ConfigKey::ThemePreference, 1, &[]),
         Some(PlannedWrite::ThemePreference(ThemePreference::Dark))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::ThemePreference, 2),
+        dropdown_write(ConfigKey::ThemePreference, 2, &[]),
         Some(PlannedWrite::ThemePreference(ThemePreference::Light))
     );
-    assert_eq!(dropdown_write(ConfigKey::ThemePreference, 3), None);
-    assert_eq!(dropdown_write(ConfigKey::ThemePreference, 99), None);
+    assert_eq!(dropdown_write(ConfigKey::ThemePreference, 3, &[]), None);
+    assert_eq!(dropdown_write(ConfigKey::ThemePreference, 99, &[]), None);
 }
 
 #[test]
@@ -1399,17 +1359,17 @@ fn theme_preference_selection_mirrors_the_config_value() {
     // variant re-selects its own position.
     let mut config = DropTermConfig::default();
     assert_eq!(
-        dropdown_selected(ConfigKey::ThemePreference, &config),
+        dropdown_selected(ConfigKey::ThemePreference, &config, &[]),
         Some(0)
     );
     config.theme_preference = ThemePreference::Dark;
     assert_eq!(
-        dropdown_selected(ConfigKey::ThemePreference, &config),
+        dropdown_selected(ConfigKey::ThemePreference, &config, &[]),
         Some(1)
     );
     config.theme_preference = ThemePreference::Light;
     assert_eq!(
-        dropdown_selected(ConfigKey::ThemePreference, &config),
+        dropdown_selected(ConfigKey::ThemePreference, &config, &[]),
         Some(2)
     );
 }
@@ -1452,19 +1412,19 @@ fn tab_position_picks_round_trip_and_out_of_range_rejects() {
     // invent a value; indices past the table (including exactly
     // len) reject instead of panicking.
     assert_eq!(
-        dropdown_write(ConfigKey::TabPosition, 0),
+        dropdown_write(ConfigKey::TabPosition, 0, &[]),
         Some(PlannedWrite::TabPosition(TabPosition::Auto))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::TabPosition, 1),
+        dropdown_write(ConfigKey::TabPosition, 1, &[]),
         Some(PlannedWrite::TabPosition(TabPosition::Top))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::TabPosition, 2),
+        dropdown_write(ConfigKey::TabPosition, 2, &[]),
         Some(PlannedWrite::TabPosition(TabPosition::Bottom))
     );
-    assert_eq!(dropdown_write(ConfigKey::TabPosition, 3), None);
-    assert_eq!(dropdown_write(ConfigKey::TabPosition, 99), None);
+    assert_eq!(dropdown_write(ConfigKey::TabPosition, 3, &[]), None);
+    assert_eq!(dropdown_write(ConfigKey::TabPosition, 99, &[]), None);
 }
 
 #[test]
@@ -1472,11 +1432,20 @@ fn tab_position_selection_mirrors_the_config_value() {
     // Default config → Auto → Some(0); every committed variant
     // re-selects its own position.
     let mut config = DropTermConfig::default();
-    assert_eq!(dropdown_selected(ConfigKey::TabPosition, &config), Some(0));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabPosition, &config, &[]),
+        Some(0)
+    );
     config.tab_position = TabPosition::Top;
-    assert_eq!(dropdown_selected(ConfigKey::TabPosition, &config), Some(1));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabPosition, &config, &[]),
+        Some(1)
+    );
     config.tab_position = TabPosition::Bottom;
-    assert_eq!(dropdown_selected(ConfigKey::TabPosition, &config), Some(2));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabPosition, &config, &[]),
+        Some(2)
+    );
 }
 
 // --- the Behavior tab-titles dropdown ---
@@ -1522,7 +1491,7 @@ fn the_tabs_card_groups_the_tab_strip_keys() {
 }
 
 #[test]
-fn tab_title_mode_options_are_exactly_the_five_modes() {
+fn tab_title_mode_options_are_exactly_the_six_modes() {
     // Shell title first, so the default config's selection is
     // index 0 (the Follow system pattern).
     assert_eq!(
@@ -1533,6 +1502,7 @@ fn tab_title_mode_options_are_exactly_the_five_modes() {
             (TabTitleMode::LastSegment, "Last segment"),
             (TabTitleMode::Numbered, "Terminal number"),
             (TabTitleMode::Profile, "Profile name"),
+            (TabTitleMode::Script, "Script provider"),
         ]
     );
 }
@@ -1543,27 +1513,31 @@ fn tab_title_mode_picks_round_trip_and_out_of_range_rejects() {
     // invent a value; indices past the table (including exactly
     // len) reject instead of panicking.
     assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 0),
+        dropdown_write(ConfigKey::TabTitleMode, 0, &[]),
         Some(PlannedWrite::TabTitleMode(TabTitleMode::Shell))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 1),
+        dropdown_write(ConfigKey::TabTitleMode, 1, &[]),
         Some(PlannedWrite::TabTitleMode(TabTitleMode::AbbreviatedPath))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 2),
+        dropdown_write(ConfigKey::TabTitleMode, 2, &[]),
         Some(PlannedWrite::TabTitleMode(TabTitleMode::LastSegment))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 3),
+        dropdown_write(ConfigKey::TabTitleMode, 3, &[]),
         Some(PlannedWrite::TabTitleMode(TabTitleMode::Numbered))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 4),
+        dropdown_write(ConfigKey::TabTitleMode, 4, &[]),
         Some(PlannedWrite::TabTitleMode(TabTitleMode::Profile))
     );
-    assert_eq!(dropdown_write(ConfigKey::TabTitleMode, 5), None);
-    assert_eq!(dropdown_write(ConfigKey::TabTitleMode, 99), None);
+    assert_eq!(
+        dropdown_write(ConfigKey::TabTitleMode, 5, &[]),
+        Some(PlannedWrite::TabTitleMode(TabTitleMode::Script))
+    );
+    assert_eq!(dropdown_write(ConfigKey::TabTitleMode, 6, &[]), None);
+    assert_eq!(dropdown_write(ConfigKey::TabTitleMode, 99, &[]), None);
     // The write targets exactly its own key, nothing else.
     assert_eq!(
         PlannedWrite::TabTitleMode(TabTitleMode::Numbered).key(),
@@ -1577,13 +1551,25 @@ fn tab_title_mode_selection_mirrors_the_config_value() {
     // re-selects its own position, so the dropdown opens on the
     // file's current value.
     let mut config = DropTermConfig::default();
-    assert_eq!(dropdown_selected(ConfigKey::TabTitleMode, &config), Some(0));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
+        Some(0)
+    );
     config.tab_title_mode = TabTitleMode::AbbreviatedPath;
-    assert_eq!(dropdown_selected(ConfigKey::TabTitleMode, &config), Some(1));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
+        Some(1)
+    );
     config.tab_title_mode = TabTitleMode::LastSegment;
-    assert_eq!(dropdown_selected(ConfigKey::TabTitleMode, &config), Some(2));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
+        Some(2)
+    );
     config.tab_title_mode = TabTitleMode::Numbered;
-    assert_eq!(dropdown_selected(ConfigKey::TabTitleMode, &config), Some(3));
+    assert_eq!(
+        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
+        Some(3)
+    );
 }
 
 #[test]
@@ -1615,17 +1601,17 @@ fn scheme_dropdown_picks_commit_registry_names_only() {
     // A pick commits exactly the option's name — the control can
     // never invent or misspell a value.
     assert_eq!(
-        dropdown_write(ConfigKey::ColorSchemeDark, 0),
+        dropdown_write(ConfigKey::ColorSchemeDark, 0, &[]),
         Some(PlannedWrite::ColorSchemeDark("GitHub Dark".to_string()))
     );
     assert_eq!(
-        dropdown_write(ConfigKey::ColorSchemeLight, 4),
+        dropdown_write(ConfigKey::ColorSchemeLight, 4, &[]),
         Some(PlannedWrite::ColorSchemeLight("Dracula".to_string()))
     );
     // Out of range (including exactly len) rejects instead of
     // panicking — no index past the table commits anything.
     let len = crate::core::theme_source::scheme_names().len();
-    assert_eq!(dropdown_write(ConfigKey::ColorSchemeDark, len), None);
+    assert_eq!(dropdown_write(ConfigKey::ColorSchemeDark, len, &[]), None);
 }
 
 #[test]
@@ -1634,24 +1620,27 @@ fn scheme_selection_opens_on_the_config_name_and_unknowns_select_nothing() {
     // Defaults are the GitHub pair — the registry's first two
     // entries — so both dropdowns open on a real selection.
     assert_eq!(
-        dropdown_selected(ConfigKey::ColorSchemeDark, &config),
+        dropdown_selected(ConfigKey::ColorSchemeDark, &config, &[]),
         Some(0)
     );
     assert_eq!(
-        dropdown_selected(ConfigKey::ColorSchemeLight, &config),
+        dropdown_selected(ConfigKey::ColorSchemeLight, &config, &[]),
         Some(1)
     );
     // A committed name selects its registry position.
     config.color_scheme_dark = "Dracula".to_string();
     assert_eq!(
-        dropdown_selected(ConfigKey::ColorSchemeDark, &config),
+        dropdown_selected(ConfigKey::ColorSchemeDark, &config, &[]),
         Some(4)
     );
     // An unknown name (stale, hand-typed, renamed upstream) shows
     // no selection — the control never invents one, while
     // `active_colors` keeps serving the GitHub fallback.
     config.color_scheme_dark = "Tokyo Night".to_string();
-    assert_eq!(dropdown_selected(ConfigKey::ColorSchemeDark, &config), None);
+    assert_eq!(
+        dropdown_selected(ConfigKey::ColorSchemeDark, &config, &[]),
+        None
+    );
 }
 
 #[test]
@@ -1744,6 +1733,7 @@ pub(super) fn profile(name: &str, command: &str) -> Profile {
         env: None,
         font_size: None,
         scrollback_lines: None,
+        input_mode: None,
     }
 }
 
@@ -1979,12 +1969,12 @@ fn profile_scheme_selection_maps_unset_and_unknown_to_the_inherit_row() {
     // a name the registry lacks (hand-edited) falls back to row 0 —
     // the control shows the fallback the resolution chain is already
     // serving, never a value it would invent.
-    assert_eq!(profile_scheme_selected(None), 0);
+    assert_eq!(profile_scheme_selected(None, &[]), 0);
     assert_eq!(
-        profile_scheme_selected(Some("Dracula")),
+        profile_scheme_selected(Some("Dracula"), &[]),
         registry_row("Dracula") + 1
     );
-    assert_eq!(profile_scheme_selected(Some("Catppuccin Frappe")), 0);
+    assert_eq!(profile_scheme_selected(Some("Catppuccin Frappe"), &[]), 0);
 }
 
 #[test]
@@ -1993,12 +1983,12 @@ fn profile_scheme_picks_resolve_to_the_field_value_or_reject() {
     // registry row commits its name; anything else is stale and
     // rejects — a pick can never invent a value (the
     // `dropdown_write` rule).
-    assert_eq!(profile_scheme_write(0), Some(ProfileSchemePick::None));
+    assert_eq!(profile_scheme_write(0, &[]), Some(ProfileSchemePick::None));
     assert_eq!(
-        profile_scheme_write(registry_row("Nord") + 1),
+        profile_scheme_write(registry_row("Nord") + 1, &[]),
         Some(ProfileSchemePick::Scheme("Nord".to_string()))
     );
-    assert_eq!(profile_scheme_write(scheme_names().len() + 1), None);
+    assert_eq!(profile_scheme_write(scheme_names().len() + 1, &[]), None);
 }
 
 #[test]
@@ -2008,14 +1998,16 @@ fn a_scheme_pick_round_trips_through_apply_edit() {
     // None, write back, and the field returns to its start.
     let profiles = [sourced_profile()];
     let mut edited = profiles[0].clone();
-    edited.color_scheme = profile_scheme_write(registry_row("Dracula") + 1)
+    edited.color_scheme = profile_scheme_write(registry_row("Dracula") + 1, &[])
         .expect("a registry row")
         .field_value();
     let written = apply_edit(&profiles, 0, edited);
     assert_eq!(written[0].color_scheme, Some("Dracula".to_string()));
 
     let mut cleared = written[0].clone();
-    cleared.color_scheme = profile_scheme_write(0).expect("the None row").field_value();
+    cleared.color_scheme = profile_scheme_write(0, &[])
+        .expect("the None row")
+        .field_value();
     let restored = apply_edit(&written, 0, cleared);
     assert_eq!(restored[0].color_scheme, None);
 }
@@ -2186,6 +2178,7 @@ pub(super) fn sourced_profile() -> Profile {
         env: None,
         font_size: None,
         scrollback_lines: None,
+        input_mode: None,
     }
 }
 
@@ -2232,7 +2225,7 @@ fn typing_into_a_draft_field_clears_the_stale_error() {
 
 #[test]
 fn a_focus_loss_hide_preserves_the_profile_draft_and_its_text() {
-    // The DrawerTransition rule, page-local half: a hide keeps
+    // The close-clears/hide-preserves rule, page-local half: a hide keeps
     // the open draft and its buffered text for the next show.
     let mut draft = Some(ProfileDraft::add());
     draft.as_mut().unwrap().name = "half-typed".to_string();
@@ -2378,7 +2371,7 @@ fn a_valid_add_save_plans_one_append_and_no_default_write() {
     let ProfileSavePlan::Write {
         profiles: written,
         default_after_rename,
-    } = plan_profile_save(&draft, &profiles, Some("ssh"))
+    } = plan_profile_save(&draft, &profiles, Some("ssh"), &[])
     else {
         panic!("a valid add saves");
     };
@@ -2412,7 +2405,7 @@ fn a_valid_edit_save_replaces_every_field_in_one_write() {
     let ProfileSavePlan::Write {
         profiles: written,
         default_after_rename,
-    } = plan_profile_save(&draft, &profiles, None)
+    } = plan_profile_save(&draft, &profiles, None, &[])
     else {
         panic!("a valid edit saves");
     };
@@ -2441,7 +2434,7 @@ fn an_edit_save_cascades_only_when_the_rename_hits_the_default() {
     let ProfileSavePlan::Write {
         default_after_rename: hit,
         ..
-    } = plan_profile_save(&draft, &profiles, Some("ssh"))
+    } = plan_profile_save(&draft, &profiles, Some("ssh"), &[])
     else {
         panic!("a valid rename saves");
     };
@@ -2450,7 +2443,7 @@ fn an_edit_save_cascades_only_when_the_rename_hits_the_default() {
     let ProfileSavePlan::Write {
         default_after_rename: missed,
         ..
-    } = plan_profile_save(&draft, &profiles, Some("top"))
+    } = plan_profile_save(&draft, &profiles, Some("top"), &[])
     else {
         panic!("a valid rename saves");
     };
@@ -2459,7 +2452,7 @@ fn an_edit_save_cascades_only_when_the_rename_hits_the_default() {
     let ProfileSavePlan::Write {
         default_after_rename: absent,
         ..
-    } = plan_profile_save(&draft, &profiles, None)
+    } = plan_profile_save(&draft, &profiles, None, &[])
     else {
         panic!("a valid rename saves");
     };
@@ -2478,7 +2471,7 @@ fn an_invalid_save_names_every_offending_field_at_once() {
     draft.command = "   ".to_string();
     draft.env_rows = vec![env_row("A=B", "v"), env_row("", ""), env_row("", "orphan")];
     assert_eq!(
-        plan_profile_save(&draft, &profiles, None),
+        plan_profile_save(&draft, &profiles, None, &[]),
         ProfileSavePlan::Invalid {
             errors: vec![
                 (ProfileField::Name, ProfileFieldError::BlankName),
@@ -2501,7 +2494,7 @@ fn a_duplicate_name_errors_alongside_its_fellow_offenders() {
     draft.command = "btop".to_string();
     draft.env_rows = vec![env_row("", "orphan")];
     assert_eq!(
-        plan_profile_save(&draft, &profiles, None),
+        plan_profile_save(&draft, &profiles, None, &[]),
         ProfileSavePlan::Invalid {
             errors: vec![
                 (ProfileField::Name, ProfileFieldError::DuplicateName),
@@ -2520,7 +2513,7 @@ fn an_unchanged_edit_save_plans_no_write() {
     let profiles = [sourced_profile()];
     let draft = ProfileDraft::edit(0, &profiles[0]);
     assert_eq!(
-        plan_profile_save(&draft, &profiles, Some("web-prod")),
+        plan_profile_save(&draft, &profiles, Some("web-prod"), &[]),
         ProfileSavePlan::Unchanged
     );
 }
@@ -2535,7 +2528,7 @@ fn a_stale_edit_save_plans_a_drop() {
         ..ProfileDraft::add()
     };
     assert_eq!(
-        plan_profile_save(&draft, &profiles, None),
+        plan_profile_save(&draft, &profiles, None, &[]),
         ProfileSavePlan::StaleEdit
     );
 }
@@ -2628,7 +2621,7 @@ fn a_clone_save_writes_the_rows_not_the_source_map() {
     draft.env_rows[1].value = "edited".to_string();
     let ProfileSavePlan::Write {
         profiles: written, ..
-    } = plan_profile_save(&draft, std::slice::from_ref(&source), None)
+    } = plan_profile_save(&draft, std::slice::from_ref(&source), None, &[])
     else {
         panic!("expected a write plan");
     };
@@ -2659,7 +2652,7 @@ fn a_save_never_loses_the_override_fields_the_seed_carried() {
     edit.name = "renamed".to_string();
     let ProfileSavePlan::Write {
         profiles: edited, ..
-    } = plan_profile_save(&edit, &profiles, None)
+    } = plan_profile_save(&edit, &profiles, None, &[])
     else {
         panic!("a valid edit saves");
     };
@@ -2669,7 +2662,7 @@ fn a_save_never_loses_the_override_fields_the_seed_carried() {
     let clone = ProfileDraft::clone_of(&profiles[0], &profiles);
     let ProfileSavePlan::Write {
         profiles: cloned, ..
-    } = plan_profile_save(&clone, &profiles, None)
+    } = plan_profile_save(&clone, &profiles, None, &[])
     else {
         panic!("a valid clone saves");
     };
@@ -2681,7 +2674,7 @@ fn a_save_never_loses_the_override_fields_the_seed_carried() {
     typed.command = "htop".to_string();
     let ProfileSavePlan::Write {
         profiles: added, ..
-    } = plan_profile_save(&typed, &[], None)
+    } = plan_profile_save(&typed, &[], None, &[])
     else {
         panic!("a valid add saves");
     };
@@ -2699,14 +2692,14 @@ fn an_edit_save_rejects_a_duplicate_name_self_excluded() {
     let mut draft = ProfileDraft::edit(0, &profiles[0]);
     draft.name = "top".to_string();
     assert_eq!(
-        plan_profile_save(&draft, &profiles, None),
+        plan_profile_save(&draft, &profiles, None, &[]),
         ProfileSavePlan::Invalid {
             errors: vec![(ProfileField::Name, ProfileFieldError::DuplicateName)],
         }
     );
     let seeded = ProfileDraft::edit(0, &profiles[0]);
     assert_eq!(
-        plan_profile_save(&seeded, &profiles, None),
+        plan_profile_save(&seeded, &profiles, None, &[]),
         ProfileSavePlan::Unchanged
     );
 }
@@ -2722,7 +2715,7 @@ fn env_rows_round_trip_through_a_save_and_reopen() {
     draft.env_rows.push(env_row("EXTRA", "1"));
     let ProfileSavePlan::Write {
         profiles: written, ..
-    } = plan_profile_save(&draft, &profiles, None)
+    } = plan_profile_save(&draft, &profiles, None, &[])
     else {
         panic!("expected a write plan");
     };
@@ -2765,7 +2758,7 @@ fn the_override_fields_ride_the_save_and_empty_persists_none() {
     draft.scrollback = "50000".to_string();
     let ProfileSavePlan::Write {
         profiles: written, ..
-    } = plan_profile_save(&draft, &profiles, None)
+    } = plan_profile_save(&draft, &profiles, None, &[])
     else {
         panic!("a valid save");
     };
@@ -2780,7 +2773,7 @@ fn the_override_fields_ride_the_save_and_empty_persists_none() {
     cleared_draft.scrollback = String::new();
     let ProfileSavePlan::Write {
         profiles: cleared, ..
-    } = plan_profile_save(&cleared_draft, &written, None)
+    } = plan_profile_save(&cleared_draft, &written, None, &[])
     else {
         panic!("a valid save");
     };
@@ -2797,7 +2790,7 @@ fn an_unknown_scheme_fails_save_alone() {
     let mut draft = ProfileDraft::edit(0, &profiles[0]);
     draft.scheme = Some("No such scheme".to_string());
     assert_eq!(
-        plan_profile_save(&draft, &profiles, None),
+        plan_profile_save(&draft, &profiles, None, &[]),
         ProfileSavePlan::Invalid {
             errors: vec![(ProfileField::Scheme, ProfileFieldError::UnknownScheme)],
         }
@@ -2815,7 +2808,7 @@ fn an_out_of_band_font_fails_save_alone_and_the_edges_pass() {
         let mut draft = ProfileDraft::edit(0, &profiles[0]);
         draft.font_size = bad.to_string();
         assert_eq!(
-            plan_profile_save(&draft, &profiles, None),
+            plan_profile_save(&draft, &profiles, None, &[]),
             ProfileSavePlan::Invalid {
                 errors: vec![(ProfileField::FontSize, ProfileFieldError::FontOutOfRange)],
             },
@@ -2828,7 +2821,7 @@ fn an_out_of_band_font_fails_save_alone_and_the_edges_pass() {
         draft.font_size = text.to_string();
         let ProfileSavePlan::Write {
             profiles: written, ..
-        } = plan_profile_save(&draft, &profiles, None)
+        } = plan_profile_save(&draft, &profiles, None, &[])
         else {
             panic!("font {text:?} is in band");
         };
@@ -2847,7 +2840,7 @@ fn an_unparsable_scrollback_fails_save_alone_and_the_clamp_rules_ride() {
         let mut draft = ProfileDraft::edit(0, &profiles[0]);
         draft.scrollback = bad.to_string();
         assert_eq!(
-            plan_profile_save(&draft, &profiles, None),
+            plan_profile_save(&draft, &profiles, None, &[]),
             ProfileSavePlan::Invalid {
                 errors: vec![(
                     ProfileField::Scrollback,
@@ -2863,7 +2856,7 @@ fn an_unparsable_scrollback_fails_save_alone_and_the_clamp_rules_ride() {
         draft.scrollback = text.to_string();
         let ProfileSavePlan::Write {
             profiles: written, ..
-        } = plan_profile_save(&draft, &profiles, None)
+        } = plan_profile_save(&draft, &profiles, None, &[])
         else {
             panic!("scrollback {text:?} clamps, never rejects");
         };
@@ -2884,7 +2877,7 @@ fn the_override_errors_ride_a_rejected_save_in_form_order() {
     draft.scrollback = "lots".to_string();
     draft.env_rows = vec![env_row("", "orphan")];
     assert_eq!(
-        plan_profile_save(&draft, &[], None),
+        plan_profile_save(&draft, &[], None, &[]),
         ProfileSavePlan::Invalid {
             errors: vec![
                 (ProfileField::Name, ProfileFieldError::BlankName),
@@ -2931,13 +2924,96 @@ fn the_inherit_row_preview_resolves_the_global_scheme_for_the_mode() {
         color_scheme_light: "Solarized Light".to_string(),
         ..DropTermConfig::default()
     };
-    let dark = inherit_scheme_preview(&config, true).expect("the dark name resolves");
-    let light = inherit_scheme_preview(&config, false).expect("the light name resolves");
-    assert_eq!(dark, scheme_previews()[registry_row("Dracula")].1);
-    assert_eq!(light, scheme_previews()[registry_row("Solarized Light")].1);
+    let dark = inherit_scheme_preview(&config, true, &[]).expect("the dark name resolves");
+    let light = inherit_scheme_preview(&config, false, &[]).expect("the light name resolves");
+    assert_eq!(
+        dark,
+        crate::core::theme_source::scheme_previews()[registry_row("Dracula")].1
+    );
+    assert_eq!(
+        light,
+        crate::core::theme_source::scheme_previews()[registry_row("Solarized Light")].1
+    );
 
     config.color_scheme_dark = "No such scheme".to_string();
-    assert_eq!(inherit_scheme_preview(&config, true), None);
+    assert_eq!(inherit_scheme_preview(&config, true, &[]), None);
+}
+
+/// One user scheme for the merged-surface tests: fg/bg only, the
+/// file minimum (the palette type stays lib-internal and every
+/// consumer resolves through the merged tables).
+fn user_scheme(name: &str) -> crate::core::theme_files::UserScheme {
+    crate::core::theme_files::UserScheme {
+        name: name.to_string(),
+        scheme: crate::core::theme_source::ColorScheme {
+            foreground: Some(alacritty_terminal::vte::ansi::Rgb {
+                r: 0xE6,
+                g: 0xED,
+                b: 0xF3,
+            }),
+            background: Some(alacritty_terminal::vte::ansi::Rgb {
+                r: 0x1A,
+                g: 0x1B,
+                b: 0x26,
+            }),
+            cursor: None,
+            bright_foreground: None,
+            dim_foreground: None,
+            normal: crate::core::theme_source::ColorSchemeAnsi::default(),
+            bright: crate::core::theme_source::ColorSchemeAnsi::default(),
+            dim: crate::core::theme_source::ColorSchemeAnsi::default(),
+        },
+    }
+}
+
+#[test]
+fn the_scheme_dropdowns_serve_user_schemes_behind_the_registry() {
+    // F3's pin at the settings seams: the per-mode dropdown's options
+    // carry a loaded user scheme behind the registry, a stored
+    // user-scheme name selects its row, and the write commits the
+    // name — the unknown-name rules unchanged.
+    let schemes = vec![user_scheme("Evening")];
+    let last_row = crate::core::theme_source::scheme_names().len();
+    let config = DropTermConfig {
+        color_scheme_dark: "Evening".to_string(),
+        ..DropTermConfig::default()
+    };
+    assert_eq!(
+        dropdown_selected(ConfigKey::ColorSchemeDark, &config, &schemes),
+        Some(last_row)
+    );
+    assert_eq!(
+        dropdown_write(ConfigKey::ColorSchemeDark, last_row, &schemes),
+        Some(PlannedWrite::ColorSchemeDark("Evening".to_string()))
+    );
+    // Without the list the name is unknown: no row, no write.
+    assert_eq!(
+        dropdown_selected(ConfigKey::ColorSchemeDark, &config, &[]),
+        None
+    );
+    assert_eq!(
+        dropdown_write(ConfigKey::ColorSchemeDark, last_row, &[]),
+        None
+    );
+}
+
+#[test]
+fn the_inherit_row_preview_resolves_a_user_scheme() {
+    let config = DropTermConfig {
+        color_scheme_dark: "Evening".to_string(),
+        ..DropTermConfig::default()
+    };
+    let preview =
+        inherit_scheme_preview(&config, true, &[user_scheme("Evening")]).expect("resolves");
+    assert_eq!(
+        preview.background,
+        Some(alacritty_terminal::vte::ansi::Rgb {
+            r: 0x1A,
+            g: 0x1B,
+            b: 0x26
+        })
+    );
+    assert_eq!(inherit_scheme_preview(&config, true, &[]), None);
 }
 
 // --- the write path's on-disk contract (config-store T3) ---
@@ -3107,6 +3183,7 @@ fn a_profile_write_into_a_missing_section_keeps_the_live_profiles() {
             env: None,
             font_size: None,
             scrollback_lines: None,
+            input_mode: None,
         }],
         ..DropTermConfig::default()
     };
@@ -3216,62 +3293,18 @@ fn the_blur_decision_commits_valid_and_reverts_invalid() {
     );
 }
 
-// --- the section cards' accordion ---
-
 #[test]
-fn a_fresh_accordion_expands_every_section() {
-    // The drawer never opens with anything hidden: the default
-    // state expands all seven cards, whatever page later shows
-    // them.
-    let state = AccordionState::default();
-    for section in Section::ALL {
-        assert!(state.is_expanded(section), "{section:?} starts collapsed");
-    }
-}
-
-#[test]
-fn collapsing_one_card_leaves_the_others_alone() {
-    // Sections are independent — the page regrouping can never
-    // couple two cards, so folding Terminal leaves its page
-    // neighbours (Tabs, Dropdown) standing.
-    let mut state = AccordionState::default();
-    state.set_expanded(Section::Terminal, false);
-    assert!(!state.is_expanded(Section::Terminal));
-    for section in Section::ALL {
-        if section != Section::Terminal {
-            assert!(
-                state.is_expanded(section),
-                "{section:?} followed Terminal down"
-            );
-        }
-    }
-}
-
-#[test]
-fn unfolding_restores_a_card_and_stays_idempotent() {
-    let mut state = AccordionState::default();
-    state.set_expanded(Section::StatusBar, false);
-    state.set_expanded(Section::StatusBar, false);
-    assert!(!state.is_expanded(Section::StatusBar));
-    // One unfold reopens, and repeats change nothing further.
-    state.set_expanded(Section::StatusBar, true);
-    assert!(state.is_expanded(Section::StatusBar));
-    state.set_expanded(Section::StatusBar, true);
-    assert!(state.is_expanded(Section::StatusBar));
-}
-
-#[test]
-fn every_section_of_every_tab_toggles_through_the_model() {
-    // The rendering face reads exactly this query per card — walk
-    // the whole tab partition through fold and unfold once, so a
-    // section the model cannot express cannot render either.
-    for tab in SettingsTab::ALL {
-        for section in tab_sections(tab) {
-            let mut state = AccordionState::default();
-            state.set_expanded(*section, false);
-            assert!(!state.is_expanded(*section), "{section:?} will not fold");
-            state.set_expanded(*section, true);
-            assert!(state.is_expanded(*section), "{section:?} will not unfold");
-        }
-    }
+fn the_rich_label_names_the_shells_line() {
+    // The mode dropdown's labels (suggest-overlay, the owner's ruling
+    // of 2026-11-27): rich mode is the shell's own line with the
+    // suggestions over it, and the native label is unchanged.
+    let rich = INPUT_MODE_OPTIONS
+        .iter()
+        .find(|(mode, _)| *mode == InputMode::Rich)
+        .expect("the rich option");
+    assert_eq!(rich.1, "Rich (suggestions on the shell's line)");
+    assert_eq!(
+        INPUT_MODE_OPTIONS[0],
+        (InputMode::Native, "Native (the shell's line)")
+    );
 }

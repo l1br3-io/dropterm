@@ -14,9 +14,10 @@
 //! as plain events, never parsed here: OSC stays engine-side.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::core::config::{Edge, StatusToggles, TabPosition};
+use crate::core::slots::{SlotColor, SlotContent};
 
 /// The band's height in logical pixels — one notch below the tab
 /// strip's 32 px, for callers that reserve room for it outside the
@@ -38,11 +39,13 @@ pub enum Strip {
     GrabBar,
 }
 
-/// The surface column's stacking order: the status band always takes
-/// the slot **adjacent to the grab bar** — the free-edge-most band,
-/// whatever the tab strip's own pinning (status-bar criterion 1).
-/// `Auto` keeps the tab strip on the surface edge opposite the screen
-/// edge; a pin places it on its named side regardless of anchor.
+/// The surface column's stacking order: `Auto` keeps the historic
+/// layout — the tab strip beside the status band, the band taking the
+/// slot **adjacent to the grab bar** (the free-edge-most band, status
+/// bar criterion 1) — while a pin claims the extreme slot on its named
+/// side; when the pin claims the grab side the band yields one slot
+/// rather than covering it (the pin ruling, owner 2026-11-21: every
+/// dropdown entry reads differently on both edges).
 pub const fn column_stacking(edge: Edge, tab_position: TabPosition) -> [Strip; 4] {
     match (edge, tab_position) {
         (Edge::Top, TabPosition::Top) => [
@@ -51,13 +54,25 @@ pub const fn column_stacking(edge: Edge, tab_position: TabPosition) -> [Strip; 4
             Strip::StatusBand,
             Strip::GrabBar,
         ],
-        (Edge::Top, TabPosition::Auto | TabPosition::Bottom) => [
+        (Edge::Top, TabPosition::Auto) => [
             Strip::Terminal,
             Strip::Tabs,
             Strip::StatusBand,
             Strip::GrabBar,
         ],
-        (Edge::Bottom, TabPosition::Top | TabPosition::Auto) => [
+        (Edge::Top, TabPosition::Bottom) => [
+            Strip::Terminal,
+            Strip::StatusBand,
+            Strip::Tabs,
+            Strip::GrabBar,
+        ],
+        (Edge::Bottom, TabPosition::Top) => [
+            Strip::GrabBar,
+            Strip::Tabs,
+            Strip::StatusBand,
+            Strip::Terminal,
+        ],
+        (Edge::Bottom, TabPosition::Auto) => [
             Strip::GrabBar,
             Strip::StatusBand,
             Strip::Tabs,
@@ -193,6 +208,254 @@ pub const DROP_ORDER: [SegmentId; 11] = [
     SegmentId::Scrolled,
     SegmentId::Clock,
 ];
+/// The side a script-provided segment chose for its seat
+/// (status-segments spec) — which trailing group renders it, and the
+/// group's cluster idiom: full alpha on the left, dimmed on the
+/// right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptSide {
+    /// After the builtin left cluster.
+    Left,
+    /// Before the builtin right cluster.
+    Right,
+}
+
+/// One script segment's resolved slot (status-segments spec): the
+/// registered id, its chosen side, and its resolved text — `None`
+/// (never answered, or answered nil) renders nothing. Shell-fed,
+/// never resolved: the tick's resolve starts it empty and the drain
+/// applies the host's answers, so a slot keeps its prior text until
+/// a fresh answer lands (the stale-degrade story).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptSegmentValue {
+    /// The `dropterm.status_segment` registration name.
+    pub id: String,
+    /// The side the last shown answer chose.
+    pub side: ScriptSide,
+    /// The last shown typed answer; `None` renders the segment
+    /// absent (styled-status-slot: the content rides whole, the
+    /// painter decides its runs).
+    pub content: Option<SlotContent>,
+}
+
+/// One script segment's answer on a query trip (status-segments
+/// spec): the shown value (the chosen side and the typed answer — a
+/// bare string for the v1 shape, styled spans the additive upgrade,
+/// slot-contract spec) or a deliberate hide (nil). A raising or
+/// timing-out handler answers not at all — its id is omitted from the
+/// reply so the asking surface keeps the prior value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SegmentAnswer {
+    /// The handler answered: render this content on this side.
+    Shown {
+        id: String,
+        side: ScriptSide,
+        content: SlotContent,
+    },
+    /// The handler answered nil: render nothing (a fresh decision —
+    /// distinct from an omission, which keeps the prior value).
+    Hidden { id: String },
+}
+
+/// The interval fallback (status-segments spec): segments that poll
+/// their own state (io.popen, files) refresh even with no input diff
+/// — one interpreter trip per elapse, the soft bound covering the
+/// trip whole. A constant, not a config key (assumption 4's ruling,
+/// the lua-host timeout precedent).
+pub const SCRIPT_QUERY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The shell's live script-segment state (status-segments spec, task
+/// SG2): the registry (the host's ordered sync reports), each id's
+/// last resolved slot, the outbound token, and the requery decision
+/// — pure state the shell owns, so the trigger rules are
+/// headless-testable beside the merge they feed. The stale-degrade
+/// story lives here: a slot keeps its prior text until a fresh
+/// answer lands, a raise omits its id (nothing applied), a nil
+/// clears the text, and a stale or superseded reply drops whole.
+#[derive(Debug, Default)]
+pub struct ScriptSegmentsState {
+    /// The live registry in registration order — the render order and
+    /// the requery gate (empty = no ctx build, no dispatch, today's
+    /// band).
+    ids: Vec<String>,
+    /// Each registered id's last resolved slot — the typed answer
+    /// whole (slot-contract spec); the render surface flattens.
+    slots: std::collections::HashMap<String, (ScriptSide, Option<SlotContent>)>,
+    /// The ctx the last dispatch carried — the diff trigger's
+    /// comparison. `None` before the first dispatch and after an
+    /// emptied registry: the next query fires on the diff alone.
+    last_ctx: Option<serde_json::Value>,
+    /// The last dispatch's instant — the interval trigger's clock.
+    queried_at: Option<Instant>,
+    /// The outbound match key; replies carry it back, bumped per
+    /// dispatch so a superseded reply cannot apply.
+    token: u64,
+    /// A drained dirty request (the reserved emit's translation) —
+    /// spent by the next requery decision.
+    dirty: bool,
+    /// Whether the boot query is still armed — the shell arms it at
+    /// construction exactly when the plugins dir stood (the watcher
+    /// only wakes on dir *events*, so without this one query a
+    /// standing dir's segments would never render).
+    boot_armed: bool,
+    /// The config's ordered-id key: `None` renders the registry's
+    /// own order; `Some` renders exactly the listed ids, in list
+    /// order — the render-side filter (the registry itself stays
+    /// truthful to what scripts registered).
+    order: Option<Vec<String>>,
+}
+
+impl ScriptSegmentsState {
+    /// The live registry, in registration order.
+    pub fn registry(&self) -> &[String] {
+        &self.ids
+    }
+
+    /// The ctx the last dispatch carried — `None` when none ever did
+    /// (the no-bookkeeping pin's observation point).
+    pub fn last_query_ctx(&self) -> Option<&serde_json::Value> {
+        self.last_ctx.as_ref()
+    }
+
+    /// Apply a registry-sync report: the ordered live id set. Slots
+    /// for vanished ids sweep; survivors keep their text across the
+    /// reload gap (spec assumption 6). An emptied registry resets
+    /// whole — nothing renders, bookkeeping cleared — so the next
+    /// sync starts fresh.
+    pub fn note_sync(&mut self, ids: Vec<String>) {
+        if ids == self.ids {
+            return; // an idempotent re-report changes nothing
+        }
+        if ids.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        self.slots.retain(|id, _| ids.contains(id));
+        self.ids = ids;
+    }
+
+    /// Apply a drained dirty request: the next requery decision fires
+    /// regardless of diff or interval.
+    pub fn note_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Arm the boot query — the shell does this at construction
+    /// exactly when the plugins dir stood at launch.
+    pub fn arm_boot_query(&mut self) {
+        self.boot_armed = true;
+    }
+
+    /// The boot query's token: the one dispatch the shell sends when
+    /// the plugins dir stood at launch but the registry has not
+    /// reported — the lazy host's first work item (spec assumption
+    /// 4's "first query" wake), so segments render without a dir
+    /// touch. The trip's sync report is the point; its reply applies
+    /// like any other (the token matches, the answers land). One
+    /// shot: the flag spends with the send, and a registry that
+    /// later reports needs no second bootstrap.
+    pub fn boot_query_due(&mut self) -> Option<u64> {
+        if self.boot_armed && self.ids.is_empty() {
+            self.boot_armed = false;
+            self.token += 1;
+            return Some(self.token);
+        }
+        self.boot_armed = false;
+        None
+    }
+
+    /// Apply a query reply: a stale flag or a superseded token drops
+    /// it whole; otherwise shown values fill their slots, a hidden
+    /// (nil) clears its text keeping its side, and omitted ids keep
+    /// their priors.
+    pub fn apply_reply(&mut self, token: u64, stale: bool, answers: Vec<SegmentAnswer>) {
+        if stale || token != self.token {
+            return;
+        }
+        for answer in answers {
+            match answer {
+                SegmentAnswer::Shown { id, side, content } => {
+                    self.slots.insert(id, (side, Some(content)));
+                }
+                SegmentAnswer::Hidden { id } => {
+                    self.slots
+                        .entry(id)
+                        .and_modify(|slot| slot.1 = None)
+                        .or_insert((ScriptSide::Left, None));
+                }
+            }
+        }
+    }
+
+    /// Apply the config's ordered-id key: `None` renders the
+    /// registry's own order; `Some` renders exactly the listed ids,
+    /// in list order. Cheap when unchanged (one equality) — the
+    /// shell may call it every refresh.
+    pub fn configure(&mut self, order: Option<&[String]>) {
+        let order = order.map(<[String]>::to_vec);
+        if order != self.order {
+            self.order = order;
+        }
+    }
+
+    /// The render overlay: one slot per rendered id — the registry's
+    /// order, or the configured list filtered to it — an unanswered
+    /// id laying absent (text `None`); an empty registry (or one the
+    /// config empties) lays the empty vec (today's band,
+    /// byte-identical).
+    pub fn render(&self) -> Vec<ScriptSegmentValue> {
+        let order: Vec<&str> = match &self.order {
+            Some(list) => list
+                .iter()
+                .filter(|id| self.ids.contains(id))
+                .map(String::as_str)
+                .collect(),
+            None => self.ids.iter().map(String::as_str).collect(),
+        };
+        order
+            .into_iter()
+            .map(|id| {
+                let slot = self.slots.get(id);
+                ScriptSegmentValue {
+                    id: id.to_owned(),
+                    side: slot.map_or(ScriptSide::Left, |(side, _)| *side),
+                    // The content rides whole (styled-status-slot):
+                    // the painter lays its painted runs — the
+                    // byte-compat pin holds because a string answer
+                    // composes its own single run.
+                    content: slot.and_then(|(_, content)| content.clone()),
+                }
+            })
+            .collect()
+    }
+
+    /// The requery decision (the spec's three triggers): an empty
+    /// registry never fires and never touches bookkeeping; otherwise
+    /// a drained dirty request, an input diff, or the interval
+    /// ([`SCRIPT_QUERY_INTERVAL`] past the last dispatch) fires one
+    /// dispatch — the token bumps and the ctx becomes the comparison
+    /// baseline. Returns the dispatch's token for the send; the send
+    /// itself is the shell's (never on render, never blocking the
+    /// tick).
+    pub fn requery_due(&mut self, ctx: &serde_json::Value, now: Instant) -> Option<u64> {
+        if self.ids.is_empty() {
+            return None;
+        }
+        let interval_due = self
+            .queried_at
+            .is_none_or(|at| now >= at + SCRIPT_QUERY_INTERVAL);
+        let diff = self.last_ctx.as_ref() != Some(ctx);
+        if !self.dirty && !interval_due && !diff {
+            return None;
+        }
+        self.dirty = false;
+        self.queried_at = Some(now);
+        self.last_ctx = Some(ctx.clone());
+        self.token += 1;
+        Some(self.token)
+    }
+}
+
 /// The resolved segments of the active tab's status band, left
 /// cluster then right, values without labels — a path reads as a
 /// path. The disc's fill state rides `running`; the process name is
@@ -286,6 +549,10 @@ pub struct StatusSegments {
     /// The live scheme's bright red — [`Self::attention_red`]'s
     /// sibling for dark strips.
     pub attention_bright_red: Option<(f32, f32, f32)>,
+    /// The script-provided segments' resolved slots (status-segments
+    /// spec), the shell's render order — an empty vec is today's band
+    /// exactly (the pin): no group lays, nothing consumes room.
+    pub script: Vec<ScriptSegmentValue>,
 }
 
 /// The app-side inputs to [`resolve_segments`] — plain data only, so
@@ -524,6 +791,11 @@ pub fn resolve_segments(inputs: &StatusInputs, toggles: StatusToggles) -> Status
         missed_activity: inputs.missed_activity,
         attention_red: inputs.attention_red,
         attention_bright_red: inputs.attention_bright_red,
+        // Script slots are the drain's to apply, never the
+        // resolver's — resolve starts them empty and the shell's
+        // stale-keep overlays its live state after (status-segments
+        // spec).
+        script: Vec::new(),
     }
 }
 
@@ -962,17 +1234,40 @@ pub struct BandFit {
 /// widths of every other present segment (path and process
 /// excluded — the path elides, the disc never yields). Survivors
 /// keep their cluster seats: positioning is stable through every
-/// drop step, never uniformly compressed. Deterministic for a
-/// fixed input — fewest drops, then least elision.
+/// drop step, never uniformly compressed. Deterministic for a fixed
+/// input — fewest drops, then least elision.
 pub fn band_fit(width: f32, fixed: f32, widths: &[(SegmentId, f32)], path: PathMeasure) -> BandFit {
+    band_fit_with_scripts(width, fixed, widths, path, &[]).0
+}
+
+/// [`band_fit`]'s pass with script seats in the accounting
+/// (status-segments spec): each seat consumes room like any present
+/// segment, and the group gives way first — the last seat in order
+/// drops, then the next, before any builtin yields; once the group
+/// is exhausted the builtin [`DROP_ORDER`] loop takes over
+/// unchanged. An empty `script_widths` is exactly [`band_fit`].
+/// Returns the builtin fit plus how many leading script seats
+/// survive.
+pub fn band_fit_with_scripts(
+    width: f32,
+    fixed: f32,
+    widths: &[(SegmentId, f32)],
+    path: PathMeasure,
+    script_widths: &[f32],
+) -> (BandFit, usize) {
     let mut dropped: Vec<SegmentId> = Vec::new();
+    let mut kept_scripts = script_widths.len();
     let fit = loop {
+        let script_consumed: f32 = script_widths[..kept_scripts]
+            .iter()
+            .map(|w| SEGMENT_GAP + w)
+            .sum();
         let consumed: f32 = widths
             .iter()
             .filter(|(id, _)| !dropped.contains(id))
             .map(|(_, w)| SEGMENT_GAP + w)
             .sum();
-        let room = width - fixed - consumed;
+        let room = width - fixed - consumed - script_consumed;
         // The path's inner step: [`left_squeeze`] as pure elision —
         // the branch rides `widths` like any droppable segment, so
         // its eager internal yield is subsumed by the patient
@@ -981,8 +1276,13 @@ pub fn band_fit(width: f32, fixed: f32, widths: &[(SegmentId, f32)], path: PathM
         if !matches!(fit, PathFit::Gone) {
             break fit;
         }
-        // Even a fully elided path cannot fit — the next present
-        // segment in precedence order gives way.
+        // Even a fully elided path cannot fit — a script seat gives
+        // way first (the last in order), then the next present
+        // builtin segment in precedence order.
+        if kept_scripts > 0 {
+            kept_scripts -= 1;
+            continue;
+        }
         match DROP_ORDER
             .iter()
             .find(|id| widths.iter().any(|(wid, _)| wid == *id) && !dropped.contains(id))
@@ -991,7 +1291,7 @@ pub fn band_fit(width: f32, fixed: f32, widths: &[(SegmentId, f32)], path: PathM
             None => break fit,
         }
     };
-    BandFit { path: fit, dropped }
+    (BandFit { path: fit, dropped }, kept_scripts)
 }
 
 /// The signed zoom percent a `zoom_adj` of `step_mul_100`-sized steps
@@ -1163,10 +1463,46 @@ pub struct DiscVm {
     pub attention: bool,
 }
 
+/// One painted run of a laid script-segment row (styled-status-slot,
+/// style-engine SE2): the span's cascade-resolved style — the text
+/// with its `icon` declaration's glyph already composed (the builtin
+/// `"{icon} {value}"` idiom, so the measure pass sees the painted
+/// width), and the resolved color/background riding whole as their
+/// wire forms. Theme knowledge stays bin-side: the painter maps the
+/// words through the standing palette.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandScriptRunVm {
+    pub text: String,
+    pub color: Option<SlotColor>,
+    pub background: Option<SlotColor>,
+    pub weight: Option<crate::core::style_engine::FontWeight>,
+    pub slant: Option<crate::core::style_engine::FontSlant>,
+    pub decoration: Option<crate::core::style_engine::TextDecoration>,
+}
+
+/// One laid script-segment row (status-segments spec) — the script
+/// groups' own seat type: painted like any row over its laid rect,
+/// but non-interactive in v1 (no hover tint, no selection, no copy —
+/// the interactions key on [`SegmentId`] and never see these).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandScriptRowVm {
+    /// The `dropterm.status_segment` registration name.
+    pub id: String,
+    /// The row's painted runs, in span order — a string answer is
+    /// its own single run (styled-status-slot).
+    pub runs: Vec<BandScriptRunVm>,
+    pub x: f32,
+    pub width: f32,
+    pub text_x: f32,
+}
+
 /// The band's laid view-model: rows in x-order (left cluster then
 /// right), the separator hairlines' gap-center positions, the disc,
 /// and the missed-activity halo's center — pure over the resolved
 /// segments and measured widths, deterministic for a fixed input.
+/// The script segments' rows ride their own vec
+/// ([`BandVm::script_rows`]), x-ordered after the builtin rows'
+/// sides.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BandVm {
     pub rows: Vec<BandRowVm>,
@@ -1178,6 +1514,84 @@ pub struct BandVm {
     /// reveal's arming reads its elided flag; a laid path row is
     /// always `Full` or `Elided` (a `Gone` path composes no row).
     pub path_fit: PathFit,
+    /// The script segments' laid rows (status-segments spec), in
+    /// x-order — the left group's seats, then the right group's.
+    pub script_rows: Vec<BandScriptRowVm>,
+}
+
+/// One script answer's painted runs (styled-status-slot, style-engine
+/// SE2): a string answer is its own single run; a styled answer
+/// resolves each span through the engine — the side node first (the
+/// band sides' builtin color is the spans' inherited base, the
+/// classic inheritance: color and the font properties inherit,
+/// background and icon do not), the `icon` declaration's glyph
+/// composed into the text by the standing idiom — `{icon} {value}`
+/// with text, nothing without (a glyph alone narrates a span with
+/// nothing to say) — so the measure pass sees the painted width.
+/// Public for the bin's painters: the band, the dialog body, and the
+/// rail all compose through it.
+pub fn script_runs(
+    content: &SlotContent,
+    engine: &crate::core::style_engine::StyleSet,
+    side: Option<ScriptSide>,
+) -> Vec<BandScriptRunVm> {
+    use crate::core::style_engine::StyleNode;
+    let parent = side.map(|side| {
+        let word = match side {
+            ScriptSide::Left => "left",
+            ScriptSide::Right => "right",
+        };
+        engine.resolve(&StyleNode {
+            element: "band",
+            classes: &[word],
+            id: None,
+            inline: &[],
+        })
+    });
+    match content {
+        SlotContent::Text(text) => vec![BandScriptRunVm {
+            text: text.clone(),
+            color: None,
+            background: None,
+            weight: None,
+            slant: None,
+            decoration: None,
+        }],
+        SlotContent::Styled { spans } => spans
+            .iter()
+            .map(|span| {
+                let classes: Vec<&str> = span
+                    .class
+                    .as_deref()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect();
+                let node = StyleNode {
+                    element: "span",
+                    classes: &classes,
+                    id: span.id.as_deref(),
+                    inline: &span.style,
+                };
+                let resolved = engine.resolve(&node);
+                let text = match resolved.icon.as_deref() {
+                    Some(icon) if !span.text.is_empty() => format!("{icon} {}", span.text),
+                    _ => span.text.clone(),
+                };
+                BandScriptRunVm {
+                    text,
+                    color: resolved
+                        .color
+                        .or(parent.as_ref().and_then(|p| p.color.clone())),
+                    background: resolved.background.clone(),
+                    weight: resolved.weight.or(parent.as_ref().and_then(|p| p.weight)),
+                    slant: resolved.slant.or(parent.as_ref().and_then(|p| p.slant)),
+                    decoration: resolved
+                        .decoration
+                        .or(parent.as_ref().and_then(|p| p.decoration)),
+                }
+            })
+            .collect(),
+    }
 }
 
 /// The band's one layout pass: the reference band's fit + rect
@@ -1199,6 +1613,7 @@ pub fn band_vm(
     copied: Option<SegmentId>,
     paste_refusal: Option<PasteRefusal>,
     hover: Option<(f32, f32)>,
+    engine: &crate::core::style_engine::StyleSet,
 ) -> BandVm {
     use crate::core::terminal::ProgressState;
 
@@ -1329,7 +1744,32 @@ pub fn band_vm(
     } else {
         PAD_X + SEGMENT_GAP + PAD_X
     };
-    let fit = band_fit(
+    // The script seats (status-segments spec): every slot whose
+    // painted runs compose non-empty text, in the shell's render
+    // order — the seats consume room like any present segment and
+    // give it back first (the group's tail drops before any builtin
+    // yields), so an empty script vec is today's fit exactly (the
+    // byte-identical pin). Styled answers lay their painted runs
+    // (styled-status-slot): a string answer composes its own single
+    // run, so its seat measures today's width exactly.
+    let script_seats: Vec<(&ScriptSegmentValue, Vec<BandScriptRunVm>, f32)> = segments
+        .script
+        .iter()
+        .filter_map(|slot| {
+            let runs = slot
+                .content
+                .as_ref()
+                .map(|content| script_runs(content, engine, Some(slot.side)))?;
+            let painted = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+            if painted.is_empty() {
+                return None;
+            }
+            let width: f32 = runs.iter().map(|run| measure(&run.text)).sum();
+            Some((slot, runs, width))
+        })
+        .collect();
+    let script_widths: Vec<f32> = script_seats.iter().map(|(_, _, w)| *w).collect();
+    let (fit, kept_scripts) = band_fit_with_scripts(
         width,
         fixed,
         &widths,
@@ -1339,6 +1779,7 @@ pub fn band_vm(
             chars: path_value.chars().count(),
             full_width: measure(&path_value),
         },
+        &script_widths,
     );
     // The fit's verdicts: dropped seats compose no row.
     let dropped = |id: SegmentId| fit.dropped.contains(&id);
@@ -1407,10 +1848,16 @@ pub fn band_vm(
             .copied()
             .filter(|(id, _)| !dropped(*id))
             .collect();
+        // The kept script seats keep consuming their room through the
+        // loan — the expansion fits beside them, never through them.
+        let script_room: f32 = script_seats[..kept_scripts]
+            .iter()
+            .map(|(_, _, w)| SEGMENT_GAP + w)
+            .sum();
         (
             reveal_display(
                 &path_value,
-                width,
+                width - script_room,
                 fixed,
                 &survivors,
                 PathMeasure {
@@ -1452,6 +1899,32 @@ pub fn band_vm(
         });
         x += w + SEGMENT_GAP;
     }
+    // The separators and the script groups' own rows collect here,
+    // ahead of the cluster walk below, so every walk writes one vec.
+    let mut separators = Vec::new();
+    let mut script_rows: Vec<BandScriptRowVm> = Vec::new();
+    // The left script group (status-segments spec): the trailing
+    // cluster after the whole builtin left cluster, full alpha —
+    // seats in slot order, hairlines between adjacent seats like any
+    // cluster, none across to the builtins (never between clusters).
+    let mut prev_end: Option<f32> = None;
+    for (slot, runs, w) in script_seats[..kept_scripts]
+        .iter()
+        .filter(|(slot, _, _)| slot.side == ScriptSide::Left)
+    {
+        if let Some(start) = prev_end {
+            separators.push(f32::midpoint(start, x));
+        }
+        script_rows.push(BandScriptRowVm {
+            id: slot.id.clone(),
+            runs: runs.clone(),
+            x,
+            width: *w,
+            text_x: x,
+        });
+        prev_end = Some(x + w);
+        x += w + SEGMENT_GAP;
+    }
     let mut right = width - PAD_X;
     for (id, text) in right_cluster.iter().rev() {
         if dropped(*id) {
@@ -1473,8 +1946,33 @@ pub fn band_vm(
         });
         right -= SEGMENT_GAP;
     }
+    // The right script group: hugging the builtin right cluster's own
+    // left edge — seats in slot order laid right-to-left with the
+    // cluster. The cluster's own dim styling flows through the
+    // resolved runs (the builtin band.right color, the spans'
+    // inheritance).
+    let mut next_start: Option<f32> = None;
+    for (slot, runs, w) in script_seats[..kept_scripts]
+        .iter()
+        .filter(|(slot, _, _)| slot.side == ScriptSide::Right)
+    {
+        right -= w;
+        if let Some(start) = next_start {
+            separators.push(f32::midpoint(right + w, start));
+        }
+        script_rows.push(BandScriptRowVm {
+            id: slot.id.clone(),
+            runs: runs.clone(),
+            x: right,
+            width: *w,
+            text_x: right,
+        });
+        next_start = Some(right);
+        right -= SEGMENT_GAP;
+    }
     // x-order: the left cluster composed first, the right cluster's
-    // seats accumulated right-to-left — reverse them back.
+    // seats accumulated right-to-left — reverse them back. (The
+    // script groups keep their own vec, already x-ordered.)
     let right_rows = right_cluster.iter().filter(|(id, _)| !dropped(*id)).count();
     let right_start = rows.len() - right_rows;
     rows[right_start..].reverse();
@@ -1482,7 +1980,6 @@ pub fn band_vm(
     // The separators: one between each pair of adjacent rendered
     // seats of the same cluster — never between the clusters, never
     // beside an absent one.
-    let mut separators = Vec::new();
     for cluster in [LEFT_CLUSTER.as_slice(), RIGHT_CLUSTER.as_slice()] {
         let mut prev_end: Option<f32> = None;
         for id in cluster {
@@ -1506,6 +2003,7 @@ pub fn band_vm(
         disc,
         halo_center_x,
         path_fit: fit.path,
+        script_rows,
     }
 }
 

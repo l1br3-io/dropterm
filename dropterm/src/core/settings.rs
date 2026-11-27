@@ -11,19 +11,20 @@
 //! plain data and pure functions over it, so the write contract and
 //! commit rules are headless-testable.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::core::config::store::{self, SETTINGS_FILE};
 use crate::core::config::{
-    DropTermConfig, Edge, HAlign, KeybindsSection, KeyboardMode, Layer, MAX_HEIGHT_PERCENT,
-    MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd, ProfilesSection,
-    TabPosition, TabTitleMode, ThemePreference,
+    DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer,
+    MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
+    ProfilesSection, TabPosition, TabTitleMode, ThemePreference,
 };
 use crate::core::profile::Profile;
 use crate::core::profile::command_line_parts;
-use crate::core::theme_source::{SchemePreview, scheme_names, scheme_previews};
+use crate::core::theme_files::UserScheme;
+use crate::core::theme_source::{SchemePreview, merged_scheme_names, merged_scheme_previews};
 
 /// The write kind a config change came from, deciding echo handling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,8 +39,7 @@ pub enum WriteKind {
 /// A settings section: the grouping of the window's cards. The
 /// sections' [`keys`](Section::keys) together are the
 /// control→key map — every exposed key exactly once. The derived
-/// order is the display order, the accordion's set-backed state
-/// rides it.
+/// order is the display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Appearance,
@@ -50,6 +50,10 @@ pub enum Section {
     StatusBar,
     Dropdown,
     Terminal,
+    /// The prompt-line surfaces (rich-input spec): the mode and
+    /// position dropdowns, the per-feature toggles, and the provider
+    /// knobs that survived the cull.
+    AutoComplete,
     Advanced,
 }
 
@@ -59,13 +63,14 @@ impl Section {
     /// inline tests pin (every section exactly once, every exposed
     /// key exactly once) — a library export here, so it stood
     /// dead-code-marked only in the bin it left.
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Appearance,
         Section::Window,
         Section::Tabs,
         Section::StatusBar,
         Section::Dropdown,
         Section::Terminal,
+        Section::AutoComplete,
         Section::Advanced,
     ];
 
@@ -118,8 +123,8 @@ impl Section {
             ],
             Section::Dropdown => &[
                 ConfigKey::HideOnFocusLoss,
+                ConfigKey::SettingsCoexist,
                 ConfigKey::SlideAnimationEnabled,
-                ConfigKey::SettingsDrawerClickClose,
             ],
             Section::Terminal => &[
                 ConfigKey::Shell,
@@ -129,14 +134,23 @@ impl Section {
                 ConfigKey::BellNotificationEnabled,
                 ConfigKey::CommandFinishNotificationEnabled,
                 ConfigKey::CommandFinishNotificationAfterSecs,
-                ConfigKey::AutosuggestionsEnabled,
+                ConfigKey::ImagesEnabled,
+                ConfigKey::ShellIntegration,
+            ],
+            Section::AutoComplete => &[
+                ConfigKey::InputMode,
+                ConfigKey::InputGhost,
+                ConfigKey::InputMenu,
+                ConfigKey::InputAutoPopup,
+                ConfigKey::InputDescriptions,
+                ConfigKey::InputBadges,
+                ConfigKey::InputIcons,
+                ConfigKey::InputArgumentHint,
+                ConfigKey::InputCompactRows,
                 ConfigKey::AutosuggestionsPathsEnabled,
                 ConfigKey::AutosuggestionsCommandsEnabled,
                 ConfigKey::AutosuggestionsCompletionsExtended,
-                ConfigKey::AutosuggestionsMenuEnabled,
-                ConfigKey::AutosuggestionsMenuAuto,
                 ConfigKey::AutosuggestionsDelayMs,
-                ConfigKey::ImagesEnabled,
             ],
             Section::Advanced => &[
                 ConfigKey::RespectPanel,
@@ -149,15 +163,11 @@ impl Section {
 
 /// Every config key the settings window exposes: all of
 /// `DropTermConfig` except `output`, which is dead at runtime and
-/// unreachable from the UI — plus `SettingsDrawerWidth`, which is
-/// written by the drawer's drag handle (drawer-resize spec), not by
-/// any settings control: no `Section` lists it, so the exposed-key
-/// exactly-once pin above stays at the section-hosted count
-/// (55 — default-spawn's two rows and the un-parked click-close row
-/// included). `SettingsDrawerClickClose` ships in the Dropdown
-/// section since the veil-less drawer revisit un-parked it: the
-/// custom overlay's catcher observes the dismiss press the old
-/// `context_drawer` composition never could.
+/// unreachable from the UI. The two drawer keys retired with the
+/// window (settings-window SW6): the width key had no pane left to
+/// drag and the click-close key no terminal beneath to click — a
+/// file still carrying either retired line keeps loading and
+/// ignores it (pinned by test).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConfigKey {
     HeightPercent,
@@ -169,6 +179,12 @@ pub enum ConfigKey {
     FontSize,
     Opacity,
     HideOnFocusLoss,
+    /// The exclusive pair's sever flag (settings-window SW2–SW4, the
+    /// coexist setting): with it on, the Settings window and the
+    /// drop-down ignore each other — no hide at open, no supersede at
+    /// show, no return at close. Default `false` keeps the shipped
+    /// pairing.
+    SettingsCoexist,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
@@ -180,12 +196,40 @@ pub enum ConfigKey {
     /// seconds (command-notify spec, OQ-1) — the Terminal card's
     /// numeric row, the scrollback parse shape.
     CommandFinishNotificationAfterSecs,
-    /// The autosuggest kill switch (autosuggest spec) — the Terminal
-    /// card's toggle beside the bell, flipping live on the echo.
-    AutosuggestionsEnabled,
+    /// The suggestion mode (rich-input spec) — the Auto complete
+    /// card's dropdown: `Native` (the default) is the bare shell,
+    /// `Rich` the suggestions over the shell's line. Per-profile through
+    /// `Profile::input_mode`; flips apply live on the echo.
+    InputMode,
+    /// The ghost's own toggle (rich-input spec) — the old
+    /// `autosuggestions_enabled` role under its decoupled name:
+    /// `false` darkens the ghost alone, flipping live.
+    InputGhost,
+    /// The completion menu's own toggle (rich-input spec) — the old
+    /// `autosuggestions_menu_enabled` role: `false` removes the menu
+    /// surface exactly, the ghost untouched; a showing menu closes
+    /// the moment the switch lands.
+    InputMenu,
+    /// The auto-popup toggle (rich-input spec) — the old
+    /// `autosuggestions_menu_auto` role: with it on the menu opens as
+    /// you type behind the parity gates; `false` leaves the chord the
+    /// only opener.
+    InputAutoPopup,
+    /// The menu rows' corpus descriptions (rich-input spec).
+    InputDescriptions,
+    /// The menu rows' type badges — cmd/flag/path/hist/env/sub
+    /// (rich-input spec).
+    InputBadges,
+    /// The menu rows' icons (rich-input spec).
+    InputIcons,
+    /// The argument hint line above the menu (rich-input spec).
+    InputArgumentHint,
+    /// The menu's density switch (rich-input spec): comfortable rows
+    /// (the default) or compact.
+    InputCompactRows,
     /// The path provider's own toggle (path-suggest spec) — the
-    /// Terminal card's row beside the kill switch, flipping live at
-    /// the next typed prefix; `false` restores history-only
+    /// Auto complete card's row beside the mode dropdowns, flipping
+    /// live at the next typed prefix; `false` restores history-only
     /// suggestions exactly.
     AutosuggestionsPathsEnabled,
     /// The command-name provider's own toggle (command-catalog spec)
@@ -202,27 +246,13 @@ pub enum ConfigKey {
     /// reused — a system data file does not change under a running
     /// app.
     AutosuggestionsCompletionsExtended,
-    /// The completion menu's own toggle (suggest-menu spec) — the
-    /// Terminal card's row beside its siblings: `Ctrl+Space`'s
-    /// candidate list over the tab's current input. An off flip
-    /// closes a showing menu on the echo's `set_config` pass while
-    /// the ghost keeps suggesting (the ghost and the trigger are
-    /// separable); on arms the chord again at its next press.
-    AutosuggestionsMenuEnabled,
-    /// The auto-popup opt-in (suggest-menu spec, OQ-1 decided) —
-    /// the Terminal card's row beside the menu toggle: with it on,
-    /// an idle prompt whose typed segment collects two or more
-    /// candidates pops the menu without the chord, closing on
-    /// narrowing or ineligibility. Default `false` — no peer ships
-    /// auto-popup on; the chord stays today's only opener.
-    AutosuggestionsMenuAuto,
     /// The autosuggest idle-delay display gate (suggest-delay spec) —
-    /// the Terminal card's numeric row beside the provider toggles:
-    /// a qualifying suggestion waits until the typed segment has
-    /// been stable this many milliseconds. `0` is fish parity (the
-    /// ghost appears the moment it computes); the knob applies live,
-    /// and it changes *when* a suggestion is seen, never *which* one
-    /// wins.
+    /// the Auto complete card's numeric row beside the provider
+    /// toggles: a qualifying suggestion waits until the typed segment
+    /// has been stable this many milliseconds. `0` is fish parity
+    /// (the ghost appears the moment it computes); the knob applies
+    /// live, and it changes *when* a suggestion is seen, never
+    /// *which* one wins.
     AutosuggestionsDelayMs,
     /// The inline-image kill switch (iterm-images spec) — the
     /// Terminal card's row: OSC 1337 sequences decode and ride the
@@ -231,11 +261,15 @@ pub enum ConfigKey {
     /// cells and stored pixels stand either way. Sixel stays
     /// deferred; `inline=0` renders nothing whatever the key says.
     ImagesEnabled,
+    /// The shell-integration kill switch (shell-integration spec) —
+    /// the Terminal card's toggle: on, spawned bash/zsh/fish carry
+    /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd);
+    /// `false` spawns every shell untouched. Read once per spawn.
+    ShellIntegration,
     TabTitleMode,
     NewTabAfterCurrent,
     NewTabCwd,
     CloseConfirmationEnabled,
-    SettingsDrawerClickClose,
     Shell,
     Args,
     DefaultCwd,
@@ -246,7 +280,6 @@ pub enum ConfigKey {
     ColorSchemeDark,
     ColorSchemeLight,
     ThemePreference,
-    SettingsDrawerWidth,
     StatusBarEnabled,
     /// Show the state disc + process name — one per band segment, in
     /// band order (status-segments spec); the resolver drops a
@@ -301,109 +334,135 @@ pub enum ConfigKey {
     /// off means the fact is never gathered and never rendered —
     /// the ring, not the latch, is what this key gates.
     StatusBarActivityMark,
+    /// The first-run summon prompt's retire flag (global-toggle-
+    /// guidance spec) — written programmatically from the prompt's
+    /// checkbox, never a drawer control row.
+    OnboardingDismissed,
 }
 
-/// A settings drawer tab: a view-only regrouping of the same
-/// sections into the everyday controls and the power controls —
-/// never a second copy of the registry ([`Section::keys`], the
-/// control→key map, is untouched by the grouping) — plus the
-/// Profiles manager's and the Keybindings editor's tabs, which host
-/// no `Section` card at all (their pages are the frontend's profiles page and
-/// the frontend's keybindings page).
+/// A settings page: one sidebar entry and the rows its content
+/// pane shows. The seven section pages each host exactly one
+/// [`Section`] ([`page_section`]); Profiles and Keybindings host
+/// none (their pages are the manager and the editor).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsTab {
-    /// How the terminal looks: the look card and the window's shape.
+pub enum SettingsPage {
+    /// How the terminal looks: the Appearance section.
     Appearance,
-    /// How `DropTerm` acts: the tabs, dropdown mechanics, and
-    /// terminal cards.
-    Behavior,
-    /// The profile manager (the frontend's profiles page) — no sections, so it
-    /// never perturbs the section partition.
+    /// The drop-down's shape on screen: the Window section.
+    Window,
+    /// The tab strip's rows: the Tabs section.
+    Tabs,
+    /// The status band's rows: the `StatusBar` section.
+    StatusBar,
+    /// The drop-down's mechanics: the Dropdown section.
+    Dropdown,
+    /// The terminal engine's rows: the Terminal section.
+    Terminal,
+    /// The prompt-line surfaces: the `AutoComplete` section.
+    AutoComplete,
+    /// The profile manager — no sections, so it never perturbs
+    /// the section partition.
     Profiles,
-    /// The keybinding editor (the frontend's keybindings page) — no sections, so
-    /// it never perturbs the section partition.
+    /// The keybinding editor — no sections, so it never perturbs
+    /// the section partition.
     Keybindings,
+    /// The power controls: the Advanced section.
     Advanced,
+    /// The plugin-declared rows — no sections, so it never perturbs
+    /// the section partition; the rows come from the manifest scan,
+    /// not from any config key (plugin-manifest PM5).
+    Plugins,
 }
 
-/// The sections a tab's page hosts, in display order. Every
-/// [`Section`] appears in exactly one tab and the union is
-/// [`Section::ALL`] — pinned by test, so regrouping can never drop
-/// or duplicate a card. The Profiles and Keybindings tabs host
-/// none: their pages are the manager and the editor, not section
-/// cards.
-pub const fn tab_sections(tab: SettingsTab) -> &'static [Section] {
-    match tab {
-        SettingsTab::Appearance => &[Section::Appearance, Section::Window],
-        SettingsTab::Behavior => &[
-            Section::Tabs,
-            Section::StatusBar,
-            Section::Dropdown,
-            Section::Terminal,
+/// The [`Section`] a page hosts: exactly one for the seven section
+/// pages, none for Profiles and Keybindings. Every [`Section`] is
+/// exactly one page's — the exposed-key exactly-once pin is
+/// re-expressed over this partition, so regrouping can never drop
+/// or duplicate a card.
+pub const fn page_section(page: SettingsPage) -> Option<Section> {
+    match page {
+        SettingsPage::Appearance => Some(Section::Appearance),
+        SettingsPage::Window => Some(Section::Window),
+        SettingsPage::Tabs => Some(Section::Tabs),
+        SettingsPage::StatusBar => Some(Section::StatusBar),
+        SettingsPage::Dropdown => Some(Section::Dropdown),
+        SettingsPage::Terminal => Some(Section::Terminal),
+        SettingsPage::AutoComplete => Some(Section::AutoComplete),
+        SettingsPage::Advanced => Some(Section::Advanced),
+        SettingsPage::Profiles | SettingsPage::Keybindings | SettingsPage::Plugins => None,
+    }
+}
+
+/// The sidebar's two headers and their pages, in page order — the
+/// nav's single source, so no row can exist without a page to
+/// serve it. The palette's Settings rows follow the same order.
+pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
+    (
+        "Terminal",
+        &[
+            SettingsPage::Appearance,
+            SettingsPage::Window,
+            SettingsPage::Tabs,
+            SettingsPage::StatusBar,
+            SettingsPage::Dropdown,
+            SettingsPage::Terminal,
+            SettingsPage::AutoComplete,
+            SettingsPage::Advanced,
         ],
-        SettingsTab::Profiles | SettingsTab::Keybindings => &[],
-        SettingsTab::Advanced => &[Section::Advanced],
+    ),
+    (
+        "Profiles & keys",
+        &[SettingsPage::Profiles, SettingsPage::Keybindings],
+    ),
+    ("Plugins", &[SettingsPage::Plugins]),
+];
+
+/// The header a page sits under — [`NAV_GROUPS`]'s per-page view,
+/// so the grouping has one copy.
+pub const fn page_group(page: SettingsPage) -> &'static str {
+    match page {
+        SettingsPage::Profiles | SettingsPage::Keybindings => "Profiles & keys",
+        SettingsPage::Plugins => "Plugins",
+        _ => "Terminal",
     }
 }
 
-/// The tab's strip label — hardcoded English like every label in
-/// this drawer.
-pub const fn tab_header(tab: SettingsTab) -> &'static str {
-    match tab {
-        SettingsTab::Appearance => "Appearance",
-        SettingsTab::Behavior => "Behavior",
-        SettingsTab::Profiles => "Profiles",
-        SettingsTab::Keybindings => "Keybindings",
-        SettingsTab::Advanced => "Advanced",
+/// The page's label — the section's title, or `Profiles` /
+/// `Keybindings`. Hardcoded English like every label in this
+/// window.
+pub const fn page_title(page: SettingsPage) -> &'static str {
+    match page {
+        SettingsPage::Appearance => Section::Appearance.title(),
+        SettingsPage::Window => Section::Window.title(),
+        SettingsPage::Tabs => Section::Tabs.title(),
+        SettingsPage::StatusBar => Section::StatusBar.title(),
+        SettingsPage::Dropdown => Section::Dropdown.title(),
+        SettingsPage::Terminal => Section::Terminal.title(),
+        SettingsPage::AutoComplete => Section::AutoComplete.title(),
+        SettingsPage::Advanced => Section::Advanced.title(),
+        SettingsPage::Profiles => "Profiles",
+        SettingsPage::Keybindings => "Keybindings",
+        SettingsPage::Plugins => "Plugins",
     }
 }
 
-impl SettingsTab {
-    /// Every tab, in strip order — the strip's rows come from this
-    /// list and nothing else, so no row can exist without a page to
-    /// serve it.
-    pub const ALL: [SettingsTab; 5] = [
-        SettingsTab::Appearance,
-        SettingsTab::Behavior,
-        SettingsTab::Profiles,
-        SettingsTab::Keybindings,
-        SettingsTab::Advanced,
+impl SettingsPage {
+    /// Every page, in page order — the nav's rows come from this
+    /// list and nothing else, and the palette's Settings rows
+    /// follow it too.
+    pub const ALL: [SettingsPage; 11] = [
+        SettingsPage::Appearance,
+        SettingsPage::Window,
+        SettingsPage::Tabs,
+        SettingsPage::StatusBar,
+        SettingsPage::Dropdown,
+        SettingsPage::Terminal,
+        SettingsPage::AutoComplete,
+        SettingsPage::Advanced,
+        SettingsPage::Profiles,
+        SettingsPage::Keybindings,
+        SettingsPage::Plugins,
     ];
-}
-
-// --- the section cards' accordion ---
-
-/// The section cards' accordion state: which cards stand collapsed.
-/// Framework-free like the rest of this module — the frontends render
-/// it (the GPUI drawer's Kit accordion today), the commit contract
-/// never sees it: it is drawer navigation state, not a config key,
-/// so it never touches the file and a fresh [`AccordionState`]
-/// (every card expanded — the drawer never opens with anything
-/// hidden) is the whole story of one app run's start.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AccordionState {
-    /// The collapsed cards, keyed by section — one entry per card a
-    /// user folded, nothing for an open one.
-    collapsed: BTreeSet<Section>,
-}
-
-impl AccordionState {
-    /// Whether the card stands open — the default for every section.
-    pub fn is_expanded(&self, section: Section) -> bool {
-        !self.collapsed.contains(&section)
-    }
-
-    /// Fold or unfold one card. Sections are independent — a page's
-    /// regrouping ([`tab_sections`]) never couples two cards, so
-    /// collapsing Terminal leaves Window alone whatever tab shows
-    /// them.
-    pub fn set_expanded(&mut self, section: Section, expanded: bool) {
-        if expanded {
-            self.collapsed.remove(&section);
-        } else {
-            self.collapsed.insert(section);
-        }
-    }
 }
 
 impl ConfigKey {
@@ -421,6 +480,7 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
+            ConfigKey::SettingsCoexist => "settings_coexist",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
             ConfigKey::BellNotificationEnabled => "bell_notification_enabled",
@@ -428,19 +488,25 @@ impl ConfigKey {
             ConfigKey::CommandFinishNotificationAfterSecs => {
                 "command_finish_notification_after_secs"
             }
-            ConfigKey::AutosuggestionsEnabled => "autosuggestions_enabled",
+            ConfigKey::InputMode => "input_mode",
+            ConfigKey::InputGhost => "input_ghost",
+            ConfigKey::InputMenu => "input_menu",
+            ConfigKey::InputAutoPopup => "input_auto_popup",
+            ConfigKey::InputDescriptions => "input_descriptions",
+            ConfigKey::InputBadges => "input_badges",
+            ConfigKey::InputIcons => "input_icons",
+            ConfigKey::InputArgumentHint => "input_argument_hint",
+            ConfigKey::InputCompactRows => "input_compact_rows",
             ConfigKey::AutosuggestionsPathsEnabled => "autosuggestions_paths_enabled",
             ConfigKey::AutosuggestionsCommandsEnabled => "autosuggestions_commands_enabled",
             ConfigKey::AutosuggestionsCompletionsExtended => "autosuggestions_completions_extended",
             ConfigKey::ImagesEnabled => "images_enabled",
-            ConfigKey::AutosuggestionsMenuEnabled => "autosuggestions_menu_enabled",
-            ConfigKey::AutosuggestionsMenuAuto => "autosuggestions_menu_auto",
+            ConfigKey::ShellIntegration => "shell_integration",
             ConfigKey::AutosuggestionsDelayMs => "autosuggestions_delay_ms",
             ConfigKey::TabTitleMode => "tab_title_mode",
             ConfigKey::NewTabAfterCurrent => "new_tab_after_current",
             ConfigKey::NewTabCwd => "new_tab_cwd",
             ConfigKey::CloseConfirmationEnabled => "close_confirmation_enabled",
-            ConfigKey::SettingsDrawerClickClose => "settings_drawer_click_close",
             ConfigKey::Shell => "shell",
             ConfigKey::Args => "args",
             ConfigKey::DefaultCwd => "default_cwd",
@@ -451,7 +517,6 @@ impl ConfigKey {
             ConfigKey::ColorSchemeDark => "color_scheme_dark",
             ConfigKey::ColorSchemeLight => "color_scheme_light",
             ConfigKey::ThemePreference => "theme_preference",
-            ConfigKey::SettingsDrawerWidth => "settings_drawer_width",
             ConfigKey::StatusBarEnabled => "status_bar_enabled",
             ConfigKey::StatusBarShowProcess => "status_bar_show_process",
             ConfigKey::StatusBarShowPath => "status_bar_show_path",
@@ -470,6 +535,7 @@ impl ConfigKey {
             ConfigKey::TabBarBorder => "tab_bar_border",
             ConfigKey::StatusBarBorder => "status_bar_border",
             ConfigKey::StatusBarActivityMark => "status_bar_activity_mark",
+            ConfigKey::OnboardingDismissed => "onboarding_dismissed",
         }
     }
 }
@@ -491,24 +557,35 @@ pub enum PlannedWrite {
     FontSize(u16),
     Opacity(u8),
     HideOnFocusLoss(bool),
+    /// The coexist flip (settings-window SW2–SW4): severs the
+    /// exclusive pair — see [`ConfigKey::SettingsCoexist`]. The
+    /// open's hide, the show's supersede, and the close's return all
+    /// read the echoed flag, so the flip lands at the next trigger.
+    SettingsCoexist(bool),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
     BellNotificationEnabled(bool),
     CommandFinishNotificationEnabled(bool),
     CommandFinishNotificationAfterSecs(u16),
-    AutosuggestionsEnabled(bool),
+    InputMode(InputMode),
+    InputGhost(bool),
+    InputMenu(bool),
+    InputAutoPopup(bool),
+    InputDescriptions(bool),
+    InputBadges(bool),
+    InputIcons(bool),
+    InputArgumentHint(bool),
+    InputCompactRows(bool),
     AutosuggestionsPathsEnabled(bool),
     AutosuggestionsCommandsEnabled(bool),
     AutosuggestionsCompletionsExtended(bool),
     ImagesEnabled(bool),
-    AutosuggestionsMenuEnabled(bool),
-    AutosuggestionsMenuAuto(bool),
+    ShellIntegration(bool),
     AutosuggestionsDelayMs(u16),
     TabTitleMode(TabTitleMode),
     NewTabAfterCurrent(bool),
     NewTabCwd(NewTabCwd),
     CloseConfirmationEnabled(bool),
-    SettingsDrawerClickClose(bool),
     Shell(String),
     Args(Vec<String>),
     /// The default directory `new_tab_cwd: Default` opens plain new
@@ -523,12 +600,6 @@ pub enum PlannedWrite {
     ColorSchemeDark(String),
     ColorSchemeLight(String),
     ThemePreference(ThemePreference),
-    /// The drawer pane's dragged width (drawer-resize spec): the
-    /// px the drag released at, or `None` for the double-click
-    /// reset back to the built-in default. Floors at
-    /// [`DRAWER_MIN_WIDTH`] in `clamped`; the surface-relative cap
-    /// is render-time (`drawer_width`).
-    SettingsDrawerWidth(Option<u16>),
     /// Whether the status band renders (status-bar spec): the band
     /// leaves the column and the terminal's pinned height reclaims
     /// its strip on the config echo.
@@ -578,6 +649,12 @@ pub enum PlannedWrite {
     /// — a display flip like its border sibling: the echo's next
     /// view pass re-evaluates the sampling gate.
     StatusBarActivityMark(bool),
+    /// The first-run summon prompt's retire write (global-toggle-
+    /// guidance spec): the prompt's "Don't ask again" tick — the
+    /// nag flag only; the binding itself stays in the system config.
+    /// Not a drawer control row (it is written programmatically),
+    /// so it sits outside the section map like `output`.
+    OnboardingDismissed(bool),
 }
 
 impl PlannedWrite {
@@ -593,6 +670,7 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
+            PlannedWrite::SettingsCoexist(_) => ConfigKey::SettingsCoexist,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
             PlannedWrite::BellNotificationEnabled(_) => ConfigKey::BellNotificationEnabled,
@@ -602,7 +680,15 @@ impl PlannedWrite {
             PlannedWrite::CommandFinishNotificationAfterSecs(_) => {
                 ConfigKey::CommandFinishNotificationAfterSecs
             }
-            PlannedWrite::AutosuggestionsEnabled(_) => ConfigKey::AutosuggestionsEnabled,
+            PlannedWrite::InputMode(_) => ConfigKey::InputMode,
+            PlannedWrite::InputGhost(_) => ConfigKey::InputGhost,
+            PlannedWrite::InputMenu(_) => ConfigKey::InputMenu,
+            PlannedWrite::InputAutoPopup(_) => ConfigKey::InputAutoPopup,
+            PlannedWrite::InputDescriptions(_) => ConfigKey::InputDescriptions,
+            PlannedWrite::InputBadges(_) => ConfigKey::InputBadges,
+            PlannedWrite::InputIcons(_) => ConfigKey::InputIcons,
+            PlannedWrite::InputArgumentHint(_) => ConfigKey::InputArgumentHint,
+            PlannedWrite::InputCompactRows(_) => ConfigKey::InputCompactRows,
             PlannedWrite::AutosuggestionsPathsEnabled(_) => ConfigKey::AutosuggestionsPathsEnabled,
             PlannedWrite::AutosuggestionsCommandsEnabled(_) => {
                 ConfigKey::AutosuggestionsCommandsEnabled
@@ -611,14 +697,12 @@ impl PlannedWrite {
                 ConfigKey::AutosuggestionsCompletionsExtended
             }
             PlannedWrite::ImagesEnabled(_) => ConfigKey::ImagesEnabled,
-            PlannedWrite::AutosuggestionsMenuEnabled(_) => ConfigKey::AutosuggestionsMenuEnabled,
-            PlannedWrite::AutosuggestionsMenuAuto(_) => ConfigKey::AutosuggestionsMenuAuto,
+            PlannedWrite::ShellIntegration(_) => ConfigKey::ShellIntegration,
             PlannedWrite::AutosuggestionsDelayMs(_) => ConfigKey::AutosuggestionsDelayMs,
             PlannedWrite::TabTitleMode(_) => ConfigKey::TabTitleMode,
             PlannedWrite::NewTabAfterCurrent(_) => ConfigKey::NewTabAfterCurrent,
             PlannedWrite::NewTabCwd(_) => ConfigKey::NewTabCwd,
             PlannedWrite::CloseConfirmationEnabled(_) => ConfigKey::CloseConfirmationEnabled,
-            PlannedWrite::SettingsDrawerClickClose(_) => ConfigKey::SettingsDrawerClickClose,
             PlannedWrite::Shell(_) => ConfigKey::Shell,
             PlannedWrite::Args(_) => ConfigKey::Args,
             PlannedWrite::DefaultCwd(_) => ConfigKey::DefaultCwd,
@@ -629,7 +713,6 @@ impl PlannedWrite {
             PlannedWrite::ColorSchemeDark(_) => ConfigKey::ColorSchemeDark,
             PlannedWrite::ColorSchemeLight(_) => ConfigKey::ColorSchemeLight,
             PlannedWrite::ThemePreference(_) => ConfigKey::ThemePreference,
-            PlannedWrite::SettingsDrawerWidth(_) => ConfigKey::SettingsDrawerWidth,
             PlannedWrite::StatusBarEnabled(_) => ConfigKey::StatusBarEnabled,
             PlannedWrite::StatusBarShowProcess(_) => ConfigKey::StatusBarShowProcess,
             PlannedWrite::StatusBarShowPath(_) => ConfigKey::StatusBarShowPath,
@@ -648,6 +731,7 @@ impl PlannedWrite {
             PlannedWrite::TabBarBorder(_) => ConfigKey::TabBarBorder,
             PlannedWrite::StatusBarBorder(_) => ConfigKey::StatusBarBorder,
             PlannedWrite::StatusBarActivityMark(_) => ConfigKey::StatusBarActivityMark,
+            PlannedWrite::OnboardingDismissed(_) => ConfigKey::OnboardingDismissed,
         }
     }
 
@@ -666,9 +750,6 @@ impl PlannedWrite {
             PlannedWrite::Opacity(raw) => PlannedWrite::Opacity(clamp_opacity(*raw)),
             // Floor only — the cap needs the surface width the
             // render clamp owns; `None` (reset) passes through.
-            PlannedWrite::SettingsDrawerWidth(raw) => {
-                PlannedWrite::SettingsDrawerWidth(raw.map(|px| px.max(DRAWER_MIN_WIDTH)))
-            }
             other => other.clone(),
         }
     }
@@ -702,6 +783,7 @@ impl PlannedWrite {
             PlannedWrite::FontSize(value) => section.font_size = *value,
             PlannedWrite::Opacity(value) => section.opacity = *value,
             PlannedWrite::HideOnFocusLoss(value) => section.hide_on_focus_loss = *value,
+            PlannedWrite::SettingsCoexist(value) => section.settings_coexist = *value,
             PlannedWrite::SessionPersistenceEnabled(value) => {
                 section.session_persistence_enabled = *value;
             }
@@ -717,9 +799,15 @@ impl PlannedWrite {
             PlannedWrite::CommandFinishNotificationAfterSecs(value) => {
                 section.command_finish_notification_after_secs = *value;
             }
-            PlannedWrite::AutosuggestionsEnabled(value) => {
-                section.autosuggestions_enabled = *value;
-            }
+            PlannedWrite::InputMode(value) => section.input_mode = *value,
+            PlannedWrite::InputGhost(value) => section.input_ghost = *value,
+            PlannedWrite::InputMenu(value) => section.input_menu = *value,
+            PlannedWrite::InputAutoPopup(value) => section.input_auto_popup = *value,
+            PlannedWrite::InputDescriptions(value) => section.input_descriptions = *value,
+            PlannedWrite::InputBadges(value) => section.input_badges = *value,
+            PlannedWrite::InputIcons(value) => section.input_icons = *value,
+            PlannedWrite::InputArgumentHint(value) => section.input_argument_hint = *value,
+            PlannedWrite::InputCompactRows(value) => section.input_compact_rows = *value,
             PlannedWrite::AutosuggestionsPathsEnabled(value) => {
                 section.autosuggestions_paths_enabled = *value;
             }
@@ -727,14 +815,9 @@ impl PlannedWrite {
                 section.autosuggestions_commands_enabled = *value;
             }
             PlannedWrite::ImagesEnabled(value) => section.images_enabled = *value,
+            PlannedWrite::ShellIntegration(value) => section.shell_integration = *value,
             PlannedWrite::AutosuggestionsCompletionsExtended(value) => {
                 section.autosuggestions_completions_extended = *value;
-            }
-            PlannedWrite::AutosuggestionsMenuEnabled(value) => {
-                section.autosuggestions_menu_enabled = *value;
-            }
-            PlannedWrite::AutosuggestionsMenuAuto(value) => {
-                section.autosuggestions_menu_auto = *value;
             }
             PlannedWrite::AutosuggestionsDelayMs(value) => {
                 section.autosuggestions_delay_ms = *value;
@@ -744,9 +827,6 @@ impl PlannedWrite {
             PlannedWrite::NewTabCwd(value) => section.new_tab_cwd = *value,
             PlannedWrite::CloseConfirmationEnabled(value) => {
                 section.close_confirmation_enabled = *value;
-            }
-            PlannedWrite::SettingsDrawerClickClose(value) => {
-                section.settings_drawer_click_close = *value;
             }
             // `Some` matches the field's type — the section's shape.
             // (The pre-store backend serialized this write as a bare
@@ -766,10 +846,6 @@ impl PlannedWrite {
             PlannedWrite::ColorSchemeDark(value) => section.color_scheme_dark.clone_from(value),
             PlannedWrite::ColorSchemeLight(value) => section.color_scheme_light.clone_from(value),
             PlannedWrite::ThemePreference(value) => section.theme_preference = *value,
-            // `Option<u16>` serializes like `default_profile`'s
-            // `Option<String>` — absent/None merges cleanly with a
-            // hand-edited file.
-            PlannedWrite::SettingsDrawerWidth(value) => section.settings_drawer_width = *value,
             PlannedWrite::StatusBarEnabled(value) => section.status_bar_enabled = *value,
             PlannedWrite::StatusBarShowProcess(value) => {
                 section.status_bar_show_process = *value;
@@ -806,6 +882,9 @@ impl PlannedWrite {
             PlannedWrite::StatusBarActivityMark(value) => {
                 section.status_bar_activity_mark = *value;
             }
+            PlannedWrite::OnboardingDismissed(value) => {
+                section.onboarding_dismissed = *value;
+            }
         }
         store::save_atomic(&path, &section)
     }
@@ -826,15 +905,6 @@ pub fn clamp_width_percent(raw: u8) -> u8 {
 /// valid, fully transparent surface.
 pub fn clamp_opacity(raw: u8) -> u8 {
     raw.min(100)
-}
-
-/// Whether a bare write of `key` must cancel a pending drag
-/// write-back (newest intent wins): the drag path persists exactly
-/// the height percent, so the two writers race only on that key. A
-/// bare height write supersedes the pending settle; a bare write of
-/// any other key leaves a pending height write alone to land.
-pub fn bare_write_cancels_pending_drag(key: ConfigKey, drag_write_pending: bool) -> bool {
-    drag_write_pending && key == ConfigKey::HeightPercent
 }
 
 // --- the view's pure half: parsing, per-key commit planning, timing
@@ -1019,15 +1089,12 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::Opacity
         | ConfigKey::ColorSchemeDark
         | ConfigKey::ColorSchemeLight
-        // The drag handle's key — not a settings control, but its
-        // echo re-renders the pane immediately: live by
-        // construction. The status band's keys join it: the band
+        // The status band's keys: the band
         // leaves or joins the column on the config echo (the
         // terminal's pinned height follows the same frame), and the
         // eight "Show …" rows drop or restore their segment on the
         // next render — with the hidden segment's inputs never
         // gathered.
-        | ConfigKey::SettingsDrawerWidth
         | ConfigKey::StatusBarEnabled
         | ConfigKey::TabBarMinTabs
         | ConfigKey::TabBarBorder
@@ -1053,16 +1120,31 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // command-name providers' own toggles ride the same timing:
         // a flip applies at the next typed prefix, history untouched
         // either way.
-        | ConfigKey::AutosuggestionsEnabled
         | ConfigKey::AutosuggestionsPathsEnabled
         | ConfigKey::AutosuggestionsCommandsEnabled
         | ConfigKey::AutosuggestionsCompletionsExtended
-        | ConfigKey::AutosuggestionsMenuEnabled
-        | ConfigKey::AutosuggestionsMenuAuto
+        // The rich-input keys ride the same live pass (rich-input
+        // spec): the mode flip applies on the config echo's apply
+        // pass, and every surface toggle lands at the
+        // next render or typed prefix the same way the overlay keys
+        // always have.
+        | ConfigKey::InputMode
+        | ConfigKey::InputGhost
+        | ConfigKey::InputMenu
+        | ConfigKey::InputAutoPopup
+        | ConfigKey::InputDescriptions
+        | ConfigKey::InputBadges
+        | ConfigKey::InputIcons
+        | ConfigKey::InputArgumentHint
+        | ConfigKey::InputCompactRows
         // The images kill switch rides the same live pass
         // (iterm-images spec): the echo's set_config swaps the flag,
         // the next 1337 arrival answers it.
         | ConfigKey::ImagesEnabled
+        // The summon prompt's retire flag rides the same live pass
+        // (global-toggle-guidance spec): the prompt's tick persists
+        // at once; the decision re-reads it at the next cold boot.
+        | ConfigKey::OnboardingDismissed
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
         // withheld suggestion at the next update, a raised one
@@ -1085,15 +1167,26 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::Args
         | ConfigKey::ScrollbackLines
         | ConfigKey::NewTabCwd
-        | ConfigKey::DefaultCwd => ApplyTiming::NewTab,
+        | ConfigKey::DefaultCwd
+        // The integration's decision runs once per spawn (the
+        // shell-integration spec): a flip governs the shells spawned
+        // after it; a standing shell keeps the integration it was
+        // spawned with until it exits.
+        | ConfigKey::ShellIntegration => ApplyTiming::NewTab,
         ConfigKey::SessionPersistenceEnabled
         | ConfigKey::SlideAnimationEnabled
+        // The coexist flag rides the trigger-timing group too
+        // (settings-window SW2–SW4): the three gates (the open's
+        // hide, the show's supersede, the close's return) read the
+        // echoed flag at their own trigger, so a mid-session flip
+        // governs the next open, show, or close — a pair standing
+        // right now keeps its current arrangement.
+        | ConfigKey::SettingsCoexist
         | ConfigKey::BellNotificationEnabled
         | ConfigKey::CommandFinishNotificationEnabled
         | ConfigKey::CommandFinishNotificationAfterSecs
         | ConfigKey::NewTabAfterCurrent
-        | ConfigKey::CloseConfirmationEnabled
-        | ConfigKey::SettingsDrawerClickClose => ApplyTiming::NextTrigger,
+        | ConfigKey::CloseConfirmationEnabled => ApplyTiming::NextTrigger,
     }
 }
 
@@ -1114,6 +1207,7 @@ pub const TAB_TITLE_MODE_OPTIONS: &[(TabTitleMode, &str)] = &[
     (TabTitleMode::LastSegment, "Last segment"),
     (TabTitleMode::Numbered, "Terminal number"),
     (TabTitleMode::Profile, "Profile name"),
+    (TabTitleMode::Script, "Script provider"),
 ];
 pub const NEW_TAB_CWD_OPTIONS: &[(NewTabCwd, &str)] = &[
     (NewTabCwd::Inherit, "Inherit active tab"),
@@ -1129,19 +1223,30 @@ pub const THEME_PREFERENCE_OPTIONS: &[(ThemePreference, &str)] = &[
     (ThemePreference::Dark, "Dark"),
     (ThemePreference::Light, "Light"),
 ];
+pub const INPUT_MODE_OPTIONS: &[(InputMode, &str)] = &[
+    (InputMode::Native, "Native (the shell's line)"),
+    (InputMode::Rich, "Rich (suggestions on the shell's line)"),
+];
 
 /// A scheme dropdown's selection: the config name's position in the
-/// registry options. An unknown name selects nothing — the control
-/// never invents a value; `active_colors()` keeps serving the COSMIC
+/// merged options (the registry's names then the user schemes',
+/// behind). An unknown name selects nothing — the control never
+/// invents a value; `active_colors()` keeps serving the COSMIC
 /// fallback meanwhile.
-fn scheme_index(name: &str) -> Option<usize> {
-    scheme_names().iter().position(|option| *option == name)
+fn scheme_index(name: &str, user_schemes: &[UserScheme]) -> Option<usize> {
+    merged_scheme_names(user_schemes)
+        .iter()
+        .position(|option| option == name)
 }
 
 /// The currently-selected dropdown index for `key` under `config`, so
 /// the control opens on the file's value. `None` for keys without a
 /// dropdown.
-pub fn dropdown_selected(key: ConfigKey, config: &DropTermConfig) -> Option<usize> {
+pub fn dropdown_selected(
+    key: ConfigKey,
+    config: &DropTermConfig,
+    user_schemes: &[UserScheme],
+) -> Option<usize> {
     match key {
         ConfigKey::HAlign => H_ALIGN_OPTIONS
             .iter()
@@ -1164,11 +1269,14 @@ pub fn dropdown_selected(key: ConfigKey, config: &DropTermConfig) -> Option<usiz
         ConfigKey::KeyboardMode => KEYBOARD_MODE_OPTIONS
             .iter()
             .position(|(value, _)| *value == config.keyboard_mode),
-        ConfigKey::ColorSchemeDark => scheme_index(&config.color_scheme_dark),
-        ConfigKey::ColorSchemeLight => scheme_index(&config.color_scheme_light),
+        ConfigKey::ColorSchemeDark => scheme_index(&config.color_scheme_dark, user_schemes),
+        ConfigKey::ColorSchemeLight => scheme_index(&config.color_scheme_light, user_schemes),
         ConfigKey::ThemePreference => THEME_PREFERENCE_OPTIONS
             .iter()
             .position(|(value, _)| *value == config.theme_preference),
+        ConfigKey::InputMode => INPUT_MODE_OPTIONS
+            .iter()
+            .position(|(value, _)| *value == config.input_mode),
         _ => None,
     }
 }
@@ -1176,7 +1284,11 @@ pub fn dropdown_selected(key: ConfigKey, config: &DropTermConfig) -> Option<usiz
 /// The write a dropdown pick commits (dropdowns commit on change).
 /// `None` when `key` has no dropdown or `index` is out of its range —
 /// a pick can never invent a value.
-pub fn dropdown_write(key: ConfigKey, index: usize) -> Option<PlannedWrite> {
+pub fn dropdown_write(
+    key: ConfigKey,
+    index: usize,
+    user_schemes: &[UserScheme],
+) -> Option<PlannedWrite> {
     match key {
         ConfigKey::HAlign => H_ALIGN_OPTIONS
             .get(index)
@@ -1199,15 +1311,18 @@ pub fn dropdown_write(key: ConfigKey, index: usize) -> Option<PlannedWrite> {
         ConfigKey::KeyboardMode => KEYBOARD_MODE_OPTIONS
             .get(index)
             .map(|(value, _)| PlannedWrite::KeyboardMode(*value)),
-        ConfigKey::ColorSchemeDark => scheme_names()
+        ConfigKey::ColorSchemeDark => merged_scheme_names(user_schemes)
             .get(index)
-            .map(|name| PlannedWrite::ColorSchemeDark((*name).to_string())),
-        ConfigKey::ColorSchemeLight => scheme_names()
+            .map(|name| PlannedWrite::ColorSchemeDark(name.clone())),
+        ConfigKey::ColorSchemeLight => merged_scheme_names(user_schemes)
             .get(index)
-            .map(|name| PlannedWrite::ColorSchemeLight((*name).to_string())),
+            .map(|name| PlannedWrite::ColorSchemeLight(name.clone())),
         ConfigKey::ThemePreference => THEME_PREFERENCE_OPTIONS
             .get(index)
             .map(|(value, _)| PlannedWrite::ThemePreference(*value)),
+        ConfigKey::InputMode => INPUT_MODE_OPTIONS
+            .get(index)
+            .map(|(value, _)| PlannedWrite::InputMode(*value)),
         _ => None,
     }
 }
@@ -1237,20 +1352,35 @@ pub fn slider_release_write(key: ConfigKey, value: f32) -> Option<PlannedWrite> 
     }
 }
 
-/// A drawer lifecycle transition (spec criterion 8): which of the two
-/// paths that ends a drawer-over-terminal moment fired. The rule they
-/// encode — [`SettingsBuffer::apply_drawer_transition`] — is the
-/// close-clears vs hide-preserves decision, headless-testable.
+/// Why the Settings window closed — the one fact the terminal's
+/// response depends on (settings-window SW2, the exclusive pair).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DrawerTransition {
-    /// An explicit close: Escape, the toggle's repeat press, or the
-    /// drawer's Close button. The next open starts fresh from
-    /// config.
-    ExplicitClose,
-    /// The surface hid — focus loss per `hide_on_focus_loss`, or an
-    /// explicit hide — with the drawer open. The drawer and its
-    /// in-flight drafts survive untouched for the next show.
-    FocusLossHide,
+pub enum CloseCause {
+    /// The user closed it: the title bar's ✕, Escape at the top
+    /// layer, the settings chord inside the window. The terminal
+    /// returns.
+    User,
+    /// The terminal's own re-show closed it: nothing to return.
+    Superseded,
+}
+
+/// What the terminal does after the Settings window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalEffect {
+    /// The drop-down's return request rides the pane-signal funnel.
+    Return,
+    /// Nothing: the terminal's own re-show closed the window.
+    None,
+}
+
+/// The close's one decision, headless-testable: a user close brings
+/// the drop-down back, a supersede does not (the show that closed
+/// the window is the show).
+pub const fn terminal_effect(cause: CloseCause) -> TerminalEffect {
+    match cause {
+        CloseCause::User => TerminalEffect::Return,
+        CloseCause::Superseded => TerminalEffect::None,
+    }
 }
 
 /// The settings window's in-flight state: text drafts buffered only
@@ -1320,22 +1450,12 @@ impl SettingsBuffer {
     }
 
     /// Drop everything (window close): the next window renders purely
-    /// from config — reopen freshness by construction.
+    /// from config — reopen freshness by construction. The close's
+    /// whole story now: every close clears, a hide preserves by
+    /// default (nothing runs).
     pub fn clear(&mut self) {
         self.texts.clear();
         self.sliders.clear();
-    }
-
-    /// Apply a drawer lifecycle transition (spec criterion 8): an
-    /// explicit close clears — the reopen-fresh rule the settings
-    /// window carried — while a focus-loss hide preserves everything
-    /// for the next show. Hides never call this with `FocusLossHide`
-    /// and touch nothing (preservation is the default); the method
-    /// exists so the rule has one named, headless-tested home.
-    pub fn apply_drawer_transition(&mut self, transition: DrawerTransition) {
-        if matches!(transition, DrawerTransition::ExplicitClose) {
-            self.clear();
-        }
     }
 }
 
@@ -1843,13 +1963,14 @@ pub fn plan_profile_save(
     draft: &ProfileDraft,
     profiles: &[Profile],
     default: Option<&str>,
+    user_schemes: &[UserScheme],
 ) -> ProfileSavePlan {
     match &draft.mode {
         ProfileDraftMode::Edit { index } => {
             let Some(base) = profiles.get(*index) else {
                 return ProfileSavePlan::StaleEdit;
             };
-            let errors = whole_draft_errors(profiles, draft, Some(*index));
+            let errors = whole_draft_errors(profiles, draft, Some(*index), user_schemes);
             if !errors.is_empty() {
                 return ProfileSavePlan::Invalid { errors };
             }
@@ -1882,7 +2003,7 @@ pub fn plan_profile_save(
             }
         }
         ProfileDraftMode::Add | ProfileDraftMode::Clone { .. } => {
-            let errors = whole_draft_errors(profiles, draft, None);
+            let errors = whole_draft_errors(profiles, draft, None, user_schemes);
             if !errors.is_empty() {
                 return ProfileSavePlan::Invalid { errors };
             }
@@ -1898,6 +2019,18 @@ pub fn plan_profile_save(
                 // mode-special case here.
                 font_size: parse_profile_font_size(&draft.font_size),
                 scrollback_lines: parse_scrollback(&draft.scrollback),
+                // No form row yet (rich-input RI-1 lands the model;
+                // RI-4 owns the mode surface): Add follows the global
+                // pick, Clone carries its source's — the form never
+                // drops a hand-set value. Edit's `base.clone()` keeps
+                // the profile's own pick the same way.
+                input_mode: match &draft.mode {
+                    ProfileDraftMode::Clone { source } => source.input_mode,
+                    // Add carries nothing to carry; Edit never
+                    // reaches this arm (its own branch above clones
+                    // the base whole).
+                    ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
+                },
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
@@ -1909,13 +2042,15 @@ pub fn plan_profile_save(
 
 /// The whole-draft gate: every form rule evaluated at once — the
 /// name (blank, then unique), the command line, the scheme name
-/// (registry), the font size (the global band), the scrollback
+/// (the merged registry — a user scheme is a valid pick,
+/// theme-files F3), the font size (the global band), the scrollback
 /// text, and every env row — so one Save rejects with every
 /// offending field, in form order.
 fn whole_draft_errors(
     profiles: &[Profile],
     draft: &ProfileDraft,
     editing: Option<usize>,
+    user_schemes: &[UserScheme],
 ) -> Vec<(ProfileField, ProfileFieldError)> {
     let mut errors = Vec::new();
     let name = draft.name.trim();
@@ -1930,7 +2065,7 @@ fn whole_draft_errors(
     if draft
         .scheme
         .as_deref()
-        .is_some_and(|name| scheme_index(name).is_none())
+        .is_some_and(|name| scheme_index(name, user_schemes).is_none())
     {
         errors.push((ProfileField::Scheme, ProfileFieldError::UnknownScheme));
     }
@@ -1963,10 +2098,10 @@ pub const fn selection_after_save(mode: &ProfileDraftMode, profiles_len: usize) 
     }
 }
 
-/// A Profiles-page draft lifecycle transition — the page-local
-/// half of [`DrawerTransition`]'s rule: focus-loss hides preserve the
-/// open draft (and its buffered text) for the next show; the drawer's
-/// explicit close and the page's back affordance both clear it, so a
+/// A Profiles-page draft lifecycle transition — the page-local half
+/// of the close-clears/hide-preserves rule: focus-loss hides preserve
+/// the open draft (and its buffered text) for the next show; the
+/// window's explicit close and leaving the page both clear it, so a
 /// reopened page starts from config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileDraftTransition {
@@ -2260,27 +2395,32 @@ pub enum PickerId {
 /// The Inherit row's swatch: the global scheme the terminal renders
 /// for the current system mode — the dark/light pair resolved for
 /// `is_dark`, the same resolution the terminal's color chain applies
-/// — previewed as the popover rows preview themselves. `None` when
-/// the configured global name is one the registry lacks (the closed
-/// control's unknown-name rule: no strip, never an invented
-/// palette).
-pub fn inherit_scheme_preview(config: &DropTermConfig, is_dark: bool) -> Option<SchemePreview> {
+/// (user schemes included) — previewed as the popover rows preview
+/// themselves. `None` when the configured global name is one the
+/// merged registry lacks (the closed control's unknown-name rule: no
+/// strip, never an invented palette).
+pub fn inherit_scheme_preview(
+    config: &DropTermConfig,
+    is_dark: bool,
+    user_schemes: &[UserScheme],
+) -> Option<SchemePreview> {
     let name = crate::core::profile::effective_scheme_name(
         None,
         &config.color_scheme_dark,
         &config.color_scheme_light,
         is_dark,
+        user_schemes,
     );
-    scheme_preview_by_name(name)
+    scheme_preview_by_name(name, user_schemes)
 }
 
-/// The registry preview a name resolves to, `None` for a name the
-/// registry lacks — the picker's single find-by-name seam (the
-/// Inherit row's resolution and a picked scheme's strip share it).
-pub fn scheme_preview_by_name(name: &str) -> Option<SchemePreview> {
-    scheme_previews()
+/// The merged-registry preview a name resolves to, `None` for a name
+/// it lacks — the picker's single find-by-name seam (the Inherit
+/// row's resolution and a picked scheme's strip share it).
+pub fn scheme_preview_by_name(name: &str, user_schemes: &[UserScheme]) -> Option<SchemePreview> {
+    merged_scheme_previews(user_schemes)
         .iter()
-        .find(|(option, _)| *option == name)
+        .find(|(option, _)| option == name)
         .map(|(_, preview)| *preview)
 }
 
@@ -2289,19 +2429,19 @@ pub fn scheme_preview_by_name(name: &str) -> Option<SchemePreview> {
 /// config; the control shows the fallback the resolution chain is
 /// already serving, never a value it invents) — and the name's
 /// option row when set. Mirrors [`default_picker_selected`].
-pub fn profile_scheme_selected(scheme: Option<&str>) -> usize {
+pub fn profile_scheme_selected(scheme: Option<&str>, user_schemes: &[UserScheme]) -> usize {
     scheme
-        .and_then(|name| scheme_index(name).map(|position| position + 1))
+        .and_then(|name| scheme_index(name, user_schemes).map(|position| position + 1))
         .unwrap_or(0)
 }
 
-/// What a picker row resolves to: the cleared field, a registry
+/// What a picker row resolves to: the cleared field, a merged-registry
 /// name, or nothing for an out-of-range row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfileSchemePick {
     /// Row 0 (Inherit): unset the field — follow the global scheme.
     None,
-    /// A registry row: the name to set.
+    /// A scheme row: the name to set.
     Scheme(String),
 }
 
@@ -2316,16 +2456,19 @@ impl ProfileSchemePick {
 }
 
 /// The field value a picker row commits: row 0 (Inherit) clears to
-/// `None` — follow the global pick — and a registry row sets its
+/// `None` — follow the global pick — and a scheme row sets its
 /// name. Any other index is stale and rejects — no write, never an
 /// invented value (the [`dropdown_write`] rule).
-pub fn profile_scheme_write(index: usize) -> Option<ProfileSchemePick> {
+pub fn profile_scheme_write(
+    index: usize,
+    user_schemes: &[UserScheme],
+) -> Option<ProfileSchemePick> {
     if index == 0 {
         return Some(ProfileSchemePick::None);
     }
-    scheme_names()
+    merged_scheme_names(user_schemes)
         .get(index - 1)
-        .map(|name| ProfileSchemePick::Scheme((*name).to_string()))
+        .map(|name| ProfileSchemePick::Scheme(name.clone()))
 }
 
 /// The fallback rows offered when `/etc/shells` cannot be read (or
@@ -2468,6 +2611,7 @@ pub fn font_pick_write(families: &[String], stored: &str, index: usize) -> Optio
 pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite> {
     match key {
         ConfigKey::HideOnFocusLoss => Some(PlannedWrite::HideOnFocusLoss(checked)),
+        ConfigKey::SettingsCoexist => Some(PlannedWrite::SettingsCoexist(checked)),
         ConfigKey::SessionPersistenceEnabled => {
             Some(PlannedWrite::SessionPersistenceEnabled(checked))
         }
@@ -2476,7 +2620,14 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::CommandFinishNotificationEnabled => {
             Some(PlannedWrite::CommandFinishNotificationEnabled(checked))
         }
-        ConfigKey::AutosuggestionsEnabled => Some(PlannedWrite::AutosuggestionsEnabled(checked)),
+        ConfigKey::InputGhost => Some(PlannedWrite::InputGhost(checked)),
+        ConfigKey::InputMenu => Some(PlannedWrite::InputMenu(checked)),
+        ConfigKey::InputAutoPopup => Some(PlannedWrite::InputAutoPopup(checked)),
+        ConfigKey::InputDescriptions => Some(PlannedWrite::InputDescriptions(checked)),
+        ConfigKey::InputBadges => Some(PlannedWrite::InputBadges(checked)),
+        ConfigKey::InputIcons => Some(PlannedWrite::InputIcons(checked)),
+        ConfigKey::InputArgumentHint => Some(PlannedWrite::InputArgumentHint(checked)),
+        ConfigKey::InputCompactRows => Some(PlannedWrite::InputCompactRows(checked)),
         ConfigKey::AutosuggestionsPathsEnabled => {
             Some(PlannedWrite::AutosuggestionsPathsEnabled(checked))
         }
@@ -2487,22 +2638,17 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
             Some(PlannedWrite::AutosuggestionsCompletionsExtended(checked))
         }
         ConfigKey::ImagesEnabled => Some(PlannedWrite::ImagesEnabled(checked)),
-        ConfigKey::AutosuggestionsMenuEnabled => {
-            Some(PlannedWrite::AutosuggestionsMenuEnabled(checked))
-        }
-        ConfigKey::AutosuggestionsMenuAuto => Some(PlannedWrite::AutosuggestionsMenuAuto(checked)),
+        ConfigKey::ShellIntegration => Some(PlannedWrite::ShellIntegration(checked)),
         ConfigKey::NewTabAfterCurrent => Some(PlannedWrite::NewTabAfterCurrent(checked)),
         ConfigKey::CloseConfirmationEnabled => {
             Some(PlannedWrite::CloseConfirmationEnabled(checked))
-        }
-        ConfigKey::SettingsDrawerClickClose => {
-            Some(PlannedWrite::SettingsDrawerClickClose(checked))
         }
         ConfigKey::RespectPanel => Some(PlannedWrite::RespectPanel(checked)),
         ConfigKey::StatusBarEnabled => Some(PlannedWrite::StatusBarEnabled(checked)),
         ConfigKey::TabBarBorder => Some(PlannedWrite::TabBarBorder(checked)),
         ConfigKey::StatusBarBorder => Some(PlannedWrite::StatusBarBorder(checked)),
         ConfigKey::StatusBarActivityMark => Some(PlannedWrite::StatusBarActivityMark(checked)),
+        ConfigKey::OnboardingDismissed => Some(PlannedWrite::OnboardingDismissed(checked)),
         ConfigKey::StatusBarShowProcess => Some(PlannedWrite::StatusBarShowProcess(checked)),
         ConfigKey::StatusBarShowPath => Some(PlannedWrite::StatusBarShowPath(checked)),
         ConfigKey::StatusBarShowBranch => Some(PlannedWrite::StatusBarShowBranch(checked)),
@@ -2528,76 +2674,6 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
 pub const FONT_SIZE_MIN: u16 = 6;
 pub const FONT_SIZE_MAX: u16 = 32;
 
-/// The drawer pane's default width in px (spec drawer-resize
-/// criterion 1): what a never-dragged drawer renders — `None` in
-/// the config — wherever the surface is wide enough that half of it
-/// reaches this. Deliberately above libcosmic's 480px framework
-/// band; the drawer-resize initiative widened it, and the veil-less
-/// drawer revisit grew it a further 10% (560 → 616).
-pub const DEFAULT_DRAWER_WIDTH: u16 = 616;
-
-/// The drawer pane's minimum width in px: the settings content's
-/// floor, carried over from the framework band the settings-drawer
-/// initiative sized against.
-pub const DRAWER_MIN_WIDTH: u16 = 344;
-
-/// The drawer pane's maximum width as a fraction of the surface
-/// width (spec criterion 3): the drawer never covers more than half
-/// the drop-down, on any output.
-pub const WIDTH_CAP_FRACTION: f32 = 0.5;
-
-/// The drawer pane's width in px from the user's stored preference
-/// and the current surface width (spec criterion 4): `None` (never
-/// dragged) renders the wider default; any stored value clamps into
-/// [344px, 50% of surface] so a stale or hand-edited config can
-/// never overflow the surface or crush the settings content. This
-/// render-time clamp is the one place width policy lives — the
-/// write path only floors, because the cap needs the surface width
-/// this pure seam never sees.
-pub fn drawer_width(preferred: Option<u16>, surface_width: f32) -> f32 {
-    let preferred = preferred.map_or(f32::from(DEFAULT_DRAWER_WIDTH), f32::from);
-    drawer_width_clamp(preferred, surface_width)
-}
-
-/// The band every width passes through — render's stored/default
-/// path and the drag's live path share it, so a live drag can never
-/// leave the band render would clamp back into anyway.
-fn drawer_width_clamp(preferred: f32, surface_width: f32) -> f32 {
-    let cap = (surface_width * WIDTH_CAP_FRACTION).max(f32::from(DRAWER_MIN_WIDTH));
-    preferred.clamp(f32::from(DRAWER_MIN_WIDTH), cap)
-}
-
-/// The drawer drag's live width from the pointer's window-absolute
-/// x (spec criterion 2): the pane is pinned to the surface's right
-/// edge, so its width is the pointer's distance from that edge —
-/// rounded to whole px and clamped through the shared band. The
-/// `surface_width - x` target can be negative on a fling past the
-/// edge; the band floors it, never a panic.
-pub fn drawer_drag_px(pointer_x: f32, surface_width: f32) -> u16 {
-    px_u16(drawer_width_clamp(surface_width - pointer_x, surface_width))
-}
-
-/// Round a banded px value into the `u16` domain the live state and
-/// the config field share. Safe by construction: callers clamp
-/// below `u16::MAX` first (the band's cap is half a surface width).
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "rounded and clamped into the u16 band before the cast"
-)]
-fn px_u16(px: f32) -> u16 {
-    px.round() as u16
-}
-
-/// The write a drag release commits (spec criterion 3): only a real
-/// drag writes — `None` (a plain click armed no live value) and a
-/// drag that lands back on the stored px both commit nothing, so
-/// the file never churns without a change.
-pub fn drawer_release_write(live: Option<u16>, stored: Option<u16>) -> Option<PlannedWrite> {
-    live.filter(|&px| Some(px) != stored)
-        .map(|px| PlannedWrite::SettingsDrawerWidth(Some(px)))
-}
-
 impl ConfigKey {
     /// The control's human-facing label (its file field is
     /// [`ConfigKey::key_name`]). (Moved from the libcosmic view by
@@ -2606,6 +2682,7 @@ impl ConfigKey {
     pub const fn label(self) -> &'static str {
         match self {
             ConfigKey::HeightPercent => "Height",
+            ConfigKey::OnboardingDismissed => "Don't ask again",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",
@@ -2614,26 +2691,31 @@ impl ConfigKey {
             ConfigKey::FontSize => "Font size",
             ConfigKey::Opacity => "Opacity",
             ConfigKey::HideOnFocusLoss => "Hide on focus loss",
+            ConfigKey::SettingsCoexist => "Keep Settings open with the terminal",
             ConfigKey::SessionPersistenceEnabled => "Session persistence",
             ConfigKey::SlideAnimationEnabled => "Slide animation",
             ConfigKey::BellNotificationEnabled => "Bell notifications",
             ConfigKey::CommandFinishNotificationEnabled => "Command finish notifications",
             ConfigKey::CommandFinishNotificationAfterSecs => "Command finish threshold (seconds)",
-            ConfigKey::AutosuggestionsEnabled => "Autosuggestions",
+            ConfigKey::InputMode => "Input mode",
+            ConfigKey::InputGhost => "Ghost text",
+            ConfigKey::InputMenu => "Completion menu",
+            ConfigKey::InputAutoPopup => "Auto-popup while typing",
+            ConfigKey::InputDescriptions => "Row descriptions",
+            ConfigKey::InputBadges => "Type badges",
+            ConfigKey::InputIcons => "Row icons",
+            ConfigKey::InputArgumentHint => "Argument hint line",
+            ConfigKey::InputCompactRows => "Compact rows",
             ConfigKey::AutosuggestionsPathsEnabled => "Path completion",
             ConfigKey::AutosuggestionsCommandsEnabled => "Command completion",
             ConfigKey::AutosuggestionsCompletionsExtended => "Extended completions",
             ConfigKey::ImagesEnabled => "Inline images",
-            ConfigKey::AutosuggestionsMenuEnabled => "Completions menu",
-            ConfigKey::AutosuggestionsMenuAuto => "Open the menu as you type",
+            ConfigKey::ShellIntegration => "Shell integration",
             ConfigKey::AutosuggestionsDelayMs => "Suggestion delay (milliseconds)",
             ConfigKey::TabTitleMode => "Tab titles",
             ConfigKey::NewTabAfterCurrent => "New tabs after current tab",
             ConfigKey::NewTabCwd => "New tab directory",
             ConfigKey::CloseConfirmationEnabled => "Confirm closing a tab with a running process",
-            ConfigKey::SettingsDrawerClickClose => {
-                "Close the settings drawer by clicking the terminal"
-            }
             ConfigKey::RespectPanel => "Respect panel",
             ConfigKey::Shell => "Shell",
             ConfigKey::Args => "Arguments",
@@ -2644,10 +2726,6 @@ impl ConfigKey {
             ConfigKey::ColorSchemeDark => "Dark color scheme",
             ConfigKey::ColorSchemeLight => "Light color scheme",
             ConfigKey::ThemePreference => "Application theme",
-            // No control renders this label (no section lists the
-            // key); the arm keeps the match exhaustive for the
-            // drag-only writer.
-            ConfigKey::SettingsDrawerWidth => "Drawer width",
             ConfigKey::StatusBarEnabled => "Show the status band",
             ConfigKey::StatusBarShowProcess => "Show the process name",
             ConfigKey::StatusBarShowPath => "Show the working directory",
@@ -2682,6 +2760,7 @@ impl Section {
             Section::StatusBar => "Status bar",
             Section::Dropdown => "Dropdown",
             Section::Terminal => "Terminal",
+            Section::AutoComplete => "Auto complete",
             Section::Advanced => "Advanced",
         }
     }

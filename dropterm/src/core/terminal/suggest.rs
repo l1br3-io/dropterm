@@ -18,7 +18,9 @@ use alacritty_terminal::{
     term::color::Colors,
     vte::ansi::{NamedColor, Rgb},
 };
-use serde::Deserialize;
+use fuzzy_matcher::FuzzyMatcher as _;
+use fuzzy_matcher::skim::SkimMatcherV2;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,7 +48,7 @@ const RING_CAP: usize = 256;
 /// cache population stays engine-side, outside the model, so the
 /// model itself still spawns nothing and never clocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SuggestionSource {
+pub enum SuggestionSource {
     /// The tab's own scraped command ring.
     History,
     /// The filesystem listing of the typed token's parent directory
@@ -67,6 +69,11 @@ pub(crate) enum SuggestionSource {
     /// argv, scrubbed env, 5s kill, stale-while-revalidate — and
     /// served to the model as one more pure input.
     Generator,
+    /// The spawn-time environment-variable names (suggest-depth
+    /// spec, LG4): a `$`-rooted fragment completes against them —
+    /// names only, values never read — local-machine knowledge
+    /// riding the shared spawn allowlist.
+    Env,
 }
 
 /// How much of the showing suffix an accept key writes (autosuggest
@@ -245,6 +252,29 @@ pub(crate) struct Observation<'a> {
     /// a fresh-prompt anchor adoption resets it (a new line is new
     /// typing).
     pub(crate) typed_idle_ms: u16,
+    /// The shell's working directory at this update (suggest-depth
+    /// spec, OQ-1): the engine's `/proc/{shell_pid}/cwd` truth,
+    /// borrowed — the model never reads the filesystem. The
+    /// idle→running commit records it as the run command's context;
+    /// `None` (a cwd that cannot be read) commits contextless.
+    pub(crate) working_cwd: Option<&'a str>,
+    /// The history-context config gate (suggest-depth spec, OQ-1):
+    /// `autosuggestions_history_context` as resolved into the
+    /// terminal's options. `false` restores the recency-only ring
+    /// exactly — no cwd capture, no persistence cue — a live flip
+    /// applying at the next commit.
+    pub(crate) history_context: bool,
+    /// The menu's fuzzy rung gate (suggest-depth spec, OQ-5):
+    /// resolved engine-side (default on). `false` removes the fuzzy
+    /// rung from the ladder — exact and prefix rows stay, recency
+    /// and coalesce order untouched.
+    pub(crate) menu_fuzzy: bool,
+    /// The spawn-time environment-variable names (suggest-depth
+    /// spec, LG4): sorted, spawn-truth, engine-borrowed — names
+    /// only, values never read. A `$`-rooted fragment completes
+    /// against them; the shared spawn gate keeps them silent on a
+    /// tab spawned as ssh (the wrong machine's env).
+    pub(crate) env_names: &'a [String],
 }
 
 /// The engine-owned autosuggest state (autosuggest spec): the adopted
@@ -264,6 +294,17 @@ pub(crate) struct Suggest {
     /// (suggest-delay spec) — the engine's cue to expose a reveal
     /// deadline and arm the one-shot tick.
     withheld: bool,
+    /// The committed commands' working directories (suggest-depth
+    /// spec, OQ-1): one cwd per command — the most recent — parallel
+    /// to the ring and bounded with it (a cap-evicted command's
+    /// context dies with its seat). Absent means contextless.
+    cwd_by_command: HashMap<String, String>,
+    /// The persistence cue (suggest-depth spec, OQ-2): the command
+    /// (and its cwd, when known) the engine owes the DropTerm-side
+    /// store, set by a qualifying commit under the toggle and taken
+    /// one-shot after each step — the model never touches the
+    /// filesystem.
+    store_commit: Option<(String, Option<String>)>,
 }
 
 impl Suggest {
@@ -279,6 +320,8 @@ impl Suggest {
             ring: VecDeque::new(),
             showing: None,
             withheld: false,
+            cwd_by_command: HashMap::new(),
+            store_commit: None,
         }
     }
 
@@ -334,8 +377,37 @@ impl Suggest {
     /// a seeded ring is indistinguishable from a well-lived-in one.
     pub(crate) fn seed_history(&mut self, entries: impl IntoIterator<Item = String>) {
         for entry in entries {
-            commit(&mut self.ring, &entry);
+            commit(&mut self.ring, &mut self.cwd_by_command, &entry, None);
         }
+    }
+
+    /// Seeds the ring with `DropTerm`'s own persisted history
+    /// (suggest-depth spec, OQ-2): `(command, cwd)` pairs in
+    /// oldest-first store order, each committing with its recorded
+    /// context. The caller seeds this before the contextless
+    /// shell-history seed, so the shell file's cross-session order
+    /// wins collisions (commit's promote) while the cwds ride through
+    /// the map.
+    pub(crate) fn seed_history_contexted(
+        &mut self,
+        entries: impl IntoIterator<Item = (String, Option<String>)>,
+    ) {
+        for (command, cwd) in entries {
+            commit(
+                &mut self.ring,
+                &mut self.cwd_by_command,
+                &command,
+                cwd.as_deref(),
+            );
+        }
+    }
+
+    /// Takes the pending persistence cue (suggest-depth spec, OQ-2):
+    /// the committed command and its cwd, when the toggle armed one —
+    /// consumed exactly once by the engine's store write after each
+    /// step.
+    pub(crate) fn take_store_commit(&mut self) -> Option<(String, Option<String>)> {
+        self.store_commit.take()
     }
 }
 
@@ -361,7 +433,20 @@ pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showi
     let was_running = suggest.last_foreground_child;
     suggest.last_foreground_child = obs.foreground_child;
     if !was_running && obs.foreground_child {
-        commit(&mut suggest.ring, &suggest.capture);
+        // The commit's context (suggest-depth spec, OQ-1): the cwd
+        // the observation carried, only while the toggle arms it —
+        // and a qualifying commit under the toggle hands itself to
+        // the engine's store write.
+        let cwd = obs.history_context.then_some(obs.working_cwd).flatten();
+        let recorded = commit(
+            &mut suggest.ring,
+            &mut suggest.cwd_by_command,
+            &suggest.capture,
+            cwd,
+        );
+        if recorded && obs.history_context {
+            suggest.store_commit = Some((suggest.capture.clone(), cwd.map(str::to_string)));
+        }
     } else if was_running && !obs.foreground_child {
         suggest.adopt_armed = true;
     }
@@ -510,19 +595,233 @@ fn source_rank(source: SuggestionSource) -> usize {
         SuggestionSource::Specs => 2,
         SuggestionSource::Catalog => 3,
         SuggestionSource::Generator => 4,
+        SuggestionSource::Env => 5,
     }
 }
 
-/// History's candidate function — the exact phase-1 ring walk,
-/// unchanged, moved behind the provider seam: the most recent entry
-/// with the typed line as a strict prefix, its remainder the
-/// candidate suffix (fish's backbone, zsh-autosuggestions' default
-/// history strategy).
-fn history_candidate(typed: &str, ring: &VecDeque<String>) -> Option<String> {
+/// A `$`-rooted trailing token's env-var fragment (suggest-depth
+/// spec, LG4): the name query the token carries — `$HO` → `HO`,
+/// `${HO` → `HO` — with the token's own bracket form kept, so the
+/// completion closes what the user opened. `None` is no env-var
+/// context (any other token shape).
+struct EnvFragment<'a> {
+    braced: bool,
+    query: &'a str,
+}
+
+/// Carves the env-var fragment, if the token is `$`-rooted.
+fn env_fragment(token: &str) -> Option<EnvFragment<'_>> {
+    let rest = token.strip_prefix('$')?;
+    if let Some(name) = rest.strip_prefix('{') {
+        Some(EnvFragment {
+            braced: true,
+            query: name,
+        })
+    } else {
+        Some(EnvFragment {
+            braced: false,
+            query: rest,
+        })
+    }
+}
+
+/// The suffix completing a name from its fragment: `$HO` → `ME`
+/// (the plain form), `${HO` → `ME}` (the braced form closes itself).
+fn env_suffix(name: &str, fragment: &EnvFragment<'_>) -> String {
+    let mut suffix = name[fragment.query.len()..].to_string();
+    if fragment.braced {
+        suffix.push('}');
+    }
+    suffix
+}
+
+/// The env-var provider's candidate function (suggest-depth spec,
+/// LG4): the first name strictly extending the fragment's query —
+/// the ghost's single choice, in the fragment's own bracket form
+/// (`$HO` → `ME`, `${HO` → `ME}`). The ghost's no-information floor:
+/// a bare `$` or `${` carries no query, so it stays silent. Names
+/// are `[A-Za-z0-9_]`-shaped, so no escape rule applies. Silent on
+/// a tab spawned as ssh (the wrong machine's env).
+fn env_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
+    if !obs.paths_eligible {
+        return None;
+    }
+    let fragment = env_fragment(trailing_token(typed))?;
+    if fragment.query.is_empty() {
+        return None;
+    }
+    let name = obs
+        .env_names
+        .iter()
+        .find(|name| name.starts_with(fragment.query) && name.len() > fragment.query.len())?;
+    Some(env_suffix(name, &fragment))
+}
+
+/// The env-var provider's whole set (suggest-depth spec, LG4): the
+/// ladder over the fragment's query — exact, ci, prefix, then fuzzy
+/// — each row's label carrying the fragment's own bracket form and
+/// its suffix the append-only completion (the honest-write rule: a
+/// row that does not cs-extend the query carries no suffix).
+fn env_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
+    if !obs.paths_eligible {
+        return Vec::new();
+    }
+    let Some(fragment) = env_fragment(trailing_token(typed)) else {
+        return Vec::new();
+    };
+    let staged_row = |name: &String, rung: MatchLadder, score: Option<i64>| {
+        let label = if fragment.braced {
+            format!("${{{name}}}")
+        } else {
+            format!("${name}")
+        };
+        let suffix = name
+            .strip_prefix(fragment.query)
+            .map(|rest| {
+                let mut completion = rest.to_string();
+                if fragment.braced {
+                    completion.push('}');
+                }
+                completion
+            })
+            .unwrap_or_default();
+        (
+            MenuCandidate {
+                label,
+                suffix,
+                description: None,
+                source: SuggestionSource::Env,
+            },
+            rung,
+            score,
+        )
+    };
+    let mut staged: Vec<(MenuCandidate, MatchLadder, Option<i64>)> = Vec::new();
+    for name in obs.env_names {
+        match exact_rung(fragment.query, name) {
+            Some(rung) => staged.push(staged_row(name, rung, None)),
+            None => {
+                if obs.menu_fuzzy
+                    && let Some(score) = fuzzy_score(name, fragment.query)
+                {
+                    staged.push(staged_row(name, MatchLadder::Fuzzy, Some(score)));
+                }
+            }
+        }
+    }
+    ladder_order(staged)
+}
+
+/// One rung of the menu's match ladder (suggest-depth spec, LG1 /
+/// depth record findings 1-2): the bucket a candidate lands in
+/// decides its display tier — exact case-sensitive, exact
+/// case-insensitive, prefix (each tier's own coalesce order), then
+/// fuzzy by descending score. The ghost never climbs it: its
+/// completer pass stays case-sensitive (the record's explicit
+/// strategy).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum MatchLadder {
+    ExactCs,
+    ExactCi,
+    Prefix,
+    Fuzzy,
+}
+
+/// The non-fuzzy rung a candidate lands in for a query, if any:
+/// equality, case-insensitive equality, then a case-insensitive
+/// prefix (the Fuzzy strategy's ci prefix, depth finding 2). A
+/// candidate that lands nowhere here reaches for the fuzzy rung.
+fn exact_rung(query: &str, candidate: &str) -> Option<MatchLadder> {
+    if candidate == query {
+        Some(MatchLadder::ExactCs)
+    } else if candidate.eq_ignore_ascii_case(query) {
+        Some(MatchLadder::ExactCi)
+    } else if candidate
+        .get(..query.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(query))
+    {
+        Some(MatchLadder::Prefix)
+    } else {
+        None
+    }
+}
+
+/// Whether a query may enter the fuzzy rung (depth finding 2): at
+/// least one alphanumeric character — "Fuzzy matches on punctuation
+/// produce poor results".
+fn fuzzy_eligible(query: &str) -> bool {
+    query.chars().any(char::is_alphanumeric)
+}
+
+/// The fuzzy rung's score (depth finding 2): the pinned upstream
+/// wiring — `SkimMatcherV2::default().ignore_case()` — so the
+/// scoring is the record's table by construction (base 16/char,
+/// word-head 8, camel 6, gap −3/−1, case-mismatch −2, ties resolve
+/// rightmost upstream; our ties stay in insertion order).
+fn fuzzy_score(candidate: &str, query: &str) -> Option<i64> {
+    if !fuzzy_eligible(query) {
+        return None;
+    }
+    SkimMatcherV2::default()
+        .ignore_case()
+        .fuzzy_match(candidate, query)
+}
+
+/// The ladder's ordering pass over one tier's staged rows: rung
+/// first — a stable sort, so each tier's coalesce order survives
+/// within a rung — then the fuzzy rung alone by descending score,
+/// ties stable in arrival order (Warp's `.rev()`-of-stable quirk
+/// deliberately not copied; the record flags it as a quirk, not a
+/// feature).
+fn ladder_order(mut rows: Vec<(MenuCandidate, MatchLadder, Option<i64>)>) -> Vec<MenuCandidate> {
+    rows.sort_by_key(|(_, rung, _)| *rung);
+    if let Some(start) = rows
+        .iter()
+        .position(|(_, rung, _)| *rung == MatchLadder::Fuzzy)
+    {
+        rows[start..].sort_by_key(|(_, _, score)| std::cmp::Reverse(*score));
+    }
+    rows.into_iter().map(|(row, _, _)| row).collect()
+}
+
+/// The context-first ranking key (suggest-depth spec, OQ-3): an
+/// entry whose recorded cwd equals the current one ranks ahead of
+/// the rest — Warp's similar-context preference with cwd as the
+/// whole context (OQ-9 defers `exit_code/shell_host`); recency breaks
+/// ties within each group, and contextless entries ride the second
+/// group. A `None` current (the toggle off, or a cwd that cannot be
+/// read) matches nothing — today's recency-only walk bit-for-bit.
+fn context_matches(
+    entry: &str,
+    cwd_by_command: &HashMap<String, String>,
+    current: Option<&str>,
+) -> bool {
+    current.is_some_and(|cwd| {
+        cwd_by_command
+            .get(entry)
+            .is_some_and(|recorded| recorded == cwd)
+    })
+}
+
+/// History's candidate function — the phase-1 ring walk moved behind
+/// the provider seam and deepened (suggest-depth spec, OQ-3): the
+/// most recent context-matching entry with the typed line as a
+/// strict prefix first, else the most recent prefix entry (fish's
+/// backbone, zsh-autosuggestions' default strategy, kept as the
+/// fallback). The match itself stays case-sensitive (the depth
+/// record's explicit strategy).
+fn history_candidate(
+    typed: &str,
+    ring: &VecDeque<String>,
+    cwd_by_command: &HashMap<String, String>,
+    current: Option<&str>,
+) -> Option<String> {
+    let prefix = |entry: &String| entry.starts_with(typed) && entry.len() > typed.len();
     let entry = ring
         .iter()
         .rev()
-        .find(|entry| entry.starts_with(typed) && entry.len() > typed.len())?;
+        .find(|entry| prefix(entry) && context_matches(entry, cwd_by_command, current))
+        .or_else(|| ring.iter().rev().find(|entry| prefix(entry)))?;
     Some(entry[typed.len()..].to_string())
 }
 
@@ -588,6 +887,21 @@ fn shared_prefix<'a>(first: &'a str, last: &'a str) -> &'a str {
         end -= 1;
     }
     &first[..end]
+}
+
+/// The menu insert's trailing-space rule (suggest-depth spec, LG4 /
+/// depth finding 5): an explicit insert that ends the line gains one
+/// space — the next word is always wanted after a completed command
+/// or argument — withheld after a path separator (the slash invites
+/// the next segment), after an `=` (an assignment's value is not a
+/// word boundary), and when nothing was inserted at all. The ghost's
+/// own accepts keep their existing behavior: this is the menu's
+/// explicit insert path only.
+pub fn with_trailing_space(mut suffix: String) -> String {
+    if !suffix.is_empty() && !suffix.ends_with('/') && !suffix.ends_with('=') {
+        suffix.push(' ');
+    }
+    suffix
 }
 
 /// The command-name provider's candidate function (command-catalog
@@ -768,6 +1082,19 @@ pub struct SpecCommand {
 }
 
 impl SpecCommand {
+    /// Whether this spec carries a command name (rich-input RI-6,
+    /// the highlighter's known-command rule): the name or an alias.
+    pub(crate) fn carries_name(&self, command: &str) -> bool {
+        self.name == command || self.aliases.iter().any(|alias| alias == command)
+    }
+
+    /// The command's hint pair (rich-input RI-7): the canonical name
+    /// and its corpus description — the argument hint line's
+    /// content.
+    pub(crate) fn hint_pair(&self) -> (String, Option<String>) {
+        (self.name.clone(), self.description.clone())
+    }
+
     /// The ruled order, recursive (suggest-schema spec): every entry
     /// list — subcommands, flags, and the literal suggestions under a
     /// command's or a flag's arguments — sorts by name at every
@@ -1145,7 +1472,7 @@ fn extended_table(path: &Path) -> ExtendedTable {
 /// three covers every real chain the survey found. A chain past
 /// the cap terminates as unmapped, never a guess past the user's
 /// declaration.
-const ALIAS_DEPTH_CAP: usize = 3;
+const ALIAS_DEPTH_CAP: usize = 5;
 
 /// The alias map's resolution (suggest-aliases spec): the command
 /// word's ultimate expansion command — each hop follows the mapped
@@ -1191,6 +1518,46 @@ fn specs_stop<'o>(typed: &str, obs: &'o Observation<'_>) -> Option<walker::StopP
         .iter()
         .find(|spec| spec.name == command || spec.aliases.iter().any(|alias| alias == command))?;
     walker::walk(&tokens[1..], entry, obs.specs_table)
+}
+
+/// The segment the caret's completion lives in (rich-input RI-8):
+/// the typed segment after its last segment-opening boundary — a
+/// `;`, a `|`, or an opening `$(` — with quotes and backslash
+/// escapes suppressing boundaries the shell would not split on.
+/// Substitutions, pipes, and `;`-chains complete where the cursor
+/// stands: the substitution's own line is a command line, the
+/// pipe's right side likewise, and the ranking never moves (the
+/// carve only chooses WHICH segment the seats read).
+pub(crate) fn current_segment(typed: &str) -> &str {
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut chars = typed.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(open) = quote {
+            if ch == open {
+                quote = None;
+            } else if ch == '\\' && open == '"' {
+                escaped = true;
+            }
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' | '"' => quote = Some(ch),
+            ';' | '|' => start = idx + ch.len_utf8(),
+            '$' if chars.peek().is_some_and(|&(_, next)| next == '(') => {
+                chars.next();
+                start = idx + 2;
+            }
+            _ => {}
+        }
+    }
+    typed[start..].trim_start()
 }
 
 /// The typed segment's completed shell words (flag-specs spec):
@@ -1427,12 +1794,19 @@ fn provider_candidate(
     suggest: &Suggest,
     obs: &Observation<'_>,
 ) -> Option<String> {
+    // The ranking's context (suggest-depth spec, OQ-3): the cwd,
+    // only while the toggle arms it — an off run is the recency-only
+    // walk exactly.
+    let ranking_cwd = obs.history_context.then_some(obs.working_cwd).flatten();
     match source {
-        SuggestionSource::History => history_candidate(typed, &suggest.ring),
+        SuggestionSource::History => {
+            history_candidate(typed, &suggest.ring, &suggest.cwd_by_command, ranking_cwd)
+        }
         SuggestionSource::Path => path_candidate(typed, obs),
         SuggestionSource::Specs => specs_candidate(typed, obs),
         SuggestionSource::Catalog => catalog_candidate(typed, obs),
         SuggestionSource::Generator => generator_candidate(typed, obs),
+        SuggestionSource::Env => env_candidate(typed, obs),
     }
 }
 
@@ -1452,6 +1826,7 @@ fn merged_candidate(
         SuggestionSource::Specs,
         SuggestionSource::Catalog,
         SuggestionSource::Generator,
+        SuggestionSource::Env,
     ];
     providers.sort_by_key(|&source| source_rank(source));
     providers.into_iter().find_map(|source| {
@@ -1471,9 +1846,13 @@ fn merged_candidate(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuCandidate {
     pub label: String,
-    pub(crate) suffix: String,
+    /// The exact bytes an accept or fill writes through the one
+    /// funnel — `pub` for the bin's view-side fixtures and the
+    /// Tab-while-closed decision's insert payloads (suggest-parity
+    /// spec); the funnel contract is the engine's alone.
+    pub suffix: String,
     pub description: Option<String>,
-    pub(crate) source: SuggestionSource,
+    pub source: SuggestionSource,
 }
 
 /// The completion menu's loading row (async-completions): the engine
@@ -1511,6 +1890,9 @@ pub(crate) fn candidates(
     suggest: &Suggest,
     obs: &Observation<'_>,
 ) -> Vec<MenuCandidate> {
+    // The seats read the segment the cursor stands in (rich-input
+    // RI-8): through substitutions, pipes, and `;`-chains.
+    let typed = current_segment(typed);
     if typed.is_empty() {
         return Vec::new();
     }
@@ -1520,6 +1902,7 @@ pub(crate) fn candidates(
         SuggestionSource::Specs,
         SuggestionSource::Catalog,
         SuggestionSource::Generator,
+        SuggestionSource::Env,
     ];
     providers.sort_by_key(|&source| menu_source_rank(source));
     providers
@@ -1545,10 +1928,11 @@ pub(crate) fn candidates(
 fn menu_source_rank(source: SuggestionSource) -> usize {
     match source {
         SuggestionSource::Path => 0,
-        SuggestionSource::Specs => 1,
-        SuggestionSource::Generator => 2,
-        SuggestionSource::History => 3,
-        SuggestionSource::Catalog => 4,
+        SuggestionSource::Env => 1,
+        SuggestionSource::Specs => 2,
+        SuggestionSource::Generator => 3,
+        SuggestionSource::History => 4,
+        SuggestionSource::Catalog => 5,
     }
 }
 
@@ -1560,29 +1944,85 @@ fn source_candidates(
     suggest: &Suggest,
     obs: &Observation<'_>,
 ) -> Vec<MenuCandidate> {
+    // The ranking's context (suggest-depth spec, OQ-3): the same
+    // gated cwd the ghost's dispatch resolves, so the menu's first
+    // history row and the ghost's single choice agree.
+    let ranking_cwd = obs.history_context.then_some(obs.working_cwd).flatten();
     match source {
-        SuggestionSource::History => history_candidates(typed, &suggest.ring),
+        SuggestionSource::History => history_candidates(
+            typed,
+            &suggest.ring,
+            &suggest.cwd_by_command,
+            ranking_cwd,
+            obs.menu_fuzzy,
+        ),
         SuggestionSource::Path => path_candidates(typed, obs),
         SuggestionSource::Specs => specs_candidates(typed, obs),
         SuggestionSource::Catalog => catalog_candidates(typed, obs),
         SuggestionSource::Generator => generator_candidates(typed, obs),
+        SuggestionSource::Env => env_candidates(typed, obs),
     }
 }
 
 /// History's whole set: every ring entry with the typed line as a
-/// strict prefix, most recent first — the ghost's own walk continued
-/// past the first hit, bounded by the ring's own cap.
-fn history_candidates(typed: &str, ring: &VecDeque<String>) -> Vec<MenuCandidate> {
-    ring.iter()
-        .rev()
-        .filter(|entry| entry.starts_with(typed) && entry.len() > typed.len())
-        .map(|entry| MenuCandidate {
-            label: entry.clone(),
-            suffix: entry[typed.len()..].to_string(),
-            description: None,
-            source: SuggestionSource::History,
-        })
-        .collect()
+/// strict prefix, context-matching entries first with recency among
+/// equals (suggest-depth spec, OQ-3 — the ghost's own choice is this
+/// list's head), then the rest most recent first, bounded by the
+/// ring's own cap.
+fn history_candidates(
+    typed: &str,
+    ring: &VecDeque<String>,
+    cwd_by_command: &HashMap<String, String>,
+    current: Option<&str>,
+    fuzzy: bool,
+) -> Vec<MenuCandidate> {
+    let row = |entry: &String, rung: MatchLadder, score: Option<i64>| {
+        (
+            MenuCandidate {
+                suffix: entry.strip_prefix(typed).unwrap_or_default().to_string(),
+                label: entry.clone(),
+                description: None,
+                source: SuggestionSource::History,
+            },
+            rung,
+            score,
+        )
+    };
+    let mut staged: Vec<(MenuCandidate, MatchLadder, Option<i64>)> = Vec::new();
+    let mut prefix: Vec<&String> = Vec::new();
+    let mut fuzzy_pool: Vec<(&String, i64)> = Vec::new();
+    for entry in ring.iter().rev() {
+        match exact_rung(typed, entry) {
+            Some(exact @ (MatchLadder::ExactCs | MatchLadder::ExactCi)) => {
+                staged.push(row(entry, exact, None));
+            }
+            Some(MatchLadder::Prefix) => prefix.push(entry),
+            // `exact_rung` never answers Fuzzy; the rest is the
+            // fuzzy reach.
+            _ => {
+                if fuzzy && let Some(score) = fuzzy_score(entry, typed) {
+                    fuzzy_pool.push((entry, score));
+                }
+            }
+        }
+    }
+    // The prefix rung's context partition (SP-D3's ordering rides
+    // within its rung): cwd matches first, recency among equals.
+    let (matching, rest): (Vec<&String>, Vec<&String>) = prefix
+        .into_iter()
+        .partition(|entry| context_matches(entry, cwd_by_command, current));
+    staged.extend(
+        matching
+            .into_iter()
+            .chain(rest)
+            .map(|entry| row(entry, MatchLadder::Prefix, None)),
+    );
+    staged.extend(
+        fuzzy_pool
+            .into_iter()
+            .map(|(entry, score)| row(entry, MatchLadder::Fuzzy, Some(score))),
+    );
+    ladder_order(staged)
 }
 
 /// The path provider's whole set (suggest-menu spec): every listing
@@ -1609,31 +2049,71 @@ fn path_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
         Some(idx) => &token[idx + 1..],
         None => "",
     };
-    listing
-        .iter()
-        .filter(|(name, is_dir)| {
-            name.starts_with(component)
-                && (*is_dir || name.len() > component.len())
-                && (component.starts_with('.') || !name.starts_with('.'))
-        })
-        .filter_map(|(name, is_dir)| {
-            let mut remainder = name[component.len()..].to_string();
-            if *is_dir {
-                remainder.push('/');
+    let mut staged: Vec<(MenuCandidate, MatchLadder, Option<i64>)> = Vec::new();
+    for (name, is_dir) in listing {
+        // The dotfile convention gates matching itself, every rung
+        // alike (the ghost's own rule): a dotfile shows only for a
+        // dot-prefixed component.
+        if !component.starts_with('.') && name.starts_with('.') {
+            continue;
+        }
+        let label = if *is_dir {
+            format!("{name}/")
+        } else {
+            name.clone()
+        };
+        // The append-only suffix exists only where the entry
+        // case-sensitively extends the component (the honest-write
+        // rule): the escaped remainder, directories suffixed `/` — a
+        // directory equal to the component still appends its slash;
+        // an unwritable remainder drops the row alone. A ci or fuzzy
+        // row lists with no suffix: it informs, never inserts.
+        let suffix = match name
+            .strip_prefix(component)
+            .filter(|rest| *is_dir || !rest.is_empty())
+        {
+            Some(rest) => {
+                let mut remainder = rest.to_string();
+                if *is_dir {
+                    remainder.push('/');
+                }
+                match escape_for_shell(&remainder) {
+                    Some(escaped) => escaped,
+                    None => continue,
+                }
             }
-            let suffix = escape_for_shell(&remainder)?;
-            Some(MenuCandidate {
-                label: if *is_dir {
-                    format!("{name}/")
-                } else {
-                    name.clone()
+            None => String::new(),
+        };
+        match exact_rung(component, name) {
+            Some(rung) => staged.push((
+                MenuCandidate {
+                    label,
+                    suffix,
+                    description: None,
+                    source: SuggestionSource::Path,
                 },
-                suffix,
-                description: None,
-                source: SuggestionSource::Path,
-            })
-        })
-        .collect()
+                rung,
+                None,
+            )),
+            None => {
+                if obs.menu_fuzzy
+                    && let Some(score) = fuzzy_score(name, component)
+                {
+                    staged.push((
+                        MenuCandidate {
+                            label,
+                            suffix,
+                            description: None,
+                            source: SuggestionSource::Path,
+                        },
+                        MatchLadder::Fuzzy,
+                        Some(score),
+                    ));
+                }
+            }
+        }
+    }
+    ladder_order(staged)
 }
 
 /// The curated-specs provider's whole set, walker era (suggest-menu +
@@ -1685,38 +2165,250 @@ fn catalog_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> 
     if word.is_empty() || is_path_shaped(word) {
         return Vec::new();
     }
-    obs.command_catalog
-        .iter()
-        .filter(|name| name.starts_with(word) && name.len() > word.len())
-        .filter_map(|name| {
-            let suffix = escape_for_shell(&name[word.len()..])?;
-            Some(MenuCandidate {
-                label: name.clone(),
-                suffix,
-                description: None,
-                source: SuggestionSource::Catalog,
-            })
-        })
-        .collect()
+    let mut staged: Vec<(MenuCandidate, MatchLadder, Option<i64>)> = Vec::new();
+    for name in obs.command_catalog {
+        // The same honest-write rule the path tier rides: only a
+        // case-sensitive extension carries an append-only suffix, an
+        // unwritable remainder drops the row alone, and a ci or
+        // fuzzy row lists with no suffix.
+        let suffix = match name.strip_prefix(word).filter(|rest| !rest.is_empty()) {
+            Some(rest) => match escape_for_shell(rest) {
+                Some(escaped) => escaped,
+                None => continue,
+            },
+            None => String::new(),
+        };
+        match exact_rung(word, name) {
+            Some(rung) => staged.push((
+                MenuCandidate {
+                    label: name.clone(),
+                    suffix,
+                    description: None,
+                    source: SuggestionSource::Catalog,
+                },
+                rung,
+                None,
+            )),
+            None => {
+                if obs.menu_fuzzy
+                    && let Some(score) = fuzzy_score(name, word)
+                {
+                    staged.push((
+                        MenuCandidate {
+                            label: name.clone(),
+                            suffix,
+                            description: None,
+                            source: SuggestionSource::Catalog,
+                        },
+                        MatchLadder::Fuzzy,
+                        Some(score),
+                    ));
+                }
+            }
+        }
+    }
+    ladder_order(staged)
 }
 
-/// The menu's visible-row budget (suggest-menu spec, OQ-2, locked):
-/// eight rows with a scroll offset — Warp/VS Code show ~10; eight
-/// fits the drop-down's short surface. Shared by the model's scroll
-/// arithmetic and the renderer's window.
+/// The top-level spec a command name resolves to (rich-input
+/// RI-7): its hint pair, `None` when no spec carries the name.
+pub(crate) fn spec_hint(table: &[SpecCommand], command: &str) -> Option<(String, Option<String>)> {
+    table
+        .iter()
+        .find(|spec| spec.carries_name(command))
+        .map(SpecCommand::hint_pair)
+}
+
+/// The menu's row budget's ceiling (suggest-menu spec, OQ-2, locked):
+/// eight rows — Warp/VS Code show ~10; eight fits the drop-down's
+/// short surface. Read by the budget function alone
+/// ([`menu_visible_rows`]) and the pins; the window itself follows
+/// the pane (suggest-overlay SO-10).
 pub const MENU_VISIBLE_ROWS: usize = 8;
+
+/// One menu row's height under the density switch (suggest-overlay
+/// SO-10): comfortable carries the description on its own line under
+/// the label (two text lines and a quarter cell of padding), compact
+/// one line and the same padding. Every vertical size is a fraction
+/// of the cell height, so the whole menu doubles when the cell does.
+#[must_use]
+pub fn menu_row_height(cell_h: f32, compact: bool) -> f32 {
+    cell_h * if compact { 1.25 } else { 2.25 }
+}
+
+/// The argument hint line's height over the panel (suggest-overlay
+/// SO-10): one text line and the padding, a compact row's own.
+#[must_use]
+pub fn menu_hint_height(cell_h: f32) -> f32 {
+    menu_row_height(cell_h, true)
+}
+
+/// How many rows the menu may show (suggest-overlay SO-10): at most
+/// [`MENU_VISIBLE_ROWS`], never past about half the pane once the
+/// hint line is paid for, and never below one — a pane too short for
+/// a whole row still lists one.
+#[must_use]
+pub fn menu_visible_rows(pane_h: f32, row_h: f32, hint_h: f32) -> usize {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the budget's ceiling is eight: exact in f32"
+    )]
+    let ceiling = MENU_VISIBLE_ROWS as f32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "floored and clamped into the budget's 1..=8 range before the cast"
+    )]
+    let fitting = ((pane_h / 2. - hint_h) / row_h).floor().clamp(1., ceiling) as usize;
+    fitting
+}
 
 /// One menu-scoped press (suggest-menu spec): the widget's scoped
 /// routing maps the keys the menu claims while open onto these —
-/// Up/Down navigate, Tab/Enter accept — and every press it does not
+/// Up/Down navigate, Enter accepts — and every press it does not
 /// claim arrives as [`MenuKey::Other`], whose transition closes the
-/// menu before the press flows on through the normal handler.
+/// menu before the press flows on through the normal handler (Tab
+/// rides that path: it is the shell's completion key, the
+/// 2026-11-24 correction).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKey {
     Up,
     Down,
     Accept,
     Other,
+}
+
+/// One menu-scoped press's outcome (suggest-parity spec): the
+/// model's whole answer, replacing the bare `Option<String>` —
+/// nothing happened, the exact bytes an accept or fill writes, or
+/// the equal-line Execute: close, write nothing, the caller
+/// forwards the Enter bytes through the normal handler so the
+/// command runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MenuOutcome {
+    /// Navigation, a close, or a press on a closed menu: nothing to
+    /// write, nothing to forward.
+    Noop,
+    /// The exact escaped bytes `Terminal::input_no_scroll` writes —
+    /// the accept funnel's shape, unchanged.
+    Accepted {
+        /// The suffix the typed line gains.
+        suffix: String,
+    },
+    /// The typed line already equals the selection (Warp's
+    /// two-stage Enter): the menu closed, nothing was written, and
+    /// the Enter bytes must reach the shell through the normal
+    /// handler.
+    Execute,
+}
+
+/// What the gates concluded about the prompt (rich-input OQ-4):
+/// `Live` is a prompt the gates can see; `Unsure` is anything they
+/// cannot decide — and unsure hides (a wrongly-shown overlay can
+/// insert into a program's input on an accept key; a hidden one only
+/// costs richness).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptDetection {
+    Live,
+    Unsure,
+}
+
+/// The live-prompt gates (today's ghost gates, restated as contract
+/// by rich-input RI-3; the overlay lane's from suggest-overlay SO-7):
+/// all four must hold for the overlays to be live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayGates {
+    /// The surface holds keyboard focus.
+    pub focused: bool,
+    /// No foreground child owns the screen (the `tcgetpgrp` check).
+    pub no_foreground_child: bool,
+    /// The viewport sits at the bottom of the scrollback.
+    pub at_bottom: bool,
+    /// What the grid read concluded about the prompt.
+    pub prompt_detection: PromptDetection,
+}
+
+/// The overlays' decision under these gates: live only when every
+/// gate holds (unsure hides).
+#[must_use]
+pub fn overlays_live(gates: &OverlayGates) -> bool {
+    gates.focused
+        && gates.no_foreground_child
+        && gates.at_bottom
+        && gates.prompt_detection == PromptDetection::Live
+}
+
+/// One row's fill continuation against the current line
+/// (suggest-parity spec, the owner's 2026-11-24 reports): the bytes
+/// the row can still append at the cursor, derived per press, because
+/// the menu's rows may predate the line's edits. The anchor is the
+/// tier's own: a history label carries the whole typed segment; a
+/// path label is the bare listing entry, anchored at the token's
+/// final component (empty for the bare `~` root, and only while the
+/// token is path-shaped); the remaining tiers' labels begin with the
+/// trailing word (the catalog's command word, the walker's partial,
+/// the generator's token, the env name). `None` is a row that does
+/// not extend the line: it contributes nothing. A history row never
+/// rides the token: the token is the line's prefix only while the
+/// segment is one word long, and slicing past it on a multi-word line
+/// re-inserts bytes already typed.
+#[must_use]
+pub fn fill_continuation<'a>(row: &'a MenuCandidate, typed: &str, token: &str) -> Option<&'a str> {
+    let anchor = match row.source {
+        SuggestionSource::History => typed,
+        SuggestionSource::Path if is_path_shaped(token) => match token.rfind('/') {
+            Some(idx) => &token[idx + 1..],
+            None => "",
+        },
+        _ => token,
+    };
+    row.label.strip_prefix(anchor)
+}
+
+/// Tab's decision while the menu shows (suggest-parity spec): the
+/// longest common prefix of the rows' continuations against the
+/// typed segment ([`fill_continuation`]), case-sensitively. A
+/// non-empty prefix is the fill, one row standing closing the menu;
+/// anything else is a plain cycle. Pure over the rows the engine
+/// exposes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabFill {
+    /// The text beyond what the typed line already holds, and
+    /// whether the menu closes after it (one row left standing).
+    Insert {
+        /// What the line gains.
+        beyond: String,
+        /// Whether one row alone stands under the filled word.
+        close: bool,
+    },
+    /// No common extension: cycle the selection.
+    Cycle,
+}
+
+/// Tab's fill-else-cycle over the showing rows ([`TabFill`]). A row
+/// with no continuation drops out; a line-equal row's empty
+/// continuation stays in and poisons the common prefix, so Tab over
+/// an already-filled line cycles rather than grows.
+#[must_use]
+pub fn tab_fill(rows: &[MenuCandidate], typed: &str) -> TabFill {
+    let token = trailing_token(typed);
+    let continuations: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| fill_continuation(row, typed, token))
+        .collect();
+    let Some((first, rest)) = continuations.split_first() else {
+        return TabFill::Cycle;
+    };
+    let lcp = rest.iter().fold(*first, |common, continuation| {
+        shared_prefix(common, continuation)
+    });
+    if lcp.is_empty() {
+        return TabFill::Cycle;
+    }
+    TabFill::Insert {
+        beyond: lcp.to_string(),
+        close: continuations.len() == 1,
+    }
 }
 
 /// The completion menu's state (suggest-menu spec): the open fact,
@@ -1810,64 +2502,105 @@ impl MenuState {
         self.scroll = 0;
     }
 
-    /// One menu-scoped press's transition: navigate, accept (the
-    /// exact suffix string an accept writes), or close on any other
-    /// key. A closed menu answers `None` to everything and stays
-    /// closed.
-    pub(crate) fn press(&mut self, key: MenuKey) -> Option<String> {
+    /// One menu-scoped press's transition: navigate, accept, or
+    /// close on any other key. `typed` is the line's typed segment —
+    /// the anchor-stripped before-cursor text — which the Enter
+    /// equality reads. `visible_rows` is the pane's row budget, the
+    /// window the scroll follows. A closed menu answers
+    /// [`MenuOutcome::Noop`] to everything and stays closed.
+    pub(crate) fn press(&mut self, key: MenuKey, typed: &str, visible_rows: usize) -> MenuOutcome {
         if !self.open {
-            return None;
+            return MenuOutcome::Noop;
         }
         match key {
             MenuKey::Up => {
-                self.move_up();
-                None
+                self.move_up(visible_rows);
+                MenuOutcome::Noop
             }
             MenuKey::Down => {
-                self.move_down();
-                None
+                self.move_down(visible_rows);
+                MenuOutcome::Noop
             }
-            MenuKey::Accept => self.accept(),
+            MenuKey::Accept => {
+                if self.selected_equals(typed) {
+                    self.close();
+                    MenuOutcome::Execute
+                } else {
+                    self.accept()
+                }
+            }
             MenuKey::Other => {
                 self.close();
-                None
+                MenuOutcome::Noop
             }
         }
+    }
+
+    /// Whether the typed line already equals the selected row's
+    /// label — Warp's two-stage Enter's stage check, the
+    /// directory-slash rule tolerated (`dir` against a selected
+    /// `dir/` is equal too). `pub(crate)` so the engine can answer
+    /// the routing layer's pre-check without reaching into the rows.
+    pub(crate) fn selected_equals(&self, typed: &str) -> bool {
+        let Some(row) = self.rows.get(self.selected) else {
+            return false;
+        };
+        let label = row.label.as_str();
+        typed == label || label.strip_suffix('/') == Some(typed)
     }
 
     /// Takes the selected row's suffix and closes: the exact string
     /// `Terminal::input_no_scroll` writes — the label, the
     /// description, the provenance never reach the PTY.
-    fn accept(&mut self) -> Option<String> {
-        let suffix = self.rows.get(self.selected).map(|row| row.suffix.clone());
+    fn accept(&mut self) -> MenuOutcome {
+        let suffix = self
+            .rows
+            .get(self.selected)
+            .map(|row| with_trailing_space(row.suffix.clone()))
+            .unwrap_or_default();
         self.close();
-        suffix
+        MenuOutcome::Accepted { suffix }
     }
 
-    /// Moves the selection up one row, clamping at the top, the
-    /// scroll window following so the selection stays visible.
-    fn move_up(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
-        self.follow_scroll();
-    }
-
-    /// Moves the selection down one row, clamping at the last, the
-    /// scroll window following so the selection stays visible.
-    fn move_down(&mut self) {
-        if self.selected + 1 < self.rows.len() {
-            self.selected += 1;
+    /// Moves the selection up one row, wrapping from the first to
+    /// the last (Warp's `cycle = true`, suggest-parity spec), the
+    /// scroll window following so the selection stays visible inside
+    /// the `visible_rows` the pane affords. An empty menu declines.
+    fn move_up(&mut self, visible_rows: usize) {
+        if self.rows.is_empty() {
+            return;
         }
-        self.follow_scroll();
+        self.selected = if self.selected == 0 {
+            self.rows.len() - 1
+        } else {
+            self.selected - 1
+        };
+        self.follow_scroll(visible_rows);
+    }
+
+    /// Moves the selection down one row, wrapping from the last to
+    /// the first (Warp's `cycle = true`, suggest-parity spec), the
+    /// scroll window following so the selection stays visible inside
+    /// the `visible_rows` the pane affords. An empty menu declines.
+    fn move_down(&mut self, visible_rows: usize) {
+        if self.rows.is_empty() {
+            return;
+        }
+        self.selected = (self.selected + 1) % self.rows.len();
+        self.follow_scroll(visible_rows);
     }
 
     /// Keeps the selected row inside the visible window after a
     /// move: scrolled past the top edge pulls the window up, past
-    /// the bottom edge pushes it down.
-    fn follow_scroll(&mut self) {
+    /// the bottom edge pushes it down. The window is the pane's row
+    /// budget (suggest-overlay SO-10); a zero budget is read as one,
+    /// the floor the budget function itself keeps.
+    fn follow_scroll(&mut self, visible_rows: usize) {
+        let visible_rows = visible_rows.max(1);
         if self.selected < self.scroll {
             self.scroll = self.selected;
-        } else if self.selected >= self.scroll + MENU_VISIBLE_ROWS {
-            self.scroll = self.selected + 1 - MENU_VISIBLE_ROWS;
+        } else if self.selected >= self.scroll + visible_rows {
+            self.scroll = self.selected + 1 - visible_rows;
         }
     }
 }
@@ -1946,17 +2679,113 @@ fn match_tier(query: &str, label: &str) -> Option<MatchTier> {
     })
 }
 
-/// Commits one command to the ring: empty and whitespace-only lines
-/// never record, a re-typed command promotes to most-recent (fish's
-/// effective order), and the oldest entry evicts past the cap.
-fn commit(ring: &mut VecDeque<String>, command: &str) {
+/// Commits one command to the ring with its context (suggest-depth
+/// spec, OQ-1): empty and whitespace-only lines never record, a
+/// re-typed command promotes to most-recent (fish's effective order)
+/// and its context moves with it — one cwd per command, the most
+/// recent — and the oldest entry evicts past the cap, its context
+/// dying with its seat (dedupe keeps one seat per command, so the
+/// map stays ring-bounded). A `None` cwd commits contextless, never
+/// erasing a standing one — contextless reads "unknown", not "none".
+/// Returns whether the ring recorded.
+fn commit(
+    ring: &mut VecDeque<String>,
+    cwd_by_command: &mut HashMap<String, String>,
+    command: &str,
+    cwd: Option<&str>,
+) -> bool {
     if command.trim().is_empty() {
-        return;
+        return false;
     }
     ring.retain(|entry| entry != command);
     ring.push_back(command.to_string());
     while ring.len() > RING_CAP {
-        ring.pop_front();
+        if let Some(evicted) = ring.pop_front() {
+            cwd_by_command.remove(&evicted);
+        }
+    }
+    if let Some(cwd) = cwd {
+        cwd_by_command.insert(command.to_string(), cwd.to_string());
+    }
+    true
+}
+
+/// The persisted history store's version (suggest-depth spec, OQ-2):
+/// a file carrying any other version quarantines at load, never
+/// loads partially.
+const HISTORY_STORE_VERSION: u32 = 1;
+
+/// The DropTerm-side persisted history (suggest-depth spec, OQ-2):
+/// the app-global union of committed commands in ring order, each
+/// with the working directory it last ran in — the format is state,
+/// not config, so it lives under the XDG state seat the engine
+/// resolves. Pure data: the engine owns every read, write, and
+/// quarantine. No `Default`: the version is never incidental.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct HistoryStore {
+    version: u32,
+    entries: Vec<HistoryStoreEntry>,
+}
+
+impl HistoryStore {
+    pub(crate) fn new() -> Self {
+        Self {
+            version: HISTORY_STORE_VERSION,
+            entries: Vec::new(),
+        }
+    }
+
+    /// The boot seed's pair view (suggest-depth spec, OQ-2): the
+    /// entries as `(command, cwd)` pairs in store order, ready for
+    /// [`Suggest::seed_history_contexted`].
+    pub(crate) fn into_seed_pairs(self) -> Vec<(String, Option<String>)> {
+        self.entries
+            .into_iter()
+            .map(|entry| (entry.command, entry.cwd))
+            .collect()
+    }
+}
+
+/// One persisted command and its recorded context — `None` is
+/// contextless (a cwd that could not be read, or a contextless
+/// seed), never "no directory".
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+struct HistoryStoreEntry {
+    command: String,
+    cwd: Option<String>,
+}
+
+/// Commits one command into the persisted store (suggest-depth spec,
+/// OQ-2): the ring's own dedupe, promote, and cap semantics over the
+/// entry list, so the file stays bounded and ordered like the ring
+/// it seeds.
+pub(crate) fn commit_store(store: &mut HistoryStore, command: &str, cwd: Option<&str>) {
+    if command.trim().is_empty() {
+        return;
+    }
+    store.entries.retain(|entry| entry.command != command);
+    store.entries.push(HistoryStoreEntry {
+        command: command.to_string(),
+        cwd: cwd.map(str::to_string),
+    });
+    if store.entries.len() > RING_CAP {
+        store.entries.drain(..store.entries.len() - RING_CAP);
+    }
+}
+
+/// Serializes the store as RON text (the session state's own shape,
+/// one pretty-printed struct).
+pub(crate) fn history_store_text(store: &HistoryStore) -> Option<String> {
+    ron::to_string(store).ok()
+}
+
+/// Parses persisted-store text (suggest-depth spec, OQ-2): `None` is
+/// any invalid input — unparseable, non-struct, or a version other
+/// than [`HISTORY_STORE_VERSION`] — the caller's quarantine trigger.
+pub(crate) fn parse_history_store(text: &str) -> Option<HistoryStore> {
+    match ron::from_str::<HistoryStore>(text) {
+        Ok(store) if store.version == HISTORY_STORE_VERSION => Some(store),
+        _ => None,
     }
 }
 
@@ -1978,8 +2807,10 @@ fn is_command_position(typed: &str) -> bool {
 /// whitespace, the word being entered: `git che` carves `che`;
 /// `git\ myp` carves itself (the escaped space keeps the word open);
 /// leading whitespace never survives the carve. The path provider
-/// completes this token.
-fn trailing_token(typed: &str) -> &str {
+/// completes this token; `pub` so the view-side Tab-while-closed
+/// decision (the bin's crate) carves the same word (suggest-parity
+/// spec) — the seam's visibility rule, `MenuKey`'s precedent.
+pub fn trailing_token(typed: &str) -> &str {
     let mut token_start = 0;
     let mut escaped = false;
     for (idx, c) in typed.char_indices() {

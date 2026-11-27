@@ -8,6 +8,24 @@ use super::*;
 
 use crate::core::terminal::PlainHost;
 
+/// Terminal options with an isolated history store (suggest-depth
+/// spec, OQ-2): the state-seat path points at a never-existing temp
+/// file unique to this call, so no test reads the real seat's
+/// history and no committed test typing ever writes it — the suites
+/// stay hermetic whatever the owner's `DropTerm` has been running.
+fn isolated_options() -> TerminalOptions {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    TerminalOptions {
+        history_state_path: Some(std::env::temp_dir().join(format!(
+            "dropterm-history-test-{}-{seq}.ron",
+            std::process::id()
+        ))),
+        ..TerminalOptions::default()
+    }
+}
+
 #[test]
 fn tagged_event_proxy_stamps_events_with_tab_id() {
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -82,7 +100,7 @@ fn an_osc7_report_arrives_as_a_current_directory_event() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh cwd test terminal");
@@ -93,6 +111,105 @@ fn an_osc7_report_arrives_as_a_current_directory_event() {
         "file://workstation/home",
         "the OSC 7 report arrives",
     );
+}
+
+#[test]
+fn read_sorted_entries_lists_the_directorys_own_entries_only() {
+    // A listing is the directory's own entries, sorted
+    // (suggest-overlay spec, SO-1): `./` and `../` are never rows.
+    // A token typed `../` reaches its parent through the token's own
+    // prefix, never through a listed entry.
+    let dir = std::env::temp_dir().join(format!("dropterm-listing-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create the listing test dir");
+    fs::write(dir.join("a-file"), b"x").expect("seed one entry");
+    fs::write(dir.join(".hidden"), b"x").expect("seed a dotfile");
+    let entries = read_sorted_entries(&dir);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|(name, is_dir)| (name.as_str(), *is_dir))
+            .collect::<Vec<_>>(),
+        vec![(".hidden", false), ("a-file", false)],
+        "the directory's own entries sorted by name, no `.` and no `..`"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_empty_directory_lists_nothing() {
+    // The ghost's half of the path rows (suggest-overlay spec, SO-1):
+    // `~/..` ghosts nothing over an empty directory, because its
+    // listing carries nothing to match the `..`.
+    let dir = path_fixture("empty");
+    assert!(
+        read_sorted_entries(&dir).is_empty(),
+        "an empty directory's listing is empty"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_token_ending_in_dotdot_slash_still_lists_the_parent() {
+    // `../` typed by hand keeps its listing (suggest-overlay spec,
+    // SO-1): the parent is resolved from the token's prefix. Control:
+    // the cwd's own entry stays out: the listing is the parent's.
+    let base = path_fixture("dotdot");
+    fs::write(base.join("main.rs"), b"").expect("fixture file");
+    fs::create_dir_all(base.join("sub")).expect("fixture directory");
+    fs::write(base.join("sub/inner.rs"), b"").expect("fixture file");
+    let cwd = base.join("sub");
+    let mut cache = PathListingCache::default();
+    let parent = cache
+        .listing_for(true, Some("../"), None, Some(&cwd))
+        .expect("`../` resolves its parent against the cwd");
+    assert!(
+        parent.contains(&("main.rs".to_string(), false))
+            && parent.contains(&("sub".to_string(), true)),
+        "the parent's own entries list"
+    );
+    assert!(
+        !parent.contains(&("inner.rs".to_string(), false)),
+        "the cwd's own entry is not the parent's"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn env_names_are_spawn_truth_never_rewritten_by_set_config() {
+    // The env tier's name set (suggest-depth spec, LG4): copied
+    // once at construction — the `spawn_path` contract — so a
+    // mid-run config pass (a fresh pane_options over a changed
+    // environment) cannot repaint what the tab spawned with.
+    use alacritty_terminal::tty::Shell as PtyShell;
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut options = isolated_options();
+    options.spawn_env_names = Arc::from(vec!["SPAWN_TRUTH_NAME".to_string()]);
+    let mut terminal = Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
+            drain_on_exit: true,
+            ..Options::default()
+        },
+        &options,
+        &Colors::default(),
+    )
+    .expect("spawn the spawn-truth test terminal");
+
+    let mut rewritten = isolated_options();
+    rewritten.spawn_env_names = Arc::from(vec!["LATER_NAME".to_string()]);
+    terminal.set_config(&rewritten, &Colors::default());
+
+    assert_eq!(
+        terminal.spawn_env_names.as_ref(),
+        ["SPAWN_TRUTH_NAME".to_string()].as_slice(),
+        "set_config never rewrites spawn truth"
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
 }
 
 #[test]
@@ -118,7 +235,7 @@ fn an_empty_osc_title_report_arrives_as_a_bare_title_event() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal");
@@ -180,7 +297,7 @@ fn toggle_shaped_resizes_never_reprint_the_bash_prompt() {
             env,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn an interactive bash");
@@ -271,7 +388,7 @@ fn foreground_check_tracks_a_live_pty_from_idle_to_child_and_back() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal");
@@ -312,7 +429,7 @@ fn grid_floors_the_live_pixel_size_into_cells() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal");
@@ -361,7 +478,7 @@ fn spawn_grid_terminal() -> Terminal {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal")
@@ -513,20 +630,20 @@ fn cell_metric_changes_after_settle_deviates_without_rebaselining() {
     // options — `set_config` reads the live `zoom_adj`, so the
     // zoom lands with no options edit at all.
     terminal.set_zoom_adj(2);
-    terminal.set_config(&TerminalOptions::default(), &Colors::default());
+    terminal.set_config(&isolated_options(), &Colors::default());
     assert_eq!(terminal.spawn_grid(), resting);
     assert_ne!(terminal.grid().0, 40, "zoomed cells deviate from rest");
 
     let enlarged = TerminalOptions {
         font_size: 24,
-        ..TerminalOptions::default()
+        ..isolated_options()
     };
     terminal.set_config(&enlarged, &Colors::default());
     assert_eq!(terminal.spawn_grid(), resting);
     assert_ne!(terminal.grid().0, 40, "bigger cells deviate from rest");
 
     terminal.set_zoom_adj(0);
-    terminal.set_config(&TerminalOptions::default(), &Colors::default());
+    terminal.set_config(&isolated_options(), &Colors::default());
     assert_eq!(
         terminal.grid().0,
         40,
@@ -578,7 +695,7 @@ fn process_name_tracks_a_live_pty_from_idle_to_child_and_back() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal");
@@ -651,7 +768,7 @@ fn a_non_ssh_foreground_comm_yields_no_destination() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal");
@@ -714,7 +831,7 @@ fn a_live_ssh_comm_reads_its_cmdline_destination() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal");
@@ -829,7 +946,7 @@ fn autosuggest_terminal() -> Terminal {
             env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh test terminal")
@@ -1028,7 +1145,7 @@ fn menu_auto_terminal() -> Terminal {
     terminal.set_config(
         &TerminalOptions {
             autosuggestions_menu_auto: true,
-            ..TerminalOptions::default()
+            ..isolated_options()
         },
         &Colors::default(),
     );
@@ -1138,6 +1255,255 @@ fn the_auto_popups_close_survives_the_updates_before_the_next_keystroke() {
     assert!(
         !terminal.menu_is_open(),
         "the accept's close survives the same-typed update"
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn a_single_qualifying_row_opens_the_menu() {
+    // The ≥2 demand is gone (suggest-parity spec, record finding 3):
+    // one qualifying row pops the menu without the chord, the
+    // selection at the top.
+    let mut terminal = menu_auto_terminal();
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    terminal.suggest.seed_history(["sleep 30".to_string()]);
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion().is_some(),
+        "the typed prefix echoes",
+    );
+    assert!(
+        terminal.menu_is_open(),
+        "the single qualifying row opens the menu"
+    );
+    assert_eq!(terminal.menu_rows().len(), 1);
+    terminal.input_no_scroll(&b"\x03"[..]);
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn a_one_character_typed_segment_stays_silent() {
+    // The 2-char floor (Warp's MIN_BUFFER_LEN_TO_SHOW_COMPLETIONS_
+    // WHILE_TYPING, suggest-parity spec): a one-character typed
+    // segment never auto-pops, whatever the rows.
+    let mut terminal = menu_auto_terminal();
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    seed_three_sleep_commands(&mut terminal);
+    terminal.input_no_scroll(&b"s"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion().is_some(),
+        "the prefix echoes",
+    );
+    assert!(
+        !terminal.menu_is_open(),
+        "a one-character typed segment stays silent"
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn a_mid_line_cursor_stays_silent() {
+    // The line-end gate (suggest-parity spec, record finding 3): an
+    // update whose typed segment changed with text right of the
+    // cursor never auto-pops. The grid cursor is stepped back two
+    // cells directly — the pump reads it as its truth, no shell
+    // line-editor in the loop — so the typed segment narrows to
+    // `sle` (which still collects) while `ep` sits right of the
+    // cursor.
+    let mut terminal = menu_auto_terminal();
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    seed_three_sleep_commands(&mut terminal);
+    terminal.input_no_scroll(&b"sleep"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.menu_is_open() && t.menu_rows().len() >= 3,
+        "the line-end echo opens the menu",
+    );
+    // Escape closes it — the closed baseline the silence asserts
+    // against.
+    terminal.menu_press(suggest::MenuKey::Other);
+    assert!(!terminal.menu_is_open());
+    // The mid-line fact: the cursor steps left over `ep`, the typed
+    // segment narrows (`sleep` → `sle`, a typed change), and text
+    // sits right of the cursor.
+    {
+        let mut term = terminal.term.lock();
+        term.grid_mut().cursor.point.column.0 -= 2;
+    }
+    terminal.update();
+    assert!(!terminal.menu_is_open(), "a mid-line cursor stays silent");
+    terminal.input_no_scroll(&b"\x03"[..]);
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn typing_over_an_auto_opened_menu_swaps_the_rows_in_place() {
+    // Fresh rows while typing (suggest-parity spec, record finding
+    // 3): an auto-opened menu's rows recompute in place — no close
+    // frame — the selection reset to the top; narrowing to a single
+    // row keeps the menu (only an empty set closes it). The poll
+    // rides the ghost's own suffix — update-derived, and `30` only
+    // exists at the `sleep ` state — so the look that matches is
+    // the echo's update itself.
+    let mut terminal = menu_auto_terminal();
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    terminal
+        .suggest
+        .seed_history(["sleep 30".to_string(), "sleepy".to_string()]);
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.menu_is_open() && t.menu_rows().len() == 2,
+        "the two-row echo opens the menu",
+    );
+    terminal.menu_press(suggest::MenuKey::Down);
+    assert_eq!(terminal.menu_selected(), 1);
+    // `sleep ` narrows to the single line, and the gate swaps the
+    // rows in place instead of closing. The poll rides the cursor
+    // column, not the ghost — both chars' echo lands as the final
+    // state.
+    terminal.input_no_scroll(&b"p "[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("30"),
+        "the narrowed echo settles",
+    );
+    assert!(
+        terminal.menu_is_open(),
+        "narrowing to one row keeps the menu"
+    );
+    assert_eq!(terminal.menu_rows().len(), 1);
+    assert_eq!(
+        terminal.menu_selected(),
+        0,
+        "the re-collection resets the selection to the top"
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn a_chord_opened_session_is_not_recollected_by_the_gate() {
+    // A chord-opened session is the user's (suggest-menu spec,
+    // suggest-parity spec): the gate's typed-change re-collection
+    // never touches it — the rows and the selection survive the
+    // echo of typing over the open menu. The poll rides the ghost's
+    // own suffix — update-derived, and `y` only exists at the `sleep`
+    // state — so the look that matches is the echo's update itself.
+    let mut terminal = menu_auto_terminal();
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    seed_three_sleep_commands(&mut terminal);
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion().is_some(),
+        "the typed prefix echoes",
+    );
+    assert!(terminal.menu_open(), "the chord opens the menu");
+    terminal.menu_press(suggest::MenuKey::Down);
+    assert_eq!(terminal.menu_selected(), 1);
+    terminal.input_no_scroll(&b"p"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("y"),
+        "the echo of typing over the session lands",
+    );
+    assert!(terminal.menu_is_open(), "the session survived the echo");
+    assert_eq!(
+        terminal.menu_selected(),
+        1,
+        "the selection survived — no re-collection over the session"
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn the_accept_echo_does_not_reopen_and_the_next_keystroke_does() {
+    // The accept-echo suppression (suggest-parity spec): the
+    // accept's write echoes back as a typed change, and the update
+    // that lands it must not re-collect — the menu stays closed.
+    // The next genuine keystroke re-collects: the one-shot flag is
+    // consumed, not stuck.
+    let mut terminal = menu_auto_terminal();
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    seed_three_sleep_commands(&mut terminal);
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.menu_is_open() && t.menu_rows().len() >= 3,
+        "the echo opens the three-row menu",
+    );
+    // Row 0 is the ring's newest (`sleepy`); the accept writes its
+    // suffix and closes.
+    terminal.menu_press(suggest::MenuKey::Accept);
+    assert!(!terminal.menu_is_open(), "the accept closed the menu");
+    terminal.update();
+    assert!(
+        !terminal.menu_is_open(),
+        "the press's own repaint keeps it closed"
+    );
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion().is_none(),
+        "the accept's echo settles",
+    );
+    assert!(
+        !terminal.menu_is_open(),
+        "the accept's echo never re-opens the menu"
+    );
+    // The next genuine keystroke re-collects: the flag was
+    // consumed, not stuck. Two backspaces: the accept's trailing
+    // space (suggest-depth spec) leaves `sleepy `, and one press
+    // only reaches the exact line — whose lone exact row carries
+    // nothing to insert and never pops the menu (the qualifying
+    // floor) — so the second press walks back into prefix country
+    // where the re-collection has rows to show.
+    terminal.input_no_scroll(&b"\x7f\x7f"[..]);
+    poll_update_until(
+        &mut terminal,
+        Terminal::menu_is_open,
+        "the backspaces' echo re-collects",
     );
     terminal.input_no_scroll(&b"\x03"[..]);
     terminal.input_no_scroll(&b"exit\r"[..]);
@@ -1436,7 +1802,7 @@ fn command_timer_steps_with_autosuggestions_disabled() {
         },
         &TerminalOptions {
             autosuggestions_enabled: false,
-            ..TerminalOptions::default()
+            ..isolated_options()
         },
         &Colors::default(),
     )
@@ -1480,7 +1846,7 @@ fn the_path_spawn_gate_reads_spawn_resolved_truth_from_the_options() {
             },
             &TerminalOptions {
                 spawned_program: spawned_program.to_owned(),
-                ..TerminalOptions::default()
+                ..isolated_options()
             },
             &Colors::default(),
         )
@@ -1516,8 +1882,8 @@ fn the_listing_cache_reads_once_per_parent_not_per_keystroke() {
         .to_vec();
     assert_eq!(
         first,
-        &[("a.txt".to_string(), false), ("sub".to_string(), true)],
-        "entries sorted by name, directories flagged"
+        &[("a.txt".to_string(), false), ("sub".to_string(), true),],
+        "the directory's own entries sorted by name, directories flagged"
     );
     // A file created between two tokens in the SAME parent stays
     // invisible: the second call is not a re-read.
@@ -1553,7 +1919,11 @@ fn an_unreadable_directory_yields_an_empty_listing_never_a_stale_one() {
         .listing_for(true, Some(&format!("{prefix}/h")), None, None)
         .expect("the readable parent lists")
         .to_vec();
-    assert_eq!(good, &[("here.txt".to_string(), false)]);
+    assert_eq!(
+        good,
+        &[("here.txt".to_string(), false)],
+        "the directory's own entries, no chain"
+    );
     // Unreadable now: a later visit — the key changed away and back —
     // reads silence, never the stale list.
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000))
@@ -1579,7 +1949,11 @@ fn tilde_rooted_tokens_resolve_against_the_spawn_time_home() {
         .listing_for(true, Some("~/no"), Some(&home_str), None)
         .expect("~ expands through the spawn HOME")
         .to_vec();
-    assert_eq!(listing, &[("notes.md".to_string(), false)]);
+    assert_eq!(
+        listing,
+        &[("notes.md".to_string(), false)],
+        "the directory's own entries, no chain"
+    );
     // The bare HOME root is the same parent — the cached listing.
     let root = cache
         .listing_for(true, Some("~"), Some(&home_str), None)
@@ -1600,7 +1974,11 @@ fn relative_parents_resolve_against_the_tab_cwd() {
     let listing = cache
         .listing_for(true, Some("src/ma"), None, Some(&base))
         .expect("a relative parent joins the cwd");
-    assert_eq!(listing, &[("main.rs".to_string(), false)]);
+    assert_eq!(
+        listing,
+        &[("main.rs".to_string(), false)],
+        "the directory's own entries, no chain"
+    );
     // No cwd: a relative parent is unresolvable — silence.
     let mut no_cwd = PathListingCache::default();
     assert_eq!(no_cwd.listing_for(true, Some("src/ma"), None, None), None);
@@ -2007,12 +2385,15 @@ fn a_two_branch_repo_yields_both_names_after_revalidation() {
         runner.sets_for(Some(&dir)).is_none(),
         "nothing cached before the first trigger"
     );
+    let spawns_before = runner.lock_generator_state().spawns;
     runner.revalidate(Some(&dir));
-    // The SWR bookkeeping: all three argv keys in flight the moment
-    // the trigger returns, none left when the fetches land.
+    // The SWR bookkeeping: one worker dispatched per argv (read off
+    // the spawn counter — a worker whose fetch lands quickly has
+    // already retired its in-flight mark by the time this thread
+    // takes the lock), none left in flight when the fetches land.
     {
         let state = runner.lock_generator_state();
-        assert_eq!(state.in_flight.len(), 3, "one worker per argv");
+        assert_eq!(state.spawns - spawns_before, 3, "one worker per argv");
     }
     poll_generator_sets(&runner, &dir);
     // The three workers land independently: the first cached set can
@@ -2165,7 +2546,7 @@ fn generator_terminal(dir: &Path) -> Terminal {
         &TerminalOptions {
             spawned_program: "/bin/sh".to_owned(),
             spawn_path: std::env::var("PATH").ok(),
-            ..TerminalOptions::default()
+            ..isolated_options()
         },
         &Colors::default(),
     )
@@ -2283,7 +2664,7 @@ fn latch_terminal() -> Terminal {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh latch test terminal")
@@ -2362,7 +2743,7 @@ fn cwd_report_terminal() -> Terminal {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh cwd-report test terminal")
@@ -2473,7 +2854,7 @@ fn progress_report_terminal() -> (Terminal, mpsc::UnboundedReceiver<(TabId, Even
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh progress-report test terminal");
@@ -2999,7 +3380,7 @@ fn image_terminal() -> Terminal {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/cat inline-image test terminal")
@@ -4696,7 +5077,7 @@ fn real_rc_toggle_churn_rss_curve() {
             env,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn an interactive bash with the login rc");
@@ -4802,7 +5183,7 @@ fn a_one_col_churn_over_wide_glyphs_stays_bounded() {
             env,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn an interactive bash");
@@ -4904,7 +5285,7 @@ fn an_image_pastes_its_path_visible_at_the_bash_prompt() {
             env,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn an interactive bash");
@@ -5012,7 +5393,7 @@ fn a_family_change_answers_true_once_and_remeasures() {
             drain_on_exit: true,
             ..Options::default()
         },
-        &TerminalOptions::default(),
+        &isolated_options(),
         &Colors::default(),
     )
     .expect("spawn a /bin/sh family test terminal");
@@ -5052,4 +5433,890 @@ fn a_fixed_family_host_answers_false_and_stays_healthy() {
         0,
         "the engine's own state is untouched"
     );
+}
+
+// --- the live-prompt gates over the pty harness (rich-input RI-3;
+// --- the overlay lane's from suggest-overlay SO-7) ---
+
+/// A rich-mode terminal over the same hermetic /bin/sh harness: the
+/// mode truth rides the options, and the auto-pop lane stands armed
+/// for the echo-handoff pin.
+fn rich_terminal() -> Terminal {
+    rich_terminal_over(|_options| {})
+}
+
+/// A rich-mode terminal whose options `tune` may shape (spawn truth
+/// included: it is read once at construction).
+fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
+    use alacritty_terminal::tty::Shell as PtyShell;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut options = TerminalOptions {
+        input_mode: InputMode::Rich,
+        autosuggestions_menu_auto: true,
+        ..isolated_options()
+    };
+    tune(&mut options);
+    Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
+            drain_on_exit: true,
+            ..Options::default()
+        },
+        &options,
+        &Colors::default(),
+    )
+    .expect("spawn a rich-mode /bin/sh test terminal")
+}
+
+/// Scroll the harness to a real prompt at the grid's foot — the
+/// recording pin's own recipe: the settle path anchors the prompt
+/// (arm the close, land the settling resize), then a scrolling
+/// command pushes it to the bottom row. The drive is the pins that
+/// read the bottom line (the recording, the anchor) — ownership
+/// alone no longer needs it, see the unfinished-screen pins below.
+fn drive_to_a_bottom_prompt(terminal: &mut Terminal) {
+    terminal.arm_spawn_grid_next_resize();
+    resize_cols(terminal, 100);
+    poll_update_until(
+        terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    terminal.input_no_scroll(&b"seq 1 40\r"[..]);
+    poll_update_until(
+        terminal,
+        |t| {
+            bottom_line_text(t)
+                .trim_start_matches('\u{2066}')
+                .starts_with('$')
+        },
+        "the prompt lands on the bottom row",
+    );
+}
+
+#[test]
+fn the_options_default_mode_stays_native() {
+    // The no-regression ruling, restated at the engine's edge where
+    // the routing reads it: default options never open the lane.
+    assert_eq!(TerminalOptions::default().input_mode, InputMode::Native);
+}
+
+#[test]
+fn native_mode_never_opens_the_lane() {
+    // The bare-mode pin: with every live-prompt gate passing (a real
+    // /bin/sh prompt, focused, at the bottom), `native`'s overlays
+    // are still never live — the lane stays dark and keys forward
+    // verbatim.
+    let mut terminal = autosuggest_terminal();
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(
+        &mut terminal,
+        |t| suggest::overlays_live(&t.overlay_gates()),
+        "a live prompt with every gate passing",
+    );
+    assert!(!terminal.overlays_live());
+}
+
+#[test]
+fn rich_mode_is_live_at_a_live_prompt() {
+    let mut terminal = rich_terminal();
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(
+        &mut terminal,
+        Terminal::overlays_live,
+        "the overlays to go live",
+    );
+}
+
+/// The pin's own stage, asserted so the claim below cannot pass on
+/// an accident: the screen is unfinished — the cursor sits above the
+/// bottom row, exactly where a new tab's first prompt leaves it.
+fn assert_cursor_above_the_bottom_row(terminal: &Terminal) {
+    let term = terminal.term.lock();
+    let grid = term.grid();
+    assert_ne!(
+        grid.cursor.point.line,
+        grid.bottommost_line(),
+        "the pin's own stage: an unfinished screen, the cursor off the bottom row"
+    );
+}
+
+#[test]
+fn rich_mode_is_live_at_the_boot_prompt_of_an_unfinished_screen() {
+    // The 2026-10-24 fresh-terminal ruling, the overlays' too: a
+    // new tab's first prompt sits at the top of an empty screen, and
+    // the overlays are live there all the same. The ghost lane
+    // dropped its bottom-row requirement for this exact screen, and
+    // the gates read the scrollback, never the cursor's row. The
+    // shell's own mark speaks first here: an integrated bash reports
+    // A for its boot prompt, so no grid-read is involved.
+    let mut terminal = rich_terminal();
+    terminal.note_prompt_start();
+    poll_update_until(
+        &mut terminal,
+        Terminal::overlays_live,
+        "the overlays to go live at the boot prompt",
+    );
+    assert_cursor_above_the_bottom_row(&terminal);
+}
+
+#[test]
+fn the_grid_read_makes_the_boot_prompt_of_an_unfinished_screen_live() {
+    // The same screen with no mark to speak (the kill switch, a
+    // shell without an emitter): the settle path adopts the first
+    // prompt as the grid-read's anchor, and that verdict keeps the
+    // overlays live where the cursor stands.
+    let mut terminal = rich_terminal();
+    terminal.arm_spawn_grid_next_resize();
+    resize_cols(&mut terminal, 100);
+    poll_update_until(
+        &mut terminal,
+        Terminal::overlays_live,
+        "the grid read to make the boot prompt live",
+    );
+    assert_cursor_above_the_bottom_row(&terminal);
+}
+
+#[test]
+fn a_scrolled_back_view_still_stands_the_overlays_aside() {
+    // The half of the viewport gate that stays: an unfinished screen
+    // is owned, a viewport scrolled into its history is not.
+    let mut terminal = rich_terminal();
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(&mut terminal, Terminal::overlays_live, "a live prompt");
+
+    terminal.scroll(TerminalScroll::Delta(1));
+    assert!(
+        !terminal.overlays_live(),
+        "a viewport scrolled back stands the overlays aside"
+    );
+
+    terminal.scroll(TerminalScroll::Bottom);
+    assert!(
+        terminal.overlays_live(),
+        "back at the bottom the overlays are live again"
+    );
+}
+
+#[test]
+fn an_unknown_prompt_maps_to_unsure_and_a_read_one_to_live() {
+    // The engine's prompt-truth mapping (OQ-4): no adopted anchor is
+    // Unsure (the pure gates' default-hide pin owns the decision
+    // itself); a prompt the grid read adopts is Live. The pre-drive
+    // look is deterministic — no update has run, so nothing has been
+    // read yet.
+    let mut terminal = rich_terminal();
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Unsure
+    );
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(
+        &mut terminal,
+        |t| t.overlay_gates().prompt_detection == suggest::PromptDetection::Live,
+        "the prompt to be read",
+    );
+}
+
+#[test]
+fn the_prompt_zone_starts_unfed_and_the_grid_read_decides() {
+    // The integration's inertness before any mark arrives (the
+    // fallback pin): a fresh terminal is Unfed, and the gates read
+    // exactly today's verdict — the grid-read's Unsure, no anchor
+    // adopted, nothing reported.
+    let terminal = rich_terminal();
+    assert_eq!(terminal.prompt_zone(), PromptZone::Unfed);
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Unsure
+    );
+}
+
+#[test]
+fn a_prompt_start_mark_flips_the_zone_and_lives_without_a_grid_read() {
+    // The integration arm's whole point (the spec's OQ-4 narrowing):
+    // one 133;A — the shell's own word, no grid-read at all — and
+    // the previously-unsure verdict flips to Live. The terminal
+    // never drives to a prompt, so no suggest anchor exists; only
+    // the zone can be speaking.
+    let mut terminal = rich_terminal();
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Unsure
+    );
+    terminal.note_prompt_start();
+    assert_eq!(terminal.prompt_zone(), PromptZone::InPrompt);
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Live
+    );
+}
+
+#[test]
+fn a_command_start_mark_stands_aside_to_the_grid_read() {
+    // C means a program runs: the zone stands the integration arm
+    // down and the verdict returns to the grid-read's — Unsure
+    // without an anchor, byte-identical to today.
+    let mut terminal = rich_terminal();
+    terminal.note_prompt_start();
+    terminal.note_command_start();
+    assert_eq!(terminal.prompt_zone(), PromptZone::InCommand);
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Unsure
+    );
+}
+
+#[test]
+fn a_command_start_after_a_grid_read_leaves_the_read_verdict_standing() {
+    // InCommand does not force Unsure either — the arm defers to
+    // the grid-read verdict whatever it is (the byte-identical
+    // fallback): a grid-read Live stays Live until the marks say
+    // otherwise. Driven to a real prompt first, so the anchor
+    // stands.
+    let mut terminal = rich_terminal();
+    drive_to_a_bottom_prompt(&mut terminal);
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Live
+    );
+    terminal.note_command_start();
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Live
+    );
+}
+
+#[test]
+fn a_prompt_exit_mark_flips_nothing() {
+    // D is a report, not a transition (the spec's rule): the
+    // command finished, and the next A confirms the prompt — the
+    // zone keeps InPrompt through the exit report.
+    let mut terminal = rich_terminal();
+    terminal.note_prompt_start();
+    terminal.note_prompt_exit(7);
+    assert_eq!(terminal.prompt_zone(), PromptZone::InPrompt);
+}
+
+#[test]
+fn a_terminal_reset_returns_the_zone_to_unfed() {
+    // RIS clears the shell's marks with everything else (the
+    // 7501-status discipline): back to Unfed, the grid-read
+    // deciding again exactly as at boot.
+    let mut terminal = rich_terminal();
+    terminal.note_prompt_start();
+    terminal.note_terminal_reset();
+    assert_eq!(terminal.prompt_zone(), PromptZone::Unfed);
+    assert_eq!(
+        terminal.overlay_gates().prompt_detection,
+        suggest::PromptDetection::Unsure
+    );
+}
+
+#[test]
+fn a_foreground_child_stands_the_overlays_aside() {
+    let mut terminal = rich_terminal();
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(
+        &mut terminal,
+        Terminal::overlays_live,
+        "a live prompt first",
+    );
+    terminal.input_no_scroll(&b"sleep 5\n"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| !t.overlays_live(),
+        "the foreground child to take the screen",
+    );
+}
+
+// --- the recording recipe the overlay pins ride ---
+
+/// The recording recipe's tail (the recording pin's own): type a
+/// command, let the echo land, run it, and SIGINT back to the
+/// prompt — the run commits into the history the suggest state
+/// carries.
+fn record_command(terminal: &mut Terminal, command: &str) {
+    terminal.input_no_scroll(command.as_bytes().to_vec());
+    poll_update_until(
+        terminal,
+        |t| bottom_line_text(t).contains(command),
+        "the typed line echoes",
+    );
+    terminal.input_no_scroll(&b"\r"[..]);
+    poll_update_until(
+        terminal,
+        Terminal::foreground_child_running,
+        "the child takes the foreground",
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    poll_update_until(
+        terminal,
+        |t| !t.foreground_child_running(),
+        "SIGINT returns the prompt",
+    );
+}
+
+/// Type `line` at the prompt, its echo landed, and ask the opener.
+fn opener_over(terminal: &mut Terminal, line: &str) -> bool {
+    type_at_prompt(terminal, line);
+    terminal.menu_open()
+}
+
+/// Clear the typed line back to the bare prompt (the tty's kill
+/// character), its echo landed.
+fn clear_the_line(terminal: &mut Terminal) {
+    terminal.input_no_scroll(&b"\x15"[..]);
+    poll_update_until(
+        terminal,
+        |t| prompt_line(t).trim_end() == "$",
+        "the shell clears the line",
+    );
+}
+
+// --- the conditioned opener's decline and the segment carve
+// --- (tab-surface TS-1, rich-input RI-8; on the screen-read lane from
+// --- suggest-overlay SO-8) ---
+
+#[test]
+fn mid_pipeline_lines_complete_their_own_segment() {
+    // RI-8's acceptance, over the screen-read lane: each mid-pipeline
+    // line opens the menu on the segment the cursor stands in — a
+    // recorded EXTERNAL command (the harness lessons: not-found
+    // words never fork, and a bare grep is a usage error that exits
+    // before the poll can see it — "grep x" waits on stdin, holding
+    // the foreground until SIGINT) answering every shape.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "grep x");
+
+    for line in ["echo $(gr", "git status | gr", "cd a; gr"] {
+        assert!(opener_over(&mut terminal, line), "{line} opens");
+        let labels: Vec<&str> = terminal
+            .menu_rows()
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect();
+        assert!(labels.contains(&"grep x"), "{line} completes grep x");
+        terminal.menu_close();
+        clear_the_line(&mut terminal);
+    }
+}
+
+#[test]
+fn the_conditioned_opener_declines_a_line_nothing_answers() {
+    // The opener's decline over a non-qualifying line: the control
+    // first — the recorded line opens — then a typed segment no
+    // provider answers (nothing else is recorded in this harness)
+    // declines: false, the menu closed, the press the caller's to
+    // forward verbatim.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+
+    assert!(
+        opener_over(&mut terminal, "sleep 30"),
+        "the control: the recorded line opens"
+    );
+    terminal.menu_close();
+    clear_the_line(&mut terminal);
+
+    assert!(
+        !opener_over(&mut terminal, "zzz"),
+        "a line no provider answers declines"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+}
+
+#[test]
+fn the_conditioned_opener_declines_while_the_pane_is_unfocused() {
+    // The opener's decline behind a closed gate: the same line that
+    // opens with the pane focused declines unfocused.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sleep 30");
+
+    assert!(terminal.menu_open(), "the control: the recorded line opens");
+    terminal.menu_close();
+
+    terminal.set_focused(false);
+    assert!(
+        !terminal.menu_open(),
+        "an unfocused pane declines the qualifying line"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+}
+
+#[test]
+fn the_conditioned_opener_declines_while_the_menu_key_is_off() {
+    // The opener's decline behind the menu's own key: the settings
+    // flip's live route (`set_config`) turns the key off, and the
+    // qualifying line declines from then on.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sleep 30");
+
+    assert!(terminal.menu_open(), "the control: the recorded line opens");
+    terminal.menu_close();
+
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: InputMode::Rich,
+            autosuggestions_menu_enabled: false,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    assert!(
+        !terminal.menu_open(),
+        "the menu's key off declines the qualifying line"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+}
+
+// --- the overlay lane: Tab fills by PTY-write (suggest-overlay SO-3) ---
+
+/// A terminal on the screen-read lane in either mode, the popup as
+/// given, driven to a live prompt on the grid's bottom row.
+fn lane_terminal(mode: InputMode, menu_auto: bool) -> Terminal {
+    lane_terminal_over(mode, menu_auto, |_options| {})
+}
+
+/// [`lane_terminal`] with the options `tune` may shape.
+fn lane_terminal_over(
+    mode: InputMode,
+    menu_auto: bool,
+    tune: impl FnOnce(&mut TerminalOptions),
+) -> Terminal {
+    let mut terminal = rich_terminal_over(tune);
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: mode,
+            autosuggestions_menu_auto: menu_auto,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(
+        &mut terminal,
+        |t| suggest::overlays_live(&t.overlay_gates()),
+        "a live prompt",
+    );
+    terminal
+}
+
+/// An overlay-lane terminal: rich mode with the popup as given.
+fn overlay_terminal(menu_auto: bool) -> Terminal {
+    lane_terminal(InputMode::Rich, menu_auto)
+}
+
+/// The recording recipe over the lane's own two history commands.
+fn record_two_sleeps(terminal: &mut Terminal) {
+    record_command(terminal, "sleep 30");
+    record_command(terminal, "sleep 15");
+}
+
+/// Run `sleep N` from the typed line and let the child take the
+/// foreground, one update past the poll's first sight of it.
+fn run_the_typed_line(terminal: &mut Terminal) {
+    terminal.input_no_scroll(&b"\r"[..]);
+    poll_update_until(
+        terminal,
+        Terminal::foreground_child_running,
+        "the child takes the foreground",
+    );
+    terminal.update();
+}
+
+/// The bottom line's text without the shaper's isolator and the
+/// grid's padding.
+fn prompt_line(terminal: &Terminal) -> String {
+    bottom_line_text(terminal)
+        .trim_start_matches('\u{2066}')
+        .trim_end()
+        .to_string()
+}
+
+/// The cursor's column on the grid.
+fn cursor_column(terminal: &Terminal) -> usize {
+    terminal.term.lock().grid().cursor.point.column.0
+}
+
+/// Type `text` at the prompt and let its echo land.
+fn type_at_prompt(terminal: &mut Terminal, text: &str) {
+    terminal.input_no_scroll(text.as_bytes().to_vec());
+    poll_update_until(
+        terminal,
+        |t| prompt_line(t).ends_with(text),
+        "the typed text echoes",
+    );
+}
+
+/// The showing menu's row labels.
+fn row_labels(terminal: &Terminal) -> Vec<String> {
+    terminal
+        .menu_rows()
+        .iter()
+        .map(|row| row.label.clone())
+        .collect()
+}
+
+/// The two-row fill under either popup setting: `slee` over
+/// `sleep 30` and `sleep 15` fills `p `, the rows answer `sleep `
+/// before the echo lands, and the echo's update leaves them.
+fn assert_the_two_row_fill(menu_auto: bool) {
+    let mut terminal = overlay_terminal(menu_auto);
+    record_command(&mut terminal, "sleep 30");
+    record_command(&mut terminal, "sleep 15");
+    type_at_prompt(&mut terminal, "slee");
+    if !menu_auto {
+        assert!(terminal.menu_open(), "Tab's opener opens");
+    }
+    assert!(terminal.menu_is_open(), "the menu shows before the fill");
+    terminal.menu_tab();
+    let filled = row_labels(&terminal);
+    let mut sorted = filled.clone();
+    sorted.sort();
+    assert_eq!(
+        sorted,
+        vec!["sleep 15".to_string(), "sleep 30".to_string()],
+        "the rows answer the extended segment before the echo lands"
+    );
+    assert_eq!(
+        terminal.menu_selected(),
+        0,
+        "the re-collect selects the top"
+    );
+    assert!(terminal.menu_is_open(), "two rows stand: the menu stays");
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t) == "$ sleep",
+        "the fill's echo lands",
+    );
+    assert_eq!(
+        cursor_column(&terminal),
+        "$ sleep ".len(),
+        "the fill wrote exactly the extension, its trailing space included"
+    );
+    terminal.update();
+    assert_eq!(
+        row_labels(&terminal),
+        filled,
+        "the echo's update leaves the rows alone"
+    );
+    assert!(terminal.menu_is_open());
+}
+
+#[test]
+fn a_tab_fill_writes_the_extension_and_the_rows_answer_it() {
+    assert_the_two_row_fill(true);
+}
+
+#[test]
+fn a_tab_fill_writes_the_extension_with_the_popup_off() {
+    assert_the_two_row_fill(false);
+}
+
+#[test]
+fn a_lone_row_fill_writes_the_extension_and_closes() {
+    // One row standing closes the menu (the fill completed the
+    // line's only candidate), and the echo's update never re-opens
+    // it.
+    let mut terminal = overlay_terminal(true);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "slee");
+    assert!(terminal.menu_is_open(), "the single row pops");
+    terminal.menu_tab();
+    assert!(!terminal.menu_is_open(), "one row standing closes the menu");
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t) == "$ sleep 30",
+        "the fill's echo lands",
+    );
+    assert_eq!(
+        cursor_column(&terminal),
+        "$ sleep 30".len(),
+        "the fill wrote exactly the extension"
+    );
+    terminal.update();
+    assert!(
+        !terminal.menu_is_open(),
+        "the echo's update does not re-open the closed menu"
+    );
+}
+
+#[test]
+fn a_spent_echo_never_swallows_a_later_keystroke() {
+    // The one-shot's spend rule (suggest-overlay SO-3): an accept's
+    // echo arms it, and in rich mode the first update that sees the
+    // typed change on the live pane spends it, whichever way the
+    // popup switch stands. With the popup off the echo's update used
+    // to skip the whole popup chain, so the one-shot lingered and
+    // swallowed the first two-character keystroke after the switch
+    // was turned on.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "slee");
+    assert!(terminal.menu_open(), "Tab's opener opens");
+    terminal.menu_press(suggest::MenuKey::Accept);
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t) == "$ sleep 30",
+        "the accept's echo lands",
+    );
+    assert_eq!(
+        cursor_column(&terminal),
+        "$ sleep 30 ".len(),
+        "the accept's trailing space landed: the cursor stands one past the word"
+    );
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: InputMode::Rich,
+            autosuggestions_menu_auto: true,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    terminal.input_no_scroll(&b"\x15"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t).trim_end() == "$",
+        "the shell clears the line",
+    );
+    type_at_prompt(&mut terminal, "sl");
+    assert!(
+        terminal.menu_is_open(),
+        "the menu pops for the fresh keystroke: the echo's one-shot was spent"
+    );
+}
+
+// --- the overlay lane: every showing menu follows the line, and the
+// --- gates' close (suggest-overlay SO-4) ---
+
+/// A Tab-opened menu follows the typed line under either popup
+/// setting: its rows answer each typed change with no floor, and it
+/// closes when no row has anything left to insert.
+fn assert_a_tab_opened_menu_follows_the_line(menu_auto: bool) {
+    let mut terminal = overlay_terminal(menu_auto);
+    record_two_sleeps(&mut terminal);
+    // One character: the popup's floor keeps the menu closed, so Tab
+    // is the opener here under either setting.
+    type_at_prompt(&mut terminal, "s");
+    assert!(terminal.menu_open(), "Tab's opener opens");
+    assert_eq!(row_labels(&terminal).len(), 2, "both rows answer `s`");
+    type_at_prompt(&mut terminal, "leep 3");
+    assert_eq!(
+        row_labels(&terminal),
+        vec!["sleep 30".to_string()],
+        "the rows answer the typed line as it now stands, with no floor"
+    );
+    assert!(terminal.menu_is_open());
+    type_at_prompt(&mut terminal, "0");
+    assert!(
+        !terminal.menu_is_open(),
+        "nothing left to insert closes the Tab-opened menu"
+    );
+}
+
+#[test]
+fn a_tab_opened_menu_follows_the_line_while_typing() {
+    assert_a_tab_opened_menu_follows_the_line(true);
+}
+
+#[test]
+fn a_tab_opened_menu_follows_the_line_with_the_popup_off() {
+    assert_a_tab_opened_menu_follows_the_line(false);
+}
+
+#[test]
+fn a_showing_menu_closes_when_a_program_takes_the_foreground() {
+    // The overlays are the live prompt's: a program taking the
+    // foreground drops the gates, and a showing menu never outlives
+    // them.
+    let mut terminal = overlay_terminal(true);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sl");
+    assert!(terminal.menu_is_open(), "the popup shows the menu");
+    // `sleep 3` is a real child to be, and its line still has a row
+    // with something to insert (`sleep 30`): the menu stands.
+    type_at_prompt(&mut terminal, "eep 3");
+    assert!(terminal.menu_is_open());
+    run_the_typed_line(&mut terminal);
+    assert!(
+        !terminal.overlays_live(),
+        "the pin's own stage: the gates dropped"
+    );
+    assert!(
+        !terminal.menu_is_open(),
+        "a showing menu never outlives the live prompt"
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| !t.foreground_child_running(),
+        "SIGINT returns the prompt",
+    );
+}
+
+#[test]
+fn a_flip_to_native_closes_a_showing_menu() {
+    // Nothing paints the menu in `native`, and its keys are the
+    // shell's there: the flip spends a showing menu.
+    let mut terminal = overlay_terminal(true);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sl");
+    assert!(terminal.menu_is_open());
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: InputMode::Native,
+            autosuggestions_menu_auto: true,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    assert!(!terminal.menu_is_open(), "the flip to native closes it");
+}
+
+#[test]
+fn in_native_a_tab_opened_menu_keeps_its_frozen_rows_and_the_gates_never_close_it() {
+    // The out-of-scope promise, as a guard: `native`'s engine state
+    // follows only its old rules. A Tab-opened menu there keeps its
+    // frozen rows (no re-collect), and the gates' close is the
+    // overlay lane's alone.
+    let mut terminal = lane_terminal(InputMode::Native, false);
+    record_two_sleeps(&mut terminal);
+    type_at_prompt(&mut terminal, "s");
+    assert!(terminal.menu_open(), "Tab's opener opens");
+    let opened = row_labels(&terminal);
+    type_at_prompt(&mut terminal, "leep 3");
+    assert_eq!(
+        row_labels(&terminal),
+        opened,
+        "native's Tab-opened menu keeps its frozen rows"
+    );
+    assert!(terminal.menu_is_open());
+    run_the_typed_line(&mut terminal);
+    assert!(
+        terminal.menu_is_open(),
+        "the gates' close is the overlay lane's: native is untouched"
+    );
+    terminal.input_no_scroll(&b"\x03"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| !t.foreground_child_running(),
+        "SIGINT returns the prompt",
+    );
+}
+
+#[test]
+fn typed_text_reads_the_screen_under_the_anchor() {
+    // The pane's accessors under the overlay lane's names: the typed
+    // text is the screen's line minus the adopted anchor, and the
+    // hint is the specs table's own answer for a command word.
+    let mut terminal = overlay_terminal(true);
+    assert_eq!(terminal.typed_text(), "", "a bare prompt types nothing");
+    type_at_prompt(&mut terminal, "sl");
+    assert_eq!(terminal.typed_text(), "sl");
+    assert_eq!(
+        terminal.menu_hint("no-such-command-anywhere"),
+        None,
+        "a word no spec carries has no hint"
+    );
+}
+
+// --- the fill anchors each tier at its own label (suggest-overlay SO-4b) ---
+
+#[test]
+fn a_tab_fill_completes_a_path_token_from_the_listing() {
+    // A path row's label is the bare listing entry, so the fill reads
+    // it past the token's final component: `cd <dir>/Doc` over
+    // `Documents/` fills `uments/`, one row standing closes the menu,
+    // and the echo lands the completed path.
+    let dir = path_fixture("fill");
+    std::fs::create_dir_all(dir.join("Documents")).expect("fixture directory");
+    let prefix = dir.to_string_lossy().into_owned();
+    // The path tier rides the spawn gate: a tab spawned as a shell.
+    let mut terminal = lane_terminal_over(InputMode::Rich, true, |options| {
+        options.spawned_program = "/bin/sh".to_string();
+    });
+    let typed = format!("cd {prefix}/Doc");
+    type_at_prompt(&mut terminal, &typed);
+    assert!(
+        terminal.menu_is_open(),
+        "the path tier's single row pops the menu"
+    );
+    assert_eq!(
+        row_labels(&terminal),
+        vec!["Documents/".to_string()],
+        "the pin's own stage: the path row is the menu's"
+    );
+    terminal.menu_tab();
+    assert!(!terminal.menu_is_open(), "one row standing closes the menu");
+    let filled = format!("$ cd {prefix}/Documents/");
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t) == filled,
+        "the fill's echo lands",
+    );
+    assert_eq!(
+        cursor_column(&terminal),
+        filled.chars().count(),
+        "the fill wrote exactly the extension"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// --- the row budget follows the pane (suggest-overlay SO-10) ---
+
+#[test]
+fn the_served_budget_follows_the_grid_and_the_density() {
+    // The budget is the pane's: the screen's rows by the cell height
+    // make the pane, the density makes the row, at most eight rows
+    // and never below one. A resize moves it with the grid, and a
+    // compact row fits twice as many under the ceiling.
+    let mut terminal = rich_terminal();
+    let (width, cell_h) = {
+        let size = terminal.size();
+        (size.width, size.cell_height)
+    };
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "test row counts and their px products are far below both u32::MAX and f32's mantissa"
+    )]
+    let serve = |terminal: &mut Terminal, rows: u32| -> usize {
+        terminal.resize(width, (cell_h * rows as f32).ceil() as u32);
+        assert_eq!(
+            terminal.term.lock().grid().screen_lines(),
+            rows as usize,
+            "the pin's own stage: a {rows}-row grid"
+        );
+        terminal.menu_visible_rows()
+    };
+    assert_eq!(serve(&mut terminal, 40), 8, "forty rows: the ceiling alone");
+    assert_eq!(
+        serve(&mut terminal, 12),
+        2,
+        "twelve rows: about half the pane, comfortable"
+    );
+    assert_eq!(serve(&mut terminal, 4), 1, "four rows: never below one");
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: InputMode::Rich,
+            autosuggestions_menu_auto: true,
+            input_compact_rows: true,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    assert_eq!(
+        serve(&mut terminal, 12),
+        4,
+        "twelve rows compact: twice the rows fit the same half"
+    );
+    assert_eq!(serve(&mut terminal, 40), 8, "the ceiling holds");
 }

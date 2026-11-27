@@ -55,6 +55,36 @@ fn load_config(dir: &TempDir) -> DropTermConfig {
 }
 
 #[test]
+fn a_config_file_with_a_retired_drawer_line_still_loads() {
+    // The settings window's removal of the two drawer keys
+    // (settings-window SW6): a config file that still carries either
+    // retired line keeps loading, every other value intact —
+    // `#[serde(default)]` with no `deny_unknown_fields` ignores the
+    // stale lines, so an upgrade never resets a user's settings.
+    let dir = TempDir::new("retired-drawer-lines");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        r"(
+    height_percent: 55,
+    opacity: 80,
+    settings_drawer_width: Some(500),
+    settings_drawer_click_close: false,
+    scrollback_lines: 12_345,
+)",
+    );
+    let config = load_config(&dir);
+    assert_eq!(config.height_percent, 55);
+    assert_eq!(config.opacity, 80);
+    assert_eq!(config.scrollback_lines, 12_345);
+    // The retired lines themselves cannot assert: the fields are
+    // gone. That the load succeeds at all is the pin — a parser
+    // that rejected unknown fields would fail right here, and the
+    // research pass's hazard (a strict reader falling back to an
+    // empty map) is exactly what this refuses to be.
+}
+
+#[test]
 fn a_partial_settings_section_loads_missing_keys_as_defaults() {
     // The section file's whole contract: keys the file lists are
     // honored, keys it lacks land on their defaults — the per-key
@@ -159,7 +189,7 @@ fn defaults_are_sane() {
     assert_eq!(config.width_percent, DEFAULT_WIDTH_PERCENT);
     assert_eq!(config.h_align, HAlign::Center);
     assert_eq!(config.edge, Edge::Top);
-    assert_eq!(config.layer, Layer::Overlay);
+    assert_eq!(config.layer, Layer::Top);
     // The single tab's row ships hidden — kitty's own default
     // (`tab_bar_min_tabs 2`), today's behavior bit-for-bit.
     assert_eq!(config.tab_bar_min_tabs, 2);
@@ -169,10 +199,6 @@ fn defaults_are_sane() {
     assert_eq!(config.opacity, 100);
     assert!(config.hide_on_focus_loss);
     assert!(config.respect_panel);
-    // Never dragged: the drawer renders its built-in default
-    // width (drawer-resize spec criterion 1) until the first
-    // drag release stores a px value.
-    assert!(config.settings_drawer_width.is_none());
 }
 
 #[test]
@@ -322,50 +348,6 @@ fn close_confirmation_key_on_disk_is_honored() {
 }
 
 #[test]
-fn drawer_click_close_defaults_to_on() {
-    // Drawer-click-close criterion 5: the gesture ships enabled —
-    // a fresh config dismisses the drawer on a terminal click
-    // without any opt-in. The Behavior toggle turns it off.
-    assert!(DropTermConfig::default().settings_drawer_click_close);
-}
-
-#[test]
-fn missing_settings_drawer_click_close_key_loads_as_true() {
-    // A settings section from a version that did not yet write
-    // `settings_drawer_click_close` loads as `true` through the
-    // same missing-key leniency pinned for
-    // `close_confirmation_enabled` — existing users get the
-    // gesture on (criterion 5); the key list is additive.
-    let dir = TempDir::new("missing-drawerclick-key");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert!(loaded.settings_drawer_click_close);
-    // The file is live, not ignored: the written key comes back.
-    assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
-fn settings_drawer_click_close_key_on_disk_is_honored() {
-    // Control for
-    // `missing_settings_drawer_click_close_key_loads_as_true`: the
-    // same read path honors a key that does exist (the toggle off
-    // persists), so the leniency result above cannot be a vacuous
-    // pass.
-    let dir = TempDir::new("present-drawerclick-key");
-    save_sections(
-        &dir,
-        &DropTermConfig {
-            settings_drawer_click_close: false,
-            ..DropTermConfig::default()
-        },
-    );
-
-    let loaded = load_config(&dir);
-    assert!(!loaded.settings_drawer_click_close);
-}
-
-#[test]
 fn missing_profile_keys_load_as_empty_and_unset() {
     // A store from a version that did not yet write `profiles` or
     // `default_profile` — a settings section on disk, no profiles
@@ -402,6 +384,7 @@ fn profile_keys_round_trip_through_the_config_store() {
                 env: None,
                 font_size: None,
                 scrollback_lines: None,
+                input_mode: None,
             },
             Profile {
                 name: "top".to_string(),
@@ -411,6 +394,7 @@ fn profile_keys_round_trip_through_the_config_store() {
                 env: None,
                 font_size: None,
                 scrollback_lines: None,
+                input_mode: None,
             },
         ],
         default_profile: Some("web-prod".to_string()),
@@ -438,6 +422,7 @@ fn profile_color_scheme_round_trips_through_the_config_store() {
                 env: None,
                 font_size: None,
                 scrollback_lines: None,
+                input_mode: None,
             },
             Profile {
                 name: "top".to_string(),
@@ -447,6 +432,7 @@ fn profile_color_scheme_round_trips_through_the_config_store() {
                 env: None,
                 font_size: None,
                 scrollback_lines: None,
+                input_mode: None,
             },
         ],
         ..DropTermConfig::default()
@@ -476,6 +462,7 @@ fn profile_env_round_trips_through_the_config_store() {
                 ])),
                 font_size: None,
                 scrollback_lines: None,
+                input_mode: None,
             },
             Profile {
                 name: "top".to_string(),
@@ -485,6 +472,7 @@ fn profile_env_round_trips_through_the_config_store() {
                 env: None,
                 font_size: None,
                 scrollback_lines: None,
+                input_mode: None,
             },
         ],
         ..DropTermConfig::default()
@@ -884,36 +872,128 @@ fn a_disabled_status_bar_round_trips_through_the_config_store() {
 }
 
 #[test]
-fn missing_autosuggestions_key_loads_as_true() {
-    // A settings section from a version before autosuggestions: no
-    // `autosuggestions_enabled` key. The section's
-    // `#[serde(default)]` backfills from the struct Default —
-    // `true`, the default-on ruling — so pre-existing configs see
-    // ghost text, not a silently-off key.
-    let dir = TempDir::new("missing-autosuggest");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert!(loaded.autosuggestions_enabled);
-    // The file is live, not ignored: the written key comes back.
-    assert_eq!(loaded.height_percent, 70);
+fn input_defaults_to_native_all_on_comfortable() {
+    // The rich-input rulings (intake 2026-11-25): a fresh config
+    // keeps the bare shell (`native` — no v1, no regression), every
+    // overlay surface ships on, and the menu rows render comfortable
+    // — `compact_rows` is the density switch, off by default.
+    let config = DropTermConfig::default();
+    assert_eq!(config.input_mode, InputMode::Native);
+    assert!(config.input_ghost);
+    assert!(config.input_menu);
+    assert!(config.input_auto_popup);
+    assert!(config.input_descriptions);
+    assert!(config.input_badges);
+    assert!(config.input_icons);
+    assert!(config.input_argument_hint);
+    assert!(!config.input_compact_rows);
 }
 
 #[test]
-fn a_disabled_autosuggestions_round_trips_through_the_config_store() {
-    // The off state persists — the kill switch stays off across a
-    // write→load cycle (the control for the missing-key pin: a
-    // present `false` key is honored, not defaulted over).
-    let dir = TempDir::new("autosuggest-off");
+fn the_culled_autosuggestions_keys_never_serialize() {
+    // The cull (rich-input OQ-1, no migration — owner ruling: no v1,
+    // no regression): the three superseded keys are gone from the
+    // settings section's shape outright, their roles living under the
+    // decoupled `input_*` names.
+    let text = ron::to_string(&DropTermConfig::default()).expect("serialize");
+    assert!(!text.contains("autosuggestions_enabled"));
+    assert!(!text.contains("autosuggestions_menu_enabled"));
+    assert!(!text.contains("autosuggestions_menu_auto"));
+}
+
+#[test]
+fn a_stale_autosuggestions_line_keeps_loading_and_is_ignored() {
+    // The cull's read side: a file from the old world still carrying
+    // the retired lines loads — serde's unknown-field leniency, the
+    // SW6 drawer-key precedent — and the retired values steer
+    // nothing: the new keys answer their own defaults.
+    let dir = TempDir::new("stale-autosuggest-lines");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(height_percent: 70, autosuggestions_enabled: false, autosuggestions_menu_enabled: false, autosuggestions_menu_auto: false)",
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.height_percent, 70);
+    assert!(loaded.input_ghost);
+    assert!(loaded.input_menu);
+    assert!(loaded.input_auto_popup);
+}
+
+#[test]
+fn the_retired_input_keys_never_serialize() {
+    // The strip's dock and the highlight left with the editor
+    // (suggest-overlay SO-9): neither key is in the settings
+    // section's shape, the cull's own precedent above.
+    let text = ron::to_string(&DropTermConfig::default()).expect("serialize");
+    assert!(
+        !text.contains("input_position"),
+        "the strip's dock serializes nowhere: {text}"
+    );
+    assert!(
+        !text.contains("input_highlight"),
+        "the highlight serializes nowhere: {text}"
+    );
+    assert!(
+        text.contains("input_mode"),
+        "the control: the mode's own key stands"
+    );
+}
+
+#[test]
+fn a_stale_input_dock_or_highlight_line_keeps_loading_and_other_keys_apply() {
+    // The removal's migration story (the dock-presence precedent): a
+    // config written by a version that had the two keys still carries
+    // them. The section has no `deny_unknown_fields`, so serde ignores
+    // the unknown keys, the file loads clean (no quarantine — only
+    // unparseable sections move aside), and every surviving key
+    // applies.
+    let dir = TempDir::new("stale-input-keys");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(height_percent: 70, input_position: Top, input_highlight: false, input_mode: Rich, opacity: 55)",
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.height_percent, 70);
+    assert_eq!(loaded.opacity, 55);
+    assert_eq!(loaded.input_mode, InputMode::Rich);
+    assert!(
+        loaded.input_ghost,
+        "the surviving keys answer their own values"
+    );
+    assert!(
+        dir.join(store::SETTINGS_FILE).exists(),
+        "the stale-key file loads, it is not quarantined"
+    );
+    assert!(!dir.join("config.ron.bak").exists());
+}
+
+#[test]
+fn an_all_off_input_config_round_trips_through_the_store() {
+    // The decoupled keys persist: the mode, every surface's kill
+    // switch, and the density flip survive a
+    // write→load cycle (the control for the default-on pin: a
+    // present off value is honored, not defaulted over).
+    let dir = TempDir::new("input-all-off");
     let stored = DropTermConfig {
-        autosuggestions_enabled: false,
+        input_mode: InputMode::Rich,
+        input_ghost: false,
+        input_menu: false,
+        input_auto_popup: false,
+        input_descriptions: false,
+        input_badges: false,
+        input_icons: false,
+        input_argument_hint: false,
+        input_compact_rows: true,
         ..DropTermConfig::default()
     };
     save_sections(&dir, &stored);
 
     let loaded = load_config(&dir);
     assert_eq!(loaded, stored);
-    assert!(!loaded.autosuggestions_enabled);
 }
 
 #[test]
@@ -983,6 +1063,46 @@ fn missing_status_bar_border_key_loads_as_true() {
 
     let loaded = load_config(&dir);
     assert!(loaded.status_bar_border);
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn shell_integration_defaults_on() {
+    // The integration ships injected (shell-integration spec, the
+    // map row's ruling): every spawned bash/zsh/fish reports the
+    // prompt marks, exit codes, and cwd with no user configuration.
+    assert!(DropTermConfig::default().shell_integration);
+}
+
+#[test]
+fn a_disabled_shell_integration_config_round_trips_through_the_store() {
+    // The kill-switch persists (the control for the default-on pin:
+    // a present `false` is honored, not defaulted over) — off means
+    // no materialization, no argv/env change, byte-identical spawns.
+    let dir = TempDir::new("shell-integration-off");
+    let stored = DropTermConfig {
+        shell_integration: false,
+        ..DropTermConfig::default()
+    };
+    save_sections(&dir, &stored);
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded, stored);
+    assert!(!loaded.shell_integration);
+}
+
+#[test]
+fn missing_shell_integration_key_loads_as_true() {
+    // A settings section from before the integration (every config
+    // today): the whole-struct `#[serde(default)]` backfills `true`,
+    // so existing installs gain the integration, never a silently
+    // off key (the additive-load contract).
+    let dir = TempDir::new("missing-shell-integration");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.shell_integration);
+    // The file is live, not ignored: the written key comes back.
     assert_eq!(loaded.height_percent, 70);
 }
 
@@ -1134,11 +1254,34 @@ fn tab_title_mode_serde_round_trips_all_variants() {
         TabTitleMode::LastSegment,
         TabTitleMode::Numbered,
         TabTitleMode::Profile,
+        TabTitleMode::Script,
     ] {
         let serialized = ron::to_string(&variant).expect("serialize TabTitleMode");
         let deserialized: TabTitleMode =
             ron::from_str(&serialized).expect("deserialize TabTitleMode");
         assert_eq!(deserialized, variant);
+    }
+}
+
+#[test]
+fn script_mode_serializes_as_the_variant_name_and_old_arms_load_unchanged() {
+    // The arm's on-disk spelling, pinned so a hand-edited config can
+    // opt in; the stale-config pin: a file carrying only the old
+    // arms loads exactly as before (the key list is additive, and a
+    // new arm never rewrites an old one's meaning).
+    assert_eq!(
+        ron::to_string(&TabTitleMode::Script).expect("serialize Script"),
+        "Script"
+    );
+    for old in [
+        "Shell",
+        "AbbreviatedPath",
+        "LastSegment",
+        "Numbered",
+        "Profile",
+    ] {
+        let loaded: TabTitleMode = ron::from_str(old).expect("an old arm still loads");
+        assert_eq!(ron::to_string(&loaded).expect("reserialize"), old);
     }
 }
 
@@ -1323,6 +1466,38 @@ fn missing_autosuggestions_paths_key_loads_as_true() {
 }
 
 #[test]
+fn status_script_segments_loads_absent_as_all_and_present_as_the_list() {
+    // Absent (the default): `None` — every registered script segment
+    // renders in registration order.
+    let dir = TempDir::new("segments-absent");
+    write_section(&dir, store::SETTINGS_FILE, "(status_bar_enabled: true)");
+    let absent = load_config(&dir);
+    assert_eq!(absent.status_script_segments, None);
+    // Present: exactly the listed ids, order preserved — omission is
+    // the toggle.
+    let dir = TempDir::new("segments-present");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        r#"(status_script_segments: Some(["net", "git"]))"#,
+    );
+    let present = load_config(&dir);
+    assert_eq!(
+        present.status_script_segments,
+        Some(vec!["net".to_owned(), "git".to_owned()])
+    );
+    // An explicitly empty list is a valid state: hide every script
+    // segment without unregistering anything.
+    let dir = TempDir::new("segments-empty");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(status_script_segments: Some([]))",
+    );
+    assert_eq!(load_config(&dir).status_script_segments, Some(Vec::new()));
+}
+
+#[test]
 fn a_disabled_paths_toggle_round_trips_through_the_config_store() {
     // The off state persists — history-only behavior stays across a
     // write→load cycle (a present `false` key is honored, not
@@ -1423,6 +1598,92 @@ fn a_stale_dock_presence_key_still_loads_and_other_keys_apply() {
     assert!(!dir.join("config.ron.bak").exists());
 }
 
+/// README and every top-level page under `docs/`, read at run time
+/// so a page is covered the day it lands. `releases.md` is left out:
+/// release notes are history, not a description of the build.
+fn user_doc_pages() -> Vec<(String, String)> {
+    let docs = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs"));
+    let mut pages = vec![(
+        "README.md".to_string(),
+        include_str!("../../../../README.md").to_string(),
+    )];
+    for entry in std::fs::read_dir(docs).expect("the docs directory") {
+        let path = entry.expect("a docs entry").path();
+        let is_page = path.extension().is_some_and(|ext| ext == "md")
+            && path.file_name().is_some_and(|name| name != "releases.md");
+        if is_page {
+            let name = path.file_name().expect("a page has a name");
+            pages.push((
+                format!("docs/{}", name.to_string_lossy()),
+                std::fs::read_to_string(&path).expect("a docs page reads"),
+            ));
+        }
+    }
+    pages.sort();
+    pages
+}
+
+#[test]
+fn no_user_doc_names_the_retired_input() {
+    // DropTerm's own input editor left (suggest-overlay): its two
+    // keys, its strip, and the editor itself. No page that describes
+    // the build may still name them, in any of the vocabularies the
+    // docs used for it.
+    const RETIRED: [&str; 6] = [
+        "input_position",
+        "input_highlight",
+        "input strip",
+        "dropterm's editor",
+        "rich editor",
+        "owned line",
+    ];
+    let mut offenders = Vec::new();
+    for (page, text) in user_doc_pages() {
+        let lower = text.to_lowercase();
+        for retired in RETIRED {
+            if lower.contains(retired) {
+                offenders.push(format!("{page}: {retired:?}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a user doc still names the retired input: {offenders:#?}"
+    );
+}
+
+/// The key count one documentation index advertises on its
+/// Configuration line: "all N config keys".
+fn advertised_key_count(text: &str, page: &str) -> usize {
+    let line = text
+        .lines()
+        .find(|line| line.contains("config keys"))
+        .unwrap_or_else(|| panic!("{page} advertises the config key count"));
+    line.split("all ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("{page}: no number before \"config keys\" in {line:?}"))
+}
+
+#[test]
+fn the_documented_key_counts_match_the_serialized_keys() {
+    // README and the docs index each advertise how many keys the
+    // settings section carries. Both read the count serde enumerates
+    // (suggest-overlay SO-12): the two had drifted apart by hand.
+    let settings_keys = serialized_default_sections()[0].len();
+    assert_eq!(
+        advertised_key_count(include_str!("../../../../README.md"), "README.md"),
+        settings_keys,
+        "README.md's Configuration entry"
+    );
+    assert_eq!(
+        advertised_key_count(include_str!("../../../../docs/index.md"), "docs/index.md"),
+        settings_keys,
+        "docs/index.md's Configuration entry"
+    );
+}
+
 /// Every `.rs` file under this crate's `src/` as (`src/…` path,
 /// text), sorted for deterministic failures — the drift gate's
 /// enumeration.
@@ -1469,7 +1730,7 @@ fn the_dock_presence_mechanism_stays_out_of_the_source() {
         "src/app_shell.rs",
         "src/core/settings.rs",
         "src/core/config.rs",
-        "src/drawer.rs",
+        "src/settings.rs",
     ] {
         assert!(
             sources.iter().any(|(path, _)| path == carrier),

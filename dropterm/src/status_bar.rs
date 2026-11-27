@@ -20,14 +20,272 @@
 //! config's resolved shell (no per-tab recorded shell on this
 //! frontend yet).
 
+use dropterm::core::slots::SlotColor;
 use dropterm::core::status::{
-    BAND_HEIGHT, BandVm, DIM_ALPHA, DISC_RING_WIDTH, DISC_SIZE, HALO_GAP, HOVER_ALPHA,
-    PasteRefusal, SEGMENT_FONT_SIZE, SELECTION_ALPHA, SEPARATOR_HEIGHT, SEPARATOR_WIDTH, SegmentId,
-    StatusSegments, band_vm, hover_segment, segment_at, selection_rects,
+    BAND_HEIGHT, BandScriptRunVm, BandVm, DIM_ALPHA, DISC_RING_WIDTH, DISC_SIZE, HALO_GAP,
+    HOVER_ALPHA, PasteRefusal, SEGMENT_FONT_SIZE, SELECTION_ALPHA, SEPARATOR_HEIGHT,
+    SEPARATOR_WIDTH, SegmentId, StatusSegments, band_vm, hover_segment, segment_at,
+    selection_rects,
 };
 
 use crate::tab_bar;
 use gpui::prelude::*;
+
+/// The styled runs' palette (styled-status-slot, style-engine SE2):
+/// the script-facing color words the band resolves — the scheme's
+/// ANSI words, `accent` riding the scheme's `BrightBlue`
+/// (`theme_gen`'s own accent mapping), `fg` the pane-derived
+/// foreground the band already paints builtins with, and `bg` the
+/// worn scheme's background (the one addition chrome rules need).
+/// One source, built once per render at the band's composition site;
+/// resolution never invents a second theme path.
+pub(crate) struct ScriptPalette {
+    /// The pane-derived foreground — the unstyled run's color.
+    pub fg: gpui::Hsla,
+    /// The worn scheme's background — the `bg` token's color.
+    pub bg: gpui::Hsla,
+    black: gpui::Hsla,
+    red: gpui::Hsla,
+    green: gpui::Hsla,
+    yellow: gpui::Hsla,
+    blue: gpui::Hsla,
+    magenta: gpui::Hsla,
+    cyan: gpui::Hsla,
+    white: gpui::Hsla,
+    bright_black: gpui::Hsla,
+    bright_red: gpui::Hsla,
+    bright_green: gpui::Hsla,
+    bright_yellow: gpui::Hsla,
+    bright_blue: gpui::Hsla,
+    bright_magenta: gpui::Hsla,
+    bright_cyan: gpui::Hsla,
+    bright_white: gpui::Hsla,
+}
+
+/// The palette's known words — the closed set the drain logs
+/// unknowns against. Additive: a new word joins here and in the
+/// docs row it rides.
+pub(crate) const SLOT_TOKENS: [&str; 19] = [
+    "accent",
+    "bg",
+    "fg",
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright_black",
+    "bright_red",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
+    "bright_white",
+];
+
+impl ScriptPalette {
+    /// Resolve from the pane's effective scheme (the same `Colors`
+    /// the strip pair derives from), the band's foreground, and the
+    /// worn scheme's background — the `bg` token's color. A scheme
+    /// slot standing empty resolves to the foreground — the word is
+    /// known, the scheme just has nothing for it.
+    pub fn resolve(
+        colors: &alacritty_terminal::term::color::Colors,
+        fg: gpui::Hsla,
+        bg: gpui::Hsla,
+    ) -> Self {
+        use alacritty_terminal::vte::ansi::NamedColor::{
+            Black, Blue, BrightBlack, BrightBlue, BrightCyan, BrightGreen, BrightMagenta,
+            BrightRed, BrightWhite, BrightYellow, Cyan, Green, Magenta, Red, White, Yellow,
+        };
+        let pick = |named: alacritty_terminal::vte::ansi::NamedColor| {
+            colors[named].map_or(fg, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b))
+        };
+        Self {
+            fg,
+            bg,
+            black: pick(Black),
+            red: pick(Red),
+            green: pick(Green),
+            yellow: pick(Yellow),
+            blue: pick(Blue),
+            magenta: pick(Magenta),
+            cyan: pick(Cyan),
+            white: pick(White),
+            bright_black: pick(BrightBlack),
+            bright_red: pick(BrightRed),
+            bright_green: pick(BrightGreen),
+            bright_yellow: pick(BrightYellow),
+            bright_blue: pick(BrightBlue),
+            bright_magenta: pick(BrightMagenta),
+            bright_cyan: pick(BrightCyan),
+            bright_white: pick(BrightWhite),
+        }
+    }
+
+    /// The palette's word → its color; an unknown word is `None`
+    /// (the caller renders the run unstyled).
+    pub fn color(&self, token: &str) -> Option<gpui::Hsla> {
+        let color = match token {
+            "accent" | "bright_blue" => self.bright_blue,
+            "bg" => self.bg,
+            "fg" => self.fg,
+            "black" => self.black,
+            "red" => self.red,
+            "green" => self.green,
+            "yellow" => self.yellow,
+            "blue" => self.blue,
+            "magenta" => self.magenta,
+            "cyan" => self.cyan,
+            "white" => self.white,
+            "bright_black" => self.bright_black,
+            "bright_red" => self.bright_red,
+            "bright_green" => self.bright_green,
+            "bright_yellow" => self.bright_yellow,
+            "bright_magenta" => self.bright_magenta,
+            "bright_cyan" => self.bright_cyan,
+            "bright_white" => self.bright_white,
+            _ => return None,
+        };
+        Some(color)
+    }
+}
+
+/// One styled run the painter mounts (styled-status-slot, SE2): the
+/// run's composed text (the `icon` declaration's glyph already in),
+/// its resolved color, and the rest of the resolved cascade in
+/// engine words — the view maps them onto the gpui styled-text
+/// methods.
+pub(crate) struct StyledRun {
+    pub text: String,
+    pub color: gpui::Hsla,
+    pub background: Option<gpui::Hsla>,
+    pub weight: Option<dropterm::core::style_engine::FontWeight>,
+    pub slant: Option<dropterm::core::style_engine::FontSlant>,
+    pub decoration: Option<dropterm::core::style_engine::TextDecoration>,
+}
+
+/// Paint one script row's runs (styled-status-slot, SE2): each run
+/// carries its cascade-resolved style (the engine resolved at the VM
+/// composition, [`dropterm::core::status::script_runs`]) — the
+/// painter maps it: an uncolored run is the row's fg, a token
+/// resolves through the palette, a hex parses direct, an unknown
+/// token renders unstyled (fg; the drain named it). No run ever
+/// drops for a color failure.
+pub(crate) fn paint_script_segment(
+    runs: &[BandScriptRunVm],
+    palette: &ScriptPalette,
+) -> Vec<StyledRun> {
+    runs.iter()
+        .map(|run| {
+            let color = match run.color.as_ref() {
+                None => palette.fg,
+                Some(SlotColor::Token(token)) => palette.color(token).unwrap_or(palette.fg),
+                Some(SlotColor::Hex(hex)) => parse_hex(hex).unwrap_or(palette.fg),
+            };
+            StyledRun {
+                text: run.text.clone(),
+                color,
+                background: run.background.as_ref().and_then(|value| match value {
+                    SlotColor::Token(token) => palette.color(token),
+                    SlotColor::Hex(hex) => parse_hex(hex),
+                }),
+                weight: run.weight,
+                slant: run.slant,
+                decoration: run.decoration,
+            }
+        })
+        .collect()
+}
+
+/// The band's builtin style rules (style-engine SE2): today's look
+/// as ordinary rules in the host's lowest layer — the right cluster's
+/// dim is the `band.right` color now, so a plugin overriding `color`
+/// there replaces it by ordinary cascade. The selectors are pinned
+/// constants; a drift is a bug the tests catch, never a raise.
+pub(crate) fn builtin_rules() -> Vec<dropterm::core::style_engine::Rule> {
+    use dropterm::core::style_engine::{Rule, RuleOrigin, parse_declarations, parse_selector};
+    let rule = |selector: &str, declarations: serde_json::Value| Rule {
+        origin: RuleOrigin::Builtin,
+        selector: parse_selector(selector).expect("the builtin selector parses — pinned by test"),
+        declarations: parse_declarations(&declarations).declarations,
+    };
+    vec![rule(
+        "band.right",
+        serde_json::json!({ "color": "bright_black" }),
+    )]
+}
+
+/// Parse the contract's `#rrggbb` form to the band's color. The
+/// port validated it; a hand-built bad literal falls back to
+/// unstyled at the paint (never a raise). Shared with the dialog's
+/// button paints (one color vocabulary, one parser).
+pub(crate) fn parse_hex(hex: &str) -> Option<gpui::Hsla> {
+    let raw = hex.strip_prefix('#')?;
+    if raw.len() != 6 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channels = |range: std::ops::Range<usize>| u8::from_str_radix(&raw[range], 16).ok();
+    Some(tab_bar::hsla(
+        channels(0..2)?,
+        channels(2..4)?,
+        channels(4..6)?,
+    ))
+}
+
+/// The drain-side unknown-token lines (styled-status-slot, SE2): one
+/// per distinct unknown token per segment in one reply — the shape's
+/// one-log-line culture applied to color words, now walked over the
+/// spans' resolved-cascade color words (the inline declarations and
+/// the rules both land here resolved). The drain prints them; the
+/// painter renders unstyled.
+pub(crate) fn unknown_token_lines(
+    answers: &[dropterm::core::status::SegmentAnswer],
+) -> Vec<String> {
+    use dropterm::core::slots::SlotContent;
+    use dropterm::core::status::SegmentAnswer;
+    let mut lines = Vec::new();
+    for answer in answers {
+        let SegmentAnswer::Shown {
+            id,
+            side: _,
+            content,
+        } = answer
+        else {
+            continue;
+        };
+        let SlotContent::Styled { spans } = content else {
+            continue;
+        };
+        let mut named = std::collections::HashSet::new();
+        for span in spans {
+            for declaration in &span.style {
+                // Both color words log: the drain can't tell which
+                // surface a rule painted, and doesn't need to.
+                let color = match declaration {
+                    dropterm::core::style_engine::Declaration::Color(color)
+                    | dropterm::core::style_engine::Declaration::Background(color) => Some(color),
+                    _ => None,
+                };
+                let Some(SlotColor::Token(token)) = color else {
+                    continue;
+                };
+                if SLOT_TOKENS.contains(&token.as_str()) || !named.insert(token.clone()) {
+                    continue;
+                }
+                lines.push(format!(
+                    "dropterm: plugins: segment '{id}' colors with the unknown token \
+                     '{token}'; it renders unstyled"
+                ));
+            }
+        }
+    }
+    lines
+}
 
 /// One event the band's root surface reports to the shell's
 /// interaction machine, band-local coordinates and the press's
@@ -72,6 +330,13 @@ pub(crate) struct StatusBandView {
     /// luminance — `None` degrades the red seats to the foreground,
     /// the reference's monochrome floor.
     attention: Option<gpui::Hsla>,
+    /// The styled runs' palette (styled-status-slot) — the shell
+    /// resolves it beside the strip pair, same scheme, same render.
+    palette: ScriptPalette,
+    /// The style engine (SE2): the shell's one `StyleSet`, borrowed
+    /// per frame at the render — its builtin layer plus whatever
+    /// rules the sources fed (SE3).
+    engine: std::rc::Rc<std::cell::RefCell<dropterm::core::style_engine::StyleSet>>,
     /// The band's font — the terminal's own resolved family.
     font: gpui::Font,
     /// Whether the band renders its border hairline on its side
@@ -110,6 +375,12 @@ impl StatusBandView {
             segments,
             strip,
             fg,
+            palette: ScriptPalette::resolve(
+                &alacritty_terminal::term::color::Colors::default(),
+                fg,
+                fg,
+            ),
+            engine: std::rc::Rc::new(std::cell::RefCell::default()),
             attention: None,
             font: gpui::Font::default(),
             border: false,
@@ -125,6 +396,21 @@ impl StatusBandView {
 
     pub(crate) fn font(mut self, font: gpui::Font) -> Self {
         self.font = font;
+        self
+    }
+
+    pub(crate) fn palette(mut self, palette: ScriptPalette) -> Self {
+        self.palette = palette;
+        self
+    }
+
+    /// The shell's style engine (SE2): the one `StyleSet` every
+    /// painter resolves through.
+    pub(crate) fn engine(
+        mut self,
+        engine: std::rc::Rc<std::cell::RefCell<dropterm::core::style_engine::StyleSet>>,
+    ) -> Self {
+        self.engine = engine;
         self
     }
 
@@ -211,6 +497,7 @@ impl gpui::RenderOnce for StatusBandView {
             self.copied,
             self.paste_refusal,
             self.hover,
+            &self.engine.borrow(),
         ));
 
         let mut band = gpui::div()
@@ -311,6 +598,59 @@ impl gpui::RenderOnce for StatusBandView {
             text = text.text_color(color);
             band = band.child(text);
         }
+        // The script segments' rows (status-segments spec): painted
+        // like any row over their laid rects, but non-interactive in
+        // v1 — the default cursor, no hover tint, no copy (the
+        // interactions key on SegmentId and never see these). The
+        // painter maps each run's resolved cascade (styled-status-slot,
+        // SE2): a string answer's single run paints exactly as before
+        // — the row's fg — and the side's dim is the builtin
+        // `band.right` color the engine resolved into the runs.
+        let engine = self.engine.borrow();
+        for row in &vm.script_rows {
+            let mut text = gpui::div()
+                .absolute()
+                .left(gpui::px(row.text_x))
+                .top(gpui::px(0.))
+                .h(gpui::px(BAND_HEIGHT))
+                .w(gpui::px(row.width))
+                .flex()
+                .items_center()
+                .font(self.font.clone())
+                .text_size(gpui::px(SEGMENT_FONT_SIZE));
+            for run in paint_script_segment(&row.runs, &self.palette) {
+                let mut styled = gpui::div().child(run.text.clone()).text_color(run.color);
+                if let Some(weight) = run.weight {
+                    styled = styled.font_weight(match weight {
+                        dropterm::core::style_engine::FontWeight::Bold => gpui::FontWeight::BOLD,
+                        dropterm::core::style_engine::FontWeight::Normal => {
+                            gpui::FontWeight::NORMAL
+                        }
+                    });
+                }
+                if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
+                    styled = styled.italic();
+                }
+                match run.decoration {
+                    Some(dropterm::core::style_engine::TextDecoration::Underline) => {
+                        styled = styled.underline();
+                    }
+                    Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
+                        styled = styled.line_through();
+                    }
+                    Some(dropterm::core::style_engine::TextDecoration::None) => {
+                        styled = styled.text_decoration_none();
+                    }
+                    None => {}
+                }
+                if let Some(background) = run.background {
+                    styled = styled.bg(background);
+                }
+                text = text.child(styled);
+            }
+            band = band.child(text);
+        }
+        drop(engine);
         // The separators: thin hairlines centered in the gaps.
         for x in &vm.separators {
             band = band.child(

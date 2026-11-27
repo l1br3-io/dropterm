@@ -1,6 +1,6 @@
 # Keybindings
 
-Every app-level shortcut and its default chords, in the same groups the settings drawer's editor uses; each row names the action's config id (the `custom_key_binds` vocabulary).
+Every app-level shortcut and its default chords, in the same groups the Settings window's editor uses; each row names the action's config id (the `custom_key_binds` vocabulary).
 
 ## The defaults
 
@@ -29,11 +29,11 @@ Every app-level shortcut and its default chords, in the same groups the settings
 | Scroll to bottom | `Ctrl+Shift+End` | `scroll_to_bottom` |
 | Hide the overlay | `Ctrl+Shift+Q` | `hide` |
 | Open settings | `Ctrl+Shift+I` | `settings` |
-| Open the images panel | `Ctrl+Shift+P` | `images_panel` |
+| Open the command palette | `Ctrl+Shift+P` | `command_palette` |
+| Open the images panel | `Ctrl+Shift+O` | `images_panel` |
 | Toggle the status bar | `Ctrl+Shift+B` | `toggle_status_bar` |
-| Show completions | `Ctrl+Space` | `show_completions` |
 
-Every default binds `Ctrl+Shift+<key>` - the only exceptions are the four sanctioned families: the zoom cluster (`Ctrl+=`/`Ctrl++`/`Ctrl+-`/`Ctrl+0`), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`), `Shift+Insert` for primary paste, and `Ctrl+Space` for the completion menu. New defaults follow this standard; a bare `Ctrl+<letter>` is always the shell's byte, never the app's.
+Every default binds `Ctrl+Shift+<key>` - the only exceptions are the three sanctioned families: the zoom cluster (`Ctrl+=`/`Ctrl++`/`Ctrl+-`/`Ctrl+0`), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`), and `Shift+Insert` for primary paste. New defaults follow this standard; a bare `Ctrl+<letter>` is always the shell's byte, never the app's. `Ctrl+Space` stays the shell's too - the NUL byte (readline's set-mark), which is why no completion binding ever claimed it: in `rich` mode the completion menu opens on a bare Tab, never a chord ([the menu](autosuggestions.md#the-menu)).
 
 The numbered activation binds are cosmic-term's exact rule: digits 1-8 activate that tab strictly, and 9 always takes the last tab. The cycling pair is browser-style - `Ctrl+Tab` / `Ctrl+Shift+Tab` walk the tab list alongside `Ctrl+PageUp`/`PageDown`. `copy_primary` ships unbound because middle-click already pastes the primary selection; it is still bindable like every other action.
 
@@ -47,4 +47,6 @@ The zoom chords come in Shift-optional pairs because matching is exact on modifi
 
 ## Customizing
 
-One binding per action, set in the [settings drawer](settings.md#keybindings-tab)'s editor (two-press capture: arm, then press the chord - a chord another action holds is refused with the holder named) or hand-edited in the config file ([configuration](configuration.md#keybindings)). A custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults. A committed rebind applies to the very next key press, no restart.
+One binding per action, set in the [Settings window](settings.md#keybindings-page)'s editor (two-press capture: arm, then press the chord - a chord another action holds is refused with the holder named) or hand-edited in the config file ([configuration](configuration.md#keybindings)). A custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults. A committed rebind applies to the very next key press, no restart.
+
+A [script command](script-commands.md) a plugin registered binds through the same editor: its row appears under a **Script commands** section while the command is live, ships unbound, and stores its chord under the `script/<name>` key - a stored binding for a command whose script is gone stays in the file, inert, and the row returns when the command registers again.

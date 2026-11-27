@@ -59,12 +59,13 @@ pub enum HAlign {
 
 /// Which wlr-layer-shell layer the surface is created on.
 ///
-/// `Overlay` sits above fullscreen windows; `Top` sits below them but tends
-/// to behave better with input methods (see the README's known-risks section).
+/// `Top` — the default — sits below fullscreen windows but tends to behave
+/// better with input methods; `Overlay` sits above them (see the README's
+/// known-risks section).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Layer {
-    #[default]
     Overlay,
+    #[default]
     Top,
 }
 
@@ -140,6 +141,13 @@ pub enum TabTitleMode {
     /// [`TabTitleMode::Shell`]'s behavior: the raw report, else
     /// `Terminal N`.
     Profile,
+    /// A plugin script derives the title (tab-titles spec): the last
+    /// script-resolved answer, else the `Terminal N` default — never a
+    /// block, never a spinner. The answer lands on the tick's drain
+    /// (the shell asks through the Lua host), so an unanswered or
+    /// raised-against tab keeps its prior title; a user rename still
+    /// wins, as in every mode.
+    Script,
 }
 
 impl std::fmt::Display for TabTitleMode {
@@ -150,6 +158,7 @@ impl std::fmt::Display for TabTitleMode {
             Self::LastSegment => write!(f, "last_segment"),
             Self::Numbered => write!(f, "numbered"),
             Self::Profile => write!(f, "profile"),
+            Self::Script => write!(f, "script"),
         }
     }
 }
@@ -176,6 +185,20 @@ impl std::fmt::Display for NewTabCwd {
     }
 }
 
+/// Who shows the suggestions (rich-input spec; the overlay lane from
+/// suggest-overlay): `Native` — the default — is the bare shell,
+/// every keystroke forwarded to the PTY verbatim and the whole
+/// suggest lane dark; `Rich` keeps the shell's own line and paints
+/// the ghost and the completion menu over it at a live prompt.
+/// Per-profile through
+/// [`Profile::input_mode`](crate::core::profile::Profile::input_mode),
+/// `None` following the global pick (the `color_scheme` pattern).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InputMode {
+    #[default]
+    Native,
+    Rich,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 // Whole-struct serde is the store's settings section (`config.ron`):
 // a key the file lacks loads as its default, so the key list stays
@@ -226,7 +249,7 @@ pub struct DropTermConfig {
     /// would stop any other input from ever keeping focus.
     pub keyboard_mode: KeyboardMode,
     /// Place the drop-down below panels and docks instead of covering them,
-    /// by requesting exclusive zone `0` (see docs/research/panel-visibility.md).
+    /// by requesting exclusive zone `0` (see the panel-visibility ruling).
     /// Applies on the next show. Defaults to `true`.
     pub respect_panel: bool,
     /// Name of the Wayland output to show on. `None` follows the
@@ -255,7 +278,7 @@ pub struct DropTermConfig {
     /// retracts the overlay. Note this is the *minority* default among
     /// peers (Yakuake `KeepOpen=true`, Guake `window-losefocus=false`,
     /// Ghostty `quick-terminal-autohide=false` on Linux — see
-    /// docs/research/terminal-de-integration.md); set `false` to keep
+    /// the terminal-de-integration ruling); set `false` to keep
     /// the overlay open when it loses focus — it then shares keyboard
     /// focus like a normal window (click away to type elsewhere,
     /// click the terminal to take focus back) instead of holding an
@@ -304,18 +327,21 @@ pub struct DropTermConfig {
     /// gated), and the decision reads this key at request time, so a
     /// mid-session flip applies to the very next close.
     pub close_confirmation_enabled: bool,
-    /// Whether a left-click on the exposed surface dismisses an
-    /// open settings drawer (drawer-click-close spec). Shipped by
-    /// the veil-less drawer revisit (2026-11-20): the drawer's
-    /// overlay once dimmed and swallowed every press — first the
-    /// libcosmic `context_drawer`, then the hand-rolled veil — so
-    /// the module sat parked; the transparent catcher the overlay
-    /// now composes observes the dismiss press the old captures
-    /// never let through. Defaults to `true`; `false` drops the
-    /// catcher entirely, leaving the terminal fully interactive
-    /// beneath the open drawer. Read at press time, so a mid-session
-    /// flip applies to the very next click.
-    pub settings_drawer_click_close: bool,
+    /// Whether the Settings window and the drop-down run as
+    /// independent windows instead of the exclusive pair
+    /// (settings-window SW2–SW4). Defaults to `false` — the shipped
+    /// pairing: opening Settings explicitly hides the drop-down, a
+    /// summon supersedes the open Settings window, and a user close
+    /// returns the drop-down. `true` severs all three: Settings
+    /// opens over whatever the drop-down is doing, a summon leaves
+    /// the Settings window standing, and a close returns nothing (the
+    /// drop-down never left — the return fires only when the open
+    /// itself hid it). Watching an edit live (opacity, font size)
+    /// wants this paired with `hide_on_focus_loss: false`: with the
+    /// focus-loss hide on (the default), focusing the Settings window
+    /// still retracts the shown drop-down — that rule is its own key,
+    /// untouched here.
+    pub settings_coexist: bool,
     /// Whether the app follows the system light/dark mode or pins
     /// one. Defaults to `System`: no override is ever issued and
     /// system flips keep driving the app.
@@ -357,17 +383,10 @@ pub struct DropTermConfig {
     /// section.
     #[serde(skip)]
     pub custom_key_binds: BTreeMap<String, Binding>,
-    /// The settings drawer pane's width in px, as the user last
-    /// dragged it. `None` (the default) renders the built-in
-    /// default width; a stored value clamps at render into
-    /// [344px, 50% of surface width] — the render-time clamp is the
-    /// policy, so any stale or hand-edited value loads safe.
-    /// Written once per drag release; double-clicking the drawer's
-    /// drag handle resets it to `None`.
-    pub settings_drawer_width: Option<u16>,
     /// Whether the status band renders at the surface's free edge
-    /// (status-bar spec): the 28 px strip adjacent to the grab bar
-    /// narrating the active terminal. Defaults to `true` — the
+    /// (status-bar spec): the 28 px strip narrating the active
+    /// terminal, adjacent to the grab bar under `tab_position: Auto`
+    /// and one slot inward when a pin claims the grab side. Defaults to `true` — the
     /// identity feature should be seen; the Behavior toggle and
     /// `Ctrl+Shift+B` make it cheap to hide. Flips apply instantly:
     /// the band leaves the column and the terminal's pinned height
@@ -446,6 +465,25 @@ pub struct DropTermConfig {
     /// action chip). An in-memory grid read at view assembly; the
     /// toggle hides the chip outright.
     pub status_bar_show_scrollback: bool,
+    /// The script segments' ordered-id key (status-segments spec):
+    /// `None` (the default) renders every registered script segment
+    /// in registration order; `Some(list)` renders exactly the
+    /// listed ids, in list order — omission is the toggle, so an
+    /// unlisted registered segment hides without unregistering. A
+    /// listed id no script registers renders nothing and costs at
+    /// most one quiet log line at the sync that reveals it. Applies
+    /// live on the config echo.
+    pub status_script_segments: Option<Vec<String>>,
+    /// Whether the right edge rail stands (panel-containers PC3): a
+    /// host-owned panel container at the drawer's right edge, the
+    /// seam `panel-slot` docks plugin views into. Defaults to
+    /// `false` — dormant until a tenant exists; with the gate off,
+    /// nothing in the composition changes (the byte-identical pin),
+    /// with it on, an empty rail stands beside the column. The
+    /// rail's width is the shared per-edge size memory (the model's
+    /// own default; nothing resizes it until a tenant needs to).
+    /// Applies on the config echo's next view pass.
+    pub panel_rail_enabled: bool,
     /// Whether the tab strip renders its border hairline
     /// (bar-borders spec): a 1 px line on the strip's
     /// terminal-facing edge, in the pane-derived foreground at low
@@ -467,15 +505,60 @@ pub struct DropTermConfig {
     /// latch keeps arming either way, so a later flip-on shows
     /// whatever the surface still holds.
     pub status_bar_activity_mark: bool,
-    /// Whether fish-style autosuggestions compute (autosuggest
-    /// spec): the rest of the most recent matching command from this
-    /// tab's own history, as dim ghost text after the cursor; Right
-    /// accepts it, Alt+Right takes one word, anything else dismisses
-    /// it, and nothing executes without an accept. Defaults to
-    /// `true` (the fish/Warp default-on precedent); `false` is the
-    /// kill switch — zero visual difference. Flips apply live on the
-    /// next update.
-    pub autosuggestions_enabled: bool,
+    /// Who shows the suggestions (rich-input spec): `Native` — the
+    /// default, the no-regression ruling (no v1 yet) — forwards
+    /// every keystroke to the PTY verbatim with the whole suggest
+    /// lane dark; `Rich` keeps the shell's line and paints the ghost
+    /// and the completion menu over it at a live prompt (an unsure
+    /// prompt stands the overlays aside, and every key is the
+    /// shell's). Per-profile through
+    /// [`Profile::input_mode`](crate::core::profile::Profile::input_mode),
+    /// `None` following this global. Flips apply live on the config
+    /// echo.
+    pub input_mode: InputMode,
+    /// Whether ghost text computes (rich-input spec): the dim
+    /// rest-of-command after the cursor on the shell's line, Right
+    /// accepting it whole and Alt+Right one word — the old
+    /// `autosuggestions_enabled` role under its decoupled name.
+    /// Defaults to `true` (the fish/Warp default-on precedent);
+    /// `false` darkens the ghost alone. Flips apply live.
+    pub input_ghost: bool,
+    /// Whether the completion menu computes (rich-input spec): the
+    /// candidate list over the owned line, opened by the chord and —
+    /// per `input_auto_popup` — as you type — the old
+    /// `autosuggestions_menu_enabled` role. Defaults to `true`;
+    /// `false` removes the menu surface exactly, the ghost untouched.
+    /// Flips apply live: a showing menu closes the moment the switch
+    /// lands.
+    pub input_menu: bool,
+    /// Whether the menu also opens as you type (rich-input spec, the
+    /// parity gates: single row, two-char floor, line-end cursor) —
+    /// the old `autosuggestions_menu_auto` role. Defaults to `true`
+    /// — the suggest-parity OQ-4 ruling carried over (the record
+    /// keeps our default, rejecting Warp's
+    /// `completions_open_while_typing: false`); `false` leaves the
+    /// chord the only opener. Flips apply live.
+    pub input_auto_popup: bool,
+    /// Whether menu rows carry the corpus descriptions (rich-input
+    /// spec). Defaults to `true`; `false` hides the description
+    /// column. Flips apply live.
+    pub input_descriptions: bool,
+    /// Whether menu rows carry their type badges — cmd/flag/path/
+    /// hist/env/sub (rich-input spec). Defaults to `true`; `false`
+    /// hides the badges. Flips apply live.
+    pub input_badges: bool,
+    /// Whether menu rows carry their icons (rich-input spec).
+    /// Defaults to `true`; `false` hides the icons. Flips apply
+    /// live.
+    pub input_icons: bool,
+    /// Whether the argument hint line renders above the menu
+    /// (rich-input spec). Defaults to `true`; `false` hides the hint.
+    /// Flips apply live.
+    pub input_argument_hint: bool,
+    /// The menu's density switch (rich-input spec): `false` (the
+    /// default) renders comfortable rows, `true` compact — the
+    /// approved mock's two densities. Flips apply live.
+    pub input_compact_rows: bool,
     /// Whether the path provider joins the autosuggest merge
     /// (path-suggest spec): filesystem completion of the typed
     /// token's final component — first sorted match in the parent's
@@ -498,30 +581,19 @@ pub struct DropTermConfig {
     /// `false` restores history-only behavior exactly. Flips apply
     /// live at the next typed prefix.
     pub autosuggestions_commands_enabled: bool,
-    /// Whether the Ctrl+Space completion menu computes (suggest-menu
-    /// spec): the explicit-trigger candidate list over the tab's
-    /// current input — every provider's whole match set where the
-    /// ghost must settle for one choice, Up/Down to navigate,
-    /// Tab/Enter to accept while it shows (bare Tab stays the
-    /// shell's own completion key whenever no menu shows). Defaults
-    /// to `true` — the ghost and the trigger are separable; `false`
-    /// removes the menu surface exactly: the chord forwards to the
-    /// shell verbatim and the ghost is untouched. Flips apply live
-    /// on the config echo — a showing menu closes the moment the
-    /// switch lands.
-    pub autosuggestions_menu_enabled: bool,
-    /// Whether the completion menu also opens on its own as you type
-    /// (suggest-menu spec, the auto-popup opt-in): with the key on,
-    /// an idle prompt whose typed segment collects two or more
-    /// candidates pops the menu without the chord, closing again
-    /// when narrowing leaves one or nothing and on every ineligibility
-    /// (a foreground child, scroll-away, focus loss). Defaults to
-    /// `false` — no surveyed peer ships auto-popup on, and a
-    /// persistent popup over a grid the terminal does not own is the
-    /// hostility the warp-parity record priced exactly so; `false`
-    /// is today byte-for-bit (the chord is the only opener). Flips
-    /// apply live on the config echo.
-    pub autosuggestions_menu_auto: bool,
+    /// Whether history commits remember their working directory and
+    /// persist DropTerm-side (suggest-depth spec, OQ-1/OQ-2): with
+    /// the key on, an Enter-committed command records the shell's
+    /// cwd beside it, merges into the app-global `history.ron` under
+    /// the XDG state seat (capped and deduped like the ring), and
+    /// seeds back at boot before the shell's own history file — so
+    /// suggestions from history can rank by where you are (the
+    /// context-first ranking rides its own task). Defaults to `true`
+    /// (OQ-1); `false` restores the recency-only ring exactly: no
+    /// cwd capture, and an off run never touches the store file (a
+    /// corrupt one waits untouched for the key to come back). Flips
+    /// apply live at the next commit.
+    pub autosuggestions_history_context: bool,
     /// The idle-delay display gate for autosuggestions (suggest-delay
     /// spec): a qualifying suggestion is withheld until the typed
     /// segment has been stable this many milliseconds — the
@@ -573,6 +645,24 @@ pub struct DropTermConfig {
     /// render nothing either way. Flips apply live on the config
     /// echo.
     pub images_enabled: bool,
+    /// The first-run summon prompt's retirement flag (global-toggle-
+    /// guidance spec): set when the user ticks "Don't ask again" on
+    /// the cold-start prompt that offers to set the summon key. The
+    /// binding itself lives in the system's shortcut config — this
+    /// key owns only the nag. Defaults to `false`: the prompt shows
+    /// at cold startup while no summon binding exists, and a bound
+    /// key retires it regardless of this flag.
+    pub onboarding_dismissed: bool,
+    /// The shell-integration kill switch (shell-integration spec):
+    /// with it on — the default — every spawned bash/zsh/fish is
+    /// injected with `DropTerm`'s own emitters (argv/env only, never an
+    /// rc file edited), so prompt marks, exit codes, and cwd reports
+    /// arrive with no user configuration and the rich-input prompt
+    /// truth reads the shell's own marks. `false` skips the whole
+    /// path — no materialization, no argv/env change — and today's
+    /// passive behavior stands byte-identical. Read once per spawn:
+    /// a flip governs the shells spawned after it.
+    pub shell_integration: bool,
 }
 
 impl Default for DropTermConfig {
@@ -605,14 +695,13 @@ impl Default for DropTermConfig {
             command_finish_notification_after_secs: 5,
             new_tab_after_current: true,
             close_confirmation_enabled: true,
-            settings_drawer_click_close: true,
+            settings_coexist: false,
             theme_preference: ThemePreference::default(),
             profiles: Vec::new(),
             default_profile: None,
             new_tab_cwd: NewTabCwd::default(),
             default_cwd: None,
             custom_key_binds: BTreeMap::new(),
-            settings_drawer_width: None,
             status_bar_enabled: true,
             status_bar_show_process: true,
             status_bar_show_path: true,
@@ -627,18 +716,29 @@ impl Default for DropTermConfig {
             status_bar_show_progress: true,
             status_bar_show_program_status: true,
             status_bar_show_scrollback: true,
+            status_script_segments: None,
+            panel_rail_enabled: false,
             tab_bar_border: true,
             status_bar_border: true,
             status_bar_activity_mark: true,
-            autosuggestions_enabled: true,
+            input_mode: InputMode::default(),
+            input_ghost: true,
+            input_menu: true,
+            input_auto_popup: true,
+            input_descriptions: true,
+            input_badges: true,
+            input_icons: true,
+            input_argument_hint: true,
+            input_compact_rows: false,
             autosuggestions_paths_enabled: true,
             autosuggestions_commands_enabled: true,
-            autosuggestions_menu_enabled: true,
-            autosuggestions_menu_auto: false,
+            autosuggestions_history_context: true,
             autosuggestions_delay_ms: 0,
             autosuggestions_aliases: HashMap::new(),
             autosuggestions_completions_extended: true,
             images_enabled: true,
+            onboarding_dismissed: false,
+            shell_integration: true,
         }
     }
 }

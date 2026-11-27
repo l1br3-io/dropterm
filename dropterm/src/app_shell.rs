@@ -57,25 +57,40 @@ use crate::cli;
 use crate::executor::macos::{Action, PopUpExecutor as ShellExecutor};
 #[cfg(target_os = "linux")]
 use crate::executor::{Action, GpuiExecutor as ShellExecutor};
+use crate::panels::{DEFAULT_RAIL_WIDTH, OverlayPanel, PanelContainer, PanelRail};
 use crate::status_bar;
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
 
 // The close-confirm modal's Escape (bound in the `close-confirm`
-// key context; every other key the modal holds is swallowed — no
+// key context; the modal's Tab and Enter ride its own key-down
+// listener — the verbs — and every other key is swallowed — no
 // binds fire, nothing types).
-gpui::actions!(dropterm_gpui, [DismissCloseConfirm, DismissSettings]);
+gpui::actions!(
+    dropterm_gpui,
+    [
+        DismissCloseConfirm,
+        DismissSettings,
+        DismissPalette,
+        DismissDialog
+    ]
+);
 
 /// The modal callback shape: the dismissal paths hand the shell both
 /// halves the strip's callbacks get.
 type ModalFn = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The settings drawer's resize-handle drag closures' shapes
-/// (drawer-resize): the press, move, and release handlers the
-/// overlay threads through to the shell.
-type DrawerDownFn = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App)>;
-type DrawerMoveFn = Box<dyn Fn(&gpui::MouseMoveEvent, &mut Window, &mut gpui::App)>;
-type DrawerUpFn = Box<dyn Fn(&gpui::MouseUpEvent, &mut Window, &mut gpui::App)>;
+/// The modal's key-down sink: every keystroke the `close-confirm`
+/// context sees while the modal holds the keyboard — Tab cycles the
+/// armed verb, Enter presses it, the rest dies on the path. The
+/// three references ride their own lifetimes: the sink hands itself
+/// straight to `on_key_down`'s `for<'a, 'b, 'c>` bound.
+type ModalKeyFn =
+    std::rc::Rc<dyn for<'a, 'b, 'c> Fn(&'a gpui::KeyDownEvent, &'b mut Window, &'c mut App)>;
+
+/// The confirm modal's verb count — the row's shape and the keyboard
+/// cycle's bound move together (0 cancel, 1 proceed).
+const CLOSE_CONFIRM_VERBS: usize = 2;
 
 /// The evidence walks' deterministic exit (a scaffold affordance, not
 /// a feature): `DROPTERM_EXIT_AFTER_MS`, read once at boot. Unset —
@@ -153,17 +168,39 @@ struct RenameEdit {
 /// generator and the pane read from a config — the glue chain's name,
 /// mode, and colors in one value, resolved at the echo so the tick's
 /// apply is pure application.
-struct ResolvedTheme {
+pub(crate) struct ResolvedTheme {
     name: String,
     dark: bool,
-    colors: alacritty_terminal::term::color::Colors,
+    pub(crate) colors: alacritty_terminal::term::color::Colors,
+}
+
+/// A comparable copy of a resolved [`ResolvedTheme::colors`] for the
+/// theme identity: `Colors` itself derives no `PartialEq`, so the
+/// identity carries the slot-for-slot copy instead (built once per
+/// resolution, compared without allocation).
+type ThemeColors =
+    [Option<alacritty_terminal::vte::ansi::Rgb>; alacritty_terminal::term::color::COUNT];
+
+/// Copy a resolved palette slot for slot — the identity's colors arm.
+fn theme_colors(colors: &alacritty_terminal::term::color::Colors) -> ThemeColors {
+    let mut slots = [None; alacritty_terminal::term::color::COUNT];
+    for (slot, cell) in slots.iter_mut().enumerate() {
+        *cell = colors[slot];
+    }
+    slots
 }
 
 /// Resolve a config's theme (gpui-theme Task 2): the same glue chain
 /// the pane's [`view::boot_colors`] runs — `System` follows the real
 /// OS mode the system-mode cell holds (theme-defaults td-2) — plus
-/// the scheme name and mode [`crate::theme_gen`] wants.
-fn resolve_theme(config: &DropTermConfig) -> ResolvedTheme {
+/// the scheme name and mode [`crate::theme_gen`] wants. The user
+/// schemes ride in from the shell's holder (theme-files F2): a
+/// stored user-scheme name resolves through them here exactly as at
+/// every pane spawn.
+pub(crate) fn resolve_theme(
+    config: &DropTermConfig,
+    user_schemes: &[dropterm::core::theme_files::UserScheme],
+) -> ResolvedTheme {
     let dark = dropterm::core::theme_glue::effective_is_dark(
         config.theme_preference,
         dropterm::core::system_mode::is_dark(),
@@ -174,19 +211,23 @@ fn resolve_theme(config: &DropTermConfig) -> ResolvedTheme {
             &config.color_scheme_dark,
             &config.color_scheme_light,
             dark,
+            user_schemes,
         )
         .to_string(),
         dark,
-        colors: dropterm::core::theme_glue::effective_colors(config, None, dark),
+        colors: dropterm::core::theme_glue::effective_colors(config, None, dark, user_schemes),
     }
 }
 
 /// The applied-theme identity a config resolves to (gpui-theme Task
-/// 2's change detector): scheme name plus mode. A config echo whose
-/// identity matches the applied one re-themes nothing; geometry-only
-/// edits never touch the theme.
-fn theme_identity(theme: &ResolvedTheme) -> (String, bool) {
-    (theme.name.clone(), theme.dark)
+/// 2's change detector): scheme name plus mode — plus the resolved
+/// palette (theme-files F2): a user scheme file edited in place, or
+/// deleted and falling back, keeps its name and mode, so the colors
+/// must carry the change or the stage/apply machine would swallow
+/// it. A config echo whose identity matches the applied one
+/// re-themes nothing; geometry-only edits never touch the theme path.
+fn theme_identity(theme: &ResolvedTheme) -> (String, bool, ThemeColors) {
+    (theme.name.clone(), theme.dark, theme_colors(&theme.colors))
 }
 
 /// Apply a resolved theme through C4's sanctioned route (gpui-theme
@@ -226,8 +267,50 @@ fn apply_resolved_theme(cx: &mut App, theme: &ResolvedTheme) {
 /// theme and apply it before any window opens — also the kill
 /// check's entry onto the same route, so its chrome evidences the
 /// real path.
-pub(crate) fn apply_kit_theme(cx: &mut App, config: &DropTermConfig) {
-    apply_resolved_theme(cx, &resolve_theme(config));
+pub(crate) fn apply_kit_theme(
+    cx: &mut App,
+    config: &DropTermConfig,
+    user_schemes: &[dropterm::core::theme_files::UserScheme],
+) {
+    apply_resolved_theme(cx, &resolve_theme(config, user_schemes));
+}
+
+/// The global-summon snapshot's cold-start load (global-toggle-
+/// guidance spec): the session family off `XDG_CURRENT_DESKTOP` and
+/// the COSMIC custom map's own-stem toggle chords. Absent files,
+/// unreadable paths, and unparseable maps all answer the empty
+/// snapshot — the Global row's guidance and the onboarding's decision
+/// degrade, never an error surface. Env-and-filesystem glue around
+/// core's pure model (its tests pin every decision). The onboarding's
+/// "Check again" and the confirmation refresh call it again.
+pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
+    use dropterm::core::global_shortcut as gs;
+    let environment = gs::detect_environment(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
+    let mut display = Vec::new();
+    let mut marker = false;
+    if environment == gs::Environment::Cosmic {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let loaded = match home {
+            Some(home) => gs::read_custom(&gs::custom_shortcuts_path(&home)),
+            None => gs::ReadCustom::Absent,
+        };
+        if let gs::ReadCustom::Loaded(shortcuts) = loaded {
+            let stem = gs::own_exe_stem().unwrap_or_default();
+            display = gs::summon_entries(&shortcuts, &stem)
+                .iter()
+                .map(gs::binding_display)
+                .collect();
+            marker = shortcuts
+                .0
+                .iter()
+                .any(|(binding, value)| gs::is_marker(binding, value, &stem));
+        }
+    }
+    crate::settings::SummonSnapshot {
+        environment,
+        display,
+        marker,
+    }
 }
 
 /// The shell view: the shaped window's root. Owns the decision layer,
@@ -284,8 +367,20 @@ pub(crate) struct Shell {
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
     /// by path — the drawer's own state shape.
-    images_open: bool,
-    images_armed: Option<std::path::PathBuf>,
+    /// The images panel behind its container (panel-containers PC2):
+    /// the open door, the armed delete row — the model's state, the
+    /// shell's transitions.
+    images_panel: PanelContainer,
+    /// The right edge rail (panel-containers PC3): the declared,
+    /// dormant container `panel-slot` docks into — sized by the
+    /// shared per-edge memory, standing only behind the config gate.
+    rail: PanelContainer,
+    /// The live panel views' sync rows (panel-slot): the registry's
+    /// truth, the rail's titled sections' input.
+    panel_views: Vec<dropterm::core::lua_host::PanelViewRow>,
+    /// The right rail's ask/drain state (panel-slot): the sections'
+    /// store and the one cadence's bookkeeping.
+    panel_rail: PanelRail,
     images_thumbs: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
     /// The fleet's size, published for the dbus mirror's `TabCount`
     /// (py-5): written at every fleet change, mirrored by the served
@@ -299,6 +394,13 @@ pub(crate) struct Shell {
     /// `new-tab` keep startup application (the degraded tab verbs
     /// never reach here — `startup_action` already collapsed them).
     pending_startup: Option<cli::Action>,
+    /// The startup mark's once-guard (plugin-manifest spec): the
+    /// first painted frame's pump sends the `StartupMark` command —
+    /// boot-to-frame milliseconds, the 50 ms window's measure — and
+    /// never again. Gated on the plugins dir having stood at boot
+    /// (the `lua_bus` gate), so a no-plugins session keeps the
+    /// quiet-by-default pin: no mark, no spawn, no log.
+    startup_marked: bool,
     /// The drawer's tabs (gpui-tabs Task 1): plain records through
     /// core's model — the strip renders from this list.
     tabs: tab_bar::TabList,
@@ -323,8 +425,16 @@ pub(crate) struct Shell {
     pane_signals: Receiver<view::PaneSignal>,
     /// The applied theme identity (gpui-theme Task 2): the config
     /// echo's change detector — an edit whose identity matches the
-    /// applied one re-themes nothing.
-    theme: (String, bool),
+    /// applied one re-themes nothing. The colors ride along
+    /// (theme-files F2): a user scheme file's content can change
+    /// under a constant name and mode.
+    theme: (String, bool, ThemeColors),
+    /// The user schemes loaded from the config dir's `themes/`
+    /// (theme-files F2): scanned at boot, rescanned on every config
+    /// echo (the themes watch feeds the same channel), and read by
+    /// every spawn, theme resolution, and picker surface through the
+    /// merged registry.
+    pub(crate) user_schemes: Vec<dropterm::core::theme_files::UserScheme>,
     /// A scheme edit awaiting the tick's apply point (the Kit's
     /// tokens and the pane's colors re-apply before the next frame).
     pending_theme: Option<ResolvedTheme>,
@@ -363,13 +473,26 @@ pub(crate) struct Shell {
     /// The open inline rename, if any (double-click or the menu's
     /// Rename row).
     rename: Option<RenameEdit>,
-    /// The settings drawer's shell-owned state (gpui-chrome Task 2):
-    /// open flag, page, drafts buffer, and the echo-refresh guard in
-    /// one cohesive state; the Kit's stateful controls live on the
-    /// drawer entity built at open and held here (the capture's focus
-    /// hand-off needs the handle).
-    pub(crate) settings: crate::drawer::SettingsState,
-    pub(crate) settings_drawer: Option<gpui::Entity<crate::drawer::SettingsDrawer>>,
+    /// The settings window's shell-owned state (settings-window
+    /// SW3): open flag, page, drafts buffer, and the echo-refresh
+    /// guard in one cohesive state; the Kit's stateful controls live
+    /// on the window's view, whose entity the window itself owns.
+    pub(crate) settings: crate::settings::SettingsState,
+    /// The open Settings window's handle (settings-window SW3): one
+    /// window per process, so a trigger while open switches the page
+    /// and activates; every close route meets in
+    /// [`Shell::settings_window_closed`] through the App's
+    /// single-subscriber `on_window_closed`.
+    pub(crate) settings_window: Option<gpui::AnyWindowHandle>,
+    /// The close cause set before a removal (settings-window SW2's
+    /// [`dropterm::core::settings::CloseCause`]): a user close
+    /// returns the terminal, a supersede queues nothing. The
+    /// observer consumes it; unset means the compositor's ✕ — a
+    /// user close.
+    pub(crate) settings_close_cause: Option<dropterm::core::settings::CloseCause>,
+    /// The close watcher's subscription (settings-window SW3), held
+    /// so the registration never unsubscribes.
+    pub(crate) settings_close_watcher_subscription: Option<gpui::Subscription>,
     /// The drawer's capture-focus handle, owned here so an armed
     /// capture's focus hand-off never reads the drawer entity from
     /// inside a shell update (the gc2 walk's reentrancy class).
@@ -390,6 +513,45 @@ pub(crate) struct Shell {
     /// the modal waits (the pane's render-time claim defers to it),
     /// handed back to the active pane when the decision resolves.
     modal_focus: gpui::FocusHandle,
+    /// The confirm modal's armed verb (`None` while the modal's
+    /// container holds the keyboard itself): Tab cycles, Enter
+    /// presses — the dialog slot's own shape. Reset at every arm and
+    /// every resolution, so a fresh modal opens unarmed.
+    close_confirm_focused: Option<usize>,
+    /// The command palette (command-palette spec): `Some` while the
+    /// palette stands open — the entity is built at open over a fresh
+    /// compose (the live inputs read at open: tab titles, profile
+    /// list, scheme names, custom binds), dropped at every dismissal,
+    /// and cleared at every show (`reset_show_watch`), so the palette
+    /// dies with the surface and never re-opens on show. The keyboard
+    /// lives on the palette's own list handle; the pane's claim
+    /// defers to any holder.
+    pub(crate) palette: Option<gpui::Entity<crate::palette::Palette>>,
+    /// The open dialog (dialog-slot spec): the script-opened modal —
+    /// one live seat, the second open replacing the first, logged.
+    pub(crate) dialog: Option<gpui::Entity<crate::dialog_slot::DialogSlot>>,
+    /// A departed dialog's focus handle: the render's repair reads it
+    /// the palette's own way.
+    dialog_focus: Option<gpui::FocusHandle>,
+    /// The close-time repair slot (the palette's shape: captured at
+    /// open, moved at close, consumed by the render).
+    dialog_focus_repair: Option<gpui::FocusHandle>,
+    /// The drain's landed spec, waiting for the render's mount: the
+    /// pump has no window, and the entity's focus work is the
+    /// first-paint repair's own (sr-1: window work never runs in the
+    /// pump; the mount carries none — creation only).
+    pending_dialog: Option<dropterm::core::slots::DialogSpec>,
+    /// A dismissed palette's departed list handle: the render's
+    /// repair hands the keyboard back to the active pane while the
+    /// dead handle holds it — the rename input's own repair shape.
+    palette_focus_repair: Option<gpui::FocusHandle>,
+    /// The open palette's list handle, captured once at open — the
+    /// close path's repair source. Captured there because the close
+    /// itself cannot read: the blur dismissal runs inside the
+    /// palette's own entity update, where a read panics (the walk's
+    /// `cannot read dropterm::palette::Palette while it is already
+    /// being updated` abort).
+    palette_focus: Option<gpui::FocusHandle>,
     exit_at: Option<Instant>,
     /// When an explicit quit landed (tray Task T2: a forwarded `quit`
     /// verb or the tray's Quit mapped onto it): the session already
@@ -403,6 +565,23 @@ pub(crate) struct Shell {
     /// queue's own action through [`tray_verb`] — the render loop
     /// never calls into the tray, the channel is the only bridge.
     tray_actions: Receiver<crate::tray::TrayAction>,
+    /// The Lua plugin host (lua-host Task L4): constructed at boot
+    /// as channels only — the host thread spawns on the first work
+    /// item (spec assumption 4: first event, first query, first
+    /// watcher wake), never at boot. v1's events are all
+    /// `dropterm:` log lines drained on the tick.
+    lua_host: dropterm::core::lua_host::LuaHost,
+    /// The pane-side Lua inlet every pane handoff clones (event-hooks
+    /// spec): `Some` exactly when the plugins dir stood at boot;
+    /// `None` — the no-plugins norm — keeps every pane off the
+    /// channel, so the host never spawns and the session stays
+    /// byte-identical.
+    lua_bus: Option<dropterm::core::lua_host::LuaHostHandle>,
+    /// The focus flips awaiting their tick ride (event-hooks spec,
+    /// EH2): `(gained?, tab)` captured at the render's activation
+    /// transition, forwarded once per flip by the pump — never from
+    /// render itself. Empty unless the dir-gate stood.
+    lua_focus_flips: Vec<(bool, TabId)>,
     /// When a focus-loss hide last hid the surface (the tray-click
     /// fix): the click that activates the tray unfocuses a shown
     /// surface, so [`tray_toggle_swallowed`] can pair the two halves
@@ -471,6 +650,55 @@ pub(crate) struct Shell {
     /// The command timer's last logged state (the boundary rows'
     /// change detector).
     status_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
+    /// The script segments' live state (status-segments spec): the
+    /// registry, the resolved slots, the outbound token, and the
+    /// requery decision — the tick's drain feeds it and
+    /// `refresh_status_band` renders and requeries through it. Empty
+    /// by construction with no plugins dir (the host never spawns,
+    /// the registry never reports, the band stays today's).
+    status_scripts: status::ScriptSegmentsState,
+    /// The tab-title asks' live state (tab-titles spec): the provider
+    /// gate, the seen-id spawn detection, the outbound token, and the
+    /// boot arm — `sync_tab_titles` asks through it and the tick's
+    /// drain lands replies through it. Idle by construction with no
+    /// plugins dir (no provider ever reports, no ask ever fires).
+    tab_titles: dropterm::core::tabs::TabTitleAsks,
+    /// The live script-command set (script-commands spec): the
+    /// declared + runtime merge, one seat per slug (plugin-manifest
+    /// advertising) — the keybind editor's rows and the palette's
+    /// `ScriptCommands` section read it. Empty by construction with
+    /// no plugins dir; empty after a reload into no commands — rows
+    /// exist only for live or declared commands, while persisted
+    /// `script/<name>` bindings stay in the file, inert.
+    pub(crate) script_commands: Vec<dropterm::core::keybinds::CommandRow>,
+    /// The runtime half of that merge: the host's sync reports,
+    /// verbatim — re-merged against the declared set on every
+    /// manifest rescan without touching the host.
+    runtime_script_commands: Vec<dropterm::core::keybinds::CommandRow>,
+    /// The manifest scan's registry (plugin-manifest advertising):
+    /// PM1's pure scan at boot, re-run on the watcher's shell-side
+    /// wake — the declared commands' and (PM5) the settings rows'
+    /// source. No interpreter, ever.
+    pub(crate) plugin_manifests: Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
+    /// The settings store's current values (plugin-manifest PM4):
+    /// read at boot, held here, pushed to the host at the mark and
+    /// after every settings save (PM5's editors update this before
+    /// their write). The window is the store's only writer.
+    pub(crate) plugin_settings_values: dropterm::core::plugins_manifest::StoreValues,
+    /// The Plugins page editors' inline errors (plugin-manifest PM5):
+    /// `(plugin id, row key)` → the message, set by a rejected write
+    /// and cleared by the next accepted one. Pure display state.
+    plugin_setting_errors: std::collections::BTreeMap<(String, String), String>,
+    /// The style engine (style-engine SE2): the one `StyleSet` every
+    /// painter resolves through — the builtin layer set here at boot,
+    /// the manifest and runtime sheets fed from SE3 on. The views
+    /// borrow it per frame; the sources mutate it between frames.
+    pub(crate) style_engine:
+        std::rc::Rc<std::cell::RefCell<dropterm::core::style_engine::StyleSet>>,
+    /// The watcher's shell-side wake (plugin-manifest): the same
+    /// notify callback that queues the host's `Reload` pings this
+    /// channel; the pump drains it into [`Self::rescan_manifests`].
+    manifest_wake: Receiver<()>,
     /// The completions table's shared load (gpui-parity Task 1): the
     /// loaded table beside the channel its background loads land on —
     /// `None` is the loading placeholder the panes carry.
@@ -632,16 +860,78 @@ struct StatusMenu {
     _subscription: Subscription,
 }
 
+/// The plugin rail's surface pair (panel-containers PC3 + panel-slot):
+/// the declared right rail at the shared memory's default, and the
+/// state fresh.
+/// The plugin surfaces' construction (panel-containers PC2/PC3 +
+/// panel-slot): the images panel behind its container, the declared
+/// right rail at the shared memory's default, and the rail state
+/// fresh.
+fn plugin_surfaces() -> (PanelContainer, PanelContainer, PanelRail) {
+    (
+        PanelContainer::Overlay(OverlayPanel::default()),
+        PanelContainer::right_rail(DEFAULT_RAIL_WIDTH),
+        PanelRail::default(),
+    )
+}
+
+/// The manifest-declared commands as advertising rows, in dir order —
+/// the scan's registry speaking, no interpreter (plugin-manifest).
+fn declared_command_rows_of(
+    manifests: &[dropterm::core::plugins_manifest::ScannedPlugin],
+) -> Vec<dropterm::core::keybinds::CommandRow> {
+    manifests
+        .iter()
+        .flat_map(|plugin| plugin.commands.iter())
+        .map(|command| dropterm::core::keybinds::CommandRow {
+            name: command.id.clone(),
+            description: command.description.clone(),
+        })
+        .collect()
+}
+
+/// The advertising merge (plugin-manifest spec): the manifest-declared
+/// rows and the host's runtime registrations unify one seat per slug —
+/// the manifest wins the row when a slug stands in both (advertising
+/// is the manifest's job; dispatch is the runtime's, PM2's gate).
+/// Declared rows lead in dir order, the runtime-only seats follow in
+/// registration order — deterministic both ways.
+fn merge_script_command_rows(
+    declared: &[dropterm::core::keybinds::CommandRow],
+    runtime: Vec<dropterm::core::keybinds::CommandRow>,
+) -> Vec<dropterm::core::keybinds::CommandRow> {
+    let mut merged: Vec<dropterm::core::keybinds::CommandRow> = declared.to_vec();
+    for row in runtime {
+        if !merged.iter().any(|seat| seat.name == row.name) {
+            merged.push(row);
+        }
+    }
+    merged
+}
+
 impl Shell {
+    /// The plain strategy's one inputs patch (gnome-window's
+    /// plain-mode ceiling): a toplevel cannot slide itself
+    /// off-screen, so an armed slide would animate content inside a
+    /// static rectangle — the flag dies here, the decision layer's
+    /// own gates doing the work. The config-echo refresh re-applies
+    /// it — `from_config` reads the user's toggle, moot in this mode.
+    fn plain_mode_inputs(mode: Verdict, mut inputs: SurfaceInputs) -> SurfaceInputs {
+        if mode == Verdict::PlainWindow {
+            inputs.slide_animation_enabled = false;
+        }
+        inputs
+    }
+
     #[allow(clippy::too_many_arguments)]
-    // `mode` is the Linux strategy's thread (the two plain-mode
-    // patches below); mac's arm cfgs both away, never reading it or
-    // mutating `inputs`.
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables, unused_mut))]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one struct literal; the boot facts ride their own helpers (plugins_boot_state)"
+    )]
     fn new(
         boot: Instant,
         mode: Verdict,
-        mut inputs: SurfaceInputs,
+        inputs: SurfaceInputs,
         phase: Arc<Mutex<SurfacePhase>>,
         tab_count: Arc<Mutex<u32>>,
         verbs: Receiver<cli::Action>,
@@ -651,7 +941,8 @@ impl Shell {
         config: DropTermConfig,
         signals_tx: std::sync::mpsc::Sender<view::PaneSignal>,
         pane_signals: Receiver<view::PaneSignal>,
-        theme: (String, bool),
+        theme: (String, bool, ThemeColors),
+        user_schemes: Vec<dropterm::core::theme_files::UserScheme>,
         drag_walk: Option<Vec<f32>>,
         config_changes: Receiver<()>,
         modal_focus: gpui::FocusHandle,
@@ -661,8 +952,9 @@ impl Shell {
         specs: SpecsWatch,
         tray_actions: Receiver<crate::tray::TrayAction>,
         executor: ShellExecutor,
+        lua_host: dropterm::core::lua_host::LuaHost,
+        manifest_wake: Receiver<()>,
     ) -> Self {
-        let applied_title_mode = config.tab_title_mode;
         // The plain strategy's one inputs patch: no slide. A toplevel
         // cannot slide itself off-screen (xdg-toplevel has no position
         // API — the spec's plain-mode ceiling), so an armed slide
@@ -673,10 +965,7 @@ impl Shell {
         // destroy-now. The config-echo refresh re-applies it —
         // `from_config` reads the user's toggle, which stays moot in
         // this mode.
-        #[cfg(target_os = "linux")]
-        if mode == Verdict::PlainWindow {
-            inputs.slide_animation_enabled = false;
-        }
+        let inputs = Self::plain_mode_inputs(mode, inputs);
         // The booted fleet baked this opacity into its skins (the
         // live-opacity fix's baseline).
         let rendered_opacity = config.opacity;
@@ -687,6 +976,24 @@ impl Shell {
         // The booted fleet is the session baseline (computed before
         // the struct literal moves the list).
         let session_written = session_shape(&tabs);
+        // The event-hooks gate: the plugins dir standing at
+        // construction is the boot-time fact every pane handoff reads
+        // (a dir that appears mid-run is the next launch's, the
+        // watcher's own rule) — `None` means no pane ever holds an
+        // inlet, and a no-plugins session stays byte-identical.
+        let (
+            lua_bus,
+            status_scripts,
+            tab_titles,
+            script_commands,
+            plugin_manifests,
+            plugin_settings_values,
+        ) = Self::plugins_boot_state(&lua_host);
+        let manifest_rules: Vec<dropterm::core::style_engine::Rule> = plugin_manifests
+            .iter()
+            .flat_map(|plugin| plugin.styles.clone())
+            .collect();
+        let (images_panel, rail, panel_rail) = plugin_surfaces();
         Self {
             boot,
             show_open: boot,
@@ -700,11 +1007,12 @@ impl Shell {
             inputs,
             tabs,
             panes,
+            applied_title_mode: config.tab_title_mode,
             config,
             signals_tx,
-            applied_title_mode,
             pane_signals,
             theme,
+            user_schemes,
             pending_theme: None,
             rendered_opacity,
             pending_opacity: None,
@@ -718,20 +1026,56 @@ impl Shell {
             last_active: None,
             focus_lost: false,
             phase,
-            images_open: false,
-            images_armed: None,
+            images_panel,
+            rail,
+            panel_views: Vec::new(),
+            panel_rail,
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
             pending_startup: Some(startup),
+            startup_marked: false,
+            plugin_manifests,
+            runtime_script_commands: Vec::new(),
+            plugin_settings_values,
+            plugin_setting_errors: std::collections::BTreeMap::new(),
+            style_engine: {
+                let engine = std::rc::Rc::new(std::cell::RefCell::new(
+                    dropterm::core::style_engine::StyleSet::default(),
+                ));
+                let mut builtins = crate::dialog_slot::builtin_rules();
+                builtins.extend(crate::status_bar::builtin_rules());
+                let mut set = engine.borrow_mut();
+                set.set_builtin(builtins);
+                // The manifest sheets stand from boot (style-engine
+                // SE3): the whole scan's rules, dir order — chrome
+                // restyles from launch, no interpreter.
+                set.replace_manifest(manifest_rules);
+                drop(set);
+                engine
+            },
+            manifest_wake,
             measured: Arc::new(Mutex::new(None)),
             pending_close: None,
+            close_confirm_focused: None,
             rename: None,
-            settings: crate::drawer::SettingsState::default(),
-            settings_drawer: None,
+            settings: crate::settings::SettingsState {
+                summon: load_summon_snapshot(),
+                ..crate::settings::SettingsState::default()
+            },
+            settings_window: None,
+            settings_close_cause: None,
+            settings_close_watcher_subscription: None,
             settings_capture_focus: settings_focus,
             rename_focus_repair: None,
             respawn_focus_repair: None,
+            palette: None,
+            palette_focus_repair: None,
+            dialog: None,
+            dialog_focus: None,
+            dialog_focus_repair: None,
+            pending_dialog: None,
+            palette_focus: None,
             modal_focus,
             status: dropterm::core::status::StatusSegments::default(),
             status_clock: None,
@@ -746,12 +1090,18 @@ impl Shell {
             status_menu: None,
             was_hidden: true,
             status_timer_logged: (false, None, None),
+            status_scripts,
+            tab_titles,
+            script_commands,
             hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
                 .ok()
                 .map(|host| host.trim().to_string()),
             exit_at: exit_after.map(|after| boot + after),
             quit_at: None,
             tray_actions,
+            lua_host,
+            lua_bus,
+            lua_focus_flips: Vec::new(),
             focus_loss_hide_at: None,
             specs,
             session_save: dropterm::core::session::SessionSave::default(),
@@ -762,6 +1112,69 @@ impl Shell {
             mem: dropterm::core::mem::Sampler::new(&dropterm::core::mem::state_dir()),
             tick_n: 0,
         }
+    }
+
+    /// The plugins-dir boot facts, read once at construction: the bus
+    /// inlet (`None` when no plugins dir stood at boot — a dir that
+    /// appears mid-run is the next launch's, the watcher's own rule),
+    /// the status boot query (SG1), the tab-title boot ask (TT2), and
+    /// the manifest scan with its advertising rows (plugin-manifest) —
+    /// pure data over PM1's module, no interpreter and no host wake,
+    /// so a no-plugins boot stays byte-identical (a missing dir scans
+    /// silent-empty).
+    fn plugins_boot_state(
+        lua_host: &dropterm::core::lua_host::LuaHost,
+    ) -> (
+        Option<dropterm::core::lua_host::LuaHostHandle>,
+        status::ScriptSegmentsState,
+        dropterm::core::tabs::TabTitleAsks,
+        Vec<dropterm::core::keybinds::CommandRow>,
+        Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
+        dropterm::core::plugins_manifest::StoreValues,
+    ) {
+        let stood = lua_host.plugins_dir().exists();
+        let lua_bus = stood.then(|| lua_host.handle());
+        let mut scripts = status::ScriptSegmentsState::default();
+        let mut asks = dropterm::core::tabs::TabTitleAsks::default();
+        if stood {
+            scripts.arm_boot_query();
+        }
+        if stood {
+            asks.arm_boot_ask();
+        }
+        let scan = dropterm::core::plugins_manifest::scan(lua_host.plugins_dir());
+        let plugin_manifests = scan.plugins;
+        for line in &scan.logs {
+            println!("dropterm: plugins: {line}");
+        }
+        // The advertising rows stand from boot: the declared set merged
+        // over the empty runtime set — the initial state, not a change
+        // event, so no registry log line rides it.
+        let script_commands =
+            merge_script_command_rows(&declared_command_rows_of(&plugin_manifests), Vec::new());
+        // The settings store's launch read (plugin-manifest PM4):
+        // tolerant, next-launch semantics — the file is read here and
+        // pushed once at the first pump's mark, never watched. One
+        // line when it carries values, the launch's observable step.
+        let store_path = dropterm::core::config::store::store_dir()
+            .join(dropterm::core::plugins_manifest::STORE_FILE_NAME);
+        let (plugin_settings_values, store_logs) =
+            dropterm::core::plugins_manifest::read_store(&store_path);
+        for line in store_logs {
+            println!("dropterm: plugins: {line}");
+        }
+        if !plugin_settings_values.is_empty() {
+            let ids: Vec<&String> = plugin_settings_values.keys().collect();
+            println!("dropterm: plugins: settings store loaded for {ids:?}");
+        }
+        (
+            lua_bus,
+            scripts,
+            asks,
+            script_commands,
+            plugin_manifests,
+            plugin_settings_values,
+        )
     }
 
     /// The probe's granted-bounds slot, cloned into each measuring
@@ -831,6 +1244,64 @@ impl Shell {
     /// draws its root synchronously, and drawing the Shell while this
     /// entity is mid-update panics ("already being updated" — the
     /// first walk's lesson, made structural).
+    /// The activation loss's focus-loss decision (the config gate
+    /// plus the machine's focus latch — only a `LayerFocused`-class
+    /// GAINED ever armed it), then the hide funnel when it fires.
+    fn focus_loss_tick(&mut self, actions: &mut Vec<Action>) {
+        if !self.focus_lost {
+            return;
+        }
+        self.focus_lost = false;
+        if let SurfaceState::Shown(handle) = self.machine.state
+            && dropterm::core::surface_lifecycle::layer_unfocused_acts_on(
+                &self.machine.state,
+                handle,
+            )
+        {
+            let (report_unfocus, hide) = self.machine.decide_focus_loss(self.inputs);
+            println!(
+                "dropterm: activation lost while shown -> focus-loss decision \
+                 (report_unfocus={report_unfocus}, hide={hide}) at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            if hide {
+                // Stamped for the tray-click fix: the tray Toggle
+                // that can follow this hide within the same click
+                // consults the timestamp ([`tray_toggle_swallowed`]).
+                self.focus_loss_hide_at = Some(Instant::now());
+                let intents = self.machine.decide_hide(self.inputs);
+                self.execute_into(intents, actions);
+            }
+        }
+    }
+
+    /// The rail row's press (panel-slot PS3): the registry is the
+    /// truth about who answers — a registered view's press routes
+    /// its slot-event, a reloaded-away view's press costs one line
+    /// and nothing else.
+    fn panel_row_pressed(&self, view_id: &str, row_id: &str) {
+        match self.panel_rail.press_event(view_id, row_id) {
+            Some(event) => self.emit_slot_event(&event),
+            None => println!(
+                "dropterm: plugins: panel press dropped: view '{view_id}' is not registered"
+            ),
+        }
+    }
+
+    /// The rail's one cadence (panel-slot): the requery decision
+    /// fires the ask at the tick's App-level point, the send itself
+    /// the shell's (never blocking).
+    fn panel_ask_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if let Some(token) = self.panel_rail.requery_due(now) {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::PanelAsk {
+                    token,
+                    views: self.panel_rail.due_views(),
+                });
+        }
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
         self.tick_system_mode();
@@ -852,6 +1323,26 @@ impl Shell {
                 self.boot.elapsed().as_millis()
             );
             self.dispatch(cx, startup, &mut actions, &mut tab_verbs);
+        }
+        // The startup mark (plugin-manifest spec): the first painted
+        // frame's pump is the anchor — boot-to-frame milliseconds, the
+        // 50 ms window's measure, sent once and only when the plugins
+        // dir stood at boot (the lua_bus gate; a no-plugins session
+        // keeps the quiet-by-default pin). The mark is the host's
+        // first work item when it stands, so `on_startup_finished`
+        // plugins load past this point in either direction of the
+        // ruled branch.
+        if self.lua_bus.is_some() && !self.startup_marked {
+            self.startup_marked = true;
+            // The settings push rides the mark's guard (plugin-manifest
+            // PM4): the values cross first, so the mark's own loads —
+            // an `on_startup` handler's first dispatch included —
+            // resolve against them.
+            self.push_plugin_settings();
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::StartupMark {
+                    elapsed_ms: u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX),
+                });
         }
         while let Ok(action) = self.verbs.try_recv() {
             self.dispatch(cx, action, &mut actions, &mut tab_verbs);
@@ -901,38 +1392,47 @@ impl Shell {
         while let Ok(signal) = self.pane_signals.try_recv() {
             self.apply_pane_signal(signal, cx, &mut actions, &mut exited);
         }
+        // The Lua host's outbound stream (lua-host Task L4): one
+        // try_recv drain beside the tray/pane channels — the log
+        // lines sink to println, the surface every other dropterm:
+        // line already uses, and the segment replies land in the
+        // shell's live state (status-segments spec, task SG2). Either
+        // way the drain never blocks; try_recv on the tick is the
+        // pty-test-gate pin: no waker ever crosses the host thread
+        // into the foreground executor's pump.
+        // The queued focus flips ride the same apply point (EH2),
+        // forwarded before the drain so a handler's own print lands
+        // in this tick's drain.
+        self.forward_lua_focus_flips();
+        // The dialog's focus escape (dialog-slot): the dialog's own
+        // render latched it, the pump closes — the seat and the
+        // repair, never a render-time state change (sr-1).
+        let escaped = self
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.read(cx).focus_escaped());
+        if escaped && self.close_dialog_quiet() {
+            cx.notify();
+        }
+        self.drain_lua_host(cx);
+        // The watcher's shell-side wake (plugin-manifest): the same
+        // notify burst that queued the host's Reload re-merges the
+        // advertising rows. One rescan per burst — the scan reads
+        // current disk, so every queued follower is redundant (the
+        // Reload arm's own fold rule).
+        if self.manifest_wake.try_recv().is_ok() {
+            while self.manifest_wake.try_recv().is_ok() {}
+            self.rescan_manifests(cx);
+        }
+        self.panel_ask_tick();
         let granted = self.measured.lock().map_or(None, |mut slot| slot.take());
         if let Some(output) = granted {
             self.measured(output, &mut actions);
         }
         // An activation loss while shown: the focus-loss decision
-        // (the config gate plus the machine's focus latch — only a
-        // `LayerFocused`-class GAINED ever armed it), then the hide
+        // (the config gate plus the machine's focus latch), the hide
         // funnel when it fires.
-        if self.focus_lost {
-            self.focus_lost = false;
-            if let SurfaceState::Shown(handle) = self.machine.state
-                && dropterm::core::surface_lifecycle::layer_unfocused_acts_on(
-                    &self.machine.state,
-                    handle,
-                )
-            {
-                let (report_unfocus, hide) = self.machine.decide_focus_loss(self.inputs);
-                println!(
-                    "dropterm: activation lost while shown -> focus-loss decision \
-                     (report_unfocus={report_unfocus}, hide={hide}) at +{}ms",
-                    self.boot.elapsed().as_millis()
-                );
-                if hide {
-                    // Stamped for the tray-click fix: the tray Toggle
-                    // that can follow this hide within the same click
-                    // consults the timestamp ([`tray_toggle_swallowed`]).
-                    self.focus_loss_hide_at = Some(Instant::now());
-                    let intents = self.machine.decide_hide(self.inputs);
-                    self.execute_into(intents, &mut actions);
-                }
-            }
-        }
+        self.focus_loss_tick(&mut actions);
         // The slide clock: parking finished slides is the machine's
         // own truth (an `In` slide rides every shown surface until it
         // parks, and an unparked slide would block reshapes and drags
@@ -991,6 +1491,21 @@ impl Shell {
                 self.clear_status_machine();
                 let intents = self.machine.decide_hide(self.inputs);
                 self.execute_into(intents, actions);
+            }
+            view::PaneSignal::Show => {
+                // The settings return's funnel rule (settings-window
+                // SW2): `show_intent` at the tick, never through
+                // `dispatch` — the sr-1 lesson: terminal effects are
+                // decided at the tick's window point, and the toggle
+                // debounce must not drop a return that follows a
+                // summon quickly. A hidden surface starts its show, a
+                // shown or measuring one is left alone (the guards
+                // decide), the phase is published either way.
+                println!(
+                    "dropterm: pane show signal -> the show funnel at +{}ms",
+                    self.boot.elapsed().as_millis()
+                );
+                self.show_intent(actions);
             }
             view::PaneSignal::Exited(id) => {
                 // A shell exit closes its tab ungated (never the
@@ -1199,6 +1714,15 @@ impl Shell {
         // live at the pane pass below (the libcosmic echo's own
         // re-arm).
         self.specs.arm_reload(&config);
+        // The theme-files rescan (F2): every echo re-reads the themes
+        // dir — the themes watch and the config watch share this
+        // channel — so a dropped, edited, or deleted scheme file is
+        // current before the theme stage compares (and a deleted
+        // worn scheme's GitHub-pair fallback re-themes through the
+        // colors arm of the identity).
+        self.user_schemes = dropterm::core::theme_files::load_dir(
+            &dropterm::core::config::store::store_dir().join("themes"),
+        );
         // gpui-theme Task 2: a scheme edit re-themes — resolved here,
         // applied at the tick's apply point before the next frame.
         // theme-defaults td-2: the funnel is shared with the
@@ -1312,7 +1836,7 @@ impl Shell {
     /// unchanged scheme is not a re-theme) and keeps geometry-only
     /// edits off the theme path.
     fn stage_theme_if_changed(&mut self, config: &DropTermConfig) {
-        let resolved = resolve_theme(config);
+        let resolved = resolve_theme(config, &self.user_schemes);
         let identity = theme_identity(&resolved);
         if identity != self.theme {
             println!(
@@ -1551,10 +2075,23 @@ impl Shell {
                 self.dump_visible_grid(label, cx);
                 match self.machine.state {
                     SurfaceState::Hidden => {
+                        // The supersede rides ahead of the show, the
+                        // same batch rule `show_intent` runs (SW4);
+                        // coexist skips it — the summon leaves the
+                        // window standing.
+                        if self.settings_window.is_some() && !self.config.settings_coexist {
+                            actions.push(Action::CloseSettingsWindow);
+                        }
                         let intents = self.machine.decide_show(self.inputs);
                         self.execute_into(intents, actions);
                     }
                     SurfaceState::Hiding(handle) => {
+                        // Mid-slide reversal: the supersede rides
+                        // ahead, the same batch rule (SW4); the
+                        // coexist skip is `show_intent`'s.
+                        if self.settings_window.is_some() && !self.config.settings_coexist {
+                            actions.push(Action::CloseSettingsWindow);
+                        }
                         let intents = self.machine.decide_reverse_show(handle, self.inputs);
                         self.execute_into(intents, actions);
                     }
@@ -1663,6 +2200,14 @@ impl Shell {
     /// reversal on the live surface, and nothing while already on its
     /// way — the machine's own guards decide.
     fn show_intent(&mut self, actions: &mut Vec<Action>) {
+        // The exclusive pair's other half (settings-window SW4): a
+        // show request while the window stands supersedes it — the
+        // close rides ahead of the surface's own actions in the same
+        // batch, and the superseded close queues no return. Coexist
+        // skips the supersede: both windows stand together.
+        if self.settings_window.is_some() && !self.config.settings_coexist {
+            actions.push(Action::CloseSettingsWindow);
+        }
         match self.machine.state {
             SurfaceState::Hidden => {
                 let intents = self.machine.decide_show(self.inputs);
@@ -1730,6 +2275,46 @@ struct Pumped {
     quit: bool,
 }
 
+/// The cold-boot onboarding consultation (summon-onboarding spec,
+/// walked into at 2026-11-23's settings-window handoff): the check
+/// reads the shell and the open runs at App level — never inside a
+/// shell update, because `open_onboarding` reads the shell's snapshot
+/// itself, and a read while the shell is being updated panics. The
+/// fresh-dev-config boot hit exactly that: nothing bound, the flow
+/// owed, and the old inline `shell.update` call site panicked the
+/// launch before the first frame. Shows while no summon binding
+/// exists and the flow is not retired; a binding through any path
+/// retires it.
+pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>) {
+    let bound = !shell.read(cx).settings.summon.display.is_empty();
+    let dismissed = shell.read(cx).config.onboarding_dismissed;
+    if dropterm::core::global_shortcut::onboarding_should_show(bound, dismissed) {
+        crate::onboarding::open_onboarding(cx, shell.clone(), crate::onboarding::Origin::FirstRun);
+    }
+}
+
+/// The Settings window's close watcher (settings-window SW3): the
+/// App's single-subscriber `on_window_closed` slot, so any later
+/// window-close need must go through this dispatcher. The reset runs
+/// here — App level, no shell update on the stack — because
+/// `remove_window` fired it. Registered once at boot; the test
+/// scaffold registers the same watcher.
+pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell>) {
+    let owned = shell.clone();
+    let watcher = cx.on_window_closed(move |cx, id| {
+        let is_settings =
+            matches!(owned.read(cx).settings_window, Some(handle) if handle.window_id() == id);
+        if is_settings {
+            owned.update(cx, Shell::settings_window_closed);
+        }
+    });
+    // The subscription unsubscribes on drop, so it lives on the shell
+    // for the app's lifetime.
+    shell.update(cx, |shell, _| {
+        shell.settings_close_watcher_subscription = Some(watcher);
+    });
+}
+
 /// The tray drain's one mapping (tray Task T3): the tray port's
 /// neutral vocabulary onto the verb queue's own actions — Help maps
 /// to nothing yet, because the shipped menu carries no Help item
@@ -1739,7 +2324,7 @@ fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
         crate::tray::TrayAction::Quit => Some(cli::Action::Quit),
-        crate::tray::TrayAction::Help => None,
+        crate::tray::TrayAction::About => None,
     }
 }
 
@@ -1843,6 +2428,13 @@ fn reset_show_watch(cx: &mut App, shell: &Entity<Shell>) {
         // window (the toggle-show flash of 2026-11-18). A fresh open
         // starts seatless, exactly like the first boot show.
         shell.last_active = None;
+        // The palette dies with the surface (command-palette spec):
+        // a palette open at hide is gone at the next show, never
+        // re-opening over the resurrected band.
+        shell.palette = None;
+        // The dialog dies with the surface too: a dialog open at hide
+        // is gone at the next show (the palette's own rule).
+        shell.dialog = None;
     });
 }
 
@@ -1901,6 +2493,10 @@ fn open_shaped_window(
 /// layer-shell action list's apply (macos-surface ms-2's split: the
 /// PopUp twin lives below).
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the tick's whole apply surface — one arm per window action, the walks read them in order"
+)]
 fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     match action {
         Action::OpenMeasuring { handle, options } => {
@@ -1997,6 +2593,23 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
                 shell.read(cx).boot.elapsed().as_millis()
             );
         }
+        Action::CloseSettingsWindow => {
+            // The supersede (settings-window SW4): the cause in one
+            // short shell update, the removal at App level — the
+            // observer's reset runs with no borrow on the stack, and
+            // the `Superseded` cause queues no return.
+            if let Some(handle) = shell.read(cx).settings_window {
+                shell.update(cx, |shell, _| {
+                    shell.settings_close_cause =
+                        Some(dropterm::core::settings::CloseCause::Superseded);
+                });
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                println!(
+                    "dropterm: settings window superseded by the show at +{}ms",
+                    shell.read(cx).boot.elapsed().as_millis()
+                );
+            }
+        }
         Action::OpenAbout => {
             // The tray's Help (tray Task T4): the About window, opened
             // here like every window — never inside a shell update. A
@@ -2026,7 +2639,8 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
 
 /// The `PopUp` action list's apply — the mac twin of the layer-shell
 /// apply above (macos-surface ms-2's split): the same
-/// open/swap/remove/focus shapes against `WindowKind::PopUp`
+/// open/swap/remove/close-settings/focus shapes against
+/// `WindowKind::PopUp`
 /// windows, with the mac vocabulary's own simplifications — the
 /// resize carries concrete pixels on both axes (no compositor-fill
 /// convention exists here), and neither a measuring window nor an
@@ -2089,6 +2703,23 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
                 shell.read(cx).boot.elapsed().as_millis()
             );
         }
+        Action::CloseSettingsWindow => {
+            // The supersede (settings-window SW4): the cause in one
+            // short shell update, the removal at App level — the
+            // observer's reset runs with no borrow on the stack, and
+            // the `Superseded` cause queues no return.
+            if let Some(handle) = shell.read(cx).settings_window {
+                shell.update(cx, |shell, _| {
+                    shell.settings_close_cause =
+                        Some(dropterm::core::settings::CloseCause::Superseded);
+                });
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                println!(
+                    "dropterm: settings window superseded by the show at +{}ms",
+                    shell.read(cx).boot.elapsed().as_millis()
+                );
+            }
+        }
         Action::FocusTerminal { handle } => {
             // The linux twin's row: the pane holds the keyboard by
             // construction, and on mac the open-time makeKey is the
@@ -2103,6 +2734,70 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
 }
 
 impl Shell {
+    /// The render poll's activation transition (event-hooks spec,
+    /// EH2, rides it): the keyboard/focus-loss wiring the render
+    /// always owned, plus one queued Lua flip per real transition —
+    /// `focus-gained` with the newly active tab, `focus-lost` with
+    /// the one that lost — captured here at the flip and forwarded
+    /// on the tick ([`Self::forward_lua_focus_flips`]), never from
+    /// render itself. A first-ever LOST is no flip of anything
+    /// gained (the seatless rest state reads LOST every frame
+    /// without ever having gained).
+    fn note_activation(&mut self, active: bool) {
+        let prev = self.last_active;
+        if prev == Some(active) {
+            return;
+        }
+        println!(
+            "dropterm: activation {} at +{}ms (frame {}) — the keyboard re-grab \
+             evidence",
+            if active { "GAINED" } else { "LOST" },
+            self.boot.elapsed().as_millis(),
+            self.frames
+        );
+        // The transition itself carries both halves of the
+        // focus-loss wiring: GAINED arms the machine's focus latch
+        // (the `LayerFocused` analog), a LOST that leaves a shown
+        // surface queues the focus-loss decision for the tick —
+        // never the seatless rest state, which reads LOST every
+        // frame without ever having gained.
+        if active {
+            self.machine.focused = true;
+        } else if activation_loss_queues(prev, active) {
+            self.focus_lost = true;
+        }
+        self.last_active = Some(active);
+        // The bus flip: one queue entry per real transition — a gain
+        // is any move to active, a loss only a fall from a real gain
+        // — and only when the dir-gate's inlet stands (a no-plugins
+        // boot never queues).
+        if self.lua_bus.is_some() {
+            let gained = active && prev != Some(true);
+            let lost = !active && prev == Some(true);
+            if (gained || lost)
+                && let Some(tab) = self.tabs.active_id()
+            {
+                self.lua_focus_flips.push((gained, tab));
+            }
+        }
+    }
+
+    /// Drain the queued focus flips onto the Lua bus (event-hooks
+    /// spec, EH2): the pump's apply point beside the host drain —
+    /// one `Emit` per flip, fire-and-forget, the same minimal
+    /// `{ tab }` payload as the engine five. Steady polling queues
+    /// nothing, so this is a no-op except right after a flip.
+    fn forward_lua_focus_flips(&mut self) {
+        for (gained, tab) in std::mem::take(&mut self.lua_focus_flips) {
+            if let Some(bus) = self.lua_bus.as_ref() {
+                bus.emit(
+                    if gained { "focus-gained" } else { "focus-lost" },
+                    serde_json::json!({ "tab": tab.0 }),
+                );
+            }
+        }
+    }
+
     /// The active tab's pane, if the list holds one.
     fn active_pane(&self) -> Option<Entity<TerminalPane>> {
         self.tabs
@@ -2213,7 +2908,8 @@ impl Shell {
         cwd: Option<std::path::PathBuf>,
     ) -> Option<TabId> {
         let id = self.tabs.spawn(self.config.new_tab_after_current);
-        let request = view::PaneRequest::for_command(command, cwd, &self.config);
+        let request =
+            view::PaneRequest::for_command(command, cwd, &self.config, &self.user_schemes);
         let profile_id = request.profile_id.clone();
         let ephemeral = matches!(command, spawn::SpawnCommand::CommandLine(_));
         let Some((_terminal, pane)) = view::boot_pane(
@@ -2233,6 +2929,7 @@ impl Shell {
         // its owner from the first keystroke.
         let shell = cx.entity().downgrade();
         pane.update(cx, |pane, _| pane.adopt_shell(shell));
+        self.arm_pane_lua_bus(&pane, cx);
         self.panes.insert(id, pane);
         self.tabs.note_spawn_facts(id, profile_id, ephemeral);
         cx.notify();
@@ -2249,7 +2946,7 @@ impl Shell {
     /// dispatching).
     pub(crate) fn shell_verb(
         &mut self,
-        action: crate::terminal::input::TermAction,
+        action: &crate::terminal::input::TermAction,
         pane: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2297,7 +2994,7 @@ impl Shell {
             }
             crate::terminal::input::TermAction::ActivateTab(slot) => {
                 let len = self.tabs.records().len();
-                if let Some(index) = activate_index_target(len, usize::from(slot))
+                if let Some(index) = activate_index_target(len, usize::from(*slot))
                     && let Some(tab) = self.tabs.records().get(index)
                 {
                     self.select_tab(tab.id, cx);
@@ -2321,14 +3018,30 @@ impl Shell {
                 // menu's and gear's own callers already stand — the
                 // same class of split pump's window actions take.
                 let shell = cx.entity();
-                window.defer(cx, move |window, cx| {
-                    Shell::toggle_settings(&shell, window, cx);
+                window.defer(cx, move |_window, cx| {
+                    Shell::open_settings_window(
+                        &shell,
+                        dropterm::core::settings::SettingsPage::Appearance,
+                        cx,
+                    );
                 });
             }
             crate::terminal::input::TermAction::ImagesPanel => self.open_images_panel(cx),
             crate::terminal::input::TermAction::ToggleStatusBar => {
                 self.toggle_status_bar_setting(cx);
             }
+            // A script-registered command (script-commands spec):
+            // fire-and-forget into the host — the handler runs there
+            // under the soft/hard bounds with `{ tab }`, and the
+            // shell never waits on an answer (no reply arm exists).
+            crate::terminal::input::TermAction::ScriptCommand(name) => {
+                self.lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand {
+                        name: name.clone(),
+                        tab: pane.0,
+                    });
+            }
+            crate::terminal::input::TermAction::CommandPalette => self.toggle_palette(window, cx),
             // The pane-owned verbs never reach this handoff; the
             // catch-all is unreachable by dispatch_shell_verb's gate.
             _ => {}
@@ -2363,6 +3076,369 @@ impl Shell {
         cx.notify();
     }
 
+    /// The command palette's toggle — the `command_palette` chord's
+    /// shell arm, and the chord again while open (the peers'
+    /// `toggle_modal` rule). A pending close-confirm swallows it: one
+    /// key-context modal at a time, the palette never opens over
+    /// another modal (the inverse ordering cannot arise — the
+    /// close-confirm is reached only through a close flow, which the
+    /// palette's own rows route through the gate after the palette
+    /// has closed). The catalog composes at open over the live
+    /// inputs — tab titles, profile list, scheme names, custom binds
+    /// — so a mid-session edit is already in the next open, and a
+    /// pick that went stale while the palette stood dies in `route`.
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_close.is_some() {
+            println!(
+                "dropterm: palette chord swallowed (the close-confirm holds the modal) at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            return;
+        }
+        if self.palette.is_some() {
+            self.close_palette(cx);
+            return;
+        }
+        let custom_binds = self.config.custom_key_binds.clone();
+        let profiles = self.config.profiles.clone();
+        let tab_titles: Vec<String> = self
+            .tabs
+            .records()
+            .iter()
+            .map(|tab| tab.title.clone())
+            .collect();
+        let scheme_names = dropterm::core::theme_source::merged_scheme_names(&self.user_schemes);
+        // The script commands (plugin-manifest advertising): the
+        // merged declared + runtime rows as the palette's
+        // append-by-id extras — searchable from launch, a declared
+        // lazy plugin's row standing with no interpreter alive. The
+        // label is the description (the manifest requires one); the
+        // chord hint resolves through the same effective-binding the
+        // keybind rows use, a bound `script/<name>` showing its chord.
+        let extra: Vec<dropterm::core::palette::Command> = self
+            .script_commands
+            .iter()
+            .map(|row| dropterm::core::palette::Command {
+                id: row.id(),
+                label: if row.description.is_empty() {
+                    row.name.clone()
+                } else {
+                    row.description.clone()
+                },
+                section: dropterm::core::palette::Section::ScriptCommands,
+                chord: dropterm::core::keybinds::effective_binding(&row.id(), &custom_binds),
+                verb: dropterm::core::palette::Verb::ScriptCommand(row.name.clone()),
+            })
+            .collect();
+        let catalog = dropterm::core::palette::compose(
+            &custom_binds,
+            &profiles,
+            &tab_titles,
+            &scheme_names,
+            &extra,
+        );
+        // The palette's two callbacks — the wiring only: the pick
+        // closes the palette then routes, every dismissal closes.
+        let shell = cx.entity();
+        let pick_shell = shell.clone();
+        let on_pick: crate::palette::PickFn = std::rc::Rc::new(move |command, window, cx| {
+            // Close first, then execute — activate-then-close, never
+            // act-under-the-modal (the peers' rule the spec pins).
+            pick_shell.update(cx, |shell, cx| {
+                shell.close_palette(cx);
+                shell.run_pick(command, window, cx);
+            });
+        });
+        let on_dismiss: crate::palette::DismissFn = std::rc::Rc::new(move |_window, cx| {
+            shell.update(cx, Shell::close_palette);
+        });
+        let row_count = catalog.len();
+        let toggle = crate::palette::toggle_chord(&custom_binds);
+        let palette = cx.new(|cx| {
+            crate::palette::Palette::new(catalog, toggle, on_pick, on_dismiss, window, cx)
+        });
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        // The close path's repair handle, captured while the read is
+        // safe: construction is complete here, and the blur path that
+        // makes a close-time read panic has not armed yet.
+        self.palette_focus = Some(palette.read(cx).focus_handle(cx));
+        println!(
+            "dropterm: command palette opened ({row_count} rows) at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        self.palette = Some(palette);
+        cx.notify();
+    }
+
+    /// The slot-event's one emit (dialog-slot): the shell routes the
+    /// dialog's press and dismissal over the bus — the SL3-proven
+    /// path, the payload the contract's own type serializes.
+    fn emit_slot_event(&self, event: &dropterm::core::slots::SlotEvent) {
+        let Some(bus) = self.lua_bus.as_ref() else {
+            println!("dropterm: plugins: slot-event dropped: the plugins host is down");
+            return;
+        };
+        match serde_json::to_value(event) {
+            Ok(payload) => bus.emit(dropterm::core::slots::SLOT_EVENT, payload),
+            Err(err) => println!("dropterm: plugins: slot-event would not serialize: {err}"),
+        }
+    }
+
+    /// The dialog's mount (dialog-slot spec, DS2): the render lands
+    /// the drain's pending spec here — entity creation only, no
+    /// window work (the keyboard is the entity's own first-paint
+    /// repair, the palette's precedent). One live seat: a second
+    /// mount replaces the first, logged.
+    /// The drain's pending dialog mounts at the render's head
+    /// (dialog-slot): the pump has no window and the mount carries
+    /// none — creation only, the keyboard is the entity's own
+    /// first-paint repair. The focus-escape latch reads after (the
+    /// pump closes on it; state changes never land in a render).
+    fn mount_pending_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(spec) = self.pending_dialog.take() {
+            self.mount_dialog(spec, cx);
+        }
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.read(cx).focus_escaped())
+        {
+            // The latch is the pump's to spend (sr-1): it closes
+            // there, the repair block hands the keyboard back.
+        }
+    }
+
+    fn mount_dialog(&mut self, spec: dropterm::core::slots::DialogSpec, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            println!("dropterm: plugins: dialog replaced (one live seat)");
+            self.close_dialog(cx);
+        }
+        // The palette beside the band's: one color source for the
+        // body's spans.
+        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let fallback = alacritty_terminal::vte::ansi::Rgb { r: 0, g: 0, b: 0 };
+        let pane_background =
+            colors[alacritty_terminal::vte::ansi::NamedColor::Background].unwrap_or(fallback);
+        let (_, fg) = tab_bar::strip_pair(Some(pane_background));
+        let bg = tab_bar::hsla(pane_background.r, pane_background.g, pane_background.b);
+        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
+        let shell = cx.entity();
+        let on_press: crate::dialog_slot::DialogPressFn = std::rc::Rc::new({
+            let shell = shell.clone();
+            move |button_id, _window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.emit_slot_event(&dropterm::core::slots::SlotEvent {
+                        surface: "dialog".to_owned(),
+                        slot: "dialog".to_owned(),
+                        element_id: button_id.to_owned(),
+                        kind: "press".to_owned(),
+                    });
+                    shell.close_dialog(cx);
+                });
+            }
+        });
+        let on_dismiss: crate::dialog_slot::DialogDismissFn = std::rc::Rc::new({
+            let shell = shell.clone();
+            move |_window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.emit_slot_event(&dropterm::core::slots::SlotEvent {
+                        surface: "dialog".to_owned(),
+                        slot: "dialog".to_owned(),
+                        element_id: String::new(),
+                        kind: "dismiss".to_owned(),
+                    });
+                    shell.close_dialog(cx);
+                });
+            }
+        });
+        let engine = self.style_engine.borrow();
+        let dialog = cx.new(|cx| {
+            crate::dialog_slot::DialogSlot::new(spec, &palette, &engine, on_press, on_dismiss, cx)
+        });
+        // The close path's repair handle, captured while the read is
+        // safe (the palette's own shape).
+        self.dialog_focus = Some(dialog.read(cx).container_focus());
+        println!(
+            "dropterm: plugins: dialog opened at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        self.dialog = Some(dialog);
+    }
+
+    /// The dialog's dismissal — Escape, the scrim, the press's own
+    /// close, the replacement, the focus escape (via the pump's
+    /// latch), and the reload's drain-side close all land here. The
+    /// event already went out where one was owed; this is the seat
+    /// and the repair. `true` when a dialog actually closed (the
+    /// caller notifies).
+    /// A departed modal's repair (the palette's and the dialog's one
+    /// shape): the keyboard returns to the active pane, the slot
+    /// dropping once anything else holds it.
+    fn repair_modal_focus(
+        departed: &mut Option<gpui::FocusHandle>,
+        pane: Option<&Entity<TerminalPane>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(handle) = departed.take()
+            && handle.is_focused(window)
+        {
+            if let Some(pane) = pane {
+                pane.read(cx).focus_handle().focus(window, cx);
+            }
+            // Keep watching until the repair lands (anything else
+            // holding the keyboard needs no repair).
+            if handle.is_focused(window) {
+                *departed = Some(handle);
+            }
+        }
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.close_dialog_quiet() {
+            cx.notify();
+        }
+    }
+
+    fn close_dialog_quiet(&mut self) -> bool {
+        if self.dialog.take().is_none() {
+            return false;
+        }
+        self.dialog_focus_repair = self.dialog_focus.take();
+        println!(
+            "dropterm: plugins: dialog closed at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        true
+    }
+
+    /// The palette's dismissal — the pick's first act, the Esc/scrim/
+    /// blur/toggle paths' common tail. The departed list handle rides
+    /// the repair slot, captured at open: this path can run inside
+    /// the palette's own entity update (the blur listener's shell
+    /// update), where reading the entity panics. The render hands the
+    /// keyboard back to the active pane once the element is gone.
+    pub(crate) fn close_palette(&mut self, cx: &mut Context<Self>) {
+        if self.palette.take().is_none() {
+            return;
+        }
+        self.palette_focus_repair = self.palette_focus.take();
+        println!(
+            "dropterm: command palette dismissed at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        cx.notify();
+    }
+
+    /// One palette pick's landing — the palette is already closed
+    /// (the pick closure's first act), and the route table's `None`
+    /// is the stale pick's swallowed no-op. Every arm lands in the
+    /// funnel its keybind or menu twin drives; nothing here is a new
+    /// verb path.
+    pub(crate) fn run_pick(
+        &mut self,
+        command: dropterm::core::palette::Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::palette::Route;
+        let Some(route) = crate::palette::route(
+            command.verb,
+            &self.config.profiles,
+            self.tabs.records().len(),
+        ) else {
+            println!(
+                "dropterm: palette pick {} went stale; swallowed at +{}ms",
+                command.id,
+                self.boot.elapsed().as_millis()
+            );
+            return;
+        };
+        println!(
+            "dropterm: palette pick {} -> {route:?} at +{}ms",
+            command.id,
+            self.boot.elapsed().as_millis()
+        );
+        match route {
+            Route::Pane(action) => {
+                if let Some(pane) = self.active_pane() {
+                    pane.update(cx, |pane, cx| pane.perform_term_action(action, cx));
+                }
+            }
+            Route::ShellVerb(action) => {
+                // The palette's own registry row: the pick's close
+                // already delivered the toggle's effect (open ->
+                // closed); re-entering the toggle would reopen what
+                // the pick just dismissed.
+                if matches!(action, crate::terminal::input::TermAction::CommandPalette) {
+                    return;
+                }
+                let Some(id) = self.tabs.active_id() else {
+                    return;
+                };
+                self.shell_verb(&action, id, window, cx);
+            }
+            Route::CloseSweep(sweep) => {
+                // The tab menu's sweep keyed on the active tab, every
+                // target through the gated front door.
+                let Some(id) = self.tabs.active_id() else {
+                    return;
+                };
+                for target in self.tabs.close_sweep(id, sweep) {
+                    self.request_close(target, window, cx);
+                }
+            }
+            Route::NewProfileTab(index) => self.open_profile_tab(index, cx),
+            Route::SwitchProfile(index) => {
+                if let Some(id) = self.tabs.active_id() {
+                    self.switch_tab_profile(id, index, cx);
+                }
+            }
+            Route::SelectTab(index) => {
+                if let Some(tab) = self.tabs.records().get(index) {
+                    self.select_tab(tab.id, cx);
+                }
+            }
+            Route::OpenSettings(page) => {
+                // App level by the gc2 structural finding — the
+                // drawer's build reads the shell.
+                let shell = cx.entity();
+                window.defer(cx, move |_window, cx| {
+                    Shell::open_settings_window(&shell, page, cx);
+                });
+            }
+            Route::ApplyScheme(name) => {
+                // The picker slot matching the resolved theme mode —
+                // the applied theme's own bool, the pickers' per-mode
+                // pairing (theming's rule).
+                let write = if self.theme.1 {
+                    dropterm::core::settings::PlannedWrite::ColorSchemeDark(name)
+                } else {
+                    dropterm::core::settings::PlannedWrite::ColorSchemeLight(name)
+                };
+                self.write_settings(&write);
+                cx.notify();
+            }
+            Route::ScriptCommand(name) => {
+                // The keybind funnel's own dispatch (script-commands
+                // spec): fire-and-forget `RunCommand`, the active
+                // pane's id the handler's ctx. A paneless session has
+                // no tab to hand the handler — one line, the pick
+                // dropped (the stale-pick drop's own culture).
+                let Some(id) = self.tabs.active_id() else {
+                    println!(
+                        "dropterm: palette pick script/{} dropped: no pane at +{}ms",
+                        name,
+                        self.boot.elapsed().as_millis()
+                    );
+                    return;
+                };
+                self.lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand { name, tab: id.0 });
+            }
+        }
+    }
+
     /// The gated front door every user-initiated close rides — the
     /// strip's `×` and middle-click, the menu's Close rows and sweeps
     /// (the sweeps call it per target): a pinned tab refuses (warn
@@ -2390,6 +3466,7 @@ impl Shell {
             .is_some_and(|pane| pane.read(cx).foreground_child_running());
         if tab_bar::confirm_needed(self.config.close_confirmation_enabled, running) {
             self.pending_close = Some(id);
+            self.close_confirm_focused = None;
             self.modal_focus.focus(window, cx);
             println!(
                 "dropterm: close {id:?} gated -> the confirm modal armed at +{}ms",
@@ -2410,6 +3487,7 @@ impl Shell {
     fn close_now(&mut self, id: TabId, cx: &mut Context<Self>) {
         if self.pending_close == Some(id) {
             self.pending_close = None;
+            self.close_confirm_focused = None;
         }
         let Some(decision) = self.tabs.close(id) else {
             return;
@@ -2470,6 +3548,7 @@ impl Shell {
     /// back).
     fn cancel_pending_close(&mut self) {
         if let Some(id) = self.pending_close.take() {
+            self.close_confirm_focused = None;
             println!(
                 "dropterm: close {id:?} canceled (modal dismissed) at +{}ms",
                 self.boot.elapsed().as_millis()
@@ -2792,7 +3871,7 @@ impl Shell {
     /// A scheme pick buffers into the draft (the recolor lands on
     /// Save) and retires the scheme's stale error.
     pub(crate) fn profile_draft_scheme(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(pick) = dropterm::core::settings::profile_scheme_write(row)
+        if let Some(pick) = dropterm::core::settings::profile_scheme_write(row, &self.user_schemes)
             && let Some(draft) = self.settings.profile_draft.as_mut()
         {
             draft.scheme = pick.field_value();
@@ -2838,6 +3917,7 @@ impl Shell {
             &draft,
             &self.config.profiles,
             self.config.default_profile.as_deref(),
+            &self.user_schemes,
         );
         match plan {
             dropterm::core::settings::ProfileSavePlan::Write {
@@ -2957,13 +4037,13 @@ impl Shell {
     /// echo), and buffer the search box.
     pub(crate) fn keybind_capture_start(
         &mut self,
-        id: &'static str,
+        id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings.keybind_capture = Some(id);
         self.settings.keybind_conflict = None;
         println!("dropterm: keybind capture armed for {id}");
+        self.settings.keybind_capture = Some(id);
         // The drawer holds the keyboard while armed: its focus handle
         // takes it, the pane's claim resumes when the capture ends.
         self.settings_capture_focus.focus(window, cx);
@@ -2990,7 +4070,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.settings.keybind_capture else {
+        let Some(id) = self.settings.keybind_capture.clone() else {
             return;
         };
         if keystroke.key == "escape" {
@@ -3015,12 +4095,16 @@ impl Shell {
             modifiers.push(dropterm::core::keybinds::ModifierName::Super);
         }
         let binding = dropterm::core::keybinds::Binding { modifiers, key };
-        match dropterm::core::keybinds::capture_verdict(id, &binding, &self.config.custom_key_binds)
-        {
+        match dropterm::core::keybinds::capture_verdict(
+            &id,
+            &binding,
+            &self.config.custom_key_binds,
+            &self.script_commands,
+        ) {
             dropterm::core::keybinds::CaptureVerdict::Commit => {
                 let write = dropterm::core::keybinds::with_custom_binding(
                     &self.config.custom_key_binds,
-                    id,
+                    &id,
                     binding.clone(),
                 );
                 self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write));
@@ -3045,7 +4129,7 @@ impl Shell {
         }
     }
 
-    pub(crate) fn keybind_revert(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    pub(crate) fn keybind_revert(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings.keybind_conflict = None;
         let write =
             dropterm::core::keybinds::without_custom_binding(&self.config.custom_key_binds, id);
@@ -3076,7 +4160,7 @@ impl Shell {
         let Some((_terminal, pane)) = view::boot_pane(
             cx,
             &self.config,
-            view::PaneRequest::for_command(&command, cwd, &self.config),
+            view::PaneRequest::for_command(&command, cwd, &self.config, &self.user_schemes),
             self.specs.table.as_ref(),
             id,
             Some(self.signals_tx.clone()),
@@ -3087,6 +4171,7 @@ impl Shell {
         };
         let shell = cx.entity().downgrade();
         pane.update(cx, |pane, _| pane.adopt_shell(shell));
+        self.arm_pane_lua_bus(&pane, cx);
         self.panes.insert(id, pane);
         self.tabs.note_spawn_facts(id, None, false);
         println!(
@@ -3240,6 +4325,7 @@ impl Shell {
             .is_some_and(|pane| pane.read(cx).foreground_child_running());
         if tab_bar::confirm_needed(self.config.close_confirmation_enabled, running) {
             self.pending_close = Some(id);
+            self.close_confirm_focused = None;
             println!(
                 "dropterm: close {id:?} gated -> the confirm modal armed (windowless) \
                  at +{}ms",
@@ -3402,7 +4488,12 @@ impl Shell {
             .iter()
             .find(|tab| tab.id == id)
             .and_then(|tab| tab.title_override.clone());
-        let request = view::PaneRequest::for_command(&command, respawn_cwd.clone(), &self.config);
+        let request = view::PaneRequest::for_command(
+            &command,
+            respawn_cwd.clone(),
+            &self.config,
+            &self.user_schemes,
+        );
         // The repair seed, captured before the swap: the outgoing
         // pane's keyboard dangles with its handle (the window's focus
         // id stays on the unmounted element — nothing blurs it), and
@@ -3426,6 +4517,7 @@ impl Shell {
         // seat — lands through core's plan.
         let shell = cx.entity().downgrade();
         pane.update(cx, |pane, _| pane.adopt_shell(shell));
+        self.arm_pane_lua_bus(&pane, cx);
         drop(self.panes.insert(id, pane));
         self.respawn_focus_repair = departed_focus;
         let fields = dropterm::core::tabs::plan_respawn(
@@ -3443,49 +4535,202 @@ impl Shell {
         cx.notify();
     }
 
-    /// The gear affordance's press, the menu's Settings… row, and the
-    /// keyboard's deferred verb: the one settings trigger — a repeat
-    /// press closes. A free function, not a shell method, by
-    /// necessity (the gc2 walk's structural finding): the drawer's
-    /// construction reads the shell, and a read while the shell is
-    /// being updated panics — so the build happens outside the update
-    /// borrow, the state flip inside it. The contract is therefore
-    /// "call me at App level": the menu and the gear arrive there
-    /// naturally, and a caller living inside a shell update (the
-    /// keyboard's verb) defers first (`Window::defer`).
-    pub(crate) fn toggle_settings(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
-        let open = shell.read(cx).settings.open;
-        if open {
-            shell.update(cx, |shell, cx| shell.close_settings(window, cx));
+    /// The one settings trigger (settings-window SW3): the verb, the
+    /// gear, the context menu's row, the palette's route — every
+    /// open lands here. Opens exactly one window at the requested
+    /// page (Appearance when none names one), queues the drop-down's
+    /// explicit hide in both `hide_on_focus_loss` modes (plan
+    /// amendment 2 — the handoff nobody has walked never gates the
+    /// hide), and stores the handle. A trigger while open switches
+    /// the page and activates the window instead — the one-window
+    /// branch for correctness, never a documented gesture. Call at
+    /// App level (the gc2 walk's rule: the window's build reads the
+    /// shell); a caller living inside a shell update defers first
+    /// (`Window::defer`), the same contract the old toggle routine
+    /// set.
+    pub(crate) fn open_settings_window(
+        shell: &Entity<Shell>,
+        page: dropterm::core::settings::SettingsPage,
+        cx: &mut App,
+    ) {
+        if let Some(handle) = shell.read(cx).settings_window {
+            // One window per process: the page swaps in place and
+            // the window asks for focus.
+            shell.update(cx, |shell, cx| {
+                shell.set_settings_page(page, cx);
+                println!(
+                    "dropterm: settings window page -> {page:?} at +{}ms",
+                    shell.boot.elapsed().as_millis()
+                );
+                cx.notify();
+            });
+            if let Err(err) = handle.update(cx, |_, window, _| window.activate_window()) {
+                eprintln!("dropterm: settings window activate failed: {err:?}");
+            }
             return;
         }
-        let drawer = crate::drawer::SettingsDrawer::new(shell.clone(), window, cx);
         shell.update(cx, |shell, cx| {
             // The press commits an open rename first, exactly like
             // the reference bar's corner affordances.
             shell.commit_open_rename(cx);
-            shell.settings_drawer = Some(drawer);
             shell.settings.open = true;
+            shell.settings.page = page;
+            // The exclusive pair's open half (settings-window SW4,
+            // the coexist sever): the explicit hide rides the
+            // pane-signal funnel in both `hide_on_focus_loss` modes
+            // (plan amendment 2) — idempotent where the focus handoff
+            // also fires, decisive where it never does. `settings_coexist`
+            // skips it: the window opens over whatever the drop-down
+            // is doing, and the flag records what this open did, so
+            // the close restores only what it hid (the flip can land
+            // mid-open through this very window).
+            let coexist = shell.config.settings_coexist;
+            shell.settings.hid_terminal = !coexist;
+            if !coexist && let Err(err) = shell.signals_tx.send(view::PaneSignal::Hide) {
+                println!("dropterm: settings hide signal failed: {err}");
+            }
             println!(
-                "dropterm: settings drawer opened at +{}ms (the surface stays live beneath)",
-                shell.boot.elapsed().as_millis()
+                "dropterm: settings window opening at {page:?} at +{}ms{}",
+                shell.boot.elapsed().as_millis(),
+                if coexist {
+                    " (coexist: the surface stands)"
+                } else {
+                    " (the surface hides)"
+                },
             );
             cx.notify();
         });
+        // The settings chord inside the window binds at open (SW3):
+        // the action's effective chord — a custom override included —
+        // answers to the same press the pane's own map does. A rebind
+        // during one open applies at the next (the newest binding
+        // wins in gpui; the plan owns the trade).
+        let binds = shell.read(cx).config.custom_key_binds.clone();
+        if let Some(keystroke) = crate::palette::settings_chord_keystroke(&binds) {
+            let predicate = gpui::KeyBindingContextPredicate::parse("settings-window")
+                .unwrap()
+                .into();
+            match gpui::KeyBinding::load(
+                &keystroke,
+                Box::new(DismissSettings),
+                Some(predicate),
+                false,
+                None,
+                cx,
+            ) {
+                Ok(binding) => cx.bind_keys([binding]),
+                Err(err) => eprintln!("dropterm: settings chord binding failed: {err:?}"),
+            }
+        }
+        let options = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+                size: gpui::size(gpui::px(960.), gpui::px(720.)),
+            })),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("Settings - DropTerm".into()),
+                ..Default::default()
+            }),
+            window_min_size: Some(gpui::size(gpui::px(640.), gpui::px(420.))),
+            is_resizable: true,
+            app_id: Some(dropterm::core::APP_ID.to_string()),
+            kind: gpui::WindowKind::Normal,
+            ..Default::default()
+        };
+        match cx.open_window(options, |window, cx| {
+            let view = crate::settings::SettingsWindow::new(shell.clone(), window, cx);
+            cx.new(|cx| gpui_component::Root::new(view, window, cx))
+        }) {
+            Ok(window) => {
+                let any: gpui::AnyWindowHandle = window.into();
+                shell.update(cx, |shell, _| {
+                    shell.settings_window = Some(any);
+                });
+                // The key context needs a focused element within the
+                // window (the palette's own open shape): the capture
+                // handle takes the keyboard at open, so Escape and the
+                // chord resolve in here and the capture's hand-off has
+                // a seat to leave from.
+                let _ = any.update(cx, |_, window, cx| {
+                    let capture = shell.read(cx).settings_capture_focus.clone();
+                    capture.focus(window, cx);
+                });
+                println!(
+                    "dropterm: settings window opened at {page:?} at +{}ms",
+                    shell.read(cx).boot.elapsed().as_millis()
+                );
+            }
+            Err(err) => {
+                eprintln!("dropterm: settings window open failed: {err:?}");
+                shell.update(cx, |shell, cx| {
+                    shell.settings.open = false;
+                    shell.settings.hid_terminal = false;
+                    cx.notify();
+                });
+            }
+        }
     }
 
-    /// Close the drawer: the explicit close clears the buffer (the
-    /// reopen-fresh rule; a focus-loss hide preserves — the shell
-    /// hides with the surface and this path never runs for a hide).
-    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
+    /// The page swap's one door (settings-window SW7): leaving the
+    /// Profiles page clears its draft and any armed delete — core's
+    /// `apply_profile_draft_transition(Clear)` finally gains its
+    /// caller — so the page never carries a stale half-form.
+    pub(crate) fn set_settings_page(
+        &mut self,
+        page: dropterm::core::settings::SettingsPage,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.page == dropterm::core::settings::SettingsPage::Profiles
+            && page != dropterm::core::settings::SettingsPage::Profiles
+            && (self.settings.profile_draft.is_some()
+                || self.settings.profile_delete_armed.is_some())
+        {
+            dropterm::core::settings::apply_profile_draft_transition(
+                &mut self.settings.profile_draft,
+                dropterm::core::settings::ProfileDraftTransition::Clear,
+            );
+            self.settings.profile_delete_armed = None;
+        }
+        self.settings.page = page;
+        cx.notify();
+    }
+
+    /// Every close route's landing (settings-window SW3): the
+    /// observer fired for the Settings window's removal — the ✕, the
+    /// Escape, the chord, `remove_window`, the compositor all meet
+    /// here. The handle clears, the open flag drops, the buffer and
+    /// the per-open page state reset (the reopen-fresh rule), and a
+    /// user close queues the drop-down's return through the
+    /// pane-signal funnel — but only when this open hid it
+    /// ([`Self::settings_hid_terminal`], the coexist sever: an open
+    /// that never hid restores nothing — SW2's
+    /// [`dropterm::core::settings::terminal_effect`], the cause the
+    /// remover set, unset meaning the compositor's ✕: a user close).
+    pub(crate) fn settings_window_closed(&mut self, cx: &mut Context<Self>) {
+        let cause = self
+            .settings_close_cause
+            .take()
+            .unwrap_or(dropterm::core::settings::CloseCause::User);
+        let hid = std::mem::take(&mut self.settings.hid_terminal);
+        self.settings_window = None;
         self.settings.open = false;
-        self.settings_drawer = None;
-        self.settings
-            .buffer
-            .apply_drawer_transition(dropterm::core::settings::DrawerTransition::ExplicitClose);
+        self.settings.buffer.clear();
+        self.settings.keybind_search.clear();
+        self.settings.keybind_capture = None;
+        self.settings.keybind_conflict = None;
+        self.settings.pending_reverts.clear();
+        self.settings.profile_selection = None;
+        self.settings.profile_draft = None;
+        self.settings.profile_delete_armed = None;
+        if hid
+            && dropterm::core::settings::terminal_effect(cause)
+                == dropterm::core::settings::TerminalEffect::Return
+            && let Err(err) = self.signals_tx.send(view::PaneSignal::Show)
+        {
+            println!("dropterm: settings return signal failed: {err}");
+        }
         println!(
-            "dropterm: settings drawer closed at +{}ms",
+            "dropterm: settings window closed ({cause:?}) at +{}ms",
             self.boot.elapsed().as_millis()
         );
         cx.notify();
@@ -3515,14 +4760,21 @@ impl Shell {
     /// One title sync (the tick's apply point): re-title every tab
     /// through core under the live mode — the mode-flip detector
     /// first, then each pane's polled OSC 0/2 report and cwd read.
+    /// In Script mode the same pass gathers the ask material (each
+    /// tab's latched report and whether it moved) and sends one
+    /// batched query through the Lua host — change-gated, never a
+    /// per-tick ask, and nobody asked with no provider known
+    /// (tab-titles spec).
     fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let mode = self.config.tab_title_mode;
-        if mode != self.applied_title_mode {
+        let flipped = mode != self.applied_title_mode;
+        if flipped {
             println!("dropterm: tab title mode -> {mode} (re-titling live tabs)");
             self.tabs.refresh_titles(mode);
             self.applied_title_mode = mode;
         }
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
+        let mut titles_moved: Vec<TabId> = Vec::new();
         for id in ids {
             let Some(pane) = self.panes.get(&id) else {
                 continue;
@@ -3531,11 +4783,47 @@ impl Shell {
                 let pane = pane.read(cx);
                 (pane.shell_title(), pane.working_directory())
             };
+            // The ask gate's title-move signal: whether the poll moved
+            // the latched report — a cwd-only move re-resolves the
+            // title but re-asks nobody (the ctx carries no cwd).
+            let stored = self
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .and_then(|tab| tab.shell_title.clone());
             if self.tabs.sync_title(id, report, cwd, mode)
                 && let Some(tab) = self.tabs.records().iter().find(|tab| tab.id == id)
             {
                 println!("dropterm: tab {id:?} retitled -> {}", tab.title);
             }
+            let latched = self
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .and_then(|tab| tab.shell_title.clone());
+            if latched != stored {
+                titles_moved.push(id);
+            }
+        }
+        // The ask material: every record's latched report — pane or
+        // none, the record is the truth — with the poll's move flags.
+        let ask_rows: Vec<(TabId, Option<String>, bool)> = self
+            .tabs
+            .records()
+            .iter()
+            .map(|tab| {
+                (
+                    tab.id,
+                    tab.shell_title.clone(),
+                    titles_moved.contains(&tab.id),
+                )
+            })
+            .collect();
+        if let Some((token, tabs)) = self.tab_titles.ask_due(mode, flipped, &ask_rows) {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::QueryTabTitles { token, tabs });
         }
     }
 
@@ -3691,8 +4979,8 @@ impl Shell {
 
     /// The band's event funnel (gn-4): every press and hover the
     /// band's root reports, dispatched into the machine — the
-    /// associated-fn shape `toggle_settings` set (the menu's
-    /// open needs the window outside the shell's update).
+    /// associated-fn shape `open_settings_window` set (the menu's
+    /// open needs the App level outside the shell's update).
     #[expect(
         clippy::needless_pass_by_value,
         reason = "the funnel's one event, matched once — the reference band's own message shape"
@@ -3887,7 +5175,7 @@ impl Shell {
     fn status_menu_pick(
         shell: &Entity<Self>,
         pick: status::MenuPick,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut App,
     ) {
         match pick {
@@ -3929,9 +5217,13 @@ impl Shell {
                 shell.update(cx, Shell::toggle_status_bar_setting);
             }
             status::MenuPick::Settings => {
-                // Outside the update borrow — the drawer's build
+                // Outside the update borrow — the window's build
                 // reads the shell (gc-2's finding).
-                Shell::toggle_settings(shell, window, cx);
+                Shell::open_settings_window(
+                    shell,
+                    dropterm::core::settings::SettingsPage::Appearance,
+                    cx,
+                );
             }
         }
     }
@@ -4036,7 +5328,9 @@ impl Shell {
     /// tab's ledger, its missing thumbnails decoding off the UI
     /// thread's clock — the reference panel's batch-open arm.
     fn open_images_panel(&mut self, cx: &mut Context<Self>) {
-        self.images_open = true;
+        // No focus claim: the panel never holds the keyboard — the
+        // pane keeps it under the veil (the paste-cover rule).
+        self.images_panel.open(None);
         println!(
             "dropterm: images panel open at +{}ms",
             self.boot.elapsed().as_millis()
@@ -4087,8 +5381,7 @@ impl Shell {
     /// The panel's close door: the open drops with the armed pair
     /// (an armed pair never survives the close).
     fn close_images_panel(&mut self, cx: &mut Context<Self>) {
-        self.images_open = false;
-        self.images_armed = None;
+        let _claim = self.images_panel.close();
         println!(
             "dropterm: images panel closed at +{}ms",
             self.boot.elapsed().as_millis()
@@ -4131,7 +5424,7 @@ impl Shell {
     /// 50% backdrop) drops first: the armed pair dies with the close
     /// and a standing refusal verdict retires as stale news.
     fn paste_landed(&mut self, cx: &mut Context<Self>) {
-        if self.images_open {
+        if self.images_panel.is_open() {
             println!("dropterm: paste closes the standing images panel");
             self.close_images_panel(cx);
         }
@@ -4234,17 +5527,23 @@ impl Shell {
                 // The pair swaps to the pressed row: the single-arm
                 // seat both disarms any other armed row and never
                 // leaves two pairs standing.
-                self.images_armed = Some(path);
+                if let PanelContainer::Overlay(overlay) = &mut self.images_panel {
+                    overlay.armed = Some(path);
+                }
                 cx.notify();
             }
             PanelVerb::KeepDelete => {
-                self.images_armed = None;
+                if let PanelContainer::Overlay(overlay) = &mut self.images_panel {
+                    overlay.armed = None;
+                }
                 cx.notify();
             }
             PanelVerb::ConfirmDelete(path) => {
                 let id = self.tabs.active_id();
                 let dropped = id.is_some_and(|id| self.tabs.forget_pasted_image(id, &path));
-                self.images_armed = None;
+                if let PanelContainer::Overlay(overlay) = &mut self.images_panel {
+                    overlay.armed = None;
+                }
                 self.images_thumbs.remove(&path);
                 if dropped {
                     println!(
@@ -4323,7 +5622,16 @@ impl Shell {
         cx: &mut Context<Self>,
         pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
     ) -> status_bar::StatusBandView {
+        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
         let (strip, fg) = tab_bar::strip_pair(pane_background);
+        // The styled runs' palette (styled-status-slot): resolved
+        // beside the strip pair, same scheme, same render — one
+        // color source, no second theme path. `bg` is the worn
+        // scheme's background (the strip's undimmed base).
+        let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
+            tab_bar::hsla(rgb.r, rgb.g, rgb.b)
+        });
+        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
         let width = self
             .last_bounds
             .map_or(0.0, |bounds| bounds.size.width.as_f32());
@@ -4356,6 +5664,8 @@ impl Shell {
         };
         status_bar::StatusBandView::new(self.status.clone(), strip, fg)
             .font(self.band_font.clone())
+            .palette(palette)
+            .engine(std::rc::Rc::clone(&self.style_engine))
             .show_border(self.config.status_bar_border)
             .at_bottom(self.inputs.geometry.edge == Edge::Top)
             .width(width)
@@ -4376,6 +5686,348 @@ impl Shell {
     /// progress, program status) ride Task 2's wiring; every seat
     /// the plain state feeds resolves today, and the profile seat
     /// stays honestly absent until a profile spawn path exists.
+    /// The Lua host's outbound drain (the L4 log drain,
+    /// status-segments spec riding it): log lines print, registry
+    /// syncs and segment replies land in [`Self::status_scripts`],
+    /// and a translated dirty request arms the next requery. Never
+    /// blocks — [`LuaHost::try_event`] on the tick, the
+    /// pty-test-gate pin.
+    /// Hand one pane the Lua bus inlet (event-hooks spec): the
+    /// shell's side of the dir-gate — a no-plugins boot holds no
+    /// inlet, so the pane never gets one and its engine events stay
+    /// off the channel entirely.
+    fn arm_pane_lua_bus(&self, pane: &Entity<TerminalPane>, cx: &mut Context<Self>) {
+        if let Some(bus) = self.lua_bus.clone() {
+            pane.update(cx, |pane, _| pane.set_lua_bus(bus));
+        }
+    }
+
+    /// The rail's titled sections' truth (panel-slot): the registry
+    /// report lands here; the drain-side close rides it the dialog's
+    /// way — a reload cleared the interpreter's seats.
+    fn note_panel_views(
+        &mut self,
+        views: Vec<dropterm::core::lua_host::PanelViewRow>,
+        cx: &mut Context<Self>,
+    ) {
+        if views == self.panel_views {
+            return;
+        }
+        let ids: Vec<&str> = views.iter().map(|row| row.id.as_str()).collect();
+        println!(
+            "dropterm: plugins: panel views {ids:?} at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        self.panel_views.clone_from(&views);
+        self.panel_rail.note_views(views);
+        self.close_dialog(cx);
+        cx.notify();
+    }
+
+    /// The commands registry's sync (script-commands spec): the
+    /// keybind editor's runtime rows, merged with the manifest-declared
+    /// set one seat per slug (plugin-manifest advertising — the
+    /// manifest wins the row when a slug stands in both), the
+    /// reload-close riding the dialog's rule.
+    fn note_script_commands(
+        &mut self,
+        commands: Vec<dropterm::core::keybinds::CommandRow>,
+        cx: &mut Context<Self>,
+    ) {
+        self.runtime_script_commands = commands;
+        self.remerge_script_commands(cx);
+    }
+
+    /// Re-merge the declared and runtime command sets into the
+    /// advertising rows — the rescan's own re-entry point, so a
+    /// manifest change drops or adds its rows without touching the
+    /// runtime seats.
+    fn remerge_script_commands(&mut self, cx: &mut Context<Self>) {
+        let merged = merge_script_command_rows(
+            &self.declared_command_rows(),
+            self.runtime_script_commands.clone(),
+        );
+        if merged == self.script_commands {
+            return;
+        }
+        let names: Vec<&str> = merged.iter().map(|command| command.name.as_str()).collect();
+        println!(
+            "dropterm: plugins: commands registry {names:?} at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        self.script_commands = merged;
+        self.close_dialog(cx);
+        cx.notify();
+    }
+
+    /// The manifest-declared commands as advertising rows, in dir
+    /// order — the scan's registry speaking, no interpreter.
+    fn declared_command_rows(&self) -> Vec<dropterm::core::keybinds::CommandRow> {
+        declared_command_rows_of(&self.plugin_manifests)
+    }
+
+    /// The settings store's path (plugin-manifest PM5): the config
+    /// dir's own file — derived from the plugins dir's parent so the
+    /// derivation cannot drift from the dir the host scans (and so a
+    /// test's scratch plugins dir carries its own isolated store).
+    fn plugins_store_path(&self) -> std::path::PathBuf {
+        self.lua_host.plugins_dir().parent().map_or_else(
+            || {
+                dropterm::core::config::store::store_dir()
+                    .join(dropterm::core::plugins_manifest::STORE_FILE_NAME)
+            },
+            |dir| dir.join(dropterm::core::plugins_manifest::STORE_FILE_NAME),
+        )
+    }
+
+    /// One Plugins page editor's write (plugin-manifest PM5): the
+    /// declared row gates the value — an unknown row or a wrong-typed
+    /// value sets the row's inline error and keeps the prior store
+    /// value standing; a valid one clears the error, updates the
+    /// shell's values, writes the store atomically, and pushes the
+    /// host's carry. The window is the store's only writer.
+    pub(crate) fn plugin_setting_write(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self
+            .plugin_manifests
+            .iter()
+            .find(|plugin| plugin.id == plugin_id)
+            .and_then(|plugin| plugin.settings.iter().find(|row| row.key == key));
+        let Some(row) = row else {
+            self.plugin_setting_errors.insert(
+                (plugin_id.to_owned(), key.to_owned()),
+                "no declared row for this key".to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        if !dropterm::core::plugins_manifest::value_matches_kind(&row.kind, &value) {
+            self.plugin_setting_errors.insert(
+                (plugin_id.to_owned(), key.to_owned()),
+                format!("the value does not match the row's '{}' type", {
+                    // The kind word the manifest speaks, for the message.
+                    match &row.kind {
+                        dropterm::core::plugins_manifest::SettingKind::Boolean { .. } => "boolean",
+                        dropterm::core::plugins_manifest::SettingKind::String { .. } => "string",
+                        dropterm::core::plugins_manifest::SettingKind::Number { .. } => "number",
+                        dropterm::core::plugins_manifest::SettingKind::Enum { .. } => "enum",
+                        dropterm::core::plugins_manifest::SettingKind::Array { .. } => "array",
+                        dropterm::core::plugins_manifest::SettingKind::Object { .. } => "object",
+                    }
+                }),
+            );
+            cx.notify();
+            return;
+        }
+        self.plugin_setting_errors
+            .remove(&(plugin_id.to_owned(), key.to_owned()));
+        self.plugin_settings_values
+            .entry(plugin_id.to_owned())
+            .or_default()
+            .insert(key.to_owned(), value);
+        let path = self.plugins_store_path();
+        if let Err(err) =
+            dropterm::core::plugins_manifest::write_store(&path, &self.plugin_settings_values)
+        {
+            println!("dropterm: plugins: the settings store would not write: {err}");
+        }
+        self.push_plugin_settings();
+        cx.notify();
+    }
+
+    /// One editor row's inline error (plugin-manifest PM5).
+    pub(crate) fn plugin_setting_error(&self, plugin_id: &str, key: &str) -> Option<&String> {
+        self.plugin_setting_errors
+            .get(&(plugin_id.to_owned(), key.to_owned()))
+    }
+
+    /// The settings store's push (plugin-manifest PM4): the shell's
+    /// current per-plugin values cross to the host as one passive
+    /// command — the boot arm and the settings save's own step (the
+    /// Plugins page calls it after its writes, PM5).
+    fn push_plugin_settings(&self) {
+        self.lua_host
+            .send(dropterm::core::lua_host::HostCommand::SettingsSync {
+                values: self.plugin_settings_values.clone(),
+            });
+    }
+
+    /// The watcher's shell-side half (plugin-manifest): the scan
+    /// re-runs and the advertising rows re-merge, so a manifest edit
+    /// or removal lands on the rows at the same reload the host's
+    /// interpreter feels.
+    fn rescan_manifests(&mut self, cx: &mut Context<Self>) {
+        let scan = dropterm::core::plugins_manifest::scan(self.lua_host.plugins_dir());
+        for line in &scan.logs {
+            println!("dropterm: plugins: {line}");
+        }
+        self.plugin_manifests = scan.plugins;
+        // The manifest sheets feed the engine (style-engine SE3):
+        // the whole scan's rules, dir order — chrome restyles from
+        // launch and on every watcher reload, no interpreter.
+        let rules = self
+            .plugin_manifests
+            .iter()
+            .flat_map(|plugin| plugin.styles.iter().cloned())
+            .collect();
+        self.style_engine.borrow_mut().replace_manifest(rules);
+        self.remerge_script_commands(cx);
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the host's whole out-arm in one walk: every event's own arm, the pump's shape"
+    )]
+    fn drain_lua_host(&mut self, cx: &mut Context<Self>) {
+        while let Some(event) = self.lua_host.try_event() {
+            match event {
+                dropterm::core::lua_host::HostEvent::Log(line) => println!("{line}"),
+                dropterm::core::lua_host::HostEvent::RegistrySync { segments } => {
+                    if segments.as_slice() != self.status_scripts.registry() {
+                        println!(
+                            "dropterm: plugins: segments registry {:?} at +{}ms",
+                            segments,
+                            self.boot.elapsed().as_millis()
+                        );
+                        // A listed id no script registers costs one
+                        // quiet line — a typo's only surface
+                        // (status-segments spec).
+                        if let Some(order) = self.config.status_script_segments.as_deref() {
+                            let unknown: Vec<&String> =
+                                order.iter().filter(|id| !segments.contains(id)).collect();
+                            if !unknown.is_empty() {
+                                println!(
+                                    "dropterm: plugins: segments configured but unregistered: {unknown:?}"
+                                );
+                            }
+                        }
+                        self.status_scripts.note_sync(segments);
+                        // An interpreter (re)load is a dialog's death
+                        // sentence (dialog-slot: the script died with
+                        // its interpreter) — the next drain closes it
+                        // silently, nothing to emit to.
+                        self.close_dialog(cx);
+                        cx.notify();
+                    }
+                }
+                dropterm::core::lua_host::HostEvent::SegmentsDirty => {
+                    self.status_scripts.note_dirty();
+                    // The pull is the one cadence's second trigger
+                    // (panel-slot): the rail re-asks with it.
+                    self.panel_rail.note_dirty();
+                }
+                dropterm::core::lua_host::HostEvent::SegmentValues {
+                    token,
+                    stale,
+                    values,
+                } => {
+                    // The unknown color words name themselves once per
+                    // segment per reply (styled-status-slot): the
+                    // painter renders them unstyled, the drain says
+                    // so — one line each, the shape's log culture.
+                    for line in status_bar::unknown_token_lines(&values) {
+                        println!("{line}");
+                    }
+                    self.status_scripts.apply_reply(token, stale, values);
+                    cx.notify();
+                }
+                dropterm::core::lua_host::HostEvent::OpenDialog { spec } => {
+                    self.pending_dialog = Some(spec);
+                    cx.notify();
+                }
+                dropterm::core::lua_host::HostEvent::PanelViewsSync { views } => {
+                    self.note_panel_views(views, cx);
+                }
+                dropterm::core::lua_host::HostEvent::PanelAnswer {
+                    token,
+                    stale,
+                    values,
+                } => {
+                    self.panel_rail.apply_reply(token, stale, values);
+                    cx.notify();
+                }
+                dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
+                    self.tab_titles.note_provider(present);
+                    self.close_dialog(cx);
+                }
+                dropterm::core::lua_host::HostEvent::CommandsSync { commands } => {
+                    self.note_script_commands(commands, cx);
+                }
+                dropterm::core::lua_host::HostEvent::StylesSync { plugin, rules } => {
+                    // The caller's whole sheet, replacing (SE3): the
+                    // plugin's old rules leave, the new rules join at
+                    // the arrival end, and the surfaces repaint by
+                    // the standing notify.
+                    self.style_engine
+                        .borrow_mut()
+                        .replace_runtime_sheet(&plugin, rules);
+                    cx.notify();
+                }
+                dropterm::core::lua_host::HostEvent::StylesReset => {
+                    // A fresh interpreter: every runtime sheet died
+                    // with the old one (SE3) — the shell drops all
+                    // runtime sheets, manifest sheets standing.
+                    let dropped = self.style_engine.borrow_mut().clear_runtime_sheets();
+                    if dropped > 0 {
+                        println!(
+                            "dropterm: plugins: {dropped} runtime style rules dropped at reload"
+                        );
+                        cx.notify();
+                    }
+                }
+                dropterm::core::lua_host::HostEvent::SendText { tab, text } => {
+                    // Fire-and-forget the other way (script-commands
+                    // spec): the tick writes the bytes to the named
+                    // pane's PTY as raw input — the typed-input path,
+                    // no bracketed paste — and a dead tab drops with
+                    // one line, nothing written.
+                    let id = TabId(tab);
+                    match self.panes.get(&id) {
+                        Some(pane) => {
+                            let engine = pane.read(cx).terminal.clone();
+                            let mut engine = engine.lock().expect("engine lock");
+                            engine.input_scroll(text.into_bytes());
+                            engine.needs_update = true;
+                        }
+                        None => {
+                            println!("dropterm: plugins: send_text dropped: tab {tab} is gone");
+                        }
+                    }
+                }
+                dropterm::core::lua_host::HostEvent::TabTitles {
+                    token,
+                    stale,
+                    values,
+                } => {
+                    // The stale ladder's landing step: a matched reply
+                    // writes each tab's script answer (None = the
+                    // default-title fallback) and re-resolves under
+                    // the live mode — the rename above it untouched;
+                    // a stale or superseded reply dropped whole
+                    // upstream keeps every prior.
+                    if let Some(values) = self.tab_titles.apply_reply(token, stale, values) {
+                        let mode = self.config.tab_title_mode;
+                        for value in values {
+                            let id = dropterm::core::tabs::TabId(value.tab);
+                            if self.tabs.note_script_title(id, value.title, mode)
+                                && let Some(tab) =
+                                    self.tabs.records().iter().find(|tab| tab.id == id)
+                            {
+                                println!("dropterm: tab {id:?} script title -> {}", tab.title);
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the reference app's own assembly shape: every seat's read beside its gate, one StatusInputs build"
@@ -4422,8 +6074,33 @@ impl Shell {
             None
         };
         self.status_clock = clock;
+        // The ordered-id key shapes the render (status-segments
+        // spec, task SG3): cheap when unchanged, so every refresh
+        // may carry it — the config echo needs no extra path.
+        self.status_scripts
+            .configure(self.config.status_script_segments.as_deref());
+        // The boot query (status-segments spec): a plugins dir that
+        // stood at launch is the feature's signal — one query wakes
+        // the lazy host (spec assumption 4's "first query" wake),
+        // whose load then reports the registry and the machinery
+        // above takes it from there. A dir that appears mid-run stays
+        // the next launch's (the watcher's own rule); an absent dir
+        // never arms this, keeping the no-plugins run byte-identical.
+        if let Some(token) = self.status_scripts.boot_query_due() {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::QuerySegments {
+                    token,
+                    ctx: serde_json::Value::Null,
+                });
+        }
         let Some(pane) = self.active_pane() else {
-            self.status = StatusSegments::default();
+            // The script overlay rides even the paneless floor: the
+            // segments are the session's, not a pane's
+            // (status-segments spec).
+            self.status = StatusSegments {
+                script: self.status_scripts.render(),
+                ..StatusSegments::default()
+            };
             return;
         };
         // Every engine read the inputs need, under one guard — then
@@ -4583,7 +6260,12 @@ impl Shell {
             attention_red,
             attention_bright_red,
         };
-        let resolved = status::resolve_segments(&inputs, toggles);
+        let mut resolved = status::resolve_segments(&inputs, toggles);
+        // The script segments' overlay (status-segments spec): the
+        // slots render over every resolve — the stale-keep store
+        // outlives each tick's fresh resolution, and an empty
+        // registry overlays the empty vec (today's band).
+        resolved.script = self.status_scripts.render();
         // The command timer's boundary rows (the duration rows' walk
         // evidence, the clock flip's own class): one row at each
         // start (the live elapsed's first stand) and each finish
@@ -4604,6 +6286,19 @@ impl Shell {
             self.status_timer_logged = timer_state;
         }
         self.status = resolved;
+        // The requery decision (status-segments spec, the three
+        // triggers — input diff, interval, drained dirty): one
+        // dispatch per fire, all segments together, never on render
+        // and never blocking the tick (the send crosses the channel
+        // and returns). The empty registry gates the ctx build
+        // itself: no registry, no payload, no dispatch.
+        if !self.status_scripts.registry().is_empty() {
+            let ctx = dropterm::core::lua_host::status_ctx(&inputs);
+            if let Some(token) = self.status_scripts.requery_due(&ctx, Instant::now()) {
+                self.lua_host
+                    .send(dropterm::core::lua_host::HostCommand::QuerySegments { token, ctx });
+            }
+        }
     }
 
     /// The strip element with every interaction wired (the strip is
@@ -4621,7 +6316,15 @@ impl Shell {
         fg: gpui::Hsla,
     ) -> tab_bar::TabBarView {
         let shell = cx.entity();
+        // The strip's palette beside the band's (SE3): same scheme,
+        // the strip's own fg and background — one color source.
+        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let bg = resolve_theme(&self.config, &self.user_schemes).colors
+            [alacritty_terminal::vte::ansi::NamedColor::Background]
+            .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
+        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
         let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg)
+            .styled(std::rc::Rc::clone(&self.style_engine), palette)
             .show_border(self.config.tab_bar_border)
             .min_tabs(usize::from(self.config.tab_bar_min_tabs))
             .at_bottom(at_bottom)
@@ -4687,8 +6390,12 @@ impl Shell {
             )
             .on_settings({
                 let shell = shell.clone();
-                move |window: &mut gpui::Window, cx: &mut App| {
-                    Self::toggle_settings(&shell, window, cx);
+                move |_window: &mut gpui::Window, cx: &mut App| {
+                    Self::open_settings_window(
+                        &shell,
+                        dropterm::core::settings::SettingsPage::Appearance,
+                        cx,
+                    );
                 }
             })
             .when_some(
@@ -4710,14 +6417,18 @@ impl Shell {
     /// The drag edge's grab strip: the reference bar's `BAR_HEIGHT`
     /// (8 px) at the drawer's free edge — thin enough to read as a
     /// handle's footprint rather than chrome, tall enough to grab.
-    /// The press arms the drag; the strip paints nothing itself (the
-    /// band's border hairline already draws the edge).
-    fn drag_edge_strip(cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// The press arms the drag; the strip paints the band chrome it
+    /// merges into (`strip`, the pair the status band and the tab
+    /// strip ride) — an unpainted slot would show the desktop behind
+    /// the drawer through the border as a free-edge gap, and the
+    /// adjacent band's border hairline still draws the chrome seam.
+    fn drag_edge_strip(cx: &mut Context<Self>, strip: gpui::Hsla) -> gpui::AnyElement {
         let shell = cx.entity();
         gpui::div()
             .w_full()
             .flex_none()
             .h(gpui::px(DRAG_EDGE_PX))
+            .bg(strip)
             .on_mouse_down(gpui::MouseButton::Left, move |event, _window, cx| {
                 queue_shell_actions(&shell, cx, |shell, actions| {
                     shell.drag_edge_press(event.position.y.as_f32(), actions);
@@ -4851,7 +6562,11 @@ impl Shell {
                 // it rides the same App-level toggle the gear uses,
                 // before the update borrow begins.
                 if pick == crate::context_menu::Pick::Item(crate::context_menu::Item::Settings) {
-                    Self::toggle_settings(&shell, window, cx);
+                    Self::open_settings_window(
+                        &shell,
+                        dropterm::core::settings::SettingsPage::Appearance,
+                        cx,
+                    );
                     return;
                 }
                 shell.update(cx, |shell, cx| shell.context_menu_pick(pick, window, cx));
@@ -4883,27 +6598,198 @@ impl Shell {
         }
     }
 
-    fn sliding_band(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The rail's mount decision (panel-containers PC3): gate-off
+    /// passes the column through byte-identically (the composition
+    /// pin's law); gate-on lays the column beside the empty rail at
+    /// the rail's remembered width. The rail is shell chrome — the
+    /// hairline the column already carries stays on the column.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the rail's whole mount: the roots' resolves, the sections, the row painter's flip — one column"
+    )]
+    fn rail_column(&self, column: impl gpui::IntoElement, cx: &Context<Self>) -> gpui::AnyElement {
+        if !self.config.panel_rail_enabled {
+            return column.into_any_element();
+        }
+        let PanelContainer::Edge(rail) = &self.rail else {
+            return column.into_any_element();
+        };
+        let theme = cx.theme();
+        // The rail's rules resolve through the standing palette (SE4):
+        // the scheme words the declarations carry, one color source
+        // with the band's. Unset values leave today's look.
+        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let scheme_pair = tab_bar::strip_pair(None);
+        let palette = status_bar::ScriptPalette::resolve(&colors, scheme_pair.0, scheme_pair.1);
+        let engine = self.style_engine.borrow();
+        let paint = |value: Option<&dropterm::core::slots::SlotColor>| match value {
+            Some(dropterm::core::slots::SlotColor::Token(token)) => palette.color(token),
+            Some(dropterm::core::slots::SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
+            None => None,
+        };
+        let panel = engine.resolve(&dropterm::core::style_engine::StyleNode {
+            element: "panel",
+            classes: &[],
+            id: None,
+            inline: &[],
+        });
+        let sections = self.panel_rail.sections_laid(&engine);
+        let rail = div()
+            .id("panel-rail")
+            .h_full()
+            .overflow_y_scroll()
+            .w(gpui::px(rail.width_px()))
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(paint(panel.background.as_ref()).unwrap_or(theme.background))
+            .text_color(paint(panel.color.as_ref()).unwrap_or(theme.foreground))
+            .text_size(gpui::px(13.))
+            .p(gpui::px(8.))
+            .flex()
+            .flex_col()
+            .gap(gpui::px(8.))
+            .children(sections.iter().map(|section| {
+                // The section is one `panel-view` node: its id the
+                // view's registration id, its resolved values on the
+                // section container.
+                let view = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                    element: "panel-view",
+                    classes: &[],
+                    id: Some(&section.id),
+                    inline: &[],
+                });
+                let title = gpui::div()
+                    .text_size(gpui::px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(section.title.clone());
+                let shell = cx.entity();
+                let view_id = section.id.clone();
+                let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
+                    section.rows.iter().map(|row| {
+                        // The row resolves its own `row` node (SE4):
+                        // the class hooks, the numeric id's string
+                        // form, the inline declarations — the runs
+                        // paint through the band's composer.
+                        let classes: Vec<&str> = row
+                            .class
+                            .as_deref()
+                            .unwrap_or_default()
+                            .split_whitespace()
+                            .collect();
+                        let id_string = row.id.map(|id| id.to_string());
+                        let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                            element: "row",
+                            classes: &classes,
+                            id: id_string.as_deref(),
+                            inline: &row.style,
+                        });
+                        let runs = status_bar::paint_script_segment(&row.runs, &palette);
+                        // The row is the press target (panel-slot
+                        // PS3): the hand gets the pointer and the
+                        // hover, the press routes the slot-event
+                        // through the shell's one emit.
+                        let shell = shell.clone();
+                        let view_id = view_id.clone();
+                        let press_id = row.press_id.clone();
+                        let mut div = gpui::div()
+                            .id(gpui::ElementId::Name(
+                                format!("panel-row-{view_id}-{press_id}").into(),
+                            ))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.secondary))
+                            .on_click(move |_: &gpui::ClickEvent, _window, cx| {
+                                shell.update(cx, |shell, _cx| {
+                                    shell.panel_row_pressed(&view_id, &press_id);
+                                });
+                            });
+                        if let Some(background) = paint(style.background.as_ref()) {
+                            div = div.bg(background);
+                        }
+                        if let Some(color) = paint(style.color.as_ref()) {
+                            div = div.text_color(color);
+                        }
+                        div.children(runs.iter().map(|run| {
+                            let mut child =
+                                gpui::div().child(run.text.clone()).text_color(run.color);
+                            if let Some(background) = run.background {
+                                child = child.bg(background);
+                            }
+                            if let Some(weight) = run.weight {
+                                child = child.font_weight(match weight {
+                                    dropterm::core::style_engine::FontWeight::Bold => {
+                                        gpui::FontWeight::BOLD
+                                    }
+                                    dropterm::core::style_engine::FontWeight::Normal => {
+                                        gpui::FontWeight::NORMAL
+                                    }
+                                });
+                            }
+                            if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
+                                child = child.italic();
+                            }
+                            match run.decoration {
+                                Some(dropterm::core::style_engine::TextDecoration::Underline) => {
+                                    child = child.underline();
+                                }
+                                Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
+                                    child = child.line_through();
+                                }
+                                Some(dropterm::core::style_engine::TextDecoration::None) => {
+                                    child = child.text_decoration_none();
+                                }
+                                None => {}
+                            }
+                            child
+                        }))
+                    }),
+                );
+                let mut section_div = gpui::div()
+                    .flex()
+                    .flex_col()
+                    .gap(gpui::px(4.))
+                    .child(title)
+                    .child(rows);
+                if let Some(background) = paint(view.background.as_ref()) {
+                    section_div = section_div.bg(background);
+                }
+                if let Some(color) = paint(view.color.as_ref()) {
+                    section_div = section_div.text_color(color);
+                }
+                section_div
+            }));
+        drop(engine);
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .child(column.into_any_element())
+            .child(rail)
+            .into_any_element()
+    }
+
+    fn sliding_band(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         // The drawer's content is the strip plus the active pane
         // (gpui-tabs Task 1): the strip at the config's side of the
         // surface, the pane yielding the strip's height — and the
         // same slide translation carries the whole column.
         let at_bottom = tab_bar::bar_at_bottom(self.inputs.geometry.edge, self.config.tab_position);
-        let pane_background = resolve_theme(&self.config).colors
+        let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
             [alacritty_terminal::vte::ansi::NamedColor::Background];
         let (strip, fg) = tab_bar::strip_pair(pane_background);
         let Some(pane) = self.active_pane() else {
-            return div().size_full();
+            return div().size_full().into_any_element();
         };
         let bar = self.tab_strip(cx, at_bottom, strip, fg).into_any_element();
         let pane_area = self.pane_area(pane, cx);
 
         // The column through core's own stacking rule (gpui-status
-        // Task 1): the status band always takes the slot adjacent to
-        // the grab bar — the free-edge-most band, whatever the tab
-        // strip's own pinning. This drawer has no grab bar element
-        // (the layer surface's edges are its own), so the band takes
-        // that slot directly; the master key drops the band whole.
+        // Task 1, plus the pin ruling): the status band takes the
+        // slot adjacent to the grab bar under `Auto` — the
+        // free-edge-most band — and yields one slot inward when a
+        // `Top`/`Bottom` pin claims the grab side. This drawer has no
+        // grab bar element (the layer surface's edges are its own),
+        // so the band takes that slot directly; the master key drops
+        // the band whole.
         let mut bar = Some(bar);
         let mut pane_area = Some(pane_area);
         let status_band = (self.config.status_bar_enabled)
@@ -4923,7 +6809,7 @@ impl Shell {
         // press arming the machine's drag; the live move and release
         // ride the column itself so the drag tracks the pointer
         // wherever it roams — the reference bar's own capture shape.
-        let drag_edge = Self::drag_edge_strip(cx);
+        let drag_edge = Self::drag_edge_strip(cx, strip);
         if self.inputs.geometry.edge == Edge::Bottom {
             children.insert(0, drag_edge);
         } else {
@@ -4959,8 +6845,13 @@ impl Shell {
                     .border_1()
                     .border_color(cx.theme().border),
             );
+        // The dormant rail's mount (panel-containers PC3): gate-off
+        // is this exact element, gate-on wraps the column beside an
+        // empty rail at the rail's remembered width — the seam
+        // `panel-slot` docks into, no tenant.
+        let column = self.rail_column(column, cx);
         let Some(playing) = self.machine.slide else {
-            return column;
+            return column.into_any_element();
         };
         let (active, started) = (playing.active, playing.started);
         // The animation id keys on the slide's epoch: GPUI's animation
@@ -4978,40 +6869,44 @@ impl Shell {
         // ride side by side so a clock divergence shows, and the offset
         // exposes any non-monotone pose. The bounce walk reads this.
         let (epoch, direction, boot) = (playing.epoch, playing.active.direction, self.boot);
-        div().size_full().child(
-            div()
-                .absolute()
-                .size_full()
-                .with_animation(
-                    slide_id,
-                    Animation::new(std::time::Duration::from_millis(SLIDE_DURATION_MS)),
-                    move |band, progress| {
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            reason = "elapsed ms of one slide; u64 range is exhausted after 58M years"
-                        )]
-                        let ms = started.elapsed().as_millis() as u64;
-                        let offset = slide::offset(&active, ms);
-                        if std::env::var_os("DROPTERM_SLIDE_DEBUG").is_some() {
-                            println!(
-                                "dropterm: slide e{epoch} {} +{}ms el={progress:.2} m={ms}ms off={offset:.1}",
-                                match direction {
-                                    slide::Direction::In => "show",
-                                    slide::Direction::Out => "hide",
-                                },
-                                boot.elapsed().as_millis(),
-                            );
-                        }
-                        band.top(px(Self::slide_top_offset(edge, offset)))
-                    },
-                )
-                .child(column),
-        )
+        div()
+            .size_full()
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .with_animation(
+                        slide_id,
+                        Animation::new(std::time::Duration::from_millis(SLIDE_DURATION_MS)),
+                        move |band, progress| {
+                            #[expect(
+                                clippy::cast_possible_truncation,
+                                reason = "elapsed ms of one slide; u64 range is exhausted after 58M years"
+                            )]
+                            let ms = started.elapsed().as_millis() as u64;
+                            let offset = slide::offset(&active, ms);
+                            if std::env::var_os("DROPTERM_SLIDE_DEBUG").is_some() {
+                                println!(
+                                    "dropterm: slide e{epoch} {} +{}ms el={progress:.2} m={ms}ms off={offset:.1}",
+                                    match direction {
+                                        slide::Direction::In => "show",
+                                        slide::Direction::Out => "hide",
+                                    },
+                                    boot.elapsed().as_millis(),
+                                );
+                            }
+                            band.top(px(Self::slide_top_offset(edge, offset)))
+                        },
+                    )
+                    .child(column),
+            )
+            .into_any_element()
     }
 }
 
 impl gpui::Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mount_pending_dialog(cx);
         self.frames += 1;
         let b = window.bounds();
         if self.last_bounds.as_ref() != Some(&b) {
@@ -5044,27 +6939,7 @@ impl gpui::Render for Shell {
             }
         }
         let active = window.is_window_active();
-        if self.last_active != Some(active) {
-            println!(
-                "dropterm: activation {} at +{}ms (frame {}) — the keyboard re-grab \
-                 evidence",
-                if active { "GAINED" } else { "LOST" },
-                self.boot.elapsed().as_millis(),
-                self.frames
-            );
-            // The transition itself carries both halves of the
-            // focus-loss wiring: GAINED arms the machine's focus latch
-            // (the `LayerFocused` analog), a LOST that leaves a shown
-            // surface queues the focus-loss decision for the tick —
-            // never the seatless rest state, which reads LOST every
-            // frame without ever having gained.
-            if active {
-                self.machine.focused = true;
-            } else if activation_loss_queues(self.last_active, active) {
-                self.focus_lost = true;
-            }
-            self.last_active = Some(active);
-        }
+        self.note_activation(active);
         // The modal's focus repair: a resolved or vanished
         // confirmation leaves its handle dangling (an armed modal
         // dismissed without a keyboard-carrying path — its tab exited
@@ -5139,11 +7014,26 @@ impl gpui::Render for Shell {
                 self.respawn_focus_repair = Some(departed);
             }
         }
+        // The palette's repair: a dismissed palette's list handle
+        // dangles the same way a departed rename input's does — the
+        // keyboard returns to the active pane, the slot dropping once
+        // anything else holds it.
+        let pane = self.active_pane();
+        let Self {
+            palette_focus_repair,
+            dialog_focus_repair,
+            ..
+        } = self;
+        Self::repair_modal_focus(palette_focus_repair, pane.as_ref(), window, cx);
+        Self::repair_modal_focus(dialog_focus_repair, pane.as_ref(), window, cx);
         let pending = self.pending_close;
         let mut band = self.sliding_band(cx).into_any_element();
-        if self.settings.open {
-            band = self.settings_overlay(band, cx);
-        } else if self.images_open {
+        if self.dialog.is_some() {
+            band = self.dialog_overlay(band);
+        }
+        if self.palette.is_some() {
+            band = self.palette_overlay(band);
+        } else if self.images_panel.is_open() {
             band = self.images_overlay(band, cx);
         } else if self.status_menu.is_some() {
             band = self.band_menu_overlay(band);
@@ -5157,13 +7047,51 @@ impl gpui::Render for Shell {
 }
 
 impl Shell {
+    /// Composes the open palette over the band — the close-confirm's
+    /// own shape: the band beneath, the palette entity above it
+    /// whole (its render is the full-surface scrim, the press-away,
+    /// and the top-centered panel; its occlusion keeps the panel's
+    /// presses off the scrim). The palette is in-window chrome, so
+    /// this composes identically in layer-shell and plain-window
+    /// modes.
+    fn palette_overlay(&self, band: impl IntoElement) -> gpui::AnyElement {
+        let Some(palette) = self.palette.as_ref() else {
+            return band.into_any_element();
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(band.into_any_element())
+            .child(palette.clone())
+            .into_any_element()
+    }
+
+    /// Composes the open dialog over the band (dialog-slot): the
+    /// palette's own shape — the band beneath, the dialog entity
+    /// above it whole (its render is the full-surface scrim and the
+    /// top-centered panel; its occlusion keeps the panel's presses
+    /// off the scrim). In-window chrome, identical in layer-shell
+    /// and plain-window modes.
+    fn dialog_overlay(&self, band: impl IntoElement) -> gpui::AnyElement {
+        let Some(dialog) = self.dialog.as_ref() else {
+            return band.into_any_element();
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(band.into_any_element())
+            .child(dialog.clone())
+            .into_any_element()
+    }
+
     /// Composes the pending close-confirmation over the band —
     /// armed-only (no pending close passes the band through
     /// untouched): a full-surface scrim whose press cancels, carrying
     /// a centered card naming the tab by its title only — never the
-    /// process name — with the modal holding the keyboard (its key
-    /// context swallows everything but Escape, the reference bar's
-    /// own routing). The layer itself is [`close_confirm_layer`]'s.
+    /// process name — with the modal holding the keyboard (Escape
+    /// rides its dismissal action; Tab cycles and Enter presses the
+    /// verbs; every other key is swallowed — the reference bar's own
+    /// routing). The layer itself is [`close_confirm_layer`]'s.
     fn close_confirm_modal(
         &self,
         pending: TabId,
@@ -5191,9 +7119,45 @@ impl Shell {
                 shell.update(cx, |shell, cx| shell.close_now(pending, cx));
             }
         });
-        let pane_background = resolve_theme(&self.config).colors
+        let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
             [alacritty_terminal::vte::ansi::NamedColor::Background];
         let colors = tab_bar::strip_pair(pane_background);
+        // The modal's keyboard (the dialog slot's own shape): Tab
+        // cycles the armed verb, Enter presses it, everything else
+        // dies on the path. The listener rides the shell — the armed
+        // index is the shell's own slot — and stop-propagation keeps
+        // the Kit Root's traversal from walking a real focus onto the
+        // buttons (the render's keyboard hold would yank it back the
+        // very next frame; the ring is the armed wrapper instead).
+        let key_down: ModalKeyFn = std::rc::Rc::new(cx.listener(
+            move |this, event: &gpui::KeyDownEvent, _window: &mut Window, cx| {
+                match event.keystroke.key.as_str() {
+                    "tab" => {
+                        cx.stop_propagation();
+                        this.close_confirm_focused =
+                            match (this.close_confirm_focused, event.keystroke.modifiers.shift) {
+                                (None, false) => Some(0),
+                                (None, true) => Some(CLOSE_CONFIRM_VERBS - 1),
+                                (Some(index), false) => Some((index + 1) % CLOSE_CONFIRM_VERBS),
+                                (Some(index), true) => {
+                                    Some((index + CLOSE_CONFIRM_VERBS - 1) % CLOSE_CONFIRM_VERBS)
+                                }
+                            };
+                        cx.notify();
+                    }
+                    "enter" | "space" => {
+                        if let Some(index) = this.close_confirm_focused {
+                            cx.stop_propagation();
+                            match index {
+                                0 => this.cancel_pending_close(),
+                                _ => this.close_now(pending, cx),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            },
+        ));
         close_confirm_layer(
             &title,
             colors,
@@ -5201,6 +7165,8 @@ impl Shell {
             band.into_any_element(),
             &cancel,
             &proceed,
+            self.close_confirm_focused,
+            key_down,
         )
     }
 }
@@ -5221,6 +7187,24 @@ fn confirm_verb(id: &'static str, label: &'static str, danger: bool, on_press: M
     button.on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
 }
 
+/// The armed verb's keyboard hand (the dialog slot's own wrapper):
+/// the focused one hairlined in the card's foreground — the Kit
+/// Button's own ring can't serve, it lights on real window focus and
+/// the modal's keyboard hold never leaves its container — and both
+/// arms wrapped, so the row's layout never shifts between them.
+fn armed_verb(verb: Button, armed: bool, fg: gpui::Hsla) -> gpui::AnyElement {
+    if armed {
+        gpui::div()
+            .border_1()
+            .border_color(fg)
+            .rounded_md()
+            .child(verb)
+            .into_any_element()
+    } else {
+        gpui::div().child(verb).into_any_element()
+    }
+}
+
 /// The pending close-confirmation's overlay: the band beneath, a
 /// full-surface scrim over it whose press cancels, and the centered
 /// card above both. The card occludes (this gpui's dispatch rule,
@@ -5229,10 +7213,16 @@ fn confirm_verb(id: &'static str, label: &'static str, danger: bool, on_press: M
 /// one — without the occlusion every card press is also the scrim's
 /// cancel), and its verbs are Kit Buttons so the hand gets hover and
 /// pressed feedback. The passed focus handle is the modal's keyboard
-/// hold: the `close-confirm` key context swallows everything but
-/// Escape, which rides the dismissal action back into the cancel
-/// verb. The colors are the strip's own `(card, fg)` pair; the
-/// hairline is that fg at the border alpha.
+/// hold: the `close-confirm` key context routes Escape to the
+/// dismissal action and the passed key-down sink cycles and presses
+/// the verbs, while every other key dies on the path. The armed
+/// index wraps its verb in the hairline ring (the dialog slot's own
+/// hand for the keyboard). The colors are the strip's own `(card,
+/// fg)` pair; the hairline is that fg at the border alpha.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layer's whole contract rides one call: the card's copy, the two verbs, the keyboard hold and its sink"
+)]
 fn close_confirm_layer(
     title: &str,
     colors: (gpui::Hsla, gpui::Hsla),
@@ -5240,6 +7230,8 @@ fn close_confirm_layer(
     band: gpui::AnyElement,
     cancel: &ModalFn,
     proceed: &ModalFn,
+    armed: Option<usize>,
+    key_down: ModalKeyFn,
 ) -> gpui::AnyElement {
     let (card_color, fg) = colors;
     let hairline = gpui::Hsla {
@@ -5270,17 +7262,25 @@ fn close_confirm_layer(
                 .flex_row()
                 .gap(gpui::px(8.))
                 .justify_end()
-                .child(confirm_verb(
-                    "close-confirm-cancel",
-                    "Cancel",
-                    false,
-                    std::rc::Rc::clone(cancel),
+                .child(armed_verb(
+                    confirm_verb(
+                        "close-confirm-cancel",
+                        "Cancel",
+                        false,
+                        std::rc::Rc::clone(cancel),
+                    ),
+                    armed == Some(0),
+                    fg,
                 ))
-                .child(confirm_verb(
-                    "close-confirm-proceed",
-                    "Close Tab",
-                    true,
-                    std::rc::Rc::clone(proceed),
+                .child(armed_verb(
+                    confirm_verb(
+                        "close-confirm-proceed",
+                        "Close Tab",
+                        true,
+                        std::rc::Rc::clone(proceed),
+                    ),
+                    armed == Some(1),
+                    fg,
                 )),
         );
     div()
@@ -5297,11 +7297,19 @@ fn close_confirm_layer(
                 .justify_center()
                 // The modal's keyboard: it holds focus while
                 // pending (the pane's claim defers), its context
-                // binds Escape to the dismissal, and every other
+                // binds Escape to the dismissal, the passed sink
+                // cycles and presses the verbs, and every other
                 // key dies on the path — no binds fire, nothing
                 // types.
                 .key_context("close-confirm")
                 .track_focus(focus)
+                // The sink rides a fresh closure, not itself: gpui's
+                // key-down bound wants the closure's own HRTB, and a
+                // handed-through Rc<dyn Fn> reads as one fixed
+                // instantiation.
+                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    key_down(event, window, cx);
+                })
                 .on_action({
                     let cancel = std::rc::Rc::clone(cancel);
                     move |_: &DismissCloseConfirm, window: &mut Window, cx: &mut App| {
@@ -5330,15 +7338,6 @@ fn close_confirm_layer(
 /// inside its render — queued entity updates flush inside the
 /// caller's borrow, so the report rides plain shared state instead.
 impl Shell {
-    /// The open drawer's overlay composition: a full-surface layer
-    /// holding every pointer event (the libcosmic `context_drawer`'s
-    /// capture rule — the band beneath never sees a press), the
-    /// right-anchored panel at core's width math over the live drag
-    /// (display-only until release), and the resize handle on the
-    /// pane's leading edge — drag tracks the pointer's window-absolute
-    /// x through `drawer_drag_px`, the release writes the width, a
-    /// double-click resets to the built-in default and clears the
-    /// stored value.
     /// The band's context-menu layer (gn-4, the owner's ruling):
     /// the shell-owned Kit `PopupMenu` deferred above everything,
     /// over a full-window occluder — a press anywhere outside the
@@ -5445,165 +7444,6 @@ impl Shell {
         )
     }
 
-    fn settings_overlay(
-        &mut self,
-        band: gpui::AnyElement,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let drawer = self
-            .settings_drawer
-            .clone()
-            .expect("an open drawer holds its entity");
-        let surface = self
-            .last_bounds
-            .map_or(1280.0, |bounds| bounds.size.width.as_f32());
-        let live = self.settings.drawer_drag;
-        let width = dropterm::core::settings::drawer_width(
-            live.or(self.config.settings_drawer_width),
-            surface,
-        );
-        let (on_handle_down, on_move, on_release) = Self::drawer_drag_handlers(cx, surface);
-
-        // The panel is opaque and clips its contents: a solid
-        // backdrop so the settings never read through onto the live
-        // terminal, a left border as the seam against it, and
-        // `overflow_hidden` so no row, tab, or popover can paint
-        // past the pane's edge whatever its content does. The
-        // occlusion is the click-close dispatch rule (this gpui's
-        // rule, the images panel's own pin): without it every press
-        // on the drawer's controls would also land in the catcher
-        // beneath and close the drawer under the user's hand.
-        let panel = gpui::div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(width))
-            .occlude()
-            .flex()
-            .flex_row()
-            .bg(cx.theme().background)
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .overflow_hidden()
-            // The handle leads the panel: a thin grab strip on the
-            // pane's leading edge.
-            .child(
-                gpui::div()
-                    .w(px(10.))
-                    .h_full()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .bg(cx.theme().border)
-                    .on_mouse_down(gpui::MouseButton::Left, on_handle_down),
-            )
-            .child(gpui::div().flex_1().min_w_0().child(drawer));
-
-        // The click-close catcher (the un-parked drawer-click-close
-        // module): with the key on, a transparent — never dimming —
-        // catcher over the exposed surface dismisses the drawer on a
-        // left press, consumed (the press closes, it does not also
-        // type into the terminal). With the key off there is no
-        // catcher at all: the terminal beneath stays fully live
-        // while the drawer is open. The old veil — a dimmed
-        // full-surface block — is gone; the terminal always reads
-        // undimmed.
-        let shell_close = cx.entity();
-        let catcher = self.config.settings_drawer_click_close.then(|| {
-            gpui::div()
-                .absolute()
-                .inset_0()
-                .id("settings-click-close")
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                    shell_close.update(cx, |shell, cx| shell.close_settings(window, cx));
-                })
-        });
-
-        gpui::div()
-            .absolute()
-            .inset_0()
-            .on_mouse_move(on_move)
-            .on_mouse_up(gpui::MouseButton::Left, on_release)
-            .child(band)
-            .children(catcher)
-            .child(panel)
-            .into_any_element()
-    }
-
-    /// The resize handle's three drag closures (drawer-resize): the
-    /// handle's press arms the drag (or resets on a double-click),
-    /// the overlay's moves track it, its release commits — all
-    /// through core's `drawer_drag_px` math against the live surface
-    /// width.
-    fn drawer_drag_handlers(
-        cx: &mut Context<Self>,
-        surface: f32,
-    ) -> (DrawerDownFn, DrawerMoveFn, DrawerUpFn) {
-        let shell_down = cx.entity();
-        let on_handle_down = move |event: &gpui::MouseDownEvent,
-                                   _window: &mut Window,
-                                   cx: &mut gpui::App| {
-            shell_down.update(cx, |shell, cx| {
-                if event.button == gpui::MouseButton::Left && event.click_count >= 2 {
-                    // The reset: the built-in default, the stored
-                    // value cleared.
-                    shell.write_settings(
-                        &dropterm::core::settings::PlannedWrite::SettingsDrawerWidth(None),
-                    );
-                    println!(
-                        "dropterm: drawer width reset at +{}ms",
-                        shell.boot.elapsed().as_millis()
-                    );
-                    cx.notify();
-                } else if event.button == gpui::MouseButton::Left {
-                    shell.settings.drawer_drag = Some(dropterm::core::settings::drawer_drag_px(
-                        event.position.x.as_f32(),
-                        surface,
-                    ));
-                    cx.notify();
-                }
-            });
-        };
-        let shell_move = cx.entity();
-        let on_move = move |event: &gpui::MouseMoveEvent,
-                            _window: &mut Window,
-                            cx: &mut gpui::App| {
-            shell_move.update(cx, |shell, cx| {
-                if shell.settings.drawer_drag.is_some() {
-                    shell.settings.drawer_drag = Some(dropterm::core::settings::drawer_drag_px(
-                        event.position.x.as_f32(),
-                        surface,
-                    ));
-                    cx.notify();
-                }
-            });
-        };
-        let shell_release = cx.entity();
-        let on_release =
-            move |_event: &gpui::MouseUpEvent, _window: &mut Window, cx: &mut gpui::App| {
-                shell_release.update(cx, |shell, cx| {
-                    if let Some(px) = shell.settings.drawer_drag.take() {
-                        shell.write_settings(
-                            &dropterm::core::settings::PlannedWrite::SettingsDrawerWidth(Some(px)),
-                        );
-                        println!(
-                            "dropterm: drawer width released at {px}px (+{}ms)",
-                            shell.boot.elapsed().as_millis()
-                        );
-                        cx.notify();
-                    }
-                });
-            };
-        (
-            Box::new(on_handle_down),
-            Box::new(on_move),
-            Box::new(on_release),
-        )
-    }
-
     /// The pasted-images panel's overlay mount (py-6): the live band
     /// beneath the module's own composition — the rows over the
     /// active tab's ledger with the armed cluster per row, the verb
@@ -5618,7 +7458,7 @@ impl Shell {
             std::rc::Rc::new(move |verb, window: &mut Window, cx: &mut App| {
                 shell.update(cx, |shell, cx| shell.images_verb(verb, window, cx));
             });
-        let armed = self.images_armed.clone();
+        let armed = self.images_panel.armed().map(std::path::Path::to_path_buf);
         let rows: Vec<crate::images_panel::PanelRow<'_>> = self
             .tabs
             .active_id()
@@ -5729,9 +7569,14 @@ struct TabFleet {
 /// saved active seat activated when any tab survived. A failed PTY
 /// closes its record (the rollback); the count returns for the
 /// fallback decision.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one param over; the fleet replay's inputs (config, schemes, table, plan, channels, targets) have no natural bucket"
+)]
 fn restore_fleet(
     cx: &mut App,
     config: &DropTermConfig,
+    user_schemes: &[dropterm::core::theme_files::UserScheme],
     specs_table: Option<&SpecsTable>,
     plan: Option<&dropterm::core::session::RestorePlan>,
     signals_tx: &std::sync::mpsc::Sender<view::PaneSignal>,
@@ -5764,7 +7609,8 @@ fn restore_fleet(
         } else {
             dropterm::core::spawn::SpawnCommand::Shell(spec.shell.clone())
         };
-        let request = view::PaneRequest::for_command(&command, spec.cwd.clone(), config);
+        let request =
+            view::PaneRequest::for_command(&command, spec.cwd.clone(), config, user_schemes);
         let Some((_terminal, pane)) = view::boot_pane(
             cx,
             config,
@@ -5795,6 +7641,7 @@ fn restore_fleet(
 fn boot_tab_fleet(
     cx: &mut App,
     config: &DropTermConfig,
+    user_schemes: &[dropterm::core::theme_files::UserScheme],
     specs_table: Option<&SpecsTable>,
     restore: &mut dropterm::core::session::RestoreStash,
     edge: Edge,
@@ -5824,6 +7671,7 @@ fn boot_tab_fleet(
             &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
             None,
             config,
+            user_schemes,
         );
         if !raw.is_empty() {
             request.args = vec!["-c".to_string(), raw];
@@ -5836,6 +7684,7 @@ fn boot_tab_fleet(
     let restored = restore_fleet(
         cx,
         config,
+        user_schemes,
         specs_table,
         plan.as_ref(),
         &signals_tx,
@@ -5846,9 +7695,9 @@ fn boot_tab_fleet(
         for _ in 0..tab_count {
             let id = tabs.spawn(false);
             let command = spawn::default_spawn_command(config);
-            let request = walk_request
-                .clone()
-                .unwrap_or_else(|| view::PaneRequest::for_command(&command, None, config));
+            let request = walk_request.clone().unwrap_or_else(|| {
+                view::PaneRequest::for_command(&command, None, config, user_schemes)
+            });
             let profile_id = request.profile_id.clone();
             let ephemeral = matches!(command, spawn::SpawnCommand::CommandLine(_));
             let Some((_terminal, pane)) = view::boot_pane(
@@ -5941,9 +7790,13 @@ pub(crate) fn boot(
     // The close-confirm modal's Escape (gpui-tabs Task 2): bound in
     // the modal's own key context, so the key reaches the dismissal
     // while the modal holds the keyboard and dies there otherwise.
+    // The verbs' Tab and Enter ride the layer's own key-down sink,
+    // never this map.
     cx.bind_keys([
         gpui::KeyBinding::new("escape", DismissCloseConfirm, Some("close-confirm")),
-        gpui::KeyBinding::new("escape", DismissSettings, Some("settings-drawer")),
+        gpui::KeyBinding::new("escape", DismissPalette, Some("palette")),
+        gpui::KeyBinding::new("escape", DismissDialog, Some("dialog")),
+        gpui::KeyBinding::new("escape", DismissSettings, Some("settings-window")),
         gpui::KeyBinding::new("escape", tab_bar::CancelTabRename, Some("tab-rename")),
     ]);
     // The terminal pane's Tab claim (key-delivery B3): the pane's own
@@ -5956,7 +7809,12 @@ pub(crate) fn boot(
     // the app boots hidden, so a correction lands through the tick
     // before any human sees a frame.
     dropterm::core::system_mode::spawn_watch();
-    let boot_theme = resolve_theme(&config);
+    // The user schemes load before the boot theme apply (theme-files
+    // F2): a stored user-scheme name resolves from the first frame.
+    // A missing or empty dir loads zero schemes silently (first-run
+    // quiet, the loader's own rule).
+    let user_schemes = dropterm::core::theme_files::load_dir(&config_dir.join("themes"));
+    let boot_theme = resolve_theme(&config, &user_schemes);
     let boot_theme_identity = theme_identity(&boot_theme);
     apply_resolved_theme(cx, &boot_theme);
     // The drawer's tab fleet (gpui-tabs Task 1). The completions
@@ -5983,6 +7841,7 @@ pub(crate) fn boot(
     let Some(fleet) = boot_tab_fleet(
         cx,
         &config,
+        &user_schemes,
         specs.table.as_ref(),
         &mut restore,
         inputs.geometry.edge,
@@ -5992,6 +7851,7 @@ pub(crate) fn boot(
     };
     let (config_tx, config_changes) = std::sync::mpsc::channel::<()>();
     let watch_dir = config_dir.clone();
+    let themes_dir = config_dir.join("themes");
     std::thread::spawn(move || {
         let mut watcher = match notify::recommended_watcher(move |event| {
             let _ = event; // any event in the config dir: reload and compare
@@ -6004,8 +7864,42 @@ pub(crate) fn boot(
             return eprintln!("dropterm: config watch failed: {err:?}");
         }
         println!("dropterm: config watcher armed on {}", watch_dir.display());
+        // The themes dir's own non-recursive watch (theme-files F2):
+        // the config watcher above never sees subdirectory events, so
+        // a dropped or edited scheme file would be invisible without
+        // this second arm on the same channel. A missing dir is the
+        // first-run norm, not an error — no watch, no line (the
+        // config-dir watcher still sees the `themes/` mkdir itself
+        // and the echo rescan arms nothing; the files inside land on
+        // the next trigger).
+        if themes_dir.is_dir() {
+            if let Err(err) = watcher.watch(&themes_dir, notify::RecursiveMode::NonRecursive) {
+                eprintln!("dropterm: themes watch failed: {err:?}");
+            } else {
+                println!("dropterm: themes watcher armed on {}", themes_dir.display());
+            }
+        }
         std::thread::park();
     });
+    // The Lua plugin host (lua-host Task L4): channels only at boot —
+    // no thread, no scan, no log (the lazy pin at the shell level;
+    // the host spawns on the first work item, and v1's only
+    // dispatcher is the plugins watcher). The watcher thread parks
+    // holding the guard (the config watcher's shape); a missing
+    // plugins dir arms nothing and prints nothing (the theme-files
+    // posture).
+    let lua_host = dropterm::core::lua_host::LuaHost::new(config_dir.join("plugins"));
+    // The watcher's shell-side wake (plugin-manifest): the same
+    // notify callback that queues the host's Reload pings the shell's
+    // manifest channel, so the advertising rows re-merge at the same
+    // reload the interpreter feels.
+    let (manifest_wake_tx, manifest_wake) = std::sync::mpsc::channel::<()>();
+    if let Some(plugins_watcher) = lua_host.watch_plugins_dir(manifest_wake_tx) {
+        std::thread::spawn(move || {
+            let _guard = plugins_watcher;
+            std::thread::park();
+        });
+    }
     // The band's font (gpui-status Task 1): the terminal's own
     // resolved family — the same configured-name resolution every
     // pane's host performs, resolved once here (the band is the
@@ -6047,6 +7941,7 @@ pub(crate) fn boot(
             fleet.signals_tx,
             fleet.pane_signals,
             boot_theme_identity,
+            user_schemes,
             drag_walk,
             config_changes,
             cx.focus_handle(),
@@ -6056,6 +7951,8 @@ pub(crate) fn boot(
             specs,
             tray_actions,
             executor,
+            lua_host,
+            manifest_wake,
         )
     });
     // The mac backend's retained output: the primary display's usable
@@ -6108,7 +8005,22 @@ pub(crate) fn boot(
     let weak = shell.downgrade();
     for pane in boot_panes {
         pane.update(cx, |pane, _| pane.adopt_shell(weak.clone()));
+        // event-hooks: the boot fleet gets its Lua inlet in the same
+        // pass — the gate fact lives on the shell.
+        if let Some(bus) = shell.read(cx).lua_bus.clone() {
+            pane.update(cx, |pane, _| pane.set_lua_bus(bus));
+        }
     }
+    // Every Settings window close route meets in one observer
+    // (settings-window SW3).
+    register_settings_close_watcher(cx, &shell);
+    // The onboarding (summon-onboarding spec): the Yakuake-style
+    // ask-once, consulted here at cold boot only — a warm forward
+    // exits at the single-instance seam before GPUI boots, and
+    // Shell::new must stay window-free for the test host. Shows while
+    // no summon binding exists and the flow is not retired; a binding
+    // through any path retires it.
+    crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
     // come and go; the shell owns the machine and must not).
@@ -6218,7 +8130,7 @@ mod tests {
         // drawer paints its own frame (the band's border overlay);
         // the window is the transparent canvas behind it.
         cx.update(gpui_component::init);
-        cx.update(|cx| apply_kit_theme(cx, &DropTermConfig::default()));
+        cx.update(|cx| apply_kit_theme(cx, &DropTermConfig::default(), &[]));
         cx.update(|cx| {
             assert_eq!(
                 cx.theme().window_border,
@@ -6226,6 +8138,34 @@ mod tests {
                 "the Kit's window frame must not paint over the slide's canvas"
             );
         });
+    }
+
+    #[test]
+    fn the_drag_edge_strip_paints_the_bands_chrome() {
+        // The free-edge gap's pin: the grab strip is 8 px of column
+        // height the drawer's frame overlay borders on both ends —
+        // built without a background it paints nothing, and the
+        // desktop behind the dropdown shows through the border's
+        // inner side as a gap. The strip must carry the band chrome
+        // it merges into (the same strip pair the status band and the
+        // tab strip paint), a GPUI-side fact with no headless paint
+        // assertion — so the builder's body is pinned, the manifest
+        // pins' own idiom.
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find("fn drag_edge_strip(")
+            .expect("the drag edge's builder beside its doc");
+        let body = &source[start
+            ..source[start..]
+                .find("\n    fn ")
+                .map(|at| start + at)
+                .expect("the next method closes the builder's slice")];
+        assert!(
+            body.contains(".bg("),
+            "the grab strip paints chrome — a transparent slot shows what is behind the drawer:\n{body}"
+        );
     }
 
     #[test]
@@ -6269,6 +8209,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paste walk's one-shot scenario: standing panel, seated pane, verb, and row assertion in a single narrative"
+    )]
     #[gpui::test]
     fn a_paste_closes_a_standing_panel_and_records_its_row(cx: &mut gpui::TestAppContext) {
         // The covering report's model half: with the images panel
@@ -6303,7 +8247,12 @@ mod tests {
                     config.clone(),
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -6318,6 +8267,10 @@ mod tests {
                     // The tray drain rides empty in these scaffolds
                     // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
@@ -6326,8 +8279,11 @@ mod tests {
         let bytes = b"png-bytes".to_vec();
         cx.update(|_, cx| {
             shell.update(cx, |shell, _| {
-                shell.images_open = true;
-                shell.images_armed = Some(path.clone());
+                shell.images_panel = PanelContainer::Overlay(OverlayPanel {
+                    open: true,
+                    armed: Some(path.clone()),
+                    ..OverlayPanel::default()
+                });
                 shell.status_paste_refusal = Some((
                     dropterm::core::status::PasteRefusal::OverCap,
                     Instant::now(),
@@ -6342,11 +8298,12 @@ mod tests {
         cx.update(|_, cx| {
             let shell = shell.read(cx);
             assert!(
-                !shell.images_open,
+                !shell.images_panel.is_open(),
                 "the paste must close the standing panel"
             );
             assert_eq!(
-                shell.images_armed, None,
+                shell.images_panel.armed(),
+                None,
                 "the armed pair dies with the close"
             );
             assert_eq!(
@@ -6372,7 +8329,7 @@ mod tests {
         });
         cx.update(|_, cx| {
             let shell = shell.read(cx);
-            assert!(!shell.images_open, "a closed panel stays closed");
+            assert!(!shell.images_panel.is_open(), "a closed panel stays closed");
             assert_eq!(
                 shell
                     .tabs
@@ -6422,7 +8379,12 @@ mod tests {
                     config.clone(),
                     signals_tx.clone(),
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -6437,15 +8399,22 @@ mod tests {
                     // The tray drain rides empty in these scaffolds
                     // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
-                shell.images_open = true;
-                shell.images_armed = Some(std::path::PathBuf::from(
-                    "/cache/paste/paste-20261119-101010-1.png",
-                ));
+                shell.images_panel = PanelContainer::Overlay(OverlayPanel {
+                    open: true,
+                    armed: Some(std::path::PathBuf::from(
+                        "/cache/paste/paste-20261119-101010-1.png",
+                    )),
+                    ..OverlayPanel::default()
+                });
                 shell.status_paste_refusal = Some((
                     dropterm::core::status::PasteRefusal::OverCap,
                     Instant::now(),
@@ -6474,11 +8443,12 @@ mod tests {
         cx.update(|_window, cx| {
             let shell = shell.read(cx);
             assert!(
-                !shell.images_open,
+                !shell.images_panel.is_open(),
                 "the text paste must close the standing panel"
             );
             assert_eq!(
-                shell.images_armed, None,
+                shell.images_panel.armed(),
+                None,
                 "the armed pair dies with the close"
             );
             assert_eq!(
@@ -6496,6 +8466,7 @@ mod tests {
         });
     }
 
+    #[ignore = "the verb's boot seats the engine's own PTY and its live reader thread cannot satisfy the gpui test scheduler's thread-affinity gate across the suite: every assertion runs and passes, then the reader trips the gate at teardown (observed as intermittent suite failures under parallel load) — read the stdout, not the exit code (just test a_repaste_verb -- --ignored)"]
     #[gpui::test]
     fn a_repaste_verb_pastes_with_the_panel_standing_down(cx: &mut gpui::TestAppContext) {
         // The covering report's third report: the panel's own
@@ -6515,6 +8486,7 @@ mod tests {
                     &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
                     None,
                     &config,
+                    &[],
                 );
                 view::boot_pane(cx, &config, request, None, tab, None)
             })
@@ -6537,11 +8509,12 @@ mod tests {
         cx.update(|_window, cx| {
             let shell = shell.read(cx);
             assert!(
-                !shell.images_open,
+                !shell.images_panel.is_open(),
                 "the re-paste must not paste under its own panel"
             );
             assert_eq!(
-                shell.images_armed, None,
+                shell.images_panel.armed(),
+                None,
                 "the armed pair dies with the close"
             );
             assert!(
@@ -6551,30 +8524,44 @@ mod tests {
         });
     }
 
+    /// The respawn pin's `sh` profile — a literal that outgrew the
+    /// test it fed once `Profile` gained `input_mode` (rich-input
+    /// RI-1); a named constructor keeps the test under the line
+    /// ceiling.
+    fn sh_profile() -> dropterm::core::profile::Profile {
+        dropterm::core::profile::Profile {
+            name: "sh".to_owned(),
+            command: "/bin/sh".to_owned(),
+            cwd: None,
+            color_scheme: None,
+            env: None,
+            font_size: None,
+            scrollback_lines: None,
+            input_mode: None,
+        }
+    }
+
+    /// The respawn test's one-profile config: `/bin/sh` under the
+    /// name "sh", everything else default.
+    fn sh_profile_config() -> DropTermConfig {
+        DropTermConfig {
+            shell: Some("/bin/sh".to_string()),
+            profiles: vec![sh_profile()],
+            ..DropTermConfig::default()
+        }
+    }
+
     #[gpui::test]
     #[ignore = "the respawn's two live PTY reader threads (the swapped-out pane's and the respawned pane's) cannot satisfy the gpui test scheduler's thread-affinity gate across the suite: every assertion runs and passes, then a surviving reader trips the gate in a later test — read the stdout, not the exit code (just test a_profile_respawn -- --ignored)"]
     fn a_profile_respawn_seeds_the_departed_pane_repair(cx: &mut gpui::TestAppContext) {
         // The respawn's keyboard hand-off (the switch-profile focus
         // loss): the swap drops its pane in place, so the departed
-        // handle belongs to no live pane — the tab swap's repair reads
-        // the panes map and cannot see it — and the render's repair
-        // needs the slot instead. The swap must seed the slot with the
-        // departed pane's handle, never the respawned pane's.
+        // handle belongs to no live pane — the render's repair needs
+        // the slot, seeded with the departed handle, never the
+        // respawned pane's.
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
-        let config = DropTermConfig {
-            shell: Some("/bin/sh".to_string()),
-            profiles: vec![dropterm::core::profile::Profile {
-                name: "sh".to_owned(),
-                command: "/bin/sh".to_owned(),
-                cwd: None,
-                color_scheme: None,
-                env: None,
-                font_size: None,
-                scrollback_lines: None,
-            }],
-            ..DropTermConfig::default()
-        };
+        let config = sh_profile_config();
         let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
         let (signals_tx, signals_rx) = std::sync::mpsc::channel();
         let (_config_tx, config_rx) = std::sync::mpsc::channel();
@@ -6597,7 +8584,12 @@ mod tests {
                     config.clone(),
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -6612,6 +8604,10 @@ mod tests {
                     // The tray drain rides empty in these scaffolds
                     // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
@@ -6623,6 +8619,7 @@ mod tests {
                 &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
                 None,
                 &config,
+                &[],
             );
             let (_terminal, pane) =
                 view::boot_pane(cx, &config, request, None, tab, None).expect("boot the pane");
@@ -6679,11 +8676,12 @@ mod tests {
         cx.update(|_window, cx| {
             let shell = shell.read(cx);
             assert!(
-                !shell.images_open,
+                !shell.images_panel.is_open(),
                 "the landed launch must close the standing panel"
             );
             assert_eq!(
-                shell.images_armed, None,
+                shell.images_panel.armed(),
+                None,
                 "the armed pair dies with the close"
             );
         });
@@ -6731,13 +8729,18 @@ mod tests {
     struct CloseConfirmProbe {
         fired: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
         focus: gpui::FocusHandle,
+        /// The armed verb — the shell's own slot in miniature, and
+        /// the key-down sink below its listener in miniature: the
+        /// pair is written to mirror `close_confirm_modal`'s, so a
+        /// drift on either side fails these walks.
+        armed: std::cell::Cell<Option<usize>>,
     }
 
     impl gpui::Render for CloseConfirmProbe {
         fn render(
             &mut self,
             _window: &mut Window,
-            _cx: &mut gpui::Context<Self>,
+            cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             let cancel: ModalFn = {
                 let fired = std::rc::Rc::clone(&self.fired);
@@ -6747,6 +8750,42 @@ mod tests {
                 let fired = std::rc::Rc::clone(&self.fired);
                 std::rc::Rc::new(move |_, _| fired.borrow_mut().push("proceed"))
             };
+            // The probe's own sink, the shell's listener mirrored:
+            // Tab cycles the armed slot, Enter presses it, the rest
+            // dies on the path. The verbs ride in cloned, the
+            // originals stay for the layer's click wiring.
+            let listener_cancel = std::rc::Rc::clone(&cancel);
+            let listener_proceed = std::rc::Rc::clone(&proceed);
+            let key_down: ModalKeyFn = std::rc::Rc::new(cx.listener(
+                move |this, event: &gpui::KeyDownEvent, window: &mut Window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "tab" => {
+                            cx.stop_propagation();
+                            this.armed.set(
+                                match (this.armed.get(), event.keystroke.modifiers.shift) {
+                                    (None, false) => Some(0),
+                                    (None, true) => Some(CLOSE_CONFIRM_VERBS - 1),
+                                    (Some(index), false) => Some((index + 1) % CLOSE_CONFIRM_VERBS),
+                                    (Some(index), true) => Some(
+                                        (index + CLOSE_CONFIRM_VERBS - 1) % CLOSE_CONFIRM_VERBS,
+                                    ),
+                                },
+                            );
+                            cx.notify();
+                        }
+                        "enter" | "space" => {
+                            if let Some(index) = this.armed.get() {
+                                cx.stop_propagation();
+                                match index {
+                                    0 => listener_cancel(window, cx),
+                                    _ => listener_proceed(window, cx),
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                },
+            ));
             let colors = tab_bar::strip_pair(None);
             close_confirm_layer(
                 "probe",
@@ -6755,8 +8794,61 @@ mod tests {
                 gpui::div().into_any_element(),
                 &cancel,
                 &proceed,
+                self.armed.get(),
+                key_down,
             )
         }
+    }
+
+    /// The close-confirm probe's mount: the modal layer as a probe
+    /// window's root, drawn once, its keyboard focused — the
+    /// palette's own harness shape.
+    fn mount_close_confirm_probe(
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        gpui::VisualTestContext,
+        gpui::Entity<CloseConfirmProbe>,
+        std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+    ) {
+        cx.update(gpui_component::init);
+        let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = std::rc::Rc::clone(&fired);
+        let handle = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(640.), px(400.)),
+                    })),
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|cx| CloseConfirmProbe {
+                        fired: probe,
+                        focus: cx.focus_handle(),
+                        armed: std::cell::Cell::new(None),
+                    })
+                },
+            )
+            .expect("open the modal probe window")
+        });
+        let entity: gpui::Entity<CloseConfirmProbe> =
+            cx.update(|cx| handle.root(cx).expect("the probe is its window's root"));
+        let mut cx = gpui::VisualTestContext::from_window(handle.into(), cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        // The layer's keyboard hold: focused, the modal's standing
+        // shape once the shell's arm has taken the seat.
+        cx.update(|window, cx| {
+            let focus = entity.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        (cx, entity, fired)
     }
 
     #[gpui::test]
@@ -6812,33 +8904,7 @@ mod tests {
         // scrim is the one cancel. The nested build without the
         // occlusion saw every card press bubble into the scrim and
         // cancel under the user's hand.
-        cx.update(gpui_component::init);
-        let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let probe = std::rc::Rc::clone(&fired);
-        let handle = cx
-            .update(|cx| {
-                cx.open_window(
-                    gpui::WindowOptions {
-                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                            origin: gpui::Point::default(),
-                            size: gpui::size(px(640.), px(400.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |_, cx| {
-                        cx.new(|cx| CloseConfirmProbe {
-                            fired: probe,
-                            focus: cx.focus_handle(),
-                        })
-                    },
-                )
-            })
-            .expect("open the modal probe window");
-        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
 
         // The card's bare interior (the centered 320 px card holds
         // this seat; the right-justified verbs sit far right of it).
@@ -6855,6 +8921,54 @@ mod tests {
             *fired.borrow(),
             vec!["cancel"],
             "the scrim press must be the one cancel"
+        );
+    }
+
+    #[gpui::test]
+    fn one_tab_arms_cancel_and_enter_presses_it(cx: &mut gpui::TestAppContext) {
+        // The close-confirm keyboard's own pin, the dialog slot's
+        // walk mirrored: Tab arms the first verb with the ring, Enter
+        // presses it — before this fix the modal had no Tab handling
+        // at all, and the Kit Root's traversal ate the press (no
+        // ring, no arm, a dead keyboard save Escape).
+        let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
+        cx.simulate_keystrokes("tab enter");
+        assert_eq!(
+            *fired.borrow(),
+            ["cancel"],
+            "Tab arms the first verb, Enter presses it"
+        );
+    }
+
+    #[gpui::test]
+    fn two_tabs_cycle_to_proceed(cx: &mut gpui::TestAppContext) {
+        let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
+        cx.simulate_keystrokes("tab tab enter");
+        assert_eq!(
+            *fired.borrow(),
+            ["proceed"],
+            "two Tabs cycle to the destructive verb"
+        );
+    }
+
+    #[gpui::test]
+    fn shift_tab_cycles_back(cx: &mut gpui::TestAppContext) {
+        let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
+        cx.simulate_keystrokes("tab tab shift-tab enter");
+        assert_eq!(*fired.borrow(), ["cancel"], "Shift-Tab cycles back");
+    }
+
+    #[gpui::test]
+    fn an_unarmed_enter_is_swallowed(cx: &mut gpui::TestAppContext) {
+        // The swallow rule's edge: with no verb armed, Enter dies on
+        // the path — never a silent proceed on a modal the keyboard
+        // never walked.
+        let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
+        cx.simulate_keystrokes("enter");
+        assert!(
+            fired.borrow().is_empty(),
+            "an unarmed Enter must not fire any verb: {:?}",
+            fired.borrow()
         );
     }
 
@@ -7058,7 +9172,12 @@ mod tests {
                     config,
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -7071,10 +9190,88 @@ mod tests {
                         rx: specs_rx,
                     },
                     tray_rx,
+                    // Dormant here too: nothing dispatches Lua in
+                    // this scaffold.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
         (shell, verbs_tx, tray_tx, cx)
+    }
+
+    /// The pane-signal tests' scaffold handles: the shell, both wires
+    /// (the verb channel a dispatch-shaped probe rides, the signal
+    /// channel the panes hold), and the published phase's handle.
+    type SignalWire = (
+        Entity<Shell>,
+        std::sync::mpsc::Sender<cli::Action>,
+        std::sync::mpsc::Sender<view::PaneSignal>,
+        std::sync::Arc<std::sync::Mutex<SurfacePhase>>,
+    );
+
+    /// The scaffold the pane-signal tests share: the shell plus both
+    /// wires and the published phase's handle, so a test can read
+    /// what the tick published.
+    fn shell_with_signal_wire(
+        cx: &mut gpui::TestAppContext,
+    ) -> (SignalWire, &mut gpui::VisualTestContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let (verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let phase = Arc::new(std::sync::Mutex::new(SurfacePhase::Hidden));
+        let mut tabs = tab_bar::TabList::default();
+        tabs.spawn(false);
+        let signals_wire = signals_tx.clone();
+        let shell = cx.update(|_window, cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            let shell_phase = Arc::clone(&phase);
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&DropTermConfig::default()),
+                    shell_phase,
+                    Arc::new(std::sync::Mutex::new(0u32)),
+                    verbs_rx,
+                    // The scaffold's startup action: Hide, not the
+                    // default Toggle — the surface stands hidden
+                    // while the first pump still arms the toggle
+                    // debounce exactly as any accepted verb does,
+                    // which is the pane-signal tests' precondition.
+                    cli::Action::Hide,
+                    tabs,
+                    HashMap::new(),
+                    DropTermConfig::default(),
+                    signals_wire,
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
+                )
+            })
+        });
+        ((shell, verbs_tx, signals_tx, phase), cx)
     }
 
     #[gpui::test]
@@ -7248,7 +9445,7 @@ mod tests {
             tray_verb(crate::tray::TrayAction::Quit),
             Some(cli::Action::Quit)
         );
-        assert_eq!(tray_verb(crate::tray::TrayAction::Help), None);
+        assert_eq!(tray_verb(crate::tray::TrayAction::About), None);
     }
 
     #[gpui::test]
@@ -7267,13 +9464,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_tray_help_routes_the_about_window_open(cx: &mut gpui::TestAppContext) {
-        // The Help wiring (tray Task T4): the menu's third item
+    fn a_tray_about_routes_the_about_window_open(cx: &mut gpui::TestAppContext) {
+        // The About wiring (tray Task T4): the menu's third item
         // reaches the pump as a window action — App-level work like
         // every open (the `apply_action` region's rule), never a verb
         // on the funnel.
         let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
-        tray.send(crate::tray::TrayAction::Help)
+        tray.send(crate::tray::TrayAction::About)
             .expect("the tray activation queues");
         let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
         assert!(
@@ -7281,7 +9478,7 @@ mod tests {
                 .actions
                 .iter()
                 .any(|action| matches!(action, Action::OpenAbout)),
-            "the tray's Help must arrive as the About window action"
+            "the tray's About must arrive as the About window action"
         );
     }
 
@@ -7364,22 +9561,22 @@ mod tests {
         // comparisons below need every read to agree).
         dropterm::core::system_mode::with_system_mode(true, || {
             let base = DropTermConfig::default();
-            let base_id = theme_identity(&resolve_theme(&base));
-            assert_eq!(theme_identity(&resolve_theme(&base)), base_id);
+            let base_id = theme_identity(&resolve_theme(&base, &[]));
+            assert_eq!(theme_identity(&resolve_theme(&base, &[])), base_id);
 
             // A geometry-only edit never re-themes.
             let geometry_only = DropTermConfig {
                 height_percent: 70,
                 ..DropTermConfig::default()
             };
-            assert_eq!(theme_identity(&resolve_theme(&geometry_only)), base_id);
+            assert_eq!(theme_identity(&resolve_theme(&geometry_only, &[])), base_id);
 
             // A scheme-name edit does.
             let scheme = DropTermConfig {
                 color_scheme_dark: "Dracula".to_string(),
                 ..DropTermConfig::default()
             };
-            assert_ne!(theme_identity(&resolve_theme(&scheme)), base_id);
+            assert_ne!(theme_identity(&resolve_theme(&scheme, &[])), base_id);
 
             // A preference flip changes the mode (System follows the
             // OS mode cell; Light resolves light).
@@ -7387,7 +9584,7 @@ mod tests {
                 theme_preference: ThemePreference::Light,
                 ..DropTermConfig::default()
             };
-            assert_ne!(theme_identity(&resolve_theme(&pref)), base_id);
+            assert_ne!(theme_identity(&resolve_theme(&pref, &[])), base_id);
         });
     }
 
@@ -7400,7 +9597,8 @@ mod tests {
         // survives at the site.
         use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
         let config = DropTermConfig::default();
-        let light = dropterm::core::system_mode::with_system_mode(false, || resolve_theme(&config));
+        let light =
+            dropterm::core::system_mode::with_system_mode(false, || resolve_theme(&config, &[]));
         assert!(!light.dark);
         assert_eq!(light.name, "GitHub Light");
         assert_eq!(
@@ -7411,7 +9609,8 @@ mod tests {
                 b: 0xFF
             })
         );
-        let dark = dropterm::core::system_mode::with_system_mode(true, || resolve_theme(&config));
+        let dark =
+            dropterm::core::system_mode::with_system_mode(true, || resolve_theme(&config, &[]));
         assert!(dark.dark);
         assert_eq!(dark.name, "GitHub Dark");
         assert_eq!(
@@ -7433,10 +9632,10 @@ mod tests {
         // identity — the echo-absorbing gate the flip rides.
         let config = DropTermConfig::default();
         let dark_id = dropterm::core::system_mode::with_system_mode(true, || {
-            theme_identity(&resolve_theme(&config))
+            theme_identity(&resolve_theme(&config, &[]))
         });
         let light_id = dropterm::core::system_mode::with_system_mode(false, || {
-            theme_identity(&resolve_theme(&config))
+            theme_identity(&resolve_theme(&config, &[]))
         });
         assert_ne!(dark_id, light_id);
         let geometry_only = DropTermConfig {
@@ -7444,7 +9643,7 @@ mod tests {
             ..DropTermConfig::default()
         };
         let geometry_id = dropterm::core::system_mode::with_system_mode(true, || {
-            theme_identity(&resolve_theme(&geometry_only))
+            theme_identity(&resolve_theme(&geometry_only, &[]))
         });
         assert_eq!(geometry_id, dark_id);
     }
@@ -7462,7 +9661,10 @@ mod tests {
         // force the shared cell, and two unseamed reads could land on
         // different modes and disagree for no chain reason.
         let (resolved, boot) = dropterm::core::system_mode::with_system_mode(true, || {
-            (resolve_theme(&config).colors, view::boot_colors(&config))
+            (
+                resolve_theme(&config, &[]).colors,
+                view::boot_colors(&config, &[]),
+            )
         });
         for nc in [
             NamedColor::Background,
@@ -7479,40 +9681,111 @@ mod tests {
         }
     }
 
-    // The gc-2 re-entrancy's guard (the Ctrl+Shift+I walk's panic:
-    // "cannot read Shell while it is already being updated"): the
-    // keyboard's Settings verb enters the toggle from inside a
-    // shell.update — the pane's key dispatch wraps every verb — and
-    // the toggle's read under that borrow used to panic before the
-    // arm learned to defer. This walks the exact shape: the verb
-    // dispatched inside an update, the drawer open after the flush,
-    // and a repeat verb closing it again through the same deferral.
+    #[test]
+    fn theme_identity_carries_the_resolved_colors() {
+        // The theme-files seam's live path: a user scheme file edited
+        // in place — or deleted, falling back to the GitHub pair —
+        // keeps its stored name and mode. The identity must carry the
+        // resolved colors or the stage/apply machine would swallow
+        // the change (name-and-mode equality, no re-theme).
+        //
+        // The fixture rides the loader's own public path (the twin's
+        // palette type stays crate-private to the lib): one `Evening`
+        // file written into a scratch dir, `load_dir` read back.
+        fn evening_scheme(background: &str) -> dropterm::core::theme_files::UserScheme {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "dropterm-f2-identity-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            std::fs::create_dir_all(&dir).expect("create scratch dir");
+            std::fs::write(
+                dir.join("Evening.ron"),
+                format!("(foreground: \"#e6edf3\", background: \"{background}\")"),
+            )
+            .expect("write fixture scheme");
+            let schemes = dropterm::core::theme_files::load_dir(&dir);
+            std::fs::remove_dir_all(&dir).ok();
+            schemes
+                .into_iter()
+                .next()
+                .expect("the fixture scheme loads")
+        }
+        let config = DropTermConfig {
+            color_scheme_dark: "Evening".to_string(),
+            ..DropTermConfig::default()
+        };
+        let worn = theme_identity(&resolve_theme(&config, &[evening_scheme("#1a1b26")]));
+        let edited = theme_identity(&resolve_theme(&config, &[evening_scheme("#2a2b3c")]));
+        let deleted = theme_identity(&resolve_theme(&config, &[]));
+        assert_ne!(worn, edited, "an in-place scheme edit must re-theme");
+        assert_ne!(worn, deleted, "a deleted scheme's fallback must re-theme");
+    }
+
+    /// One pump whose returned window actions apply at the tick's
+    /// App-level point — the test-side twin of the production tick's
+    /// apply loop, so intent execution sees the live-surface
+    /// registry it guards.
+    fn pump_and_apply(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) {
+        let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        let actions = pumped.actions;
+        cx.update(|_, cx| {
+            for action in actions {
+                apply_action(cx, shell, action);
+            }
+        });
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the open's whole contract — both hide_on_focus_loss modes, the window, the hide, the return — in one narrative"
+    )]
     #[gpui::test]
-    fn the_settings_verb_toggles_outside_the_update_borrow(cx: &mut gpui::TestAppContext) {
+    fn the_settings_verb_opens_the_window_and_queues_the_hide(cx: &mut gpui::TestAppContext) {
+        // The open's contract (settings-window SW3), in both
+        // `hide_on_focus_loss` modes (plan amendment 2): exactly one
+        // window at the requested page, the handle stored, and the
+        // drop-down's explicit hide riding the pane-signal funnel —
+        // observed through a live measuring surface, whose destroy
+        // intent only executes when the hide truly drained.
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
-        let config = DropTermConfig::default();
         let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
         let (signals_tx, signals_rx) = std::sync::mpsc::channel();
         let (_config_tx, config_rx) = std::sync::mpsc::channel();
         let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let phase = Arc::new(std::sync::Mutex::new(SurfacePhase::Hidden));
         let shell = cx.update(|_window, cx| {
             let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            let shell_phase = Arc::clone(&phase);
+            let config = DropTermConfig::default();
+            let mut tabs = tab_bar::TabList::default();
+            tabs.spawn(false);
             cx.new(|_| {
                 Shell::new(
                     Instant::now(),
                     Verdict::LayerShell,
                     SurfaceInputs::from_config(&config),
-                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
-                    Arc::new(Mutex::new(0u32)),
+                    shell_phase,
+                    Arc::new(std::sync::Mutex::new(0u32)),
                     verbs_rx,
-                    cli::Action::default(),
-                    tab_bar::TabList::default(),
+                    // The scaffold's startup Toggle: the surface
+                    // reaches Measuring so the queued hide has a
+                    // live surface to land on.
+                    cli::Action::Toggle,
+                    tabs,
                     HashMap::new(),
-                    config.clone(),
+                    config,
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -7524,53 +9797,952 @@ mod tests {
                         tx: specs_tx,
                         rx: specs_rx,
                     },
-                    // The tray drain rides empty in these scaffolds
-                    // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
-
-        // The bug's own frame: the verb inside a shell.update.
-        cx.update(|window, cx| {
-            let shell = shell.clone();
-            shell.update(cx, |shell, cx| {
-                shell.shell_verb(
-                    crate::terminal::input::TermAction::Settings,
-                    TabId(0),
-                    window,
-                    cx,
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        // The startup show: a real measuring window, adopted into the
+        // executor's registry.
+        pump_and_apply(&shell, cx);
+        assert_eq!(
+            *phase.lock().expect("the phase lock"),
+            SurfacePhase::Measuring,
+            "the scaffold's surface stands measuring before the verb"
+        );
+        for hide_on_focus_loss in [true, false] {
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.config.hide_on_focus_loss = hide_on_focus_loss;
+                    cx.notify();
+                });
+            });
+            // The verb rides the deferral, exactly the production
+            // chord's path.
+            cx.update(|window, cx| {
+                let shell = shell.clone();
+                shell.update(cx, |shell, cx| {
+                    shell.shell_verb(
+                        &crate::terminal::input::TermAction::Settings,
+                        TabId(0),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let read = shell.read(cx);
+                assert!(read.settings.open, "the verb opened settings");
+                assert!(
+                    read.settings_window.is_some(),
+                    "the window's handle is stored"
+                );
+                assert_eq!(
+                    read.settings.page,
+                    dropterm::core::settings::SettingsPage::Appearance,
+                    "the verb opens at the default page"
                 );
             });
+            // The queued hide drains at the tick and lands its
+            // destroy: the measuring surface is gone (the executor's
+            // live-surface guard would panic on a destroy without the
+            // hide having truly run).
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                assert!(
+                    matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                    "the hide on open landed in both hide_on_focus_loss modes"
+                );
+            });
+            // The close: the compositor's ✕ route (no cause set).
+            cx.update(|_, cx| {
+                let handle = shell.read(cx).settings_window.expect("the window stands");
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let read = shell.read(cx);
+                assert!(!read.settings.open, "the close reset the open flag");
+                assert!(
+                    read.settings_window.is_none(),
+                    "the close cleared the handle"
+                );
+            });
+            // The close queued the return (a user close): absorb it,
+            // so the next iteration's hide lands on a live surface —
+            // exactly the production rhythm, the drop-down shown
+            // again before settings opens once more.
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                assert!(
+                    matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                    "the close's return brought the surface back"
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_window_close_returns_the_terminal_and_resets_the_page_state(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The close routes' shared landing (settings-window SW3):
+        // every route reaches `settings_window_closed` through the
+        // observer — the handle clears, the open flag drops, the
+        // buffer and the per-open page state reset, and a user close
+        // (the explicit route's set cause, or the compositor's ✕
+        // where none was set) queues the drop-down's return, observed
+        // through the funnel's show.
+        let ((shell, _verbs, _signals, phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        // Absorb the scaffold's startup action, so the surface stands
+        // hidden for the return's observation.
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+
+        // Route 1: the explicit close through the stored handle —
+        // the cause the in-window handlers set, the removal at App
+        // level.
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                cx,
+            );
         });
-        // The deferral flushes at the end of the effect cycle — the
-        // toggle runs there, the drawer opens, nothing panics.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                // The per-open state a user leaves behind.
+                shell.settings.buffer.set_text(
+                    dropterm::core::settings::TextField::Shell,
+                    "/bin/tcsh".to_string(),
+                );
+                shell.settings.keybind_capture = Some("zoom_in".to_string());
+                shell.settings.keybind_conflict = Some(("a".to_string(), "b".to_string()));
+                cx.notify();
+            });
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_close_cause = Some(dropterm::core::settings::CloseCause::User);
+            });
+            let handle = shell.read(cx).settings_window.expect("the window stands");
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
         cx.run_until_parked();
         cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(!read.settings.open, "the open flag dropped");
+            assert!(read.settings_window.is_none(), "the handle cleared");
             assert!(
-                shell.read(cx).settings.open,
-                "the deferred Settings verb must open the drawer"
+                read.settings.keybind_capture.is_none() && read.settings.keybind_conflict.is_none(),
+                "the per-open page state reset"
+            );
+            let config = read.config.clone();
+            assert_eq!(
+                read.settings
+                    .buffer
+                    .text(dropterm::core::settings::TextField::Shell, &config),
+                String::new(),
+                "the buffer cleared for a fresh reopen"
+            );
+        });
+        // The return: the close queued the Show; the tick answers it
+        // and the hidden surface starts its show (the action applies
+        // at the tick's App-level point, so the new surface is
+        // adopted).
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the user close queued the drop-down's return"
+            );
+            assert_eq!(
+                *phase.lock().expect("the phase lock"),
+                SurfacePhase::Measuring,
+                "the return's phase is published"
             );
         });
 
-        // The repeat press closes through the same deferral (the
-        // toggle's repeat rule, both halves of the read).
-        cx.update(|window, cx| {
-            let shell = shell.clone();
+        // Route 2: the compositor's ✕, simulated by removing the
+        // window with no cause set — the observer's unset-cause
+        // default is a user close.
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Profiles,
+                cx,
+            );
+        });
+        cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
-                shell.shell_verb(
-                    crate::terminal::input::TermAction::Settings,
-                    TabId(0),
-                    window,
-                    cx,
+                shell.settings.buffer.set_text(
+                    dropterm::core::settings::TextField::Shell,
+                    "/bin/tcsh".to_string(),
                 );
+                cx.notify();
             });
+        });
+        cx.update(|_, cx| {
+            let handle = shell.read(cx).settings_window.expect("the window stands");
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
         });
         cx.run_until_parked();
         cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(!read.settings.open, "the ✕ close reset the open flag");
+            let config = read.config.clone();
+            assert_eq!(
+                read.settings
+                    .buffer
+                    .text(dropterm::core::settings::TextField::Shell, &config),
+                String::new(),
+                "the ✕ close cleared the buffer too"
+            );
+        });
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
             assert!(
-                !shell.read(cx).settings.open,
-                "the repeat Settings verb must close the drawer"
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the ✕ close queued the return as well"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_show_request_while_the_window_is_open_closes_it_without_a_return(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The exclusive pair's other half (settings-window SW4): a
+        // show request while the window stands — the show verb here,
+        // the toggle from hidden in the second round — supersedes it:
+        // the window removes with the `Superseded` cause, the show
+        // still runs, and no return is queued (proven by the idle
+        // pump after the surface is driven back under: a wrongly
+        // queued return would start the show again).
+        let ((shell, verbs, signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+
+        for round in 0..2 {
+            // Open the window; the surface stands hidden.
+            cx.update(|_, cx| {
+                Shell::open_settings_window(
+                    &shell,
+                    dropterm::core::settings::SettingsPage::Appearance,
+                    cx,
+                );
+            });
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                let read = shell.read(cx);
+                assert!(read.settings_window.is_some(), "the window stands");
+                assert!(
+                    matches!(read.machine.state, SurfaceState::Hidden),
+                    "the surface stands hidden"
+                );
+            });
+            // The show request supersedes the window and runs the
+            // show. The scaffold's startup dispatch armed the toggle
+            // debounce; a real summon lands well past it, and the
+            // test waits the window out explicitly.
+            std::thread::sleep(
+                dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+                    + std::time::Duration::from_millis(10),
+            );
+            let action = if round == 0 {
+                cli::Action::Show
+            } else {
+                cli::Action::Toggle
+            };
+            verbs.send(action).expect("the show request queues");
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                let read = shell.read(cx);
+                assert!(
+                    read.settings_window.is_none() && !read.settings.open,
+                    "the show request closed the window"
+                );
+                assert!(
+                    matches!(read.machine.state, SurfaceState::Measuring(_)),
+                    "the show itself still ran"
+                );
+                assert!(
+                    read.settings_close_cause.is_none(),
+                    "the superseded cause was consumed, not left standing"
+                );
+            });
+            // Drive the surface back under; the idle pump then proves
+            // the absence: a wrongly queued return would start the
+            // show again right here.
+            signals
+                .send(view::PaneSignal::Hide)
+                .expect("the hide queues");
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                assert!(matches!(shell.read(cx).machine.state, SurfaceState::Hidden));
+            });
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                assert!(
+                    matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                    "the supersede queued no return — the idle pump finds nothing"
+                );
+            });
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the sever's whole contract — the show's no-supersede, the open's no-hide, the close's no-return — in one narrative"
+    )]
+    #[gpui::test]
+    fn settings_coexist_leaves_the_pair_independent(cx: &mut gpui::TestAppContext) {
+        // The coexist sever (`settings_coexist`, the exclusive pair's
+        // opt-out): with the flag on, the window and the drop-down
+        // ignore each other — the summon supersedes no window, the
+        // open hides no surface, and the close returns nothing.
+        // Three observations in one narrative: the show side (a
+        // summon with the window standing leaves both standing), the
+        // open side (a reopen over a standing surface leaves it
+        // standing, where the default pairing would explicitly hide
+        // it), and the close side (a user close over a hidden surface
+        // leaves it hidden, where the default pairing would return
+        // it).
+        let ((shell, verbs, _signals, phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        // Absorb the scaffold's startup action: the surface stands
+        // hidden, the debounce armed.
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.config.settings_coexist = true);
+        });
+
+        // The show side: the window opens first, then the summon —
+        // past the debounce — must leave the window standing while
+        // the surface shows.
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Dropdown,
+                cx,
+            );
+        });
+        pump_and_apply(&shell, cx);
+        std::thread::sleep(
+            dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+                + std::time::Duration::from_millis(10),
+        );
+        verbs.send(cli::Action::Toggle).expect("the summon queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                read.settings_window.is_some() && read.settings.open,
+                "the summon left the window standing"
+            );
+            assert!(
+                matches!(read.machine.state, SurfaceState::Measuring(_)),
+                "the summon showed the surface"
+            );
+            assert_eq!(
+                *phase.lock().expect("the phase lock"),
+                SurfacePhase::Measuring,
+                "the summon's phase published"
+            );
+        });
+
+        // The open side: the window closes (a user close), and a
+        // reopen while the surface stands must not hide it.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_close_cause = Some(dropterm::core::settings::CloseCause::User);
+            });
+            let handle = shell.read(cx).settings_window.expect("the window stands");
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                read.settings_window.is_none(),
+                "the close cleared the handle"
+            );
+            assert!(
+                matches!(read.machine.state, SurfaceState::Measuring(_)),
+                "the close queued no return — the standing surface stands"
+            );
+        });
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Dropdown,
+                cx,
+            );
+        });
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(read.settings_window.is_some(), "the window stands again");
+            assert!(
+                matches!(read.machine.state, SurfaceState::Measuring(_)),
+                "the reopen left the standing surface alone (no explicit hide)"
+            );
+        });
+
+        // The close side: hide the surface (a real toggle, past the
+        // debounce — the window stays standing through it), then a
+        // user close must leave it hidden.
+        std::thread::sleep(
+            dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+                + std::time::Duration::from_millis(10),
+        );
+        verbs.send(cli::Action::Toggle).expect("the hide queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                matches!(read.machine.state, SurfaceState::Hidden),
+                "the toggle hid the surface"
+            );
+            assert!(
+                read.settings_window.is_some(),
+                "the hide left the window standing"
+            );
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_close_cause = Some(dropterm::core::settings::CloseCause::User);
+            });
+            let handle = shell.read(cx).settings_window.expect("the window stands");
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                read.settings_window.is_none(),
+                "the close cleared the handle"
+            );
+            assert!(
+                matches!(read.machine.state, SurfaceState::Hidden),
+                "the coexist close returned nothing — the surface stays hidden"
+            );
+            assert!(
+                !read.settings.hid_terminal,
+                "the hid-at-open flag was consumed at the close"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_trigger_while_open_switches_the_page_without_a_second_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The one-window branch (settings-window SW3, assumption 7):
+        // a trigger naming a page while the window stands switches
+        // the page and activates instead of opening a second window.
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        let windows_before = cx.update(|_, cx| cx.windows().len());
+        let first = cx.update(|_, cx| shell.read(cx).settings_window);
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                cx,
+            );
+        });
+        cx.update(|_, cx| {
+            assert_eq!(
+                shell.read(cx).settings_window,
+                first,
+                "the same window stands"
+            );
+            assert_eq!(
+                shell.read(cx).settings.page,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                "the trigger switched the page"
+            );
+            assert_eq!(
+                cx.windows().len(),
+                windows_before,
+                "no second window opened"
+            );
+        });
+    }
+
+    /// The nav's page hooks (settings-window SW5): lowercase,
+    /// hyphenated — the static forms the debug-bounds lookups take.
+    const NAV_PAGE_HOOKS: [&str; 9] = [
+        "settings-nav-appearance",
+        "settings-nav-window",
+        "settings-nav-tabs",
+        "settings-nav-status-bar",
+        "settings-nav-dropdown",
+        "settings-nav-terminal",
+        "settings-nav-advanced",
+        "settings-nav-profiles",
+        "settings-nav-keybindings",
+    ];
+
+    #[gpui::test]
+    fn the_window_lists_nine_pages_under_two_headers(cx: &mut gpui::TestAppContext) {
+        // The Obsidian shape's nav (settings-window SW5): nine page
+        // rows under two headers, the open page marked. Every hook
+        // resolves to real bounds in the settings window's own frame
+        // — the render proof the headless tests can actually take.
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let mut settings = gpui::VisualTestContext::from_window(handle.expect("the window"), cx);
+        for hook in NAV_PAGE_HOOKS {
+            assert!(
+                settings.debug_bounds(hook).is_some(),
+                "{hook} rendered no row"
+            );
+        }
+        for header in [
+            "settings-nav-header-terminal",
+            "settings-nav-header-profiles-keys",
+        ] {
+            assert!(
+                settings.debug_bounds(header).is_some(),
+                "{header} rendered no group header"
+            );
+        }
+        // The open page carries the active hook; the bounds sit inside
+        // its own row's.
+        let active = settings
+            .debug_bounds("settings-nav-active")
+            .expect("the open page is marked");
+        let row = settings
+            .debug_bounds("settings-nav-appearance")
+            .expect("the appearance row");
+        assert!(
+            row.contains(&active.center()),
+            "the active mark sits on the open page's row"
+        );
+    }
+
+    #[gpui::test]
+    fn a_nav_click_swaps_the_page_and_writes_nothing(cx: &mut gpui::TestAppContext) {
+        // The nav's contract (settings-window SW5): a click swaps the
+        // content pane, writes nothing to the config, and keeps an
+        // in-flight draft — the buffered state the reopen-fresh rule
+        // clears only on close.
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                // An in-flight draft the page turn must keep.
+                shell.settings.buffer.set_text(
+                    dropterm::core::settings::TextField::Shell,
+                    "/bin/tcsh".to_string(),
+                );
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let mut settings = gpui::VisualTestContext::from_window(handle.expect("the window"), cx);
+        let row = settings
+            .debug_bounds("settings-nav-profiles")
+            .expect("the profiles row rendered");
+        settings.simulate_click(row.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Profiles,
+                "the click swapped the page"
+            );
+            let config = read.config.clone();
+            assert_eq!(
+                read.settings
+                    .buffer
+                    .text(dropterm::core::settings::TextField::Shell, &config),
+                "/bin/tcsh",
+                "the in-flight draft survived the page turn"
+            );
+        });
+    }
+
+    #[test]
+    fn the_nav_click_writes_nothing() {
+        // The nav is navigation (settings-window SW5): its one job is
+        // swapping the content pane — the single write path must stay
+        // out of its click handler, pinned against the source the way
+        // the band chrome's builder is.
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+                .expect("the settings source beside the crate root");
+        let start = source
+            .find("fn nav_column(")
+            .expect("the nav's builder beside its doc");
+        let body = &source[start
+            ..source[start..]
+                .find("\n    fn ")
+                .map(|at| start + at)
+                .expect("the next method closes the builder's slice")];
+        assert!(
+            !body.contains("write_settings"),
+            "the nav click must never write config:\n{body}"
+        );
+    }
+
+    #[gpui::test]
+    fn escape_cancels_a_profile_draft_before_closing(cx: &mut gpui::TestAppContext) {
+        // Escape's layering in the window (settings-window SW7): an
+        // open profile draft cancels first — the window stands, the
+        // draft is gone — and only the next Escape closes, queuing
+        // the return.
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Profiles,
+                cx,
+            );
+        });
+        // An open draft.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft {
+                    mode: dropterm::core::settings::ProfileDraftMode::Add,
+                    name: "half-typed".to_string(),
+                    command: String::new(),
+                    cwd: String::new(),
+                    scheme: None,
+                    font_size: String::new(),
+                    scrollback: String::new(),
+                    env_rows: Vec::new(),
+                    errors: Vec::new(),
+                });
+                cx.notify();
+            });
+        });
+        // The first Escape: the draft cancels, the window stands.
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let _ = handle
+            .expect("the window stands")
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::app_shell::DismissSettings) as Box<dyn gpui::Action>,
+                    cx,
+                );
+            });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                read.settings.profile_draft.is_none(),
+                "the first Escape canceled the draft"
+            );
+            assert!(read.settings_window.is_some(), "the window stood");
+            assert!(read.settings.open, "the window stands");
+        });
+        // The second Escape: the window closes and the return rides.
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let _ = handle
+            .expect("the window stands")
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::app_shell::DismissSettings) as Box<dyn gpui::Action>,
+                    cx,
+                );
+            });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(read.settings_window.is_none(), "the second Escape closed");
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the surface stands hidden before the tick"
+            );
+        });
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the close's return brought the surface back"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn leaving_the_profiles_page_clears_the_draft(cx: &mut gpui::TestAppContext) {
+        // Leaving Profiles (settings-window SW7): the draft and any
+        // armed delete clear — core's apply_profile_draft_transition
+        // finally gains its caller — whatever route swaps the page.
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Profiles,
+                cx,
+            );
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft {
+                    mode: dropterm::core::settings::ProfileDraftMode::Add,
+                    name: "unsaved".to_string(),
+                    command: String::new(),
+                    cwd: String::new(),
+                    scheme: None,
+                    font_size: String::new(),
+                    scrollback: String::new(),
+                    env_rows: Vec::new(),
+                    errors: Vec::new(),
+                });
+                shell.settings.profile_delete_armed = Some(0);
+                cx.notify();
+            });
+        });
+        // The nav route out of Profiles.
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Appearance
+            );
+            assert!(
+                read.settings.profile_draft.is_none(),
+                "the draft cleared on leaving Profiles"
+            );
+            assert!(
+                read.settings.profile_delete_armed.is_none(),
+                "the armed delete cleared too"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn the_capture_holds_the_keyboard_in_the_window(cx: &mut gpui::TestAppContext) {
+        // A capture armed from the window (settings-window SW7): the
+        // capture handle focuses in that window — the pane's claim
+        // never reaches across, the window's key context holds the
+        // keyboard while the capture stands.
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let mut settings = gpui::VisualTestContext::from_window(handle.expect("the window"), cx);
+        // Arm a capture through the handler the row drives: the
+        // capture handle takes the keyboard inside the window that
+        // tracks it.
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.keybind_capture_start("zoom_in".to_string(), window, cx);
+            });
+        });
+        settings.update(|window, cx| {
+            let capture = shell.read(cx).settings_capture_focus.clone();
+            assert!(
+                capture.is_focused(window),
+                "the capture handle holds the keyboard in the settings window"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The boot consultation's three arms (summon-onboarding spec,
+        // pinned at the settings-window handoff after the fresh
+        // dev-config boot panicked on the old inline shape): nothing
+        // bound and not retired opens the flow's window; a bound key
+        // or a retired flag opens nothing. The check itself must run
+        // at App level — the old shape ran `open_onboarding` inside a
+        // shell update and panicked on its own snapshot read.
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+
+        // Fresh: the flow owes, one window opens.
+        let ((shell, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_, cx| {
+            let before = cx.windows().len();
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+            assert_eq!(
+                cx.windows().len(),
+                before + 1,
+                "a fresh config opens the onboarding window"
+            );
+        });
+
+        // Bound: the key retires the flow, nothing opens.
+        let ((shell2, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_, cx| {
+            shell2.update(cx, |shell, cx| {
+                shell.settings.summon.display = vec!["Ctrl+Shift+Q".to_string()];
+                cx.notify();
+            });
+            let before = cx.windows().len();
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
+            assert_eq!(cx.windows().len(), before, "a bound key opens nothing");
+        });
+
+        // Retired: the flag retires the flow too.
+        cx.update(|_, cx| {
+            shell2.update(cx, |shell, cx| {
+                shell.settings.summon.display = Vec::new();
+                shell.config.onboarding_dismissed = true;
+                cx.notify();
+            });
+            let before = cx.windows().len();
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
+            assert_eq!(cx.windows().len(), before, "a retired flow opens nothing");
+        });
+    }
+
+    #[gpui::test]
+    fn a_show_signal_runs_the_show_funnel(cx: &mut gpui::TestAppContext) {
+        // The settings return's wire (settings-window SW2): the tick
+        // answers a `PaneSignal::Show` with `show_intent` — a hidden
+        // surface starts its show (no measurement retained in the
+        // scaffold, so the measuring pass opens), a shown or
+        // measuring one is left alone (the same handle stands), and
+        // the phase is published for the served-state mirror.
+        let ((shell, _verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+        // Absorb the scaffold's startup action first, so the signal
+        // pump below is purely the funnel's answer.
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(matches!(shell.read(cx).machine.state, SurfaceState::Hidden));
+        });
+        signals
+            .send(view::PaneSignal::Show)
+            .expect("the return queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hidden surface started its show on the signal"
+            );
+        });
+        assert_eq!(
+            *phase.lock().expect("the phase lock"),
+            SurfacePhase::Measuring,
+            "the show's phase is published"
+        );
+        // A redundant return while the surface is on its way: the
+        // funnel's own guard leaves it alone — the same handle, no
+        // second start.
+        let handle_before = cx.update(|_, cx| match shell.read(cx).machine.state {
+            SurfaceState::Measuring(handle) => handle,
+            other => panic!("the surface left Measuring: {other:?}"),
+        });
+        signals
+            .send(view::PaneSignal::Show)
+            .expect("the second return queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(
+                    shell.read(cx).machine.state,
+                    SurfaceState::Measuring(h) if h == handle_before
+                ),
+                "a redundant Show leaves the on-its-way surface alone"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_return_is_not_dropped_by_the_toggle_debounce(cx: &mut gpui::TestAppContext) {
+        // The funnel rule the return rides (settings-window SW2): the
+        // tick answers `PaneSignal::Show` with `show_intent`, never
+        // through `dispatch` — so a return that follows a summon
+        // quickly (the window opened, hid the surface, and closed
+        // again inside the debounce window) cannot be dropped the way
+        // a dispatch-shaped verb would be. The scaffold's first pump
+        // absorbs the startup action (Hide here — the surface stays
+        // hidden) and arms the debounce exactly as any accepted verb
+        // does; the control dispatch inside the window proves the
+        // guard is genuinely standing before the return bypasses it.
+        let ((shell, verbs, signals, _phase), cx) = shell_with_signal_wire(cx);
+        // Absorb the startup action: the debounce is armed now, the
+        // surface hidden.
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(matches!(shell.read(cx).machine.state, SurfaceState::Hidden));
+        });
+        // The control: a dispatch-shaped show inside the debounce
+        // window is dropped — the guard is genuinely armed.
+        verbs.send(cli::Action::Show).expect("the show verb queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "a dispatch-shaped show inside the window is dropped by the debounce"
+            );
+        });
+        // The return, still inside the same debounce window: the tick
+        // answers it with `show_intent` and the hidden surface starts
+        // its show anyway.
+        signals
+            .send(view::PaneSignal::Show)
+            .expect("the return queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the return started the show despite the armed debounce"
             );
         });
     }
@@ -7609,7 +10781,12 @@ mod tests {
                     config.clone(),
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -7624,6 +10801,10 @@ mod tests {
                     // The tray drain rides empty in these scaffolds
                     // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
@@ -7696,7 +10877,12 @@ mod tests {
                     config.clone(),
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -7711,6 +10897,10 @@ mod tests {
                     // The tray drain rides empty in these scaffolds
                     // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
                 )
             })
         });
@@ -7762,103 +10952,52 @@ mod tests {
         });
     }
 
-    // The un-parked click-close module's report: with the key on (the
-    // default), a left press anywhere on the exposed surface closes the
-    // open drawer — the transparent catcher's whole job, the veil's
-    // dimming gone — and with the key off there is no catcher at all,
-    // so the same press leaves the drawer standing (the terminal
-    // beneath stays live). The press on the drawer's own pane must
-    // never close it (the panel's occlusion, the images panel's own
-    // dispatch rule).
-    #[gpui::test]
-    fn a_surface_press_closes_the_drawer_only_when_the_key_is_on(cx: &mut gpui::TestAppContext) {
-        cx.update(gpui_component::init);
-        let config = DropTermConfig::default();
-        let (shell, handle) = shell_probe_window(&config, cx);
-        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+    // --- the script-segment shell wiring (status-segments, SG2) ---
 
-        // The drawer opens through the one trigger, then the window
-        // takes a real frame — the Kit's redraw shape (refresh first;
-        // a bare draw may skip render/paint, the rename-slot pin's
-        // precedent).
-        cx.update(|window, cx| Shell::toggle_settings(&shell, window, cx));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        let width = dropterm::core::settings::drawer_width(config.settings_drawer_width, 1280.);
+    /// A per-test scratch dir under the system temp dir, removed
+    /// best-effort on drop (the lua-host suite's own shape).
+    struct ScratchDir(std::path::PathBuf);
 
-        // Key on: a press on the pane's own strip does not close (the
-        // occlusion), and a press on the exposed left half does.
-        cx.simulate_click(
-            gpui::point(px(1280. - width / 2.), px(400.)),
-            gpui::Modifiers::default(),
-        );
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert!(
-                shell.read(cx).settings.open,
-                "a press on the drawer's own pane must leave it open"
+    impl ScratchDir {
+        fn new(tag: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let unique = format!(
+                "dropterm-shell-segments-{tag}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             );
-        });
-        cx.simulate_click(
-            gpui::point(px(1280. - width - 100.), px(400.)),
-            gpui::Modifiers::default(),
-        );
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert!(
-                !shell.read(cx).settings.open,
-                "the exposed-surface press must close the open drawer"
-            );
-        });
-
-        // Key off: the reopened drawer carries no catcher, so the
-        // same press leaves it standing.
-        cx.update(|window, cx| Shell::toggle_settings(&shell, window, cx));
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            shell.update(cx, |shell, _| {
-                shell.config.settings_drawer_click_close = false;
-            });
-        });
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        cx.simulate_click(
-            gpui::point(px(1280. - width - 100.), px(400.)),
-            gpui::Modifiers::default(),
-        );
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert!(
-                shell.read(cx).settings.open,
-                "with the key off there is no catcher — the press must leave the drawer open"
-            );
-        });
+            let path = std::env::temp_dir().join(unique);
+            std::fs::create_dir_all(&path).expect("create scratch dir");
+            Self(path)
+        }
     }
 
-    /// The render-walking tests' fixture: a tabless Shell in a fixed
-    /// 1280×800 window — the click-close walk's own probe (the
-    /// model-only neighbors never take a frame, so they keep their
-    /// inline construction).
-    fn shell_probe_window(
-        config: &DropTermConfig,
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// A paneless Shell over a chosen plugins dir — the segment
+    /// wiring's own scaffold (the paste walk's construction minus the
+    /// window: no pane means no inputs, and the drain/state path
+    /// needs none).
+    fn shell_over_plugins(
+        plugins: std::path::PathBuf,
         cx: &mut gpui::TestAppContext,
-    ) -> (Entity<Shell>, gpui::WindowHandle<Shell>) {
+    ) -> Entity<Shell> {
         let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
         let (signals_tx, signals_rx) = std::sync::mpsc::channel();
         let (_config_tx, config_rx) = std::sync::mpsc::channel();
         let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let config = DropTermConfig::default();
         cx.update(|cx| {
             let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
-            let shell = cx.new(|_| {
+            cx.new(|_| {
                 Shell::new(
                     Instant::now(),
                     Verdict::LayerShell,
-                    SurfaceInputs::from_config(config),
+                    SurfaceInputs::from_config(&config),
                     Arc::new(Mutex::new(SurfacePhase::Hidden)),
                     Arc::new(Mutex::new(0u32)),
                     verbs_rx,
@@ -7868,7 +11007,12 @@ mod tests {
                     config.clone(),
                     signals_tx,
                     signals_rx,
-                    ("cosmic-dark".to_string(), true),
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
                     None,
                     config_rx,
                     modal_focus,
@@ -7880,24 +11024,1017 @@ mod tests {
                         tx: specs_tx,
                         rx: specs_rx,
                     },
-                    // The tray drain rides empty in these scaffolds
-                    // (the quit-decision helper wires a live one).
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    dropterm::core::lua_host::LuaHost::new(plugins),
+                    std::sync::mpsc::channel::<()>().1,
                 )
-            });
-            let handle = cx
-                .open_window(
-                    gpui::WindowOptions {
-                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                            origin: gpui::Point::default(),
-                            size: gpui::size(px(1280.), px(800.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |_, _| shell.clone(),
-                )
-                .expect("open the shell probe window");
-            (shell, handle)
+            })
         })
+    }
+
+    #[gpui::test]
+    fn the_drain_routes_real_host_events_into_the_band_state(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("segments");
+        std::fs::create_dir_all(dir.0.join("plugins").join("net")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("net").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.status_segment('net', function(ctx)\n\
+               return { text = 'cwd:' .. tostring(ctx.cwd), side = 'right' }\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        // Phase 1 — the registry lands: the first work item loads the
+        // script and reports the sync. The paneless floor never
+        // dispatches, so the test seeds the host by hand (its reply's
+        // token matches nothing yet — phase 2 drives the state's
+        // token the way the pane'd refresh does).
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::QuerySegments {
+                        token: 1,
+                        ctx: serde_json::json!({ "cwd": "/home/u/src" }),
+                    });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let synced = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    !shell.status_scripts.registry().is_empty()
+                })
+            });
+            if synced || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            cx.update(|cx| shell.update(cx, |shell, _| shell.status_scripts.registry().to_vec())),
+            vec!["net".to_owned()],
+            "the drain must route the load's sync report into the state"
+        );
+        // Phase 2 — the round trip: bump the state's token the way
+        // the pane'd refresh does, send the query by hand (the
+        // paneless floor builds no ctx), and drain the reply.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let token = shell
+                    .status_scripts
+                    .requery_due(&serde_json::json!({ "cwd": "/x" }), Instant::now())
+                    .expect("a live registry fires");
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::QuerySegments {
+                        token,
+                        ctx: serde_json::json!({ "cwd": "/home/u/src" }),
+                    });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let answered = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    shell
+                        .status_scripts
+                        .render()
+                        .first()
+                        .is_some_and(|slot| slot.content.is_some())
+                })
+            });
+            if answered || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Phase 3 — the refresh lays the overlay into the band state
+        // (the paneless floor carries it too: the segments are the
+        // session's).
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        let laid = cx.update(|cx| shell.read(cx).status.script.clone());
+        assert_eq!(
+            laid,
+            vec![status::ScriptSegmentValue {
+                id: "net".to_owned(),
+                side: status::ScriptSide::Right,
+                content: Some(dropterm::core::slots::SlotContent::Text(
+                    "cwd:/home/u/src".to_owned()
+                )),
+            }],
+            "a real reply must land in the band state through the drain and the refresh overlay"
+        );
+    }
+
+    #[gpui::test]
+    fn the_tab_title_round_trip_lands_script_answers_on_the_records(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("tabtitles");
+        std::fs::create_dir_all(dir.0.join("plugins").join("titles")).expect("plugin dir");
+        // The spec's own success criterion as the fixture: an OSC
+        // title shows through, an empty one reads 'shell'.
+        std::fs::write(
+            dir.0.join("plugins").join("titles").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.tab_title(function(p)\n\
+               return (p.title ~= '' and p.title) or 'shell'\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        // Two tab records (the paneless floor carries no panes; the
+        // records and the drain are the session's own), one carrying
+        // an OSC report landed through the poll's own write path
+        // while still in Shell mode — no asks fire there.
+        let (first, second) = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let first = shell.tabs.spawn(false);
+                let second = shell.tabs.spawn(false);
+                assert!(shell.tabs.sync_title(
+                    second,
+                    Some("vim main.rs".to_owned()),
+                    None,
+                    TabTitleMode::Shell
+                ));
+                (first, second)
+            })
+        });
+        // The flip into Script — the same transition a config echo
+        // drives — re-titles under the new arm and sends one batched
+        // ask covering both tabs: the host's first work item, whose
+        // load delivers the provider sync and the reply.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.config.tab_title_mode = TabTitleMode::Script;
+                Shell::sync_tab_titles(shell, cx);
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let answered = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    let title_of = |id: TabId| {
+                        shell
+                            .tabs
+                            .records()
+                            .iter()
+                            .find(|tab| tab.id == id)
+                            .map(|tab| tab.title.clone())
+                    };
+                    title_of(first).as_deref() == Some("shell")
+                        && title_of(second).as_deref() == Some("vim main.rs")
+                })
+            });
+            if answered || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let title_of = |id: TabId| {
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .tabs
+                    .records()
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| (tab.title.clone(), tab.script_title.clone()))
+            })
+        };
+        assert_eq!(
+            title_of(first),
+            Some(("shell".to_owned(), Some("shell".to_owned()))),
+            "the reportless tab renders the provider's fallback, its answer latched"
+        );
+        assert_eq!(
+            title_of(second),
+            Some(("vim main.rs".to_owned(), Some("vim main.rs".to_owned()))),
+            "the OSC title shows through the provider, its answer latched"
+        );
+        // The rename stays authoritative against the landed answers:
+        // a commit after the answers keeps winning (core-pinned in
+        // the unit suite; here the live write path agrees).
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(first, "work", TabTitleMode::Script)
+                );
+            });
+        });
+        assert_eq!(
+            title_of(first).map(|(title, _)| title),
+            Some("work".to_owned()),
+            "a manual rename after an answer still wins"
+        );
+    }
+
+    #[gpui::test]
+    fn the_drain_drops_send_text_on_a_dead_tab_and_keeps_serving(cx: &mut gpui::TestAppContext) {
+        // The send_text drain's dead-tab half (script-commands spec):
+        // a real command dispatch through the real host — the handler
+        // send_texts to its ctx tab — over the paneless floor, where
+        // every tab is dead. The outbound request rides ahead of the
+        // handler's own log line on the same channel, so the line's
+        // arrival proves the SendText event was drained through the
+        // drop arm; the second dispatch proves the drain survived
+        // it. (The write-lands half is the pane-surface walk, SC-w1
+        // — the pane-booting gpui class is the parked pty-test-gate.)
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("sendtext");
+        std::fs::create_dir_all(dir.0.join("plugins").join("cmd")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("cmd").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.command('ping', 'Ping the pane', function(p)\n\
+               d.send_text('ping\\n')\n\
+               print('ping ran on tab ' .. tostring(p.tab))\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let dispatch = |tab: u32| {
+            cx.update(|cx| {
+                shell.update(cx, |shell, _| {
+                    shell
+                        .lua_host
+                        .send(dropterm::core::lua_host::HostCommand::RunCommand {
+                            name: "ping".to_owned(),
+                            tab,
+                        });
+                });
+            });
+        };
+        dispatch(42);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let ran = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    !shell.script_commands.is_empty()
+                })
+            });
+            if ran || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            cx.update(|cx| shell.update(cx, |shell, cx| {
+                shell.drain_lua_host(cx);
+                shell.script_commands.clone()
+            })),
+            vec![dropterm::core::keybinds::CommandRow {
+                name: "ping".to_owned(),
+                description: "Ping the pane".to_owned(),
+            }],
+            "the load's registry landed through a drain that also walked the SendText drop"
+        );
+        // The drain survived the drop: a second dispatch answers, its
+        // registry report and handler line draining clean.
+        dispatch(43);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let drained = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    shell.lua_host.spawned()
+                })
+            });
+            if drained || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            cx.update(|cx| shell.update(cx, |shell, cx| {
+                shell.drain_lua_host(cx);
+                shell.panes.is_empty() && !shell.script_commands.is_empty()
+            })),
+            "the drain keeps serving after the dead-tab drops (the paneless floor stays paneless)"
+        );
+    }
+
+    #[gpui::test]
+    fn an_empty_registry_costs_no_ctx_build_and_no_dispatch(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("empty");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        for _ in 0..3 {
+            cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+            cx.update(|cx| shell.update(cx, Shell::drain_lua_host));
+        }
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(
+                !shell.lua_host.spawned(),
+                "zero dispatches at the channel surface: the host never spawns"
+            );
+            assert!(
+                shell.status.script.is_empty(),
+                "the band lays today's output — the byte-identical pin"
+            );
+            assert!(
+                shell.status_scripts.last_query_ctx().is_none(),
+                "no ctx build, no diff bookkeeping — the gate is the empty registry"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn the_boot_query_wakes_the_host_when_the_plugins_dir_stood_at_launch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("boot");
+        std::fs::create_dir_all(dir.0.join("plugins")).expect("plugins dir");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        assert!(
+            !cx.update(|cx| shell.read(cx).lua_host.spawned()),
+            "construction arms nothing — the tick's refresh sends the boot query"
+        );
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        assert!(
+            cx.update(|cx| shell.read(cx).lua_host.spawned()),
+            "one refresh sends the boot query: the first work item wakes the host"
+        );
+        // The wake loads the (here empty) dir and reports the empty
+        // registry; drain to quiet — no crash, no spam, and the flag
+        // is spent (the earlier test pins the absent-dir counterpart:
+        // no dir, no boot query, the host never spawns).
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let quiet = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    shell.lua_host.try_event().is_none()
+                })
+            });
+            if quiet || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // --- event-hooks Task EH2: the focus pair off the poll transition ---
+
+    /// A scratch plugins dir holding one probe script (the view tests'
+    /// own `PluginsDir` shape).
+    struct FocusPluginsDir(std::path::PathBuf);
+
+    impl FocusPluginsDir {
+        fn new(tag: &str, script: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let unique = format!(
+                "dropterm-eh2-{tag}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            );
+            let path = std::env::temp_dir().join(unique);
+            std::fs::create_dir_all(path.join("probe")).expect("create scratch plugin dir");
+            std::fs::write(path.join("probe").join("plugin.lua"), script)
+                .expect("write probe script");
+            Self(path)
+        }
+    }
+
+    impl Drop for FocusPluginsDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// The event-hooks EH2 scaffold: a shell whose Lua host stands
+    /// over the given plugins dir (a real dir opens the gate and
+    /// loads its script; a missing one is the closed-gate norm), one
+    /// tab in the list, no panes — the focus pair reads only the tab
+    /// id. The windowed context rides home with the shell (updates
+    /// need the visual context).
+    fn shell_over_lua_plugins(
+        cx: &mut gpui::TestAppContext,
+        plugins_dir: std::path::PathBuf,
+    ) -> (Entity<Shell>, TabId, &mut gpui::VisualTestContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let config = DropTermConfig::default();
+        let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let mut tabs = tab_bar::TabList::default();
+        let tab = tabs.spawn(false);
+        let shell = cx.update(|_window, cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&config),
+                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    Arc::new(Mutex::new(0u32)),
+                    verbs_rx,
+                    cli::Action::default(),
+                    tabs,
+                    HashMap::new(),
+                    config.clone(),
+                    signals_tx.clone(),
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    dropterm::core::lua_host::LuaHost::new(plugins_dir),
+                    std::sync::mpsc::channel::<()>().1,
+                )
+            })
+        });
+        (shell, tab, cx)
+    }
+
+    /// Drain the shell's Lua log lines until one matches `wanted`
+    /// (everything seen, the match included) or five seconds pass —
+    /// the same poll-and-sleep the view tests use, through the
+    /// windowed context the shell reads need.
+    fn shell_lua_lines_until(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::VisualTestContext,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut lines = Vec::new();
+        while Instant::now() < deadline {
+            let mut batch = Vec::new();
+            cx.update(|_window, cx| {
+                let shell = shell.read(cx);
+                while let Some(event) = shell.lua_host.try_event() {
+                    if let dropterm::core::lua_host::HostEvent::Log(line) = event {
+                        batch.push(line);
+                    }
+                }
+            });
+            let hit = batch.iter().any(|line| wanted(line));
+            lines.extend(batch);
+            if hit {
+                return lines;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        lines
+    }
+
+    #[gpui::test]
+    fn focus_transitions_forward_once_per_flip(cx: &mut gpui::TestAppContext) {
+        // EH2's pin: the poll's transitions deliver exactly one bus
+        // event per real flip — focus-gained with the newly active
+        // tab, focus-lost with the one that lost — and steady polling
+        // delivers nothing. A first-ever LOST (the seatless rest
+        // state's read) is no flip of anything gained and forwards
+        // nothing, mirroring the focus-loss wiring's own guard.
+        let script = r"
+local d = require('dropterm')
+d.on('focus-gained', function(p) print('EH focus-gained tab=' .. tostring(p.tab)) end)
+d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) end)
+";
+        let dir = FocusPluginsDir::new("flips", script);
+        let (shell, tab, cx) = shell_over_lua_plugins(cx, dir.0.clone());
+        let expected_tab = tab.0;
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.note_activation(false); // first-ever LOST: no flip
+                shell.note_activation(true); // gained
+                shell.note_activation(false); // lost
+                shell.note_activation(false); // steady poll: no flip
+                shell.note_activation(true); // gained again
+                shell.forward_lua_focus_flips(); // the tick's apply point
+            });
+        });
+        let through_lost = shell_lua_lines_until(&shell, cx, |line| {
+            line.contains(&format!("EH focus-lost tab={expected_tab}"))
+        });
+        let after_lost = shell_lua_lines_until(&shell, cx, |line| {
+            line.contains(&format!("EH focus-gained tab={expected_tab}"))
+        });
+        let seq: Vec<String> = through_lost
+            .iter()
+            .chain(after_lost.iter())
+            .filter_map(|line| line.split("EH ").nth(1))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            seq,
+            [
+                format!("focus-gained tab={expected_tab}"),
+                format!("focus-lost tab={expected_tab}"),
+                format!("focus-gained tab={expected_tab}"),
+            ],
+            "one event per real flip, the transitioning tab each way — saw \
+             {through_lost:?} {after_lost:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn focus_flips_without_plugins_never_reach_the_channel(cx: &mut gpui::TestAppContext) {
+        // The closed-gate norm: a plugins dir that never stood keeps
+        // `lua_bus` None, so flips queue nowhere and the forward is
+        // silent — the host stays dormant at the channel surface.
+        let absent =
+            std::env::temp_dir().join(format!("dropterm-eh2-absent-{}-never", std::process::id()));
+        let (shell, _tab, cx) = shell_over_lua_plugins(cx, absent);
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.note_activation(true);
+                shell.note_activation(false);
+                shell.forward_lua_focus_flips();
+            });
+            let spawned = shell.read(cx).lua_host.spawned();
+            assert!(
+                !spawned,
+                "focus flips on a closed gate must never reach the channel"
+            );
+        });
+    }
+    // --- the advertising rows (plugin-manifest PM3) ---
+
+    fn write_manifest(plugins: &std::path::Path, id: &str, json: &str) {
+        std::fs::create_dir_all(plugins.join(id)).expect("plugin dir");
+        std::fs::write(plugins.join(id).join("plugin.json"), json).expect("write manifest");
+    }
+
+    fn write_script(plugins: &std::path::Path, id: &str, text: &str) {
+        std::fs::create_dir_all(plugins.join(id)).expect("plugin dir");
+        std::fs::write(plugins.join(id).join("plugin.lua"), text).expect("write script");
+    }
+
+    #[gpui::test]
+    fn declared_commands_advertise_at_launch_without_a_host_thread(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("advertise");
+        // A one-command manifest and nothing else: the row stands from
+        // boot, the interpreter never does.
+        write_manifest(
+            &dir.0.join("plugins"),
+            "lazy",
+            r#"{ "commands": [ { "id": "go", "description": "Go places" } ] }"#,
+        );
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(
+                    !shell.lua_host.spawned(),
+                    "the boot scan never wakes the host"
+                );
+                assert_eq!(
+                    shell.script_commands,
+                    vec![dropterm::core::keybinds::CommandRow {
+                        name: "go".to_owned(),
+                        description: "Go places".to_owned(),
+                    }],
+                    "the declared row renders from launch"
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn a_manifest_style_rule_stands_at_launch_without_a_host_thread(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("styled-launch");
+        // One styles rule and nothing else: the rule stands in the
+        // engine from boot, the interpreter never does.
+        write_manifest(
+            &dir.0.join("plugins"),
+            "tabber",
+            r#"{ "styles": [ { "selector": "tab.active",
+                "declarations": { "color": "accent", "font-weight": "bold" } } ] }"#,
+        );
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(
+                    !shell.lua_host.spawned(),
+                    "the boot scan never wakes the host"
+                );
+                // The engine's manifest layer carries the rule: a
+                // resolve on the focused tab answers the manifest's
+                // declarations (the tab strip's own consume is the
+                // tab_bar suite's pin).
+                let engine = shell.style_engine.borrow();
+                let resolved = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                    element: "tab",
+                    classes: &["active"],
+                    id: None,
+                    inline: &[],
+                });
+                assert_eq!(
+                    resolved.color,
+                    Some(dropterm::core::slots::SlotColor::Token("accent".to_owned())),
+                    "the manifest rule resolves from launch"
+                );
+                assert_eq!(
+                    resolved.weight,
+                    Some(dropterm::core::style_engine::FontWeight::Bold)
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn an_open_settings_window_picks_up_a_reloaded_rule_by_the_re_theme_pass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("styled-settings");
+        write_manifest(
+            &dir.0.join("plugins"),
+            "styler",
+            r#"{ "styles": [ { "selector": "settings-page.plugins",
+                "declarations": { "background": "accent" } } ] }"#,
+        );
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                // The seam the page root consumes (SE4): the resolve
+                // answers the rule from launch...
+                let resolved =
+                    shell
+                        .style_engine
+                        .borrow()
+                        .resolve(&dropterm::core::style_engine::StyleNode {
+                            element: "settings-page",
+                            classes: &["plugins"],
+                            id: None,
+                            inline: &[],
+                        });
+                assert_eq!(
+                    resolved.background,
+                    Some(dropterm::core::slots::SlotColor::Token("accent".to_owned())),
+                    "the page rule resolves from launch"
+                );
+                // ...and the re-theme pass IS a fresh resolve per
+                // frame: an edited manifest + the rescan's fresh scan
+                // changes the next frame's answer — the window
+                // repainting by the standing notify, headless at the
+                // seam.
+                write_manifest(
+                    &dir.0.join("plugins"),
+                    "styler",
+                    r#"{ "styles": [ { "selector": "settings-page.plugins",
+                        "declarations": { "background": "green" } } ] }"#,
+                );
+                shell.rescan_manifests(cx);
+                let resolved =
+                    shell
+                        .style_engine
+                        .borrow()
+                        .resolve(&dropterm::core::style_engine::StyleNode {
+                            element: "settings-page",
+                            classes: &["plugins"],
+                            id: None,
+                            inline: &[],
+                        });
+                assert_eq!(
+                    resolved.background,
+                    Some(dropterm::core::slots::SlotColor::Token("green".to_owned())),
+                    "the re-theme pass re-resolves the fresh sheets"
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn a_dropped_manifest_drops_its_rules_at_the_next_rescan(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("styled-drop");
+        let plugins = dir.0.join("plugins");
+        write_manifest(
+            &plugins,
+            "tabber",
+            r#"{ "styles": [ { "selector": "tab.active",
+                "declarations": { "color": "accent" } } ] }"#,
+        );
+        let shell = shell_over_plugins(plugins.clone(), cx);
+        // The manifest leaves: the next rescan rebuilds the sheets
+        // and the rule is gone.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let path = plugins.join("tabber").join("plugin.json");
+                std::fs::remove_file(&path).expect("drop the manifest");
+                shell.rescan_manifests(cx);
+                let engine = shell.style_engine.borrow();
+                let resolved = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                    element: "tab",
+                    classes: &["active"],
+                    id: None,
+                    inline: &[],
+                });
+                assert_eq!(
+                    resolved.color, None,
+                    "a dropped manifest drops its rules at the next reload"
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn the_declared_and_runtime_merge_is_one_seat_per_slug(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("merge");
+        // The both-seats case: the manifest declares "go", an eager
+        // script also registers it — the manifest wins the row.
+        // The eager activation: the script must load so its runtime
+        // registrations land for the merge.
+        write_manifest(
+            &dir.0.join("plugins"),
+            "declared",
+            r#"{ "commands": [ { "id": "go", "description": "manifest one" } ],
+                "activation": ["on_startup"] }"#,
+        );
+        write_script(
+            &dir.0.join("plugins"),
+            "declared",
+            "local d = require('dropterm')\n\
+             d.command('go', 'runtime one', function() end)\n\
+             d.command('other', 'runtime only', function() end)",
+        );
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        // The mark seeds the host (the pump's own boot anchor): the
+        // eager plugin loads, reports its registrations; the drain
+        // merges them with the declared set.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::StartupMark { elapsed_ms: 10 });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    shell.script_commands.len() == 2
+                })
+            });
+            if done || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            cx.update(|cx| shell.update(cx, |shell, cx| {
+                shell.drain_lua_host(cx);
+                shell.script_commands.clone()
+            })),
+            vec![
+                dropterm::core::keybinds::CommandRow {
+                    name: "go".to_owned(),
+                    description: "manifest one".to_owned(),
+                },
+                dropterm::core::keybinds::CommandRow {
+                    name: "other".to_owned(),
+                    description: "runtime only".to_owned(),
+                },
+            ],
+            "declared rows lead, runtime-only seats follow, the both-seat slug reads the manifest"
+        );
+    }
+
+    #[gpui::test]
+    fn a_manifest_removal_drops_its_rows_on_the_next_rescan(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("removal");
+        write_manifest(
+            &dir.0.join("plugins"),
+            "lazy",
+            r#"{ "commands": [ { "id": "go", "description": "Go places" } ] }"#,
+        );
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(shell.script_commands.len(), 1);
+            });
+        });
+        // The watcher's wake shape: the dir edit lands, the shell-side
+        // rescan re-runs the scan and re-merges.
+        std::fs::remove_dir_all(dir.0.join("plugins").join("lazy")).expect("remove the plugin");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.rescan_manifests(cx);
+                assert!(
+                    shell.script_commands.is_empty(),
+                    "the dropped manifest drops its rows"
+                );
+            });
+        });
+    }
+    #[gpui::test]
+    fn a_settings_push_reaches_the_next_dispatch_ctx(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("carry-save");
+        // The eager plugin's command opens a dialog whose title names
+        // the ctx carry — the shell-observable half of the SettingsSync
+        // path (plugin-manifest PM4).
+        std::fs::create_dir_all(dir.0.join("plugins").join("save")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("save").join("plugin.json"),
+            r#"{ "commands": [ { "id": "show", "description": "Show" } ],
+                "settings": [
+                    { "key": "prefix", "type": "string", "label": "P", "default": "" }
+                ],
+                "activation": ["on_startup"] }"#,
+        )
+        .expect("write manifest");
+        std::fs::write(
+            dir.0.join("plugins").join("save").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.command('show', 'Show', function(p)\n\
+               d.dialog({ title = 'prefix=' .. tostring(p.settings.prefix),\n\
+                          buttons = { { id = 'ok', label = 'OK' } } })\n\
+             end)",
+        )
+        .expect("write script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        // The boot arm: the push rides the mark's guard. Drive it the
+        // way the pump does, then dispatch.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::StartupMark { elapsed_ms: 10 });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let loaded = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    !shell.script_commands.is_empty()
+                })
+            });
+            if loaded || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The save path: the shell's values update, the push crosses,
+        // the next dispatch's ctx carries them.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.plugin_settings_values.insert(
+                    "save".to_owned(),
+                    std::collections::BTreeMap::from([(
+                        "prefix".to_owned(),
+                        serde_json::json!("saved"),
+                    )]),
+                );
+                shell.push_plugin_settings();
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand {
+                        name: "show".to_owned(),
+                        tab: 1,
+                    });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut title = String::new();
+        loop {
+            let opened = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    if let Some(dialog) = &shell.pending_dialog {
+                        title.clone_from(&dialog.title);
+                        true
+                    } else {
+                        false
+                    }
+                })
+            });
+            if opened || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(title, "prefix=saved", "the push reached the ctx");
+    }
+    // --- the Plugins page's write path (plugin-manifest PM5) ---
+
+    #[gpui::test]
+    fn a_valid_plugin_setting_write_persists_and_pushes(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("pm-write");
+        std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("p").join("plugin.json"),
+            r#"{ "settings": [
+                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
+                ] }"#,
+        )
+        .expect("write manifest");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.plugin_setting_write("p", "enabled", serde_json::json!(true), cx);
+                assert!(shell.plugin_setting_error("p", "enabled").is_none());
+                assert_eq!(
+                    shell.plugin_settings_values["p"]["enabled"],
+                    serde_json::json!(true)
+                );
+            });
+        });
+        // The store file holds the write, atomically.
+        let path = dir.0.join("plugins-settings.json");
+        let (values, _) = dropterm::core::plugins_manifest::read_store(&path);
+        assert_eq!(values["p"]["enabled"], serde_json::json!(true));
+    }
+
+    #[gpui::test]
+    fn a_wrong_typed_plugin_setting_write_keeps_the_prior_value_with_an_error(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("pm-wrong");
+        std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("p").join("plugin.json"),
+            r#"{ "settings": [
+                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
+                ] }"#,
+        )
+        .expect("write manifest");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                // The prior value lands first.
+                shell.plugin_setting_write("p", "enabled", serde_json::json!(true), cx);
+                // The wrong-typed write: the error sets, the prior stands.
+                shell.plugin_setting_write("p", "enabled", serde_json::json!("yes"), cx);
+                let error = shell
+                    .plugin_setting_error("p", "enabled")
+                    .expect("the inline error")
+                    .clone();
+                assert!(error.contains("boolean"), "{error}");
+                assert_eq!(
+                    shell.plugin_settings_values["p"]["enabled"],
+                    serde_json::json!(true),
+                    "the prior value stands"
+                );
+            });
+        });
+        let (values, _) =
+            dropterm::core::plugins_manifest::read_store(&dir.0.join("plugins-settings.json"));
+        assert_eq!(values["p"]["enabled"], serde_json::json!(true));
+    }
+
+    #[gpui::test]
+    fn an_unknown_plugin_setting_row_writes_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("pm-unknown");
+        std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("p").join("plugin.json"),
+            r#"{ "settings": [
+                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
+                ] }"#,
+        )
+        .expect("write manifest");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.plugin_setting_write("p", "ghost", serde_json::json!(true), cx);
+                assert!(
+                    shell
+                        .plugin_setting_error("p", "ghost")
+                        .is_some_and(|e| e.contains("no declared row"))
+                );
+                assert!(shell.plugin_settings_values.is_empty());
+            });
+        });
+        assert!(
+            !dir.0.join("plugins-settings.json").exists(),
+            "no store file without an accepted write"
+        );
     }
 }

@@ -40,15 +40,15 @@ pub struct Profile {
     /// cwd. Not existence-checked: a profile may be written before
     /// its directory exists; spawn-time fallback is `profile-launch`'s.
     pub cwd: Option<PathBuf>,
-    /// Color scheme the profile's tabs run: a built-in registry name
-    /// ([`crate::core::theme_source::scheme_names`]'s vocabulary,
-    /// the same one the global pickers offer), applied per tab at
-    /// spawn and in the live config-apply pass. `None` (the default)
-    /// follows the global scheme pick. One name, mode-independent —
-    /// a profile is a deliberate environment, not a theme follower.
-    /// An unknown name degrades to the global look at resolve time;
-    /// the chain never errors and the store is never rewritten to
-    /// strip it.
+    /// Color scheme the profile's tabs run: a merged-registry name —
+    /// a built-in ([`crate::core::theme_source::scheme_names`]'s
+    /// vocabulary) or a loaded user scheme's — the same vocabulary
+    /// the global pickers offer, applied per tab at spawn and in the
+    /// live config-apply pass. `None` (the default) follows the
+    /// global scheme pick. One name, mode-independent — a profile is
+    /// a deliberate environment, not a theme follower. An unknown
+    /// name degrades to the global look at resolve time; the chain
+    /// never errors and the store is never rewritten to strip it.
     #[serde(default)]
     pub color_scheme: Option<String>,
     /// Extra environment variables the profile's tabs carry, merged
@@ -78,6 +78,14 @@ pub struct Profile {
     /// default) follows the global `scrollback_lines`.
     #[serde(default)]
     pub scrollback_lines: Option<u32>,
+    /// The suggestion mode the profile's tabs run (rich-input spec):
+    /// `Some` pins it — `Rich`, the suggestions over the shell's
+    /// line, or `Native`, the bare shell — `None` (the default)
+    /// follows the
+    /// global `input_mode`. Applied per tab at spawn and in the live
+    /// config-apply pass (the `color_scheme` pattern).
+    #[serde(default)]
+    pub input_mode: Option<crate::core::config::InputMode>,
 }
 
 impl Profile {
@@ -124,19 +132,22 @@ pub fn effective_default<'a>(
 /// explicit choice in **both** system modes (a profile is a
 /// deliberate environment, not a theme follower), else the global
 /// pair resolved for `is_dark`. An unknown profile scheme name is
-/// ignored — global resolution, exactly as
-/// [`theme_source::by_name`] falls back for unknown global names;
-/// never an error surface, never a store rewrite.
+/// ignored — global resolution, exactly as the color lookup falls
+/// back for unknown global names; never an error surface, never a
+/// store rewrite. The known-name vocabulary is the merged registry
+/// (theme-files F2): the built-ins plus the loaded user schemes,
+/// injected by the caller.
 pub fn effective_scheme_name<'a>(
     profile: Option<&'a Profile>,
     global_dark: &'a str,
     global_light: &'a str,
     is_dark: bool,
+    user_schemes: &[crate::core::theme_files::UserScheme],
 ) -> &'a str {
     let global = if is_dark { global_dark } else { global_light };
     profile
         .and_then(|profile| profile.color_scheme.as_deref())
-        .filter(|name| crate::core::theme_source::by_name(name).is_some())
+        .filter(|name| crate::core::theme_source::merged_by_name(name, user_schemes).is_some())
         .unwrap_or(global)
 }
 
@@ -158,6 +169,19 @@ pub fn effective_scrollback(profile: Option<&Profile>, global: u32) -> u32 {
         .unwrap_or(global)
 }
 
+/// The prompt-line mode a tab under `profile` runs (rich-input
+/// spec): the profile's override, else the global pick. Applied at
+/// spawn and in the live config-apply pass, like
+/// [`effective_scheme_name`].
+pub fn effective_input_mode(
+    profile: Option<&Profile>,
+    global: crate::core::config::InputMode,
+) -> crate::core::config::InputMode {
+    profile
+        .and_then(|profile| profile.input_mode)
+        .unwrap_or(global)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +195,7 @@ mod tests {
             env: None,
             font_size: None,
             scrollback_lines: None,
+            input_mode: None,
         }
     }
 
@@ -351,6 +376,60 @@ mod tests {
         assert_eq!(back, stored);
     }
 
+    // --- the input-mode field's serde shape and seam (rich-input RI-1) ---
+
+    #[test]
+    fn a_pre_initiative_profile_loads_with_input_mode_unset() {
+        // The pre-initiative on-disk shape — no `input_mode` key at
+        // all — loads as "follow the global pick", never an error:
+        // the same additive-field leniency as every other Profile
+        // field.
+        let loaded: Profile =
+            ron::from_str(r#"(name: "ssh", command: "ssh web")"#).expect("old shape loads");
+        assert_eq!(loaded.input_mode, None);
+    }
+
+    #[test]
+    fn a_profile_with_an_input_mode_round_trips_through_ron() {
+        let stored = Profile {
+            input_mode: Some(crate::core::config::InputMode::Rich),
+            ..profile("ssh-prod", "ssh web-prod")
+        };
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back, stored);
+    }
+
+    #[test]
+    fn a_profile_input_mode_beats_the_global_pick() {
+        // The override half of the rule: a pinned mode applies
+        // whatever the global says.
+        let rich = Profile {
+            input_mode: Some(crate::core::config::InputMode::Rich),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert_eq!(
+            effective_input_mode(Some(&rich), crate::core::config::InputMode::Native),
+            crate::core::config::InputMode::Rich
+        );
+    }
+
+    #[test]
+    fn an_unset_input_mode_follows_the_global_pick() {
+        // The None half: an unset override on the resolved profile is
+        // exactly the global value, and no profile (a plain tab, or a
+        // dangling id) likewise.
+        let inheritor = profile("ssh", "ssh web-prod");
+        assert_eq!(
+            effective_input_mode(Some(&inheritor), crate::core::config::InputMode::Rich),
+            crate::core::config::InputMode::Rich
+        );
+        assert_eq!(
+            effective_input_mode(None, crate::core::config::InputMode::Native),
+            crate::core::config::InputMode::Native
+        );
+    }
+
     // --- the appearance resolution seams ---
 
     #[test]
@@ -359,11 +438,11 @@ mod tests {
         // the list no longer carries — the caller resolves those to
         // `None` alike, so a dangling profile id is all-global.
         assert_eq!(
-            effective_scheme_name(None, "Global Dark", "Global Light", true),
+            effective_scheme_name(None, "Global Dark", "Global Light", true, &[]),
             "Global Dark"
         );
         assert_eq!(
-            effective_scheme_name(None, "Global Dark", "Global Light", false),
+            effective_scheme_name(None, "Global Dark", "Global Light", false, &[]),
             "Global Light"
         );
         assert_eq!(effective_font_size(None, 14), 14);
@@ -376,11 +455,11 @@ mod tests {
         // resolved profile is exactly the global value.
         let inheritor = profile("ssh", "ssh web-prod");
         assert_eq!(
-            effective_scheme_name(Some(&inheritor), "Global Dark", "Global Light", true),
+            effective_scheme_name(Some(&inheritor), "Global Dark", "Global Light", true, &[]),
             "Global Dark"
         );
         assert_eq!(
-            effective_scheme_name(Some(&inheritor), "Global Dark", "Global Light", false),
+            effective_scheme_name(Some(&inheritor), "Global Dark", "Global Light", false, &[]),
             "Global Light"
         );
         assert_eq!(effective_font_size(Some(&inheritor), 14), 14);
@@ -397,12 +476,51 @@ mod tests {
             ..profile("ssh", "ssh web-prod")
         };
         assert_eq!(
-            effective_scheme_name(Some(&schemed), "Global Dark", "Global Light", true),
+            effective_scheme_name(Some(&schemed), "Global Dark", "Global Light", true, &[]),
             "Dracula"
         );
         assert_eq!(
-            effective_scheme_name(Some(&schemed), "Global Dark", "Global Light", false),
+            effective_scheme_name(Some(&schemed), "Global Dark", "Global Light", false, &[]),
             "Dracula"
+        );
+    }
+
+    #[test]
+    fn a_user_scheme_profile_pick_wins_through_the_injected_list() {
+        // theme-files F2: the known-name vocabulary is the merged
+        // registry — a profile pick naming a loaded user scheme
+        // applies in both modes, and the same pick without the list
+        // costs only the global fallback (the unknown-name rule).
+        let evening = crate::core::theme_files::UserScheme {
+            name: "Evening".to_string(),
+            scheme: crate::core::theme_source::ColorScheme {
+                foreground: None,
+                background: None,
+                cursor: None,
+                bright_foreground: None,
+                dim_foreground: None,
+                normal: crate::core::theme_source::ColorSchemeAnsi::default(),
+                bright: crate::core::theme_source::ColorSchemeAnsi::default(),
+                dim: crate::core::theme_source::ColorSchemeAnsi::default(),
+            },
+        };
+        let schemed = Profile {
+            color_scheme: Some("Evening".to_string()),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert_eq!(
+            effective_scheme_name(
+                Some(&schemed),
+                "Global Dark",
+                "Global Light",
+                true,
+                &[evening]
+            ),
+            "Evening"
+        );
+        assert_eq!(
+            effective_scheme_name(Some(&schemed), "Global Dark", "Global Light", false, &[]),
+            "Global Light"
         );
     }
 
@@ -416,11 +534,11 @@ mod tests {
             ..profile("ssh", "ssh web-prod")
         };
         assert_eq!(
-            effective_scheme_name(Some(&mistyped), "Global Dark", "Global Light", true),
+            effective_scheme_name(Some(&mistyped), "Global Dark", "Global Light", true, &[]),
             "Global Dark"
         );
         assert_eq!(
-            effective_scheme_name(Some(&mistyped), "Global Dark", "Global Light", false),
+            effective_scheme_name(Some(&mistyped), "Global Dark", "Global Light", false, &[]),
             "Global Light"
         );
     }
@@ -434,7 +552,7 @@ mod tests {
             ..profile("ssh", "ssh web-prod")
         };
         assert_eq!(
-            effective_scheme_name(Some(&only_font), "Global Dark", "Global Light", true),
+            effective_scheme_name(Some(&only_font), "Global Dark", "Global Light", true, &[]),
             "Global Dark"
         );
         assert_eq!(effective_font_size(Some(&only_font), 14), 9);

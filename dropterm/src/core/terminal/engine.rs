@@ -55,6 +55,7 @@ use tokio::sync::mpsc;
 pub use alacritty_terminal::grid::Scroll as TerminalScroll;
 
 use super::host::TextHost;
+use crate::core::config::InputMode;
 use crate::core::tabs::TabId;
 use crate::core::terminal::suggest::{self, AcceptKind, Suggest};
 
@@ -179,6 +180,46 @@ pub struct TerminalOptions {
     /// load lands, on the `set_config` pass that hands down the
     /// fresh table.
     pub autosuggestions_specs_loading: bool,
+    /// Whether history commits carry their working directory and
+    /// persist DropTerm-side (suggest-depth spec, OQ-1/OQ-2):
+    /// resolved from the app config's
+    /// `autosuggestions_history_context` — a flip applies at the
+    /// next commit: `false` restores the recency-only ring exactly
+    /// (no cwd capture, no store read or write).
+    pub autosuggestions_history_context: bool,
+    /// The history store's explicit path (suggest-depth spec, OQ-2):
+    /// `None` resolves the XDG state seat's `history.ron` at
+    /// construction; the pty test harness points it at a temp path so
+    /// suites never read or write the real seat. Construction truth,
+    /// never rewritten by `set_config`.
+    pub history_state_path: Option<PathBuf>,
+    /// Whether the menu's match ladder carries its fuzzy rung
+    /// (suggest-depth spec, OQ-5): engine-default `true`; a flip
+    /// applies at the next collection.
+    pub autosuggestions_menu_fuzzy: bool,
+    /// The spawn-time environment-variable names (suggest-depth
+    /// spec, LG4): the pty exec's env keys, sorted and deduped at
+    /// the options build — names only, values never read. Spawn
+    /// truth, never rewritten by `set_config` (the `spawn_path`
+    /// contract).
+    pub spawn_env_names: Arc<[String]>,
+    /// Who shows the suggestions (rich-input spec; the overlay lane
+    /// from suggest-overlay): resolved from the app config's
+    /// `input_mode` where options are built — `Native` (the default)
+    /// keeps every keystroke a PTY byte and paints no suggestion;
+    /// `Rich` paints the ghost and the menu over the shell's line at
+    /// a live prompt. Flips apply at the next `set_config` pass, so
+    /// the mode switch lands live.
+    pub input_mode: InputMode,
+    /// The menu chrome's toggles (rich-input RI-7): descriptions,
+    /// badges, icons, the argument hint line (each default on), and
+    /// the compact density (default off) — resolved from the RI-1
+    /// keys, carried for the pane's paint.
+    pub input_descriptions: bool,
+    pub input_badges: bool,
+    pub input_icons: bool,
+    pub input_argument_hint: bool,
+    pub input_compact_rows: bool,
 }
 
 impl Default for TerminalOptions {
@@ -205,6 +246,16 @@ impl Default for TerminalOptions {
             autosuggestions_aliases: HashMap::new(),
             autosuggestions_specs_table: suggest::builtin_specs_arc(),
             autosuggestions_specs_loading: false,
+            autosuggestions_history_context: true,
+            history_state_path: None,
+            input_mode: InputMode::default(),
+            input_descriptions: true,
+            input_badges: true,
+            input_icons: true,
+            input_argument_hint: true,
+            input_compact_rows: false,
+            autosuggestions_menu_fuzzy: true,
+            spawn_env_names: Arc::from(Vec::new()),
         }
     }
 }
@@ -667,6 +718,27 @@ impl Metadata {
     }
 }
 
+/// The shell's prompt zone, from the shell's own OSC 133 marks
+/// (shell-integration spec) — the one state the rich-input
+/// prompt-detection gate reads beside the grid-read. Written only by
+/// the event surface ([`Terminal::note_prompt_start`],
+/// [`Terminal::note_command_start`]); a `133;D` report flips nothing
+/// (the next `A` confirms the prompt), and RIS returns it to `Unfed`
+/// with everything else the reset clears.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PromptZone {
+    /// No mark seen yet — no integration on this shell, or nothing
+    /// reported: the grid-read decides, exactly as today.
+    #[default]
+    Unfed,
+    /// `133;A` seen with no `C` since — the shell is printing its
+    /// prompt; the overlays may be live.
+    InPrompt,
+    /// `133;C` seen — the entered command is running; the
+    /// integration arm stands aside to the grid-read.
+    InCommand,
+}
+
 /// One terminal: the `alacritty_terminal` grid behind a `FairMutex`,
 /// its cosmic-text buffer, the PTY notifier, and the state that
 /// renders one grid into the other.
@@ -727,6 +799,23 @@ pub struct Terminal {
     /// silent. Set on the same `set_config` pass that swaps in the
     /// table.
     autosuggestions_specs_loading: bool,
+    /// Whether history commits carry their working directory and
+    /// persist DropTerm-side (suggest-depth spec, OQ-1/OQ-2) — the
+    /// resolved options flag, re-read at every `set_config`; a flip
+    /// applies at the next commit.
+    autosuggestions_history_context: bool,
+    /// The history store's resolved path (suggest-depth spec, OQ-2):
+    /// the options' explicit path or the state seat's default,
+    /// fixed at construction — every later read and write keys on it.
+    history_state_path: PathBuf,
+    /// Whether the menu's match ladder carries its fuzzy rung
+    /// (suggest-depth spec, OQ-5) — the resolved options flag,
+    /// re-read at every `set_config`.
+    autosuggestions_menu_fuzzy: bool,
+    /// The spawn-time environment-variable names (suggest-depth
+    /// spec, LG4) — spawn truth, fixed at construction, never
+    /// rewritten by `set_config`.
+    spawn_env_names: Arc<[String]>,
     /// Whether the completion menu computes (suggest-menu spec) —
     /// the resolved options flag, re-read at every `set_config`;
     /// an off flip closes a showing menu on the spot.
@@ -734,12 +823,32 @@ pub struct Terminal {
     /// The auto-popup opt-in (suggest-menu spec) — the resolved
     /// options flag, re-read at every `set_config`.
     autosuggestions_menu_auto: bool,
+    /// Who owns the prompt line (rich-input spec, RI-3) — the mode
+    /// truth the routing reads: the resolved options flag, re-read
+    /// at every `set_config`, so the mode switch flips live.
+    input_mode: InputMode,
+    /// The menu's density (suggest-overlay SO-10): the resolved
+    /// `input_compact_rows` flag, re-read at every `set_config`. The
+    /// row budget reads it: a compact row is half a comfortable one.
+    input_compact_rows: bool,
+    /// Whether the argument hint line rides the menu (suggest-overlay
+    /// SO-10): the resolved `input_argument_hint` flag, re-read at
+    /// every `set_config`. The row budget pays for the line first.
+    input_argument_hint: bool,
     /// Whether the open menu's session is auto-managed
     /// (suggest-menu spec): an auto-opened menu closes itself when
     /// narrowing leaves one or nothing; a chord-opened one obeys
     /// only its own rules (the press, the lifecycle moments). Reset
     /// on every open, either kind.
     menu_auto_opened: bool,
+    /// One-shot accept-echo suppression (suggest-parity spec): a
+    /// menu accept's write echoes back as a typed change, and the
+    /// update that lands it must not re-collect, or the menu pops
+    /// over the line the accept just completed. The accept and fill
+    /// paths arm it; in rich mode the first update that sees a typed
+    /// change on a live pane consumes it, in `native` the popup's own
+    /// chain does — so only a genuine new keystroke re-collects.
+    menu_accept_echo: bool,
     /// The idle-delay display gate (suggest-delay spec) — the
     /// resolved options value, re-read at every `set_config`: the
     /// observation carries it per update, so a live flip applies
@@ -820,6 +929,12 @@ pub struct Terminal {
     /// ignored whole, a newer one replaces whatever stood. Dies with
     /// the terminal, so a respawn starts clean by construction.
     reported_cwd: Option<ReportedCwd>,
+    /// The shell's prompt zone (shell-integration spec) — the
+    /// `133;A`/`133;C` marks' state machine, written only by the
+    /// event surface and read by the rich-input prompt-detection
+    /// gate. Dies with the terminal, so a respawn starts `Unfed` by
+    /// construction.
+    prompt_zone: PromptZone,
     /// The running command's own progress report (osc94-progress
     /// spec) — the OSC 9;4 state and last value, written only by
     /// the event surface ([`Self::note_progress_report`]) and
@@ -981,6 +1096,41 @@ impl PathListingCache {
     }
 }
 
+/// The prompt truth the gates read (rich-input spec): the shell's
+/// own mark first, and otherwise the grid read's verdict — an
+/// adopted suggest anchor is a prompt the grid can see.
+fn prompt_detection(zone: PromptZone, anchored: bool) -> suggest::PromptDetection {
+    match zone {
+        PromptZone::InPrompt => suggest::PromptDetection::Live,
+        PromptZone::InCommand | PromptZone::Unfed => {
+            if anchored {
+                suggest::PromptDetection::Live
+            } else {
+                suggest::PromptDetection::Unsure
+            }
+        }
+    }
+}
+
+/// The live-prompt gates over facts the caller already read
+/// (rich-input spec, RI-3). [`Terminal::overlay_gates`] gathers them
+/// itself; `update()` needs the live answer while it holds the host
+/// buffer's mutable borrow, where the builder's own reads are out of
+/// reach.
+fn gates_over(
+    focused: bool,
+    foreground_child: bool,
+    at_bottom: bool,
+    prompt_detection: suggest::PromptDetection,
+) -> suggest::OverlayGates {
+    suggest::OverlayGates {
+        focused,
+        no_foreground_child: !foreground_child,
+        at_bottom,
+        prompt_detection,
+    }
+}
+
 /// The token's parent directory, resolved absolute (path-suggest
 /// spec): everything through the last `/` — or the whole `~` when
 /// the token is the HOME root alone — with `~` expanded through the
@@ -1015,7 +1165,9 @@ fn resolve_token_parent(token: &str, home: Option<&str>, cwd: Option<&Path>) -> 
 /// never be safely suggested) yields the empty listing. The
 /// is-a-directory bit is readdir's own `d_type` truth: a symlink to
 /// a directory completes without the `/`, the honest no-follow
-/// answer.
+/// answer. The listing is the directory's own entries only: `./` and
+/// `../` are never rows (suggest-overlay spec, SO-1); a token typed
+/// `../` reaches its parent through `resolve_token_parent`.
 fn read_sorted_entries(dir: &Path) -> Vec<(String, bool)> {
     let Some(read_dir) = fs::read_dir(dir).ok() else {
         return Vec::new();
@@ -1474,6 +1626,87 @@ fn shell_history_seed(program: &str, home: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The history store's default state-seat path (suggest-depth spec,
+/// OQ-2): `history.ron` under the session state directory — history
+/// is state, not config. The options' override field resolves here
+/// when unset; the pty test harness points its terminals at temp
+/// paths so suites never read or write the real seat.
+fn default_history_state_path() -> PathBuf {
+    crate::core::session::state_dir().join("history.ron")
+}
+
+/// The persisted history store's one-time boot read (suggest-depth
+/// spec, OQ-2): `DropTerm`'s own committed commands with their cwds,
+/// read once at spawn and handed to the ring seed before the
+/// contextless shell-history file. A missing file is a silent first
+/// run; anything invalid — unreadable, unparseable, or a wrong
+/// version — quarantines to a `.bak` sibling (the session store's
+/// pattern) and seeds nothing. Never panics on bad input.
+fn history_store_seed(path: &Path) -> Vec<(String, Option<String>)> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        // A missing file is the silent first run, not an error.
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(err) => {
+            log::warn!("failed to read history store {}: {err}", path.display());
+            return quarantine_history_store(path);
+        }
+    };
+    if let Some(store) = suggest::parse_history_store(&text) {
+        store.into_seed_pairs()
+    } else {
+        log::warn!("failed to parse history store {}", path.display());
+        quarantine_history_store(path)
+    }
+}
+
+/// Moves an invalid history store aside so the next save cannot be
+/// blocked by (or silently merge with) the bad file — the session
+/// store's own quarantine pattern, `history.ron.bak` replacing an
+/// older backup.
+fn quarantine_history_store(path: &Path) -> Vec<(String, Option<String>)> {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".bak");
+    // A failed rename is logged and survived: the bad file stays,
+    // the boot still seeds fresh, and the next save overwrites it.
+    if let Err(err) = fs::rename(path, &backup) {
+        log::warn!(
+            "failed to move history store {} aside: {err}",
+            path.display()
+        );
+    }
+    Vec::new()
+}
+
+/// Merges one committed command into the app-global history store
+/// and writes it back atomically (suggest-depth spec, OQ-2): load —
+/// a bad standing file quarantines and a fresh store starts —
+/// commit, then the shared tmp-sibling + fsync + rename dance. Every
+/// tab commits into the same union, so a write merges rather than
+/// clobbers its peers' entries.
+fn save_history_store_commit(path: &Path, command: &str, cwd: Option<&str>) -> io::Result<()> {
+    let mut store = match fs::read_to_string(path) {
+        Ok(text) => suggest::parse_history_store(&text).unwrap_or_else(|| {
+            log::warn!(
+                "history store {} was invalid; quarantining and starting fresh",
+                path.display()
+            );
+            quarantine_history_store(path);
+            suggest::HistoryStore::new()
+        }),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => suggest::HistoryStore::new(),
+        Err(err) => return Err(err),
+    };
+    suggest::commit_store(&mut store, command, cwd);
+    let text = suggest::history_store_text(&store).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "history store serialization failed",
+        )
+    })?;
+    crate::core::session::write_text_atomic(path, &text)
+}
+
 impl Terminal {
     // TODO: error handling
     #[expect(
@@ -1500,6 +1733,14 @@ impl Terminal {
         let default_bg = convert_color(colors, Color::Named(NamedColor::Background));
         let default_fg = convert_color(colors, Color::Named(NamedColor::Foreground));
 
+        // The history store's resolved seat (suggest-depth spec,
+        // OQ-2): the options' explicit path or the state default,
+        // resolved once — the boot seed and every later write key on
+        // the same file.
+        let history_state_path = options
+            .history_state_path
+            .clone()
+            .unwrap_or_else(default_history_state_path);
         let mut metadata_set = IndexSet::new();
         let default_metada = Metadata::new(default_bg, default_fg);
         let (default_metada_idx, _) = metadata_set.insert_full(default_metada);
@@ -1608,9 +1849,17 @@ impl Terminal {
             autosuggestions_aliases: options.autosuggestions_aliases.clone(),
             autosuggestions_specs_table: options.autosuggestions_specs_table.clone(),
             autosuggestions_specs_loading: options.autosuggestions_specs_loading,
+            autosuggestions_history_context: options.autosuggestions_history_context,
+            history_state_path: history_state_path.clone(),
+            autosuggestions_menu_fuzzy: options.autosuggestions_menu_fuzzy,
+            spawn_env_names: options.spawn_env_names.clone(),
             autosuggestions_menu_enabled: options.autosuggestions_menu_enabled,
             autosuggestions_menu_auto: options.autosuggestions_menu_auto,
+            input_mode: options.input_mode,
+            input_compact_rows: options.input_compact_rows,
+            input_argument_hint: options.input_argument_hint,
             menu_auto_opened: false,
+            menu_accept_echo: false,
             autosuggestions_delay_ms: options.autosuggestions_delay_ms,
             suggest_typed_at: Instant::now(),
             suggest_last_before_cursor: String::new(),
@@ -1635,14 +1884,25 @@ impl Terminal {
             command_finished: None,
             missed_activity: Cell::new(false),
             reported_cwd: None,
+            prompt_zone: PromptZone::default(),
             settle_prompt_pending: false,
             suggest: {
                 // The history seed (history-seed spec): read once at
                 // spawn, only on a tab whose autosuggestions are on —
                 // a disabled feature never touches the file — and
-                // only via the shell-gated default location.
+                // only via the shell-gated default location. The
+                // persisted context store seeds first (suggest-depth
+                // spec, OQ-2): DropTerm's own committed history with
+                // its cwds, so the shell file's cross-session order
+                // wins collisions (commit's promote) while the cwds
+                // ride through the map — and only while the context
+                // key is on, so an off run never touches the file
+                // (the session store's disabled-run ruling).
                 let mut suggest = Suggest::new();
                 if options.autosuggestions_enabled {
+                    if options.autosuggestions_history_context {
+                        suggest.seed_history_contexted(history_store_seed(&history_state_path));
+                    }
                     suggest.seed_history(shell_history_seed(
                         &options.spawned_program,
                         options.spawn_home.as_deref(),
@@ -1885,6 +2145,41 @@ impl Terminal {
         self.notifier.notify(input);
     }
 
+    /// The live-prompt gates (rich-input spec, RI-3; the overlay
+    /// lane's from suggest-overlay SO-7): the same facts the ghost
+    /// lane reads — focus, a fresh foreground check, the viewport at
+    /// the bottom of the scrollback — plus the prompt truth: the
+    /// shell's own mark first (shell-integration spec — zone `InPrompt`
+    /// is `Live` with no grid-read at all, the OQ-4 narrowing), and
+    /// otherwise the grid-read's verdict unchanged — an adopted
+    /// suggest anchor is a prompt the grid can see (`Live`); none yet
+    /// is `Unsure`, and unsure hides (OQ-4).
+    pub fn overlay_gates(&self) -> suggest::OverlayGates {
+        // The viewport gate is the scrollback's, not the cursor row's
+        // (the 2026-10-24 fresh-terminal ruling, the ghost lane's
+        // own): a new tab's first prompt — and every prompt after a
+        // `clear` — sits at the top of an unfinished screen with the
+        // viewport at the bottom of its (short) history. Reading the
+        // bottom row there stands the overlays aside at exactly the
+        // prompt a fresh tab opens on.
+        let at_bottom = self.term.lock().grid().display_offset() == 0;
+        gates_over(
+            self.is_focused,
+            self.foreground_child_running(),
+            at_bottom,
+            prompt_detection(self.prompt_zone, self.suggest.anchored()),
+        )
+    }
+
+    /// The overlay lane's one predicate (suggest-overlay spec): rich
+    /// mode and the four live-prompt gates, the paint, the key
+    /// routing, and the update's close all asking it, so a menu state
+    /// left open behind a running program is never consulted.
+    /// `native` is never live, whatever the gates say.
+    pub fn overlays_live(&self) -> bool {
+        self.input_mode == InputMode::Rich && suggest::overlays_live(&self.overlay_gates())
+    }
+
     pub fn working_directory(&self) -> Option<PathBuf> {
         #[cfg(target_os = "linux")]
         {
@@ -1987,6 +2282,30 @@ impl Terminal {
         self.timer.last_duration()
     }
 
+    /// Records the shell's prompt-start mark (shell-integration
+    /// spec): the OSC 133;A report forwarded from the event surface —
+    /// the shell is about to print its prompt, so the zone flips to
+    /// `InPrompt` and the rich-input gate may claim without any
+    /// grid-read.
+    pub fn note_prompt_start(&mut self) {
+        self.prompt_zone = PromptZone::InPrompt;
+    }
+
+    /// Records the shell's command-start mark (shell-integration
+    /// spec): the OSC 133;C report forwarded from the event surface —
+    /// the entered command is running, so the zone flips to
+    /// `InCommand` and the integration arm stands aside to the
+    /// grid-read.
+    pub fn note_command_start(&mut self) {
+        self.prompt_zone = PromptZone::InCommand;
+    }
+
+    /// The shell's prompt zone (shell-integration spec) — the marks'
+    /// state as the prompt-detection gate reads it.
+    pub fn prompt_zone(&self) -> PromptZone {
+        self.prompt_zone
+    }
+
     /// Records the shell's own verdict for the finished command
     /// (status-exit spec): the OSC 133;D report forwarded from the
     /// event surface, held by the command timer on the frozen pair's
@@ -2078,9 +2397,12 @@ impl Terminal {
 
     /// The terminal was fully reset (osc7501-status spec): RIS
     /// removes every record — the fork's `FullReset` event's seat,
-    /// clearing even the persistent `done`/`error`.
+    /// clearing even the persistent `done`/`error` and the shell's
+    /// prompt-zone marks (shell-integration spec: the reset wipes the
+    /// marks the shell would have to re-emit).
     pub fn note_terminal_reset(&mut self) {
         self.program_status = None;
+        self.prompt_zone = PromptZone::Unfed;
     }
 
     /// Records one OSC 1337 arrival (iterm-images spec): the fork's
@@ -2661,6 +2983,15 @@ impl Terminal {
         self.menu.open(rows)
     }
 
+    /// Test seam only: open the menu over given rows, whatever the
+    /// screen says. The paint's pins stage a showing menu without a
+    /// typed line; the runtime's openers are [`Self::menu_open`] and
+    /// the auto-popup.
+    pub fn stage_menu(&mut self, rows: Vec<suggest::MenuCandidate>) {
+        self.menu_auto_opened = false;
+        self.menu.open(rows);
+    }
+
     /// Whether the completion menu shows.
     pub fn menu_is_open(&self) -> bool {
         self.menu.is_open()
@@ -2693,88 +3024,174 @@ impl Terminal {
 
     /// One menu-scoped press (suggest-menu spec): the pure
     /// transition, with an accept's suffix written straight through
-    /// the one funnel — typed characters via `input_no_scroll`,
-    /// never a paste.
+    /// the one funnel — typed characters via
+    /// `input_no_scroll`, never a paste. The typed segment the Tab
+    /// fill and the Enter equality read is scraped at key-press
+    /// frequency (never per frame), the same carve
+    /// [`Self::menu_candidates`] performs; an equal line's Execute
+    /// writes nothing — the caller forwards the Enter bytes through
+    /// the normal handler.
     pub fn menu_press(&mut self, key: suggest::MenuKey) {
-        if let Some(suffix) = self.menu.press(key)
-            && !suffix.is_empty()
-        {
-            self.input_no_scroll(suffix.into_bytes());
+        let typed = {
+            let (before_cursor, ..) = self.scrape_cursor_line();
+            self.suggest
+                .typed_segment(&before_cursor)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let visible_rows = self.menu_visible_rows();
+        match self.menu.press(key, &typed, visible_rows) {
+            suggest::MenuOutcome::Accepted { suffix } if !suffix.is_empty() => {
+                // The write's echo will read as a typed change — arm
+                // the one-shot suppression (suggest-parity spec).
+                self.menu_accept_echo = true;
+                self.input_no_scroll(suffix.into_bytes());
+            }
+            _ => {}
         }
     }
 
-    /// The menu's candidate collection (suggest-menu spec): a fresh
-    /// observation under the ghost's eligibility chain minus its
-    /// single-choice display gates — the same reduced facts
-    /// `update()` builds each damage cycle, mirrored here as a
-    /// second cursor-line scrape at key-press frequency (never per
-    /// frame) so the ghost's own path stays untouched. Ineligible is
-    /// the empty set: the soft trigger's decline.
-    fn menu_candidates(&mut self) -> Vec<suggest::MenuCandidate> {
-        if !self.autosuggestions_menu_enabled || !self.autosuggestions_enabled || !self.is_focused {
-            return Vec::new();
+    /// The argument hint line the menu carries (suggest-overlay
+    /// SO-10): `None` while the toggle is off, nothing is typed, or
+    /// no spec carries the typed command word. The capture paints
+    /// it, the row budget pays for it.
+    pub fn menu_hint_line(&self) -> Option<(String, Option<String>)> {
+        self.input_argument_hint
+            .then(|| {
+                self.typed_text()
+                    .split_whitespace()
+                    .next()
+                    .and_then(|command| self.menu_hint(command))
+            })
+            .flatten()
+    }
+
+    /// The menu's row budget for the pane as it stands
+    /// (suggest-overlay SO-10): the screen's rows by the cell height
+    /// are the pane, the density makes the row, the hint line is
+    /// paid for first ([`suggest::menu_visible_rows`]). The scroll
+    /// window and the pane's own window both read it, so a resize
+    /// moves the menu's budget with the grid.
+    pub fn menu_visible_rows(&self) -> usize {
+        let cell_h = self.size().cell_height;
+        let screen_rows = self.term.lock().grid().screen_lines();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "screen rows are far below f32's mantissa: exact"
+        )]
+        let pane_h = cell_h * screen_rows as f32;
+        let hint_h = if self.menu_hint_line().is_some() {
+            suggest::menu_hint_height(cell_h)
+        } else {
+            0.
+        };
+        suggest::menu_visible_rows(
+            pane_h,
+            suggest::menu_row_height(cell_h, self.input_compact_rows),
+            hint_h,
+        )
+    }
+
+    /// The typed text before the cursor on the screen's line, the
+    /// adopted anchor stripped (suggest-overlay spec): the text the
+    /// pane's overlays read, the same carve [`Self::menu_press`]
+    /// presses with. Empty at a bare prompt and on a line that left
+    /// the anchor.
+    pub fn typed_text(&self) -> String {
+        let (before_cursor, ..) = self.scrape_cursor_line();
+        self.suggest
+            .typed_segment(&before_cursor)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// Whether the typed line already equals the menu's selected
+    /// row's label (suggest-parity spec): the two-stage Enter's
+    /// pre-check, the same carve [`Self::menu_press`] presses with —
+    /// the routing layer consults it before a bare Enter so the
+    /// equal line's bytes flow through the normal handler and run
+    /// the command.
+    pub fn menu_selected_equals(&self) -> bool {
+        let (before_cursor, ..) = self.scrape_cursor_line();
+        let Some(typed) = self.suggest.typed_segment(&before_cursor) else {
+            return false;
+        };
+        self.menu.selected_equals(typed)
+    }
+
+    /// The overlay lane's Tab while the menu shows (suggest-overlay
+    /// spec, SO-3): the fill, written to the PTY. The typed word is
+    /// scraped off the screen, the decision is [`suggest::tab_fill`]'s
+    /// over the menu's own rows (each tier anchored at its own label,
+    /// [`suggest::fill_continuation`]), and a fill's extension goes through
+    /// [`Self::input_no_scroll`]: typed characters, never a paste.
+    /// One row standing closes the menu; otherwise the rows
+    /// re-collect in place over the extended line, the one the shell
+    /// is about to echo (OQ-2), so the menu never waits on the echo's
+    /// timing. With no common extension the selection steps. Every
+    /// fill arms the echo one-shot: the write's echo reads as a
+    /// typed change, and it must neither re-collect a second time nor
+    /// re-open a menu the fill closed. A closed menu is a spent one:
+    /// nothing happens.
+    pub fn menu_tab(&mut self) {
+        if !self.menu.is_open() {
+            return;
         }
-        if self.foreground_child_running() {
-            return Vec::new();
-        }
-        let (before_cursor, after_cursor_blank, display_offset, columns, cursor_column) = {
-            let term = self.term.lock();
-            let grid = term.grid();
-            let cursor = grid.cursor.point;
-            let columns = grid.columns();
-            let row = &grid[cursor.line];
-            let mut before_cursor = String::new();
-            let mut after_cursor_blank = true;
-            for column in 0..columns {
-                let cell = &row[Column(column)];
-                if Column(column) < cursor.column {
-                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                        continue;
-                    }
-                    before_cursor.push(match cell.c {
-                        '\t' => ' ',
-                        c => c,
-                    });
-                    if let Some(zerowidth) = cell.zerowidth() {
-                        for &c in zerowidth {
-                            before_cursor.push(c);
-                        }
-                    }
+        let (before_cursor, ..) = self.scrape_cursor_line();
+        let segment = self
+            .suggest
+            .typed_segment(&before_cursor)
+            .unwrap_or_default()
+            .to_string();
+        match suggest::tab_fill(self.menu.rows(), &segment) {
+            suggest::TabFill::Insert { beyond, close } => {
+                self.menu_accept_echo = true;
+                self.input_no_scroll(beyond.clone().into_bytes());
+                if close {
+                    self.menu.close();
+                    return;
+                }
+                let extended_line = format!("{before_cursor}{beyond}");
+                let extended = format!("{segment}{beyond}");
+                let rows = self.menu_candidates_over(&extended, &extended_line, true);
+                if rows.iter().any(|row| !row.suffix.is_empty()) {
+                    self.menu.open(rows);
                 } else {
-                    let blank = cell.c == ' '
-                        && !cell
-                            .flags
-                            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                        && cell.zerowidth().is_none();
-                    if !blank {
-                        after_cursor_blank = false;
-                    }
+                    self.menu.close();
                 }
             }
-            (
-                before_cursor,
-                after_cursor_blank,
-                grid.display_offset(),
-                columns,
-                cursor.column.0,
-            )
-        };
-        if display_offset != 0 {
-            return Vec::new();
+            suggest::TabFill::Cycle => {
+                let visible_rows = self.menu_visible_rows();
+                self.menu
+                    .press(suggest::MenuKey::Down, &segment, visible_rows);
+            }
         }
-        // The anchor carve doubles as two of the ghost's guards:
-        // `None` is unanchored or a line that left the anchor.
-        let Some(typed) = self.suggest.typed_segment(&before_cursor) else {
-            return Vec::new();
-        };
-        if typed.is_empty() {
-            return Vec::new();
-        }
+    }
+
+    /// The argument hint line's content (rich-input RI-7): the
+    /// command's canonical name and its corpus description, `None`
+    /// when no spec carries the name.
+    pub fn menu_hint(&self, command: &str) -> Option<(String, Option<String>)> {
+        suggest::spec_hint(&self.autosuggestions_specs_table, command)
+    }
+
+    /// The candidate collection over given line facts
+    /// (suggest-overlay spec): the one collector the opener and the
+    /// re-collect both read. `typed` is the typed segment the rows
+    /// answer, `before_cursor` the line it was carved from (the
+    /// opener's is scraped off the screen, a fill's is the line the
+    /// shell is about to echo). While the completion files still
+    /// load on a background thread the menu leads with an honest
+    /// "wait" row (async-completions); history, path, catalog and
+    /// generator rows answer normally.
+    fn menu_candidates_over(
+        &mut self,
+        typed: &str,
+        before_cursor: &str,
+        after_blank: bool,
+    ) -> Vec<suggest::MenuCandidate> {
         let paths_eligible = self.paths_eligible();
         let working_directory = self.working_directory();
-        // The generator provider's cached sets (suggest-generators
-        // spec), served spawn-free beside the cwd truth: the fetch
-        // happens only on the ruled triggers, never on this path.
         let generator_sets = self.generator.sets_for(working_directory.as_deref());
         let path_listing = self.path_cache.listing_for(
             self.autosuggestions_paths_enabled && paths_eligible,
@@ -2782,6 +3199,7 @@ impl Terminal {
             self.spawn_home.as_deref(),
             working_directory.as_deref(),
         );
+        let columns = self.term.lock().grid().columns();
         let observation = suggest::Observation {
             enabled: self.autosuggestions_enabled,
             paths_eligible,
@@ -2802,23 +3220,99 @@ impl Terminal {
             display_offset: 0,
             cursor_on_bottom_row: false,
             columns,
-            cursor_column,
-            before_cursor: &before_cursor,
-            after_cursor_blank,
+            cursor_column: before_cursor.chars().count(),
+            before_cursor,
+            after_cursor_blank: after_blank,
             fresh_prompt: false,
             delay_ms: self.autosuggestions_delay_ms,
             typed_idle_ms: 0,
+            working_cwd: working_directory.as_deref().and_then(Path::to_str),
+            history_context: self.autosuggestions_history_context,
+            menu_fuzzy: self.autosuggestions_menu_fuzzy,
+            env_names: &self.spawn_env_names,
         };
         let mut rows = suggest::candidates(typed, &self.suggest, &observation);
-        // The loading row (async-completions): while the completion
-        // files still load on a background thread, the menu leads
-        // with an honest "wait" row instead of a specs tier that
-        // has not arrived. History, path, catalog, and generator
-        // rows still answer normally.
         if self.autosuggestions_specs_loading {
             rows.insert(0, suggest::loading_candidate());
         }
         rows
+    }
+
+    /// The cursor line's reduced facts (suggest-menu spec): the
+    /// before-cursor text (wide spacers skipped, tabs flattened,
+    /// zero-width runs carried), the after-cursor blank fact, the
+    /// display offset, and the geometry — one scrape under the term
+    /// lock, the shape [`Self::menu_candidates`] and the menu
+    /// presses both read at key-press frequency.
+    fn scrape_cursor_line(&self) -> (String, bool, usize, usize, usize) {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let cursor = grid.cursor.point;
+        let columns = grid.columns();
+        let row = &grid[cursor.line];
+        let mut before_cursor = String::new();
+        let mut after_cursor_blank = true;
+        for column in 0..columns {
+            let cell = &row[Column(column)];
+            if Column(column) < cursor.column {
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                before_cursor.push(match cell.c {
+                    '\t' => ' ',
+                    c => c,
+                });
+                if let Some(zerowidth) = cell.zerowidth() {
+                    for &c in zerowidth {
+                        before_cursor.push(c);
+                    }
+                }
+            } else {
+                let blank = cell.c == ' '
+                    && !cell
+                        .flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                    && cell.zerowidth().is_none();
+                if !blank {
+                    after_cursor_blank = false;
+                }
+            }
+        }
+        (
+            before_cursor,
+            after_cursor_blank,
+            grid.display_offset(),
+            columns,
+            cursor.column.0,
+        )
+    }
+
+    /// The menu's candidate collection (suggest-menu spec): the
+    /// opener's rows, the cursor line scraped off the screen and read
+    /// through [`Self::menu_candidates_over`] — a second scrape at
+    /// key-press frequency (never per frame), so the ghost's own path
+    /// stays untouched. Ineligible is the empty set: the opener's
+    /// decline.
+    fn menu_candidates(&mut self) -> Vec<suggest::MenuCandidate> {
+        if !self.autosuggestions_menu_enabled || !self.autosuggestions_enabled || !self.is_focused {
+            return Vec::new();
+        }
+        if self.foreground_child_running() {
+            return Vec::new();
+        }
+        let (before_cursor, after_cursor_blank, display_offset, ..) = self.scrape_cursor_line();
+        if display_offset != 0 {
+            return Vec::new();
+        }
+        // The anchor carve doubles as two of the ghost's guards:
+        // `None` is unanchored or a line that left the anchor.
+        let Some(typed) = self.suggest.typed_segment(&before_cursor) else {
+            return Vec::new();
+        };
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        self.menu_candidates_over(typed, &before_cursor, after_cursor_blank)
     }
 
     /// The active reveal deadline (suggest-delay spec): the instant
@@ -3151,6 +3645,19 @@ impl Terminal {
             update = true;
         }
 
+        if self.input_mode != options.input_mode {
+            // The mode truth (rich-input spec, RI-3): the switch
+            // flips live on this pass — the routing reads it at the
+            // next keystroke. A flip to native spends a showing menu
+            // (suggest-overlay SO-4): nothing paints it there, and
+            // its keys are the shell's.
+            self.input_mode = options.input_mode;
+            if self.input_mode == InputMode::Native {
+                self.menu.close();
+            }
+            update = true;
+        }
+
         if self.images_enabled != options.images_enabled {
             // The images kill switch (iterm-images spec): an off flip
             // makes the 1337 arm inert at the next arrival — nothing
@@ -3188,6 +3695,26 @@ impl Terminal {
 
         if self.autosuggestions_menu_auto != options.autosuggestions_menu_auto {
             self.autosuggestions_menu_auto = options.autosuggestions_menu_auto;
+            update = true;
+        }
+
+        if self.input_compact_rows != options.input_compact_rows {
+            self.input_compact_rows = options.input_compact_rows;
+            update = true;
+        }
+
+        if self.input_argument_hint != options.input_argument_hint {
+            self.input_argument_hint = options.input_argument_hint;
+            update = true;
+        }
+
+        if self.autosuggestions_history_context != options.autosuggestions_history_context {
+            self.autosuggestions_history_context = options.autosuggestions_history_context;
+            update = true;
+        }
+
+        if self.autosuggestions_menu_fuzzy != options.autosuggestions_menu_fuzzy {
+            self.autosuggestions_menu_fuzzy = options.autosuggestions_menu_fuzzy;
             update = true;
         }
 
@@ -3480,8 +4007,26 @@ impl Terminal {
                         fresh_prompt: fresh_by_finish || self.settle_prompt_pending,
                         delay_ms: self.autosuggestions_delay_ms,
                         typed_idle_ms,
+                        working_cwd: working_directory.as_deref().and_then(Path::to_str),
+                        history_context: self.autosuggestions_history_context,
+                        menu_fuzzy: self.autosuggestions_menu_fuzzy,
+                        env_names: &self.spawn_env_names,
                     };
                     suggest::step(&observation, &mut self.suggest);
+                    // The store's write side (suggest-depth spec,
+                    // OQ-2): a commit under the toggle merges into
+                    // the app-global store file — one bounded
+                    // read-merge-save per committed command, human
+                    // rate, never the keystroke path.
+                    if let Some((command, cwd)) = self.suggest.take_store_commit()
+                        && let Err(err) = save_history_store_commit(
+                            &self.history_state_path,
+                            &command,
+                            cwd.as_deref(),
+                        )
+                    {
+                        log::warn!("failed to persist history store: {err}");
+                    }
                     // The completion menu closes on scroll-away
                     // (suggest-menu spec, the record's lifecycle
                     // ruling): the panel anchors to the cursor's
@@ -3490,17 +4035,76 @@ impl Terminal {
                     if observation.display_offset != 0 && self.menu.is_open() {
                         self.menu.close();
                     }
-                    // The auto-popup opt-in (suggest-menu spec, the
-                    // OQ-1 condition decided in the module's final
-                    // task): with the key on, an update whose typed
-                    // segment just changed collects the providers'
-                    // full sets — two or more candidates pops the menu
-                    // without the chord, narrowing past the boundary
-                    // (or any ineligibility, which collects nothing)
-                    // closes an auto-opened one. A chord-opened
-                    // session is the user's: only its own rules
-                    // close it. Default off never runs a byte of
-                    // this — the chord is today's only opener.
+                    // The overlay lane's live fact for this update
+                    // (suggest-overlay spec): rich mode and the four
+                    // live-prompt gates, read off facts the update
+                    // already holds.
+                    let rich_live = self.input_mode == InputMode::Rich
+                        && suggest::overlays_live(&gates_over(
+                            self.is_focused,
+                            foreground_child,
+                            observation.display_offset == 0,
+                            prompt_detection(self.prompt_zone, self.suggest.anchored()),
+                        ));
+                    // The accept-echo suppression (suggest-parity
+                    // spec): a menu accept's write echoes back as a
+                    // typed change, and the update that lands it must
+                    // not re-collect, or the menu pops over the line
+                    // the accept just completed. One-shot; a fill's
+                    // write arms it too (suggest-overlay SO-3). In
+                    // rich mode the first update that sees a typed
+                    // change on a live pane spends it, whichever way
+                    // the popup switch stands: spent only inside the
+                    // popup's chain, it lingered with the popup off
+                    // and swallowed the first two-character keystroke
+                    // after the switch was turned on. `native` keeps
+                    // the chain's own spend, where nothing paints the
+                    // menu.
+                    let echo_spent =
+                        rich_live && typed_changed && std::mem::take(&mut self.menu_accept_echo);
+                    // The overlays are the live prompt's
+                    // (suggest-overlay SO-4): when the gates drop in
+                    // rich mode (a program taking the foreground, a
+                    // paste that runs a line), a showing menu closes.
+                    // The scroll, resize and focus moments each close
+                    // one already; the foreground is the one that had
+                    // no moment.
+                    if self.input_mode == InputMode::Rich && !rich_live && self.menu.is_open() {
+                        self.menu.close();
+                    }
+                    // Every showing menu follows the line
+                    // (suggest-overlay SO-4): on a typed change in a
+                    // live rich pane the rows re-collect with no
+                    // floor, however the menu opened (a Tab-opened one
+                    // included), and close when no row has anything
+                    // left to insert. Frozen rows under a moving line
+                    // leave Tab filling and cycling against a set that
+                    // no longer matches the typed segment. No line-end
+                    // gate rides it: a cursor moved off the line's end
+                    // closes the menu by its own key first.
+                    if rich_live && typed_changed && !echo_spent && self.menu.is_open() {
+                        let typed = self
+                            .suggest
+                            .typed_segment(observation.before_cursor)
+                            .unwrap_or_default();
+                        let collected = suggest::candidates(typed, &self.suggest, &observation);
+                        if collected.iter().any(|row| !row.suffix.is_empty()) {
+                            self.menu.open(collected);
+                        } else {
+                            self.menu.close();
+                        }
+                    }
+                    // The auto-popup's open rule (suggest-parity spec,
+                    // the record's as-you-type path): with the key on,
+                    // an update whose typed segment just changed (at
+                    // the line end, past the two-character floor)
+                    // collects the providers' full sets, and a single
+                    // qualifying row pops the menu. In rich mode the
+                    // rule opens closed menus alone; a showing one is
+                    // the re-collect's above. `native` keeps its whole
+                    // old chain: an auto-opened menu re-collects fresh
+                    // rows in place and closes on nothing left, and a
+                    // Tab-opened one obeys only its own rules.
                     //
                     // The typed-changed gate is the menu's own keys'
                     // survival: every menu-scoped press repaints
@@ -3518,16 +4122,32 @@ impl Terminal {
                         && observation.focused
                         && !observation.foreground_child
                         && observation.display_offset == 0
+                        && observation.after_cursor_blank
                         && typed_changed
                         && let Some(typed) = self.suggest.typed_segment(observation.before_cursor)
-                        && !typed.is_empty()
+                        && typed.chars().count() >= 2
+                        && !echo_spent
+                        && (rich_live || !std::mem::take(&mut self.menu_accept_echo))
                     {
                         let collected = suggest::candidates(typed, &self.suggest, &observation);
-                        if collected.len() >= 2 {
+                        // The qualifying floor (suggest-depth spec):
+                        // a row with no suffix carries nothing to
+                        // insert — the ladder's exact and fuzzy rows
+                        // inform an open menu but never pop one
+                        // alone, so a fully-typed command stays
+                        // quiet.
+                        let qualifying = collected.iter().any(|row| !row.suffix.is_empty());
+                        if rich_live {
+                            if qualifying && !self.menu.is_open() {
+                                self.menu.open(collected);
+                            }
+                        } else if !qualifying {
+                            if self.menu.is_open() && self.menu_auto_opened {
+                                self.menu.close();
+                            }
+                        } else if !self.menu.is_open() || self.menu_auto_opened {
                             self.menu_auto_opened = true;
                             self.menu.open(collected);
-                        } else if self.menu.is_open() && self.menu_auto_opened {
-                            self.menu.close();
                         }
                     }
                     // The adoption reset (suggest-delay spec): a

@@ -91,11 +91,11 @@ pub(crate) struct WalkLog {
     grid: Option<(usize, usize)>,
     caret: Option<(usize, usize)>,
     rows: Vec<String>,
-    /// The last logged ghost's visible string (the autosuggest
-    /// rows' evidence: one line per change the suggestion makes).
+    /// The last logged ghost's visible string (the ghost rows'
+    /// evidence: one line per change the suggestion makes).
     ghost: Option<String>,
-    /// The last logged menu shape (its row count and selection —
-    /// one line per change the menu makes).
+    /// The last logged menu shape (its row count and selection: one
+    /// line per change the menu makes).
     menu: Option<(usize, usize)>,
     /// The image ids whose placement has been logged (the images
     /// rows' evidence: one line per placed image, not per frame).
@@ -109,6 +109,13 @@ pub(crate) struct WalkLog {
 /// shell and only logs.
 pub(crate) enum PaneSignal {
     Hide,
+    /// The Settings window's return request (settings-window SW2):
+    /// the drop-down's show funnel runs at the tick — never through
+    /// `dispatch`, so the toggle debounce cannot drop a return that
+    /// follows a summon quickly. No production sender yet: SW3's
+    /// close path queues it; the bin tests exercise the tick arm
+    /// meanwhile.
+    Show,
     /// The pane's terminal exited; the tab closes through the
     /// ungated tail, never the confirm gate.
     Exited(TabId),
@@ -182,7 +189,6 @@ struct GridGeometry {
     font_size: Pixels,
     cell_width: Pixels,
     cell_height: Pixels,
-    cols: usize,
 }
 
 /// The pane view: one engine terminal, its resolved scheme, and the
@@ -198,6 +204,12 @@ pub(crate) struct TerminalPane {
     /// one `RenderImage` per engine image id, shared into the paint
     /// closure like the walk log.
     image_cache: Arc<Mutex<super::images::ImageCache>>,
+    /// The pane's window-space origin the last frame painted — the
+    /// pointer handlers' window→pane conversion input. GPUI's mouse
+    /// events carry window coordinates (the status band's own
+    /// conversion is the precedent), and the pane sits below the
+    /// bands; zero until the first frame paints.
+    viewport_origin: Arc<Mutex<gpui::Point<Pixels>>>,
     /// The effective chords (defaults + the config overlay).
     binds: std::collections::HashMap<Chord, TermAction>,
     /// The pane's engine options, retained for the zoom pass's
@@ -207,7 +219,9 @@ pub(crate) struct TerminalPane {
     focus: gpui::FocusHandle,
     /// The click-kind state machine's last click.
     click: Option<(ClickKind, std::time::Instant)>,
-    /// Whether a left drag is extending the selection.
+    /// Whether a left drag is extending the selection — armed by the
+    /// press, ended by the release wherever it lands or by the first
+    /// motion holding no button.
     dragging: bool,
     /// The wheel accumulator (fractional notches carry over).
     scroll_lines: f32,
@@ -224,6 +238,12 @@ pub(crate) struct TerminalPane {
     /// fleet (`None` in the standalone walk harness — the Hide
     /// action only logs there).
     shell_signals: Option<std::sync::mpsc::Sender<PaneSignal>>,
+    /// The Lua bus inlet (event-hooks spec), handed by the shell only
+    /// when the plugins dir stood at boot. `None` — the no-plugins
+    /// norm — means the pane's engine events never reach the channel
+    /// at all: engine events arrive constantly, and nobody drains a
+    /// channel whose host never spawned.
+    lua_bus: Option<dropterm::core::lua_host::LuaHostHandle>,
     /// The owning shell, weak — the keyboard's shell verbs (tabs,
     /// settings, images, the band) update it from the key handler's
     /// own window, the menus' own callback shape. Weak by design:
@@ -350,6 +370,7 @@ impl TerminalPane {
             title: None,
             walk_log: Arc::new(Mutex::new(WalkLog::default())),
             image_cache: Arc::new(Mutex::new(super::images::ImageCache::default())),
+            viewport_origin: Arc::new(Mutex::new(point(px(0.), px(0.)))),
             binds,
             options,
             focus,
@@ -359,6 +380,7 @@ impl TerminalPane {
             reporter: MouseReporter::default(),
             reporting_gesture: false,
             shell_signals: None,
+            lua_bus: None,
             shell: None,
             id,
             attention: AttentionFlags::default(),
@@ -391,6 +413,10 @@ impl TerminalPane {
 
     /// One engine event through the pane (the libcosmic app's
     /// `handle_term_event`, pared to the single-pane surface).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the funnel: every engine arm beside its own gate, one match body — splitting it would scatter the funnel's one shape"
+    )]
     fn on_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         match event {
             TermEvent::Wakeup => {
@@ -403,15 +429,43 @@ impl TerminalPane {
                 cx.notify();
             }
             TermEvent::Title(title) => {
+                // Change-gated onto the bus (event-hooks spec): title
+                // reports fire on every prompt, and the tap speaks
+                // only when the latched title actually moves — a
+                // repeat of the standing report forwards nothing.
+                if self.title.as_deref() != Some(title.as_str()) {
+                    forward_to_lua(
+                        self.lua_bus.as_ref(),
+                        self.id,
+                        "title",
+                        serde_json::json!({ "title": title.as_str() }),
+                    );
+                }
                 self.title = Some(title);
             }
             TermEvent::ResetTitle => {
+                // A reset forwards only when one was set (the same
+                // change gate's clear leg).
+                if self.title.is_some() {
+                    forward_to_lua(
+                        self.lua_bus.as_ref(),
+                        self.id,
+                        "title-reset",
+                        serde_json::json!({}),
+                    );
+                }
                 self.title = None;
             }
             TermEvent::Bell => {
                 // The marker latches here (desktop notifications
                 // arrive with the chrome slices).
                 self.attention.note_bell();
+                forward_to_lua(
+                    self.lua_bus.as_ref(),
+                    self.id,
+                    "bell",
+                    serde_json::json!({}),
+                );
             }
             TermEvent::ClipboardStore(kind, text) => {
                 // OSC 52 store: a program copying out (tmux's copy
@@ -472,11 +526,36 @@ impl TerminalPane {
                     .expect("engine lock")
                     .note_apc_payload(&payload);
             }
+            // The zone marks' engine notes (shell-integration spec,
+            // SI-4): engine only, no lua-bus forward — event-hooks'
+            // vocabulary is not this module's.
+            TermEvent::PromptStart => {
+                self.terminal
+                    .lock()
+                    .expect("engine lock")
+                    .note_prompt_start();
+            }
+            TermEvent::CommandStart => {
+                self.terminal
+                    .lock()
+                    .expect("engine lock")
+                    .note_command_start();
+            }
             TermEvent::PromptExit(code) => {
                 self.terminal
                     .lock()
                     .expect("engine lock")
                     .note_prompt_exit(code);
+                // OSC 133;D onto the bus (event-hooks spec): the
+                // command-finished report — the fork's arm carries
+                // its code unconditionally (`PromptExit(u32)`,
+                // verified against the carried fork at plan).
+                forward_to_lua(
+                    self.lua_bus.as_ref(),
+                    self.id,
+                    "child-exit",
+                    serde_json::json!({ "code": code }),
+                );
             }
             TermEvent::CurrentDirectory(url) => {
                 self.terminal
@@ -514,7 +593,15 @@ impl TerminalPane {
             // The engine's own shutdown request: the pane has no
             // app-level surface to route it through yet; the tabs
             // slice owns closes.
-            TermEvent::Exit => self.signal_exit(),
+            TermEvent::Exit => {
+                forward_to_lua(
+                    self.lua_bus.as_ref(),
+                    self.id,
+                    "exit",
+                    serde_json::json!({}),
+                );
+                self.signal_exit();
+            }
         }
     }
 
@@ -616,54 +703,6 @@ impl TerminalPane {
         .detach();
     }
 
-    /// The completion menu's routing for one press (the libcosmic
-    /// `menu_consumes_press` port): `true` — the menu consumed it (a
-    /// claimed key, or the soft chord that opened one); `false` —
-    /// nothing claims it, and the press flows through the normal
-    /// handling below, its bytes forwarded verbatim.
-    fn route_menu_press(
-        &mut self,
-        keystroke: &gpui::Keystroke,
-        trigger_chord: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let consumed;
-        {
-            let mut engine = self.terminal.lock().expect("engine lock");
-            match suggest::menu_routing(
-                &keystroke.key,
-                keystroke.modifiers,
-                engine.menu_is_open(),
-                trigger_chord,
-            ) {
-                Some(suggest::MenuRouting::Consume(key)) => {
-                    engine.menu_press(key);
-                    engine.needs_update = true;
-                    consumed = true;
-                }
-                Some(suggest::MenuRouting::CloseThenProcess) => {
-                    // The press closes the menu, then still processes
-                    // below (a claimed key's bytes, an action chord,
-                    // an accept) — the repaint now, the press next.
-                    engine.menu_close();
-                    engine.needs_update = true;
-                    consumed = false;
-                }
-                // The soft trigger: no menu, the chord pressed — try
-                // the open; a decline forwards the chord's own shell
-                // bytes through the normal handling below.
-                None if trigger_chord => {
-                    let opened = engine.menu_open();
-                    engine.needs_update = opened;
-                    consumed = opened;
-                }
-                None => return false,
-            }
-        }
-        cx.notify();
-        consumed
-    }
-
     /// The kit-inspector seat's answer (`ctrl-shift-i` in debug
     /// builds — the render-time registration beside this method is
     /// the whole story): the chord runs whatever our table owns on
@@ -724,6 +763,28 @@ impl TerminalPane {
         });
         self.focus_wiring = Some([on_focus, on_blur, on_activation]);
     }
+}
+
+/// Forward one engine event to the Lua bus, pane side (event-hooks
+/// spec). Fire-and-forget into the host's command channel — the send
+/// is the work item, the lazy contract — gated on plugins-dir
+/// presence at the shell's handoff, so a no-plugins session forwards
+/// nothing and the channel stays empty: engine events arrive
+/// constantly, and nobody drains a channel whose host never spawned.
+/// The payload gains the pane's `tab` id, the minimal correlation key
+/// every event carries.
+fn forward_to_lua(
+    bus: Option<&dropterm::core::lua_host::LuaHostHandle>,
+    tab: TabId,
+    event: &str,
+    payload: serde_json::Value,
+) {
+    let Some(bus) = bus else { return };
+    let mut payload = payload;
+    if let Some(fields) = payload.as_object_mut() {
+        fields.insert("tab".to_owned(), serde_json::json!(tab.0));
+    }
+    bus.emit(event, payload);
 }
 
 impl TerminalPane {
@@ -909,6 +970,126 @@ impl TerminalPane {
         }
     }
 
+    /// The overlay lane's routing, before the byte translation
+    /// (suggest-overlay spec): in rich mode with the overlays live, a
+    /// showing menu's keys and the ghost's accepts are claimed here;
+    /// every other press returns false and becomes the shell's bytes.
+    /// `native` and a stood-aside rich pane return false at once: no
+    /// overlay claims a key there, whatever the engine's suggest
+    /// state holds. True when the press is consumed.
+    fn route_overlay_and_claim(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (overlays_live, menu_open, equal_line) = {
+            let engine = self.terminal.lock().expect("engine lock");
+            // The two-stage Enter's pre-check (suggest-parity spec),
+            // scraped only for a bare Enter: the typed line already
+            // equals the selection, and the routing then
+            // closes-and-processes so the Enter bytes run the line.
+            let unmodified = !(keystroke.modifiers.control
+                || keystroke.modifiers.alt
+                || keystroke.modifiers.shift
+                || keystroke.modifiers.platform);
+            (
+                engine.overlays_live(),
+                engine.menu_is_open(),
+                keystroke.key == "enter" && unmodified && engine.menu_selected_equals(),
+            )
+        };
+        if !overlays_live {
+            return false;
+        }
+        // While the menu shows the table decides first. A press it
+        // consumes ends here; one it keeps open, or closes before its
+        // own meaning runs, falls through to the rest of the lane's
+        // routing (the ghost's accept), and then to the bytes.
+        if menu_open && self.route_overlay_menu_press(keystroke, equal_line, cx) {
+            return true;
+        }
+        // Tab while closed (the conditioned opener): a line with a
+        // qualifying row opens the menu; the decline falls through,
+        // and Tab forwards to the shell verbatim. Bare Tab alone
+        // claims (tab-surface OQ-1): Shift+Tab is the shell's
+        // back-tab while the menu is closed.
+        if !menu_open && suggest::opener_claims_tab(keystroke) {
+            let opened = self.terminal.lock().expect("engine lock").menu_open();
+            if opened {
+                cx.notify();
+            }
+            return opened;
+        }
+        // The ghost's accepts (the settled set): bare Right takes the
+        // whole showing, Alt+Right one word — only while a suggestion
+        // shows. The engine's own line-end gate keeps a mid-line
+        // cursor from showing one.
+        if let Some(kind) = suggest::accept_kind(&keystroke.key, keystroke.modifiers) {
+            let mut engine = self.terminal.lock().expect("engine lock");
+            if engine.suggestion().is_some() {
+                println!("dropterm: pane accept {kind:?} — the showing suffix lands");
+                engine.accept_suggestion(kind);
+                engine.needs_update = true;
+                drop(engine);
+                cx.notify();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// One press against the showing menu (suggest-overlay spec):
+    /// the restored table's decision applied over the lane — the
+    /// navigation, the two-stage Enter, Tab's fill-or-cycle, and the
+    /// close paths — with `KeepOpen` and `CloseThenProcess` falling
+    /// through to the byte translation after their own side effects.
+    /// True when the press is consumed here.
+    fn route_overlay_menu_press(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        equal_line: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // The produced character is the printable test's honest
+        // input — the keystroke's first char, whatever produced it.
+        let key_char = keystroke
+            .key_char
+            .as_deref()
+            .and_then(|chars| chars.chars().next());
+        let mut engine = self.terminal.lock().expect("engine lock");
+        match suggest::menu_routing(
+            &keystroke.key,
+            keystroke.modifiers,
+            true,
+            key_char,
+            equal_line,
+        ) {
+            Some(suggest::MenuRouting::Consume(key)) => {
+                engine.menu_press(key);
+                cx.notify();
+                true
+            }
+            Some(suggest::MenuRouting::FillOrCycle) => {
+                engine.menu_tab();
+                cx.notify();
+                true
+            }
+            // The press closes the menu, then its own meaning runs
+            // below (a claimed key's bytes, an action chord, the
+            // equal line's Enter): the repaint now.
+            Some(suggest::MenuRouting::CloseThenProcess) => {
+                engine.menu_close();
+                cx.notify();
+                false
+            }
+            // The press is the shell's and the menu stays: the bytes
+            // flow through the translation below, and the echo's
+            // update re-collects the rows. No repaint here — the
+            // flowing press brings its own.
+            Some(suggest::MenuRouting::KeepOpen) | None => false,
+        }
+    }
+
     /// The text half of a paste action: the capped read — regular
     /// through GPUI, primary through one background data-control
     /// read — then the engine paste, the image road on silence, the
@@ -1044,15 +1225,6 @@ impl TerminalPane {
                     }
                 }
             }
-            // The trigger's own arm is a documented no-op (the
-            // libcosmic precedent): the routing in [`Self::on_key`]
-            // owns the open and the toggle where a declined chord's
-            // shell bytes live. This arm fires only when the map
-            // swallow sees the chord unmolested — a declined open
-            // that fell through translate, nothing to do.
-            TermAction::ShowCompletions => {
-                println!("dropterm: pane show-completions action (the routing owns it)");
-            }
             // The shell family never reaches the pane's own dispatch
             // (on_key routes every shell verb to the handoff first);
             // a future caller that lands here gets a log, never a
@@ -1072,6 +1244,14 @@ impl TerminalPane {
     /// loop over the restored fleet, and every spawn path after it.
     pub(crate) fn adopt_shell(&mut self, shell: gpui::WeakEntity<crate::app_shell::Shell>) {
         self.shell = Some(shell);
+    }
+
+    /// Take the Lua bus inlet from the shell's handoff (event-hooks
+    /// spec): the shell calls this only when the plugins dir stood at
+    /// boot — the pane never re-checks the dir, so the gate stays a
+    /// boot-time fact.
+    pub(crate) fn set_lua_bus(&mut self, bus: dropterm::core::lua_host::LuaHostHandle) {
+        self.lua_bus = Some(bus);
     }
 
     /// One shell verb off the keyboard (the menus' own funnels): the
@@ -1101,7 +1281,7 @@ impl TerminalPane {
         };
         let pane = self.id;
         window.defer(cx, move |window, cx| {
-            shell.update(cx, |shell, cx| shell.shell_verb(action, pane, window, cx));
+            shell.update(cx, |shell, cx| shell.shell_verb(&action, pane, window, cx));
         });
     }
 
@@ -1148,18 +1328,18 @@ impl TerminalPane {
         if matched.is_some() {
             cx.stop_propagation();
         }
-        // The completion menu's routing (suggest-menu spec), before
-        // the keybind swallow and every mapping — a showing menu
-        // outranks them all; the soft trigger chord tries the open
-        // here, its decline falling through with the chord's own
-        // shell bytes still to send.
-        let trigger_chord = matches!(matched, Some(TermAction::ShowCompletions));
-        if self.route_menu_press(keystroke, trigger_chord, cx) {
+        // The overlay lane's routing, ahead of the byte translation:
+        // in rich mode a showing menu's keys and the ghost's accepts
+        // are DropTerm's; everything else falls through to the
+        // shell's bytes.
+        if self.route_overlay_and_claim(keystroke, cx) {
             return;
         }
-        // The Space special case (the libcosmic widget's own, verbatim):
-        // Ctrl+Space is the NUL press wherever it is not consumed
-        // above — the trigger's decline included, never a swallow.
+        // The Space special case (the libcosmic widget's own,
+        // verbatim): Ctrl+Space is the NUL press wherever nothing
+        // above consumed it — the translation's own arm (the
+        // control-character rule cannot see a space), never a
+        // swallow.
         if keystroke.key == "space" && keystroke.modifiers.control {
             let mut engine = self.terminal.lock().expect("engine lock");
             engine.input_scroll(b"\x00".to_vec());
@@ -1180,26 +1360,6 @@ impl TerminalPane {
                         .lock()
                         .selection = None;
                     self.terminal.lock().expect("engine lock").needs_update = true;
-                    cx.notify();
-                    return;
-                }
-                // The autosuggest soft keys (autosuggest spec): accept
-                // only while the engine shows a suggestion — with
-                // nothing showing the arm falls through, and Right
-                // maps to its escape code exactly as before.
-                if let Some(kind) = suggest::accept_kind(&keystroke.key, keystroke.modifiers)
-                    && self
-                        .terminal
-                        .lock()
-                        .expect("engine lock")
-                        .suggestion()
-                        .is_some()
-                {
-                    println!("dropterm: pane accept {kind:?} — the showing suffix lands");
-                    let mut engine = self.terminal.lock().expect("engine lock");
-                    engine.accept_suggestion(kind);
-                    engine.needs_update = true;
-                    drop(engine);
                     cx.notify();
                     return;
                 }
@@ -1241,6 +1401,20 @@ impl TerminalPane {
 }
 
 impl TerminalPane {
+    /// A pointer event's window-space position onto the pane's own
+    /// coordinates (the conversion the cell arithmetic must run on):
+    /// GPUI's mouse events carry window coordinates, and the pane
+    /// sits below the bands: the painted origin is the frame's truth,
+    /// captured fresh every frame by the paint.
+    fn pane_local(&self, position: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
+        let origin = *self.viewport_origin.lock().expect("pane origin");
+        let (x, y) = selection::pane_local(
+            (position.x.as_f32(), position.y.as_f32()),
+            (origin.x.as_f32(), origin.y.as_f32()),
+        );
+        point(px(x), px(y))
+    }
+
     /// The child-owns-pointer gate (the widget's rule, verbatim): a
     /// mouse-reporting program owns the pointer unless Shift is held
     /// — the standard bypass so a selection can form under a
@@ -1257,13 +1431,15 @@ impl TerminalPane {
     }
 
     /// One pointer event the child owns through the core encoder, at
-    /// the cell the position lands in.
+    /// the cell the position lands in (the window→pane conversion
+    /// first — the position arrives in window coordinates).
     fn report_pointer(
         &mut self,
         event: PointerEvent,
         position: gpui::Point<gpui::Pixels>,
         modifiers: gpui::Modifiers,
     ) {
+        let position = self.pane_local(position);
         let terminal = self.terminal.lock().expect("engine lock");
         let size = terminal.size();
         let (col, row) = selection::cell_at(
@@ -1318,6 +1494,13 @@ impl TerminalPane {
             );
         }
         if self.pointer_child_owns(modifiers.shift) {
+            // `report_pointer` owns the window→pane conversion (it is
+            // the one door every reported event — press, motion,
+            // release — walks). Converting here too subtracted the
+            // pane origin twice and anchored a mouse-grabbing
+            // program's press a strip above and left of the pointer;
+            // opencode's drag selection is the report that surfaced
+            // it, its highlight starting rows above the press.
             self.reporting_gesture = true;
             self.report_pointer(PointerEvent::Pressed(neutral), position, modifiers);
             // The child process owns a right press while reporting is
@@ -1332,6 +1515,12 @@ impl TerminalPane {
         if neutral != PointerButton::Left {
             return;
         }
+        // The selection path's window→pane conversion (the status
+        // band's own shape): the event arrives in window coordinates
+        // and the cell arithmetic runs on the pane's own space. Only
+        // the reporting branch above skips it — that path converts
+        // once, inside `report_pointer`.
+        let position = self.pane_local(position);
         let (cell, geometry) = {
             let terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
@@ -1377,10 +1566,17 @@ impl TerminalPane {
 
     /// A motion: a reported gesture extends through the encoder
     /// (motion only encodes while a button holds — the reporter's
-    /// own rule), a selection drag extends the selection.
+    /// own rule), a selection drag extends the selection — and a
+    /// motion holding no button ends a drag whose release never
+    /// reached the pane. Every motion carries the platform's own
+    /// button state, so that is the drag's second word on its end:
+    /// a release can be lost below the pane (gpui's wayland client
+    /// drops a button event that follows a pointer leave) and the
+    /// drag then followed the bare pointer as if Shift were held.
     fn on_motion(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
+        pressed: Option<gpui::MouseButton>,
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
@@ -1388,15 +1584,30 @@ impl TerminalPane {
             self.report_pointer(PointerEvent::Moved, position, modifiers);
             return;
         }
+        if self.dragging && pressed != Some(gpui::MouseButton::Left) {
+            if std::env::var_os("DROPTERM_TRACE_KEYS").is_some() {
+                println!(
+                    "dropterm: motion at ({:.0},{:.0}) holds no button while a drag stands — \
+                     ending the drag (its release never reached the pane)",
+                    position.x.as_f32(),
+                    position.y.as_f32()
+                );
+            }
+            self.dragging = false;
+            self.finalize_selection(cx);
+            return;
+        }
         self.on_left_drag(position, cx);
     }
 
     /// A drag motion while the left button holds: extend the
-    /// selection to the pointer's cell.
+    /// selection to the pointer's cell (the window→pane conversion
+    /// first — the position arrives in window coordinates).
     fn on_left_drag(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         if !self.dragging {
             return;
         }
+        let position = self.pane_local(position);
         {
             let mut terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
@@ -1421,10 +1632,10 @@ impl TerminalPane {
     }
 
     /// A release: a reported gesture ends through the encoder
-    /// (whatever button it pressed); the left button finalizes the
-    /// selection. The libcosmic rows carry no copy-on-select — the
-    /// selection stands until Copy grabs it — so this release only
-    /// logs the byte count a Copy would take.
+    /// (whatever button it pressed); the left button ends the
+    /// selection drag through [`Self::finalize_selection`]. The
+    /// libcosmic rows carry no copy-on-select — the selection stands
+    /// until Copy grabs it.
     fn on_release(
         &mut self,
         button: gpui::MouseButton,
@@ -1438,6 +1649,13 @@ impl TerminalPane {
             gpui::MouseButton::Right => PointerButton::Right,
             gpui::MouseButton::Navigate(_) => return,
         };
+        if std::env::var_os("DROPTERM_TRACE_KEYS").is_some() {
+            println!(
+                "dropterm: release {neutral:?} at ({:.0},{:.0})",
+                position.x.as_f32(),
+                position.y.as_f32()
+            );
+        }
         if self.reporting_gesture {
             self.report_pointer(PointerEvent::Released(neutral), position, modifiers);
             self.reporting_gesture = false;
@@ -1447,10 +1665,65 @@ impl TerminalPane {
             return;
         }
         self.dragging = false;
+        self.finalize_selection(cx);
+    }
+
+    /// A left release that landed outside the pane's hitbox while a
+    /// selection drag stands. gpui gates the frame's bubble-phase
+    /// release listener on that hitbox, so a release landing off the
+    /// pane — the tab strip over the first row, the band under the
+    /// last, the desktop past the drawer's edge — never reached it
+    /// and the drag stood armed for every motion after (the owner's
+    /// 2026-11-27 report: the highlight "does not let go"). The
+    /// capture phase sees the release wherever it lands in the
+    /// window and hands it the same path. With no drag standing it is
+    /// another element's release and stays untouched.
+    fn on_release_outside(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.dragging {
+            return;
+        }
+        if std::env::var_os("DROPTERM_TRACE_KEYS").is_some() {
+            println!(
+                "dropterm: release at ({:.0},{:.0}) lands outside the pane's hitbox — \
+                 ending the drag through the capture phase",
+                position.x.as_f32(),
+                position.y.as_f32()
+            );
+        }
+        self.on_release(gpui::MouseButton::Left, position, modifiers, cx);
+    }
+
+    /// The selection's one finalize, the path every drag end shares
+    /// — the release under the pointer, the release off the pane, the
+    /// motion that reveals a lost one: expanding the selection's
+    /// sides first, so every cell the drag touched is included (the
+    /// boundary-cell fix), then logging the byte count a Copy would
+    /// take.
+    fn finalize_selection(&mut self, cx: &mut Context<Self>) {
         let selected = {
             let mut terminal = self.terminal.lock().expect("engine lock");
             let text = {
-                let term = terminal.term.lock();
+                let mut term = terminal.term.lock();
+                // The release expands the standing selection's sides
+                // (`Selection::include_all`): `range_simple` drops a
+                // Right-anchored start's own cell and a Left-ended
+                // release's own cell, so without this every drag's
+                // first and last character hinged on which sub-cell
+                // half the pointer landed in. The empty case is
+                // skipped — a plain click's same-anchor selection must
+                // stay nothing, and include_all would split its
+                // anchors' sides into a one-cell "selection"
+                // (selection.rs's trap pin).
+                if let Some(ref mut standing) = term.selection
+                    && !standing.is_empty()
+                {
+                    standing.include_all();
+                }
                 term.selection_to_string()
             };
             if let Some(text) = &text {
@@ -1507,6 +1780,7 @@ impl TerminalPane {
             *term.mode()
         };
         if mode.intersects(TermMode::MOUSE_MODE) {
+            let position = self.pane_local(position);
             let terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
             let (col, row) = selection::cell_at(
@@ -1593,6 +1867,7 @@ impl gpui::Render for TerminalPane {
         let skin = self.skin.clone();
         let walk_log = Arc::clone(&self.walk_log);
         let image_cache = Arc::clone(&self.image_cache);
+        let viewport_origin = Arc::clone(&self.viewport_origin);
         let pane = cx.entity();
         // The focusable frame: keys and the pointer route to the
         // pane, the canvas
@@ -1640,7 +1915,7 @@ impl gpui::Render for TerminalPane {
                 let pane = pane.clone();
                 move |event: &gpui::MouseMoveEvent, _window, cx| {
                     pane.update(cx, |pane, cx| {
-                        pane.on_motion(event.position, event.modifiers, cx);
+                        pane.on_motion(event.position, event.pressed_button, event.modifiers, cx);
                     });
                 }
             })
@@ -1680,6 +1955,20 @@ impl gpui::Render for TerminalPane {
                             event.modifiers,
                             cx,
                         );
+                    });
+                }
+            })
+            // The release off the pane: the three bubble listeners
+            // above are hover-gated on the frame's hitbox, so a left
+            // release landing outside it never ended a selection
+            // drag. The capture phase's out-listener sees it wherever
+            // it lands in the window; with no drag standing it does
+            // nothing.
+            .on_mouse_up_out(gpui::MouseButton::Left, {
+                let pane = pane.clone();
+                move |event: &gpui::MouseUpEvent, _window, cx| {
+                    pane.update(cx, |pane, cx| {
+                        pane.on_release_outside(event.position, event.modifiers, cx);
                     });
                 }
             })
@@ -1739,23 +2028,35 @@ impl gpui::Render for TerminalPane {
                     pane.update(cx, |pane, cx| pane.on_key(&tab_keystroke(true), window, cx));
                 }
             });
-        frame.child(
-            canvas(
-                move |bounds, _, _| bounds,
-                move |bounds, _, window, cx| {
-                    paint_pane(
-                        &terminal,
-                        &skin,
-                        &walk_log,
-                        &image_cache,
-                        bounds,
-                        window,
-                        cx,
-                    );
-                },
-            )
-            .size_full(),
-        )
+        // The grid is the pane's one child in both modes
+        // (suggest-overlay spec): the shell's line is the input, and
+        // the overlays paint over its prompt row.
+        // The menu chrome's toggles (suggest-overlay spec, the keys
+        // rich-input RI-1 built), folded once per frame for the paint.
+        let menu_chrome = suggest::MenuChrome {
+            descriptions: self.options.input_descriptions,
+            badges: self.options.input_badges,
+            icons: self.options.input_icons,
+            argument_hint: self.options.input_argument_hint,
+            compact_rows: self.options.input_compact_rows,
+        };
+        let grid = canvas(
+            move |bounds, _, _| bounds,
+            move |bounds, _, window, cx| {
+                paint_pane(
+                    &terminal,
+                    &skin,
+                    &walk_log,
+                    &image_cache,
+                    &viewport_origin,
+                    menu_chrome,
+                    bounds,
+                    window,
+                    cx,
+                );
+            },
+        );
+        frame.child(grid.size_full())
     }
 }
 
@@ -1769,15 +2070,26 @@ impl gpui::Render for TerminalPane {
     clippy::too_many_lines,
     reason = "the frame reads one lock and one geometry end to end; the walk, the overlay, and the evidence rows are one pass"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the frame's shared handles each stand alone at the call site; a param struct would bundle five unrelated Arcs"
+)]
 fn paint_pane(
     terminal: &Arc<Mutex<Terminal>>,
     skin: &PaneSkin,
     walk_log: &Arc<Mutex<WalkLog>>,
     image_cache: &Arc<Mutex<super::images::ImageCache>>,
+    viewport_origin: &Arc<Mutex<gpui::Point<Pixels>>>,
+    menu_chrome: suggest::MenuChrome,
     bounds: gpui::Bounds<Pixels>,
     window: &mut gpui::Window,
     cx: &mut App,
 ) {
+    // The pane's window-space origin, this frame's truth: the pointer
+    // handlers convert window coordinates through it (GPUI's mouse
+    // events carry window coordinates; the painted bounds are the
+    // slide-aware layout, the slide's `top` included).
+    *viewport_origin.lock().expect("pane origin") = bounds.origin;
     let mut terminal = terminal.lock().expect("engine lock");
     let granted = resize_to_bounds(&mut terminal, bounds);
     // The pin funnel's settle close (the fresh-start trace's shape):
@@ -1787,9 +2099,9 @@ fn paint_pane(
     // resize here waits forever. The close at the grid already held
     // freezes the record and arms the fresh-prompt latch; the update
     // it owes runs in this frame's own drain, so the shell's first
-    // prompt adopts and the ghost and the Ctrl+Space menu answer on
-    // a fresh tab. A zero-width frame makes no request and settles
-    // nothing; a settled record never re-snapshots.
+    // prompt adopts and the overlays answer on a fresh tab. A
+    // zero-width frame makes no request and settles nothing; a
+    // settled record never re-snapshots.
     if granted && terminal.settle_spawn_grid_now() {
         terminal.needs_update = true;
     }
@@ -1798,6 +2110,32 @@ fn paint_pane(
     if terminal.needs_update {
         terminal.needs_update = false;
         let _ = terminal.update();
+    }
+
+    // The overlays are the live rich pane's (suggest-overlay spec):
+    // the fact and the menu's bundle are read once per frame here,
+    // before the term guard below, because the gates take that lock
+    // themselves. `native`, and a rich pane that stands aside, paint
+    // neither the ghost nor the menu.
+    let overlays_live = terminal.overlays_live();
+    let menu = suggest::MenuPaint::capture(&terminal, menu_chrome);
+    // The walk's menu evidence row: the menu's shape, once per
+    // change.
+    if let Some(menu) = menu.as_ref() {
+        let mut log = walk_log.lock().expect("walk log");
+        let shape = (menu.rows.len(), menu.selected);
+        if log.menu != Some(shape) {
+            println!(
+                "dropterm: pane menu now {} rows (selected {}) — {:?}",
+                menu.rows.len(),
+                menu.selected,
+                menu.rows
+                    .iter()
+                    .map(|row| row.label.clone())
+                    .collect::<Vec<_>>()
+            );
+            log.menu = Some(shape);
+        }
     }
 
     let term = terminal.term.lock();
@@ -1811,7 +2149,6 @@ fn paint_pane(
         font_size,
         cell_width: px(cell.cell_width),
         cell_height: px(cell.cell_height),
-        cols,
     };
 
     // The walk's grid evidence row: the resting grid, once per change.
@@ -1829,17 +2166,18 @@ fn paint_pane(
         }
     }
 
-    // The caret: shown when the mode says so, always a block (the
-    // libcosmic build's rule). Grid semantics (pinned by the probe
-    // test in this module): `Line(0)` is the screen's top, lines
-    // grow downward, and the cursor's line is a screen row — so
-    // scrolled state `d` puts it at display row `cursor.line + d`,
-    // on the display only while that lands inside the rows.
+    // The caret: the terminal's own cursor mode, read after this
+    // frame's update as ever, and always a block (the libcosmic
+    // build's rule). It is the one caret on screen. Grid semantics
+    // (pinned by the probe test in this module): `Line(0)` is the
+    // screen's top, lines grow downward, and the cursor's line is a
+    // screen row — so scrolled state `d` puts it at display row
+    // `cursor.line + d`, on the display only while that lands inside
+    // the rows.
     let cursor = grid.cursor.point;
-    let caret_row = term
-        .mode()
-        .contains(TermMode::SHOW_CURSOR)
-        .then(|| usize::try_from(cursor.line.0).unwrap_or(0) + display_offset);
+    let shows_cursor = term.mode().contains(TermMode::SHOW_CURSOR);
+    let cursor_row = usize::try_from(cursor.line.0).unwrap_or(0) + display_offset;
+    let caret_row = shows_cursor.then_some(cursor_row);
 
     // The visible rows, grouped from `display_iter` — the same walk
     // the engine's own projection rides, top row first (hand-rolled
@@ -1857,11 +2195,8 @@ fn paint_pane(
         }
     }
 
-    // The window background under every row (the scheme background
-    // at the configured opacity, over the pane's whole bounds).
-    let mut bg = grid::window_background(&skin.colors);
-    bg.a *= skin.opacity_alpha;
-    window.paint_quad(fill(bounds, bg));
+    // The window background under every row.
+    pane_background(skin, bounds, window);
 
     // Inline images, seat collection (gpui-parity Task 2; the
     // libcosmic widget's two-pass rule): every covered cell carries
@@ -2022,6 +2357,58 @@ fn paint_pane(
         );
     }
 
+    // The ghost-text overlay (suggest-overlay spec): the showing's
+    // visible string as dim glyphs starting one cell past the cursor,
+    // on the cursor's display row. An overlay, never the grid and
+    // never the engine's own buffers, so selection, scrollback, and
+    // copy see nothing. The engine's clip already guaranteed the fit,
+    // and an empty visible (below the three-column draw threshold)
+    // fills nothing while the showing still accepts.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "cell indices < 2^24, exact in f32"
+    )]
+    let cursor_row_top = bounds.origin.y + geometry.cell_height * cursor_row as f32;
+    if overlays_live
+        && let Some(visible) = terminal.suggestion().map(str::to_string)
+        && !visible.is_empty()
+    {
+        let tint = color_hsla(terminal.ghost_color());
+        let shaped = shape_overlay_line(&visible, &skin.font, tint, geometry.font_size, window);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a grid column is far below 2^24: exact in f32"
+        )]
+        let origin = point(
+            bounds.origin.x + geometry.cell_width * (cursor.column.0 + 1) as f32,
+            cursor_row_top,
+        );
+        let _ = shaped.paint(
+            origin,
+            geometry.cell_height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+        let mut log = walk_log.lock().expect("walk log");
+        if log.ghost.as_deref() != Some(visible.as_str()) {
+            println!(
+                "dropterm: pane ghost now {:?} ({} cells past the caret)",
+                visible,
+                visible.chars().count()
+            );
+            log.ghost = Some(visible);
+        }
+    } else {
+        // The ghost's dismissal is evidence too: the dismissal rows
+        // (another keystroke, a resize, a focus loss) name it.
+        let mut log = walk_log.lock().expect("walk log");
+        if log.ghost.take().is_some() {
+            println!("dropterm: pane ghost cleared");
+        }
+    }
+
     // The selection overlay: the range projected onto row spans,
     // the pane foreground at quarter alpha (the repo's text-selection
     // convention). Absolute line L sits at display row L + offset.
@@ -2068,176 +2455,11 @@ fn paint_pane(
         }
     }
 
-    // The ghost-text overlay (gpui-parity Task 1; the libcosmic
-    // widget's rule, same seat): the showing's visible string as dim
-    // glyphs starting one cell past the cursor — an overlay, never
-    // the grid and never the engine's own buffers, so selection,
-    // scrollback, and copy see nothing. The clip already guaranteed
-    // the fit, and an empty visible (below the three-column draw
-    // threshold) fills nothing while the showing still accepts.
-    // Scrolled back renders nothing (the offset gate).
-    let ghost_row = usize::try_from(cursor.line.0).unwrap_or(0) + display_offset;
-    if display_offset == 0
-        && let Some(visible) = terminal.suggestion().map(str::to_string)
-        && !visible.is_empty()
-    {
-        let tint = color_hsla(terminal.ghost_color());
-        let shaped = shape_overlay_line(&visible, &skin.font, tint, geometry.font_size, window);
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "cell indices < 2^24, exact in f32"
-        )]
-        let origin = point(
-            bounds.origin.x + geometry.cell_width * (cursor.column.0 + 1) as f32,
-            bounds.origin.y + geometry.cell_height * ghost_row as f32,
-        );
-        let _ = shaped.paint(
-            origin,
-            geometry.cell_height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        let mut log = walk_log.lock().expect("walk log");
-        if log.ghost.as_deref() != Some(visible.as_str()) {
-            println!(
-                "dropterm: pane ghost now {:?} ({} cells past the caret)",
-                visible,
-                visible.chars().count()
-            );
-            log.ghost = Some(visible);
-        }
-    } else {
-        // The ghost's dismissal is evidence too — the dismissal rows
-        // (another keystroke, a resize, a focus loss) name it.
-        let mut log = walk_log.lock().expect("walk log");
-        if log.ghost.take().is_some() {
-            println!("dropterm: pane ghost cleared");
-        }
-    }
-
-    // The completion-menu overlay (gpui-parity Task 1; the libcosmic
-    // panel, same rules): a pure overlay anchored at the cursor's
-    // cell — dropping below it, flipping above at the floor, clamped
-    // into the view — carrying the visible window from the scroll
-    // offset, the selected row's highlight, and right-aligned
-    // descriptions in the ghost's own dim tint. The panel surface is
-    // the Kit's popover token (theme_gen keeps it on the scheme), an
-    // opaque elevated surface over the grid's window background.
-    // GPUI's scene interleaves quads and glyphs by paint order, so
-    // the panel quad and its rows issued after the grid float above
-    // it with no layering ceremony (the libcosmic build needed
-    // `with_layer` for the same effect — wgpu sorts by kind there).
-    if display_offset == 0 && terminal.menu_is_open() {
-        let all_rows = terminal.menu_rows();
-        let range = suggest::menu_visible_window(terminal.menu_scroll(), all_rows.len());
-        if !range.is_empty() {
-            let visible = &all_rows[range.clone()];
-            let selected = terminal.menu_selected();
-            let label_color = color_hsla(terminal.foreground_color());
-            let dim = color_hsla(terminal.ghost_color());
-            let mut shaped: Vec<(gpui::ShapedLine, Option<(gpui::ShapedLine, Pixels)>)> =
-                Vec::with_capacity(visible.len());
-            let mut rows_width = px(0.);
-            for row in visible {
-                let label = shape_overlay_line(
-                    &row.label,
-                    &skin.font,
-                    label_color,
-                    geometry.font_size,
-                    window,
-                );
-                let description = row.description.as_deref().map(|text| {
-                    shape_overlay_line(text, &skin.font, dim, geometry.font_size, window)
-                });
-                // The description right-aligns at the trailing pad
-                // with the ghost's own two-cell clip rhythm between.
-                let gap = geometry.cell_width * 2.;
-                let desc_width = description.as_ref().map_or(px(0.), |d| d.width);
-                rows_width = rows_width.max(label.width + gap + desc_width);
-                shaped.push((label, description.map(|d| (d, desc_width))));
-            }
-            let pad = px(4.);
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "cell indices < 2^24, exact in f32"
-            )]
-            let anchor = point(
-                bounds.origin.x + geometry.cell_width * cursor.column.0 as f32,
-                bounds.origin.y + geometry.cell_height * ghost_row as f32,
-            );
-            let panel = suggest::menu_panel_bounds(
-                anchor,
-                geometry.cell_height,
-                visible.len(),
-                rows_width + pad * 2.,
-                bounds,
-            );
-            window.paint_quad(gpui::PaintQuad {
-                bounds: panel,
-                background: cx.theme().popover.into(),
-                border_color: cx.theme().border,
-                corner_radii: gpui::Corners::all(cx.theme().radius),
-                border_widths: gpui::Edges::all(px(1.)),
-                border_style: gpui::BorderStyle::Solid,
-            });
-            if range.contains(&selected) {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a visible-row index < the eight-row budget: exact in f32"
-                )]
-                let row = (selected - range.start) as f32;
-                window.paint_quad(fill(
-                    gpui::Bounds {
-                        origin: point(panel.origin.x, panel.origin.y + geometry.cell_height * row),
-                        size: gpui::size(panel.size.width, geometry.cell_height),
-                    },
-                    cx.theme().secondary_hover,
-                ));
-            }
-            for (index, (label, description)) in shaped.into_iter().enumerate() {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a visible-row index < the eight-row budget: exact in f32"
-                )]
-                let row = index as f32;
-                let origin = point(
-                    panel.origin.x + pad,
-                    panel.origin.y + geometry.cell_height * row,
-                );
-                let _ = label.paint(
-                    origin,
-                    geometry.cell_height,
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
-                if let Some((description, width)) = description {
-                    let origin = point(panel.origin.x + panel.size.width - pad - width, origin.y);
-                    let _ = description.paint(
-                        origin,
-                        geometry.cell_height,
-                        TextAlign::Left,
-                        None,
-                        window,
-                        cx,
-                    );
-                }
-            }
-            let mut log = walk_log.lock().expect("walk log");
-            let shape = (all_rows.len(), selected);
-            if log.menu != Some(shape) {
-                println!(
-                    "dropterm: pane menu now {} rows (selected {}) — {:?}",
-                    all_rows.len(),
-                    selected,
-                    visible.iter().map(|r| r.label.clone()).collect::<Vec<_>>()
-                );
-                log.menu = Some(shape);
-            }
-        }
+    // The completion menu over the prompt row (suggest-overlay
+    // spec): the panel and its rows are issued after the grid, so
+    // they float above it with no layering ceremony.
+    if let Some(menu) = menu.as_ref() {
+        paint_menu(menu, skin, bounds, &geometry, cursor_row_top, window, cx);
     }
 }
 
@@ -2246,6 +2468,323 @@ fn paint_pane(
 /// shape).
 fn color_hsla(color: cosmic_text::Color) -> gpui::Hsla {
     gpui::rgb(u32::from(color.r()) << 16 | u32::from(color.g()) << 8 | u32::from(color.b())).into()
+}
+
+/// One text's natural shaped width in the pane's font.
+fn shaped_width(
+    text: &str,
+    font: &gpui::Font,
+    font_size: Pixels,
+    window: &mut gpui::Window,
+) -> f32 {
+    shape_overlay_line(text, font, gpui::black(), font_size, window)
+        .width
+        .as_f32()
+}
+
+/// One overlay text line cut to its box (suggest-overlay SO-11): the
+/// engine's own truncation, which keeps whole characters and appends
+/// the marker while the result fits the width; the whole text when it
+/// already fits. `None` when even the marker alone overflows the box:
+/// a run never paints outside its box.
+fn shape_overlay_line_fitting(
+    text: &str,
+    font: &gpui::Font,
+    color: gpui::Hsla,
+    font_size: Pixels,
+    max_width: Pixels,
+    window: &mut gpui::Window,
+) -> Option<gpui::ShapedLine> {
+    let text_system = window.text_system();
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = [run];
+    let mut wrapper = text_system.line_wrapper(font.clone(), font_size);
+    let (text, runs) = wrapper.truncate_line(
+        text.to_string().into(),
+        max_width,
+        "\u{2026}",
+        &runs,
+        gpui::TruncateFrom::End,
+    );
+    let shaped = text_system.shape_line(text, font_size, &runs, None);
+    (shaped.width <= max_width).then_some(shaped)
+}
+
+/// Place one text run in the box the layout named: a right-aligned
+/// run hugs the box's right edge, an overflowing run is cut with an
+/// ellipsis, and an empty box, an empty text, or a box without the
+/// room for the marker paints nothing.
+fn place_run(
+    text: &str,
+    font: &gpui::Font,
+    color: gpui::Hsla,
+    run: &suggest::RunBox,
+    font_size: Pixels,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    if text.is_empty() || run.width <= 0. {
+        return;
+    }
+    let Some(shaped) =
+        shape_overlay_line_fitting(text, font, color, font_size, px(run.width), window)
+    else {
+        return;
+    };
+    let align = if run.align_right {
+        TextAlign::Right
+    } else {
+        TextAlign::Left
+    };
+    let _ = shaped.paint(
+        point(px(run.x), px(run.y)),
+        px(run.line_h),
+        align,
+        Some(px(run.width)),
+        window,
+        cx,
+    );
+}
+
+/// A logical-pixel rectangle as GPUI bounds.
+fn rect_of(rect: suggest::Rect) -> gpui::Bounds<Pixels> {
+    gpui::Bounds {
+        origin: point(px(rect.x), px(rect.y)),
+        size: gpui::size(px(rect.w), px(rect.h)),
+    }
+}
+
+/// The overlay menu's panel paint (suggest-overlay spec; the chrome
+/// rich-input RI-7 built): the icon, the marked label (the typed
+/// prefix semibold), the badge chip in its class color, the
+/// description dim, the selection's tint, and the argument hint line
+/// over the rows. [`suggest::layout_menu`] names every box; the paint
+/// shapes each text for its width, hands the widths to the layout, and
+/// places every run in its box. It holds no size of its own.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one panel painted in one pass — the measuring, the layout, and the rows' runs share the one geometry"
+)]
+fn paint_menu(
+    menu: &suggest::MenuPaint,
+    skin: &PaneSkin,
+    bounds: gpui::Bounds<Pixels>,
+    geometry: &GridGeometry,
+    prompt_row_top: Pixels,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    let theme = cx.theme();
+    let fg = theme.popover_foreground;
+    let dim = gpui::hsla(fg.h, fg.s, fg.l, 0.55);
+    let palette = TokenPalette::for_scheme(fg.l > 0.5);
+    let cell_w = geometry.cell_width.as_f32();
+    let cell_h = geometry.cell_height.as_f32();
+    let font_px = geometry.font_size;
+    let mut mark_font = skin.font.clone();
+    mark_font.weight = FontWeight::SEMIBOLD;
+
+    // The visible window, under the pane's row budget.
+    let range = suggest::menu_visible_window(menu.scroll, menu.rows.len(), menu.visible_rows);
+    if range.is_empty() {
+        return;
+    }
+    let rows = &menu.rows[range.clone()];
+    let selected = range
+        .contains(&menu.selected)
+        .then_some(menu.selected - range.start);
+
+    // Every text shaped once for its natural width: the layout reads
+    // the widths and names the boxes. The two fixed columns are the
+    // widest glyph of the icon vocabulary and the widest word of the
+    // badge vocabulary.
+    let icon_column = suggest::BADGE_WORDS
+        .iter()
+        .map(|badge| {
+            shaped_width(
+                &suggest::icon_for(badge).to_string(),
+                &skin.font,
+                font_px,
+                window,
+            )
+        })
+        .fold(0., f32::max);
+    let badge_column = suggest::BADGE_WORDS
+        .iter()
+        .map(|badge| shaped_width(badge, &skin.font, font_px, window))
+        .fold(0., f32::max);
+    let widths: Vec<suggest::MenuRowWidths> = rows
+        .iter()
+        .map(|row| {
+            let marked_byte = row
+                .label
+                .char_indices()
+                .nth(row.marked)
+                .map_or(row.label.len(), |(byte, _)| byte);
+            suggest::MenuRowWidths {
+                marked: shaped_width(&row.label[..marked_byte], &mark_font, font_px, window),
+                label: shaped_width(&row.label[marked_byte..], &skin.font, font_px, window),
+                description: row
+                    .description
+                    .as_deref()
+                    .map_or(0., |text| shaped_width(text, &skin.font, font_px, window)),
+            }
+        })
+        .collect();
+    let hint_widths = menu.hint.as_ref().map(|(name, description)| {
+        (
+            shaped_width(name, &mark_font, font_px, window),
+            description
+                .as_deref()
+                .map(|text| shaped_width(text, &skin.font, font_px, window)),
+        )
+    });
+    let layout = suggest::layout_menu(&suggest::MenuLayoutInput {
+        cell_w,
+        cell_h,
+        chrome: menu.chrome,
+        metrics: suggest::MenuMetrics {
+            icon_column,
+            badge_column,
+        },
+        rows,
+        widths: &widths,
+        hint: hint_widths,
+        pane: suggest::Rect {
+            x: bounds.origin.x.as_f32(),
+            y: bounds.origin.y.as_f32(),
+            w: bounds.size.width.as_f32(),
+            h: bounds.size.height.as_f32(),
+        },
+        prompt_row_top: prompt_row_top.as_f32(),
+        budget: menu.visible_rows,
+        selected,
+    });
+    if layout.rows.is_empty() {
+        return;
+    }
+
+    // The panel.
+    let mut panel_quad = fill(rect_of(layout.panel), theme.popover);
+    panel_quad.corner_radii = gpui::Corners::all(px(layout.corner_radius));
+    panel_quad.border_widths = gpui::Edges::all(px(layout.border_width));
+    panel_quad.border_color = theme.border;
+    window.paint_quad(panel_quad);
+
+    // The argument hint line over the rows: the command semibold,
+    // its description dim.
+    if let (Some((name, description)), Some((name_text, description_text))) =
+        (layout.hint, menu.hint.as_ref())
+    {
+        place_run(name_text, &mark_font, fg, &name, font_px, window, cx);
+        if let (Some(box_), Some(text)) = (description, description_text.as_deref()) {
+            place_run(text, &skin.font, dim, &box_, font_px, window, cx);
+        }
+    }
+
+    // The selected row's tint.
+    if let Some(selection) = layout.selection {
+        window.paint_quad(fill(rect_of(selection), gpui::hsla(fg.h, fg.s, fg.l, 0.12)));
+    }
+
+    // The rows: icon, the marked label, the badge, the description.
+    let badge_color = |badge: &str| -> gpui::Hsla {
+        match badge {
+            "cmd" => palette.cmd,
+            "flag" => palette.flag,
+            "path" => palette.string,
+            "env" => palette.err,
+            "hist" => dim,
+            _ => fg,
+        }
+    };
+    for (row, boxes) in rows.iter().zip(&layout.rows) {
+        if let (Some(icon), Some(box_)) = (row.icon, boxes.icon) {
+            place_run(
+                &icon.to_string(),
+                &skin.font,
+                dim,
+                &box_,
+                font_px,
+                window,
+                cx,
+            );
+        }
+        // The marked label: the typed prefix semibold, the rest
+        // normal, split at the char mark.
+        let marked_byte = row
+            .label
+            .char_indices()
+            .nth(row.marked)
+            .map_or(row.label.len(), |(byte, _)| byte);
+        place_run(
+            &row.label[..marked_byte],
+            &mark_font,
+            fg,
+            &boxes.marked,
+            font_px,
+            window,
+            cx,
+        );
+        if let Some(box_) = boxes.label {
+            place_run(
+                &row.label[marked_byte..],
+                &skin.font,
+                fg,
+                &box_,
+                font_px,
+                window,
+                cx,
+            );
+        }
+        if let (Some(badge), Some(box_)) = (row.badge, boxes.badge) {
+            place_run(
+                badge,
+                &skin.font,
+                badge_color(badge),
+                &box_,
+                font_px,
+                window,
+                cx,
+            );
+        }
+        if let (Some(description), Some(box_)) = (row.description.as_deref(), boxes.description) {
+            place_run(description, &skin.font, dim, &box_, font_px, window, cx);
+        }
+    }
+}
+
+/// The mock's token palette (rich-input RI-6; the menu's badge
+/// colors, suggest-overlay spec): the light/dark pairs keyed on the
+/// scheme's foreground luminance — command, flag, string, and the
+/// error red.
+struct TokenPalette {
+    cmd: gpui::Hsla,
+    flag: gpui::Hsla,
+    string: gpui::Hsla,
+    err: gpui::Hsla,
+}
+
+impl TokenPalette {
+    fn for_scheme(light: bool) -> Self {
+        Self {
+            cmd: hex_hsla(if light { 0x174_7c2 } else { 0x82b_7ff }),
+            flag: hex_hsla(if light { 0x966_60a } else { 0xffd_37e }),
+            string: hex_hsla(if light { 0x177_245 } else { 0x93e_6a5 }),
+            err: hex_hsla(if light { 0xc03_434 } else { 0xff8_080 }),
+        }
+    }
+}
+
+fn hex_hsla(hex: u32) -> gpui::Hsla {
+    gpui::rgb(hex).into()
 }
 
 /// One overlay text line — the ghost's visible string or a menu row
@@ -2271,6 +2810,14 @@ fn shape_overlay_line(
         }],
         None,
     )
+}
+
+/// The pane's own background under a paint: the scheme background
+/// at the configured opacity, under the grid's every row.
+fn pane_background(skin: &PaneSkin, bounds: gpui::Bounds<Pixels>, window: &mut gpui::Window) {
+    let mut bg = grid::window_background(&skin.colors);
+    bg.a *= skin.opacity_alpha;
+    window.paint_quad(fill(bounds, bg));
 }
 
 /// The scheme's foreground as GPUI color (the selection overlay's
@@ -2346,8 +2893,62 @@ fn resize_px(
     Some(px_size)
 }
 
-/// Paint one projected row: one shaped line, forced to the cell
-/// grid's exact width, one text run per styled run.
+/// Shape one projected run onto its own cells. The snap GPUI applies
+/// to a forced line steps glyphs by the FORCE WIDTH itself —
+/// `forced_x = glyph_index * force_width`, the snap's own "cell
+/// counter" — so the force passed here is the CELL width, never the
+/// run's total span: a span-force displaces every glyph past the
+/// run's half to multiples of the whole span (the overlapping-text
+/// regression's mechanism). Under the per-cell force a run's glyph
+/// *i* lands at `i * cell_width` from the run's origin, so the run's
+/// cells and its glyphs agree.
+fn shape_run(
+    run: &StyledRun,
+    font: &gpui::Font,
+    geometry: &GridGeometry,
+    text_system: &gpui::WindowTextSystem,
+) -> gpui::ShapedLine {
+    let mut run_font = font.clone();
+    if run.bold {
+        run_font.weight = FontWeight::BOLD;
+    }
+    if run.italic {
+        run_font.style = gpui::FontStyle::Italic;
+    }
+    let underline = run.underline.then(|| UnderlineStyle {
+        color: Some(run.fg),
+        thickness: px(1.),
+        wavy: false,
+    });
+    let strikethrough = run.strikethrough.then(|| gpui::StrikethroughStyle {
+        color: Some(run.fg),
+        thickness: px(1.),
+    });
+    let text_runs = [gpui::TextRun {
+        len: run.text.len(),
+        font: run_font,
+        color: run.fg,
+        background_color: run.bg,
+        underline,
+        strikethrough,
+    }];
+    text_system.shape_line(
+        run.text.as_str().into(),
+        geometry.font_size,
+        &text_runs,
+        Some(geometry.cell_width),
+    )
+}
+
+/// Paint one projected row: each run shaped alone onto its own cells
+/// and placed at its start column — every glyph sits on its grid
+/// columns whatever the wide chars before it did (the old whole-row
+/// shape stacked the shaper's natural advances, so a fallback-font
+/// emoji that does not advance exactly two cells pushed every glyph
+/// after it left — select-accuracy S2's defect). All run backgrounds
+/// land before any glyphs, so a spacer run's cell rect — the wide
+/// glyph's tail cell, at its own column — never covers the glyph it
+/// overlaps.
 fn paint_row(
     runs: &[StyledRun],
     skin: &PaneSkin,
@@ -2356,60 +2957,62 @@ fn paint_row(
     window: &mut gpui::Window,
     cx: &mut App,
 ) {
-    let mut text = String::new();
-    let mut text_runs = Vec::with_capacity(runs.len());
+    let mut painted: Vec<(gpui::Point<Pixels>, gpui::ShapedLine)> = Vec::with_capacity(runs.len());
     for run in runs {
-        let mut font = skin.font.clone();
-        if run.bold {
-            font.weight = FontWeight::BOLD;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a grid's column count is far below 2^24: exact in f32"
+        )]
+        let run_origin = point(
+            origin.x + geometry.cell_width * run.start_col as f32,
+            origin.y,
+        );
+        // A spacer run owns its cell but no glyphs: its rect paints
+        // straight (the shaper has nothing to place), and the run's
+        // empty text keeps the joined row text — the walk-log's
+        // evidence — byte-identical.
+        if run.text.is_empty() {
+            if let Some(bg) = run.bg {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a run's cell count is far below 2^24: exact in f32"
+                )]
+                let width = geometry.cell_width * run.cell_len as f32;
+                window.paint_quad(fill(
+                    gpui::Bounds {
+                        origin: run_origin,
+                        size: gpui::Size::new(width, geometry.cell_height),
+                    },
+                    bg,
+                ));
+            }
+            continue;
         }
-        if run.italic {
-            font.style = gpui::FontStyle::Italic;
+        let shaped = shape_run(run, &skin.font, geometry, window.text_system());
+        // The background pass under this run's own glyphs.
+        // `ShapedLine::paint` draws glyphs, underlines and strikes
+        // only — a run's `background_color` reaches pixels solely
+        // through this pass, without which an INVERSE span (bash's
+        // bracketed-paste preview among them) paints its glyphs in
+        // the swapped foreground over the pane background: text
+        // present, the line reading blank until the program redraws
+        // it plain. Runs without a background skip the pass and pay
+        // nothing.
+        if run.bg.is_some() {
+            let _ = shaped.paint_background(
+                run_origin,
+                geometry.cell_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         }
-        let underline = run.underline.then(|| UnderlineStyle {
-            color: Some(run.fg),
-            thickness: px(1.),
-            wavy: false,
-        });
-        let strikethrough = run.strikethrough.then(|| gpui::StrikethroughStyle {
-            color: Some(run.fg),
-            thickness: px(1.),
-        });
-        text_runs.push(gpui::TextRun {
-            len: run.text.len(),
-            font,
-            color: run.fg,
-            background_color: run.bg,
-            underline,
-            strikethrough,
-        });
-        text.push_str(&run.text);
+        painted.push((run_origin, shaped));
     }
-    if text.is_empty() {
-        return;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a grid's column count is far below 2^24: exact in f32"
-    )]
-    let forced = geometry.cell_width * geometry.cols as f32;
-    let shaped =
-        window
-            .text_system()
-            .shape_line(text.into(), geometry.font_size, &text_runs, Some(forced));
-    // The background pass. `ShapedLine::paint` draws glyphs,
-    // underlines and strikes only — a run's `background_color`
-    // reaches pixels solely through the separate `paint_background`.
-    // A row holding any explicit background (an INVERSE cell's
-    // swapped pair, bash's whole bracketed-paste preview among them)
-    // needs that pass under its glyphs, or its glyphs paint in the
-    // swapped foreground — the pane background — over the pane
-    // background: text and caret present, line reading as blank
-    // until the program redraws the span plain. Rows without a
-    // background skip the pass and pay nothing.
-    if runs.iter().any(|run| run.bg.is_some()) {
-        let _ = shaped.paint_background(
-            origin,
+    for (run_origin, shaped) in &painted {
+        let _ = shaped.paint(
+            *run_origin,
             geometry.cell_height,
             TextAlign::Left,
             None,
@@ -2417,26 +3020,23 @@ fn paint_row(
             cx,
         );
     }
-    let _ = shaped.paint(
-        origin,
-        geometry.cell_height,
-        TextAlign::Left,
-        None,
-        window,
-        cx,
-    );
 }
 
 /// The scheme the pane resolves for a config at boot — the effective
 /// colors chain with no profile (single pane, no tabs yet) and the
 /// preference's own dark/light; `System` follows the real OS mode
-/// the system-mode cell holds (theme-defaults td-2).
-pub(crate) fn boot_colors(config: &dropterm::core::config::DropTermConfig) -> Colors {
+/// the system-mode cell holds (theme-defaults td-2). The user
+/// schemes ride in from the shell's holder (theme-files F2: a
+/// stored user-scheme name resolves through them).
+pub(crate) fn boot_colors(
+    config: &dropterm::core::config::DropTermConfig,
+    user_schemes: &[dropterm::core::theme_files::UserScheme],
+) -> Colors {
     let is_dark = dropterm::core::theme_glue::effective_is_dark(
         config.theme_preference,
         dropterm::core::system_mode::is_dark(),
     );
-    dropterm::core::theme_glue::effective_colors(config, None, is_dark)
+    dropterm::core::theme_glue::effective_colors(config, None, is_dark, user_schemes)
 }
 
 /// The pane factory the walk harness and the shell wiring share:
@@ -2514,8 +3114,20 @@ impl PaneRequest {
         command: &dropterm::core::spawn::SpawnCommand,
         cwd: Option<std::path::PathBuf>,
         config: &dropterm::core::config::DropTermConfig,
+        user_schemes: &[dropterm::core::theme_files::UserScheme],
     ) -> Self {
         let parts = dropterm::core::spawn::spawn_parts(command, config);
+        // The injection decision, applied once here (shell-integration
+        // spec, SI-6): this is the one construction path every spawn
+        // shares — the app shell and the walk harness alike — so the
+        // emitters ride whatever argv this request builds. A skip
+        // keeps the parts byte-for-byte; the unsupported shells'
+        // silence is the suite's default (`/bin/sh` never integrates,
+        // never logs).
+        let parts = match dropterm::core::shell_integration::decide(command, &parts, config) {
+            dropterm::core::shell_integration::Injection::Injected(parts) => parts,
+            dropterm::core::shell_integration::Injection::Skipped(_) => parts,
+        };
         let profile = parts
             .profile_id
             .as_deref()
@@ -2529,9 +3141,14 @@ impl PaneRequest {
                     config.theme_preference,
                     dropterm::core::system_mode::is_dark(),
                 );
-                dropterm::core::theme_glue::effective_colors(config, Some(profile), is_dark)
+                dropterm::core::theme_glue::effective_colors(
+                    config,
+                    Some(profile),
+                    is_dark,
+                    user_schemes,
+                )
             }
-            None => boot_colors(config),
+            None => boot_colors(config, user_schemes),
         };
         let appearance = PaneAppearance {
             colors,
@@ -2636,799 +3253,4 @@ pub(crate) fn boot_pane(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // --- the background alpha (the live-opacity fix) ---
-
-    #[test]
-    fn opacity_alpha_maps_the_band_and_clamps() {
-        // The one math the spawn's bake and the tick's retune share:
-        // 100 saturates at full alpha, 0 goes fully transparent, and
-        // an over-band value clamps — never overshoots — so a
-        // mid-session flip renders exactly what a fresh tab would.
-        assert_eq!(opacity_alpha(100), 1.0);
-        assert_eq!(opacity_alpha(0), 0.0);
-        assert_eq!(opacity_alpha(50), 0.5);
-        assert_eq!(opacity_alpha(255), 1.0);
-    }
-
-    // --- the pane request over core's spawn resolution (py-5) ---
-
-    fn request_config() -> dropterm::core::config::DropTermConfig {
-        dropterm::core::config::DropTermConfig {
-            shell: Some("/bin/sh".to_string()),
-            ..dropterm::core::config::DropTermConfig::default()
-        }
-    }
-
-    fn profile_command(name: &str, command: &str) -> dropterm::core::spawn::SpawnCommand {
-        dropterm::core::spawn::SpawnCommand::Profile {
-            name: name.to_string(),
-            command: command.to_string(),
-            cwd: None,
-            env: None,
-        }
-    }
-
-    #[test]
-    fn a_profile_request_carries_the_wrap_the_identity_and_the_overrides() {
-        // The one GPUI-side composition pin: core's parts (the
-        // command-then-shell wrap, the env merge), the spawn truth
-        // (the command's program, never the wrapper), the recorded
-        // id, and the appearance seams' `profile.override ?? global`
-        // per field. The env map rides the command (spawn applies a
-        // profile, never looks one up) — the way every resolver
-        // builds the arm.
-        let mut config = request_config();
-        config.font_size = 14;
-        config.scrollback_lines = 10_000;
-        let env =
-            std::collections::BTreeMap::from([("DROPTERM_PROFILE".to_string(), "top".to_string())]);
-        config.profiles = vec![dropterm::core::profile::Profile {
-            name: "top".to_string(),
-            command: "htop".to_string(),
-            cwd: None,
-            color_scheme: None,
-            env: Some(env.clone()),
-            font_size: Some(11),
-            scrollback_lines: Some(500),
-        }];
-        let request = PaneRequest::for_command(
-            &dropterm::core::spawn::SpawnCommand::Profile {
-                name: "top".to_string(),
-                command: "htop".to_string(),
-                cwd: None,
-                env: Some(env),
-            },
-            None,
-            &config,
-        );
-        assert_eq!(request.program, "/bin/sh");
-        assert_eq!(request.args, vec!["-c", "htop; exec /bin/sh"]);
-        assert_eq!(
-            request.env.get("DROPTERM_PROFILE").map(String::as_str),
-            Some("top")
-        );
-        assert_eq!(request.spawned_as, "htop");
-        assert_eq!(request.profile_id.as_deref(), Some("top"));
-        assert_eq!(request.appearance.font_size, 11);
-        assert_eq!(request.appearance.scrollback, 500);
-    }
-
-    #[test]
-    fn a_plain_shell_request_resolves_global_appearance_and_no_identity() {
-        // The plain arm: no env merge (the pty inherits untouched),
-        // no recorded id, and every appearance field global.
-        let mut config = request_config();
-        config.font_size = 15;
-        config.scrollback_lines = 4_000;
-        config.profiles = vec![dropterm::core::profile::Profile {
-            name: "top".to_string(),
-            command: "htop".to_string(),
-            cwd: None,
-            color_scheme: None,
-            env: None,
-            font_size: Some(11),
-            scrollback_lines: Some(500),
-        }];
-        let request = PaneRequest::for_command(
-            &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
-            None,
-            &config,
-        );
-        assert!(request.env.is_empty());
-        assert_eq!(request.profile_id, None);
-        assert_eq!(request.spawned_as, "/bin/sh");
-        assert_eq!(request.appearance.font_size, 15);
-        assert_eq!(request.appearance.scrollback, 4_000);
-    }
-
-    #[test]
-    fn boot_colors_and_command_requests_follow_the_system_mode_cell() {
-        // theme-defaults td-2: both pane-side resolution sites read
-        // the OS-mode cell the portal watch feeds — no literal dark
-        // remains — so a tab opened under a light OS carries light
-        // colors.
-        use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
-        let config = request_config();
-        let boot = dropterm::core::system_mode::with_system_mode(false, || boot_colors(&config));
-        assert_eq!(
-            boot[NamedColor::Background],
-            Some(Rgb {
-                r: 0xFF,
-                g: 0xFF,
-                b: 0xFF
-            })
-        );
-        let request = dropterm::core::system_mode::with_system_mode(false, || {
-            PaneRequest::for_command(
-                &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
-                None,
-                &config,
-            )
-        });
-        assert_eq!(
-            request.appearance.colors[NamedColor::Background],
-            Some(Rgb {
-                r: 0xFF,
-                g: 0xFF,
-                b: 0xFF
-            })
-        );
-    }
-
-    #[test]
-    fn the_blank_line_profile_degrades_with_no_identity() {
-        // The one degradation left (a hand-edited blank command line):
-        // the plain shell, no id, no env — never half a profile's
-        // identity — and the global appearance.
-        let mut config = request_config();
-        config.profiles = vec![dropterm::core::profile::Profile {
-            name: "broken".to_string(),
-            command: "   ".to_string(),
-            cwd: None,
-            color_scheme: None,
-            env: None,
-            font_size: Some(9),
-            scrollback_lines: Some(100),
-        }];
-        let request = PaneRequest::for_command(&profile_command("broken", "   "), None, &config);
-        assert_eq!(request.program, "/bin/sh");
-        assert!(request.env.is_empty());
-        assert_eq!(request.profile_id, None);
-        assert_eq!(request.appearance.font_size, config.font_size);
-    }
-
-    #[test]
-    fn attention_flags_latch_signals_and_clear_on_take() {
-        // The pane's polled attention seam: signals latch between
-        // polls (a bell storm stays one row, an output batch one
-        // marker), the bell outranks output, and a take hands the
-        // pair over and resets — the next poll starts clean.
-        let mut flags = AttentionFlags::default();
-        assert_eq!(
-            flags.take(),
-            (false, false),
-            "a fresh pane has signaled nothing"
-        );
-
-        flags.note_output();
-        assert_eq!(flags.take(), (false, true));
-
-        flags.note_bell();
-        flags.note_output();
-        assert_eq!(flags.take(), (true, true));
-        assert_eq!(flags.take(), (false, false), "the take cleared both");
-
-        flags.note_bell();
-        assert_eq!(flags.take(), (true, false));
-    }
-
-    // --- the toggle corruption's guard: the zero-width frame ---
-
-    fn px_bounds(width: f32, height: f32) -> gpui::Bounds<Pixels> {
-        gpui::Bounds {
-            origin: gpui::Point::new(px(0.), px(0.)),
-            size: gpui::Size::new(px(width), px(height)),
-        }
-    }
-
-    #[test]
-    fn the_unconfigured_zero_width_frame_makes_no_resize_request() {
-        // Every freshly opened window (the surface, the keyboard-hold
-        // swap) maps its first frame before the compositor's
-        // configure lands: a zero-width grant with the height carried
-        // over. Resizing the engine there drives the shell through a
-        // one-column grid (SIGWINCH) — bash repaints its prompt
-        // wrapped, the fragments survive the configure frame's
-        // resize-back, and every hide/show toggle piles another
-        // layer onto the grid (the prompt smeared across rows). The
-        // guard: a zero-width grant makes no request, so the
-        // configure frame resizes once. The sub-cell floor and the
-        // real request keep their old answers.
-        assert_eq!(resize_px(px_bounds(0., 749.), 8.4, 20.), None);
-        assert_eq!(
-            resize_px(px_bounds(9., 679.), 8.4, 20.),
-            Some((9, 679)),
-            "the sub-cell width still floors to one cell (the first walk's oscillation)"
-        );
-        assert_eq!(
-            resize_px(px_bounds(2558., 679.), 8.4, 20.),
-            Some((2558, 679))
-        );
-    }
-
-    // --- the live-font fix: the boot resolution and the tick's
-    // per-pane apply ---
-
-    // Linux-only (macos-build mb-2): a live PTY reader thread cannot
-    // satisfy the gpui test scheduler's thread-affinity gate at
-    // teardown — the same limitation the pasted_paths ignore below
-    // documents, but deterministic on the mac target (every
-    // assertion runs, then the harness aborts at drop). Runs green
-    // on Linux CI.
-    #[cfg(target_os = "linux")]
-    #[gpui::test]
-    fn a_pane_boots_in_the_configured_family_and_a_live_edit_lands(cx: &mut gpui::TestAppContext) {
-        // The font-name contract, end to end at the pane: an unheld
-        // configured name falls back to the candidate walk (the
-        // resolution rule host.rs pins — an unheld family silently
-        // fails to rasterize), the fallback name itself lands
-        // verbatim (a held name wins), and `set_font_family` — the
-        // tick's fleet pass — swaps the skin's paint font to the
-        // resolved family (the engine's own re-measure rides the
-        // same call).
-        cx.update(gpui_component::init);
-        let unheld = "Dropterm Unheld Test Face";
-        let fallback =
-            cx.update(|cx| crate::terminal::host::resolve_family(cx.text_system(), Some(unheld)));
-        assert_eq!(
-            fallback,
-            cx.update(|cx| crate::terminal::host::resolve_family(cx.text_system(), None)),
-            "an unheld name falls back to the candidate walk"
-        );
-        assert_eq!(
-            cx.update(|cx| crate::terminal::host::resolve_family(
-                cx.text_system(),
-                Some(&fallback)
-            )),
-            fallback,
-            "a held name lands verbatim"
-        );
-
-        // Boot with the unheld name: the pane lands in the fallback
-        // face, not the configured string.
-        let config = dropterm::core::config::DropTermConfig {
-            font_name: unheld.to_string(),
-            ..request_config()
-        };
-        let (_terminal, pane) = cx
-            .update(|cx| {
-                let request = PaneRequest::for_command(
-                    &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
-                    None,
-                    &config,
-                );
-                boot_pane(cx, &config, request, None, TabId(0), None)
-            })
-            .expect("boot the pane");
-        let booted = cx.update(|cx| pane.read(cx).skin.font.family.to_string());
-        assert_eq!(
-            booted, fallback,
-            "an unheld configured name boots the fallback walk's pick"
-        );
-
-        // The live edit to the (held) fallback family lands on the
-        // skin verbatim.
-        cx.update(|cx| pane.update(cx, |pane, cx| pane.set_font_family(&fallback, cx)));
-        let edited = cx.update(|cx| pane.read(cx).skin.font.family.to_string());
-        assert_eq!(edited, fallback, "the live edit lands the resolved family");
-    }
-
-    // --- key-delivery Task 10: the pane answers a dispatched tab
-    // under the drawer's mount shape ---
-
-    #[gpui::test]
-    fn a_dispatched_tab_reaches_the_pane_under_the_kit_root(cx: &mut gpui::TestAppContext) {
-        // A1's headless twin (key-delivery): the drawer mounts the pane
-        // through the Kit Root (app_shell.rs:1818), and the Root's own
-        // tab-traversal binding (gpui-base root.rs:44) swallows a bare
-        // tab before any key listener runs — the archived capture shows
-        // ten delivered tab pairs against a silent `on_key` trace. This
-        // pin reproduces that shape end to end: a real pane in a real
-        // window mounted the drawer's way, keystrokes through gpui's
-        // real dispatch, and the PTY's own child as the witness (a `cat`
-        // persisting exactly what reached the shell). Letters and enter
-        // must land (the clauses that already work); the tab bytes must
-        // land with them (the fix's claim: the boot's registration, the
-        // pane's key context, and the forwarding action).
-        cx.update(gpui_component::init);
-        cx.update(bind_pane_keys);
-        let mut config = request_config();
-        // The suggest machinery stays out of the pin: a typed letter in
-        // the repo cwd fires the git generators, whose unnamed waiter
-        // threads nudge the pane's pump off-thread — legal in the app,
-        // fatal under the gpui test scheduler's determinism gate (the
-        // generator cache is global, so the nudge can even land on
-        // another pane's test mid-suite).
-        config.autosuggestions_enabled = false;
-        config.autosuggestions_menu_enabled = false;
-        let sink =
-            std::env::temp_dir().join(format!("dropterm-tab-pin-{}.txt", std::process::id()));
-        let _ = std::fs::remove_file(&sink);
-        let (terminal, pane) = cx
-            .update(|cx| {
-                let request = PaneRequest {
-                    program: "/bin/sh".to_string(),
-                    // Echo off: the witness is cat's stdin (fed either
-                    // way), and a silent pty keeps the engine's reader
-                    // thread parked — echoed bytes would wake the pane's
-                    // pump from a foreign thread and trip the gpui test
-                    // scheduler's determinism gate (the pasted_paths
-                    // ignore note's own failure shape).
-                    args: vec![
-                        "-c".to_string(),
-                        format!("stty -echo 2>/dev/null; cat > '{}'", sink.display()),
-                    ],
-                    cwd: None,
-                    env: std::collections::HashMap::default(),
-                    spawned_as: "sh".to_string(),
-                    profile_id: None,
-                    appearance: PaneAppearance {
-                        colors: boot_colors(&config),
-                        font_size: config.font_size,
-                        scrollback: config.scrollback_lines,
-                    },
-                };
-                boot_pane(cx, &config, request, None, TabId(0), None)
-            })
-            .expect("boot the pane");
-        let handle = cx
-            .update(|cx| {
-                // The drawer's own mount (app_shell.rs:1818): the pane
-                // rides inside the Kit Root, whose Root context puts the
-                // traversal binding on every dispatch path in the window.
-                cx.open_window(
-                    gpui::WindowOptions {
-                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                            origin: gpui::Point::default(),
-                            size: gpui::size(px(600.), px(400.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |window, cx| cx.new(|cx| gpui_component::Root::new(pane.clone(), window, cx)),
-                )
-            })
-            .expect("open the pane's window");
-        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.focus(&pane.read(cx).focus_handle(), cx);
-        });
-
-        // The A1 sequence in miniature: tab, shift-tab, a letter, then
-        // enter to flush the PTY's canonical line to the witness file.
-        cx.simulate_keystrokes("tab");
-        cx.simulate_keystrokes("shift-tab");
-        cx.simulate_keystrokes("c");
-        cx.simulate_keystrokes("enter");
-
-        let mut landed = String::new();
-        for _ in 0..500 {
-            if let Ok(read) = std::fs::read_to_string(&sink) {
-                landed = read;
-                if !landed.is_empty() {
-                    break;
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(
-            landed, "\t\x1b[Zc\n",
-            "the pane must answer dispatched tab and shift-tab exactly as it answers letters \
-             (the Root's traversal binding eats them today: A1's ten silent presses)"
-        );
-        // The engine outlives the pin on purpose: dropping it here
-        // closes the PTY, whose reader-thread exit then drops the event
-        // sender — tokio's disconnect wake fires the pump task (polled,
-        // so its waker is registered) from that foreign thread, and the
-        // gpui test scheduler reports the nondeterminism at teardown
-        // (pasted_paths' ignore note is this race). Leaking the Arc
-        // parks the reader for good — no exit, no wake — and the
-        // binary's own exit reaps the child.
-        std::mem::forget(terminal);
-        let _ = std::fs::remove_file(&sink);
-    }
-
-    // --- the covering report's third telling: a pasted path hides
-    // until a backspace redraws the line ---
-
-    #[gpui::test]
-    #[ignore = "a live PTY reader thread cannot satisfy the gpui test                 scheduler's thread-affinity gate at teardown: every                 assertion runs and prints its evidence, then the harness                 panics at drop — read the stdout, not the exit code                 (just test pasted_paths -- --ignored)"]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one pane's whole lifecycle through its own paint clock — the boot, the prompt wait, both paste shapes, the backspace redraw, and the shell-exit teardown are one scene"
-    )]
-    fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
-        // The hidden-paste report's headless pin, the text half. The
-        // boot defect was real — the app never set `TERM` for its
-        // ptys, so a desktop-launched drop-down handed its shells a
-        // GUI session's empty `TERM` and readline degraded (bracketed
-        // paste off, conservative redraws) — but it was only half the
-        // veil: with a real TERM the pasted line still vanished,
-        // because bash's bracketed-paste preview draws wholly in SGR-7
-        // reverse video and the pane's row painter dropped run
-        // backgrounds (the pixels half lives in
-        // `reverse_video_rows_paint_their_highlight_band`). This test
-        // pins the text half: under the environment the fixed boot
-        // guarantees — a real TERM — bash's bracketed paste rides and
-        // the preview's characters paint whole across wrapped rows.
-        // The walk rows own the boot-side half (a pane's `$TERM`
-        // answers `alacritty` or `xterm-256color`).
-        cx.update(gpui_component::init);
-        let config = request_config();
-        let (terminal, pane) = cx
-            .update(|cx| {
-                // The PI test's own pty shape, hand-resolved past
-                // `for_command` (whose wrap exists for the real app's
-                // command-then-shell seats), carrying the TERM the
-                // fixed boot guarantees: an interactive bash with a
-                // known prompt, straight onto the pane.
-                let request = PaneRequest {
-                    program: "/bin/bash".to_string(),
-                    args: vec!["--norc".to_string(), "-i".to_string()],
-                    cwd: None,
-                    env: std::collections::HashMap::from([
-                        ("PS1".to_string(), "P$ ".to_string()),
-                        ("TERM".to_string(), "xterm-256color".to_string()),
-                    ]),
-                    spawned_as: "bash".to_string(),
-                    profile_id: None,
-                    appearance: PaneAppearance {
-                        colors: boot_colors(&config),
-                        font_size: config.font_size,
-                        scrollback: config.scrollback_lines,
-                    },
-                };
-                boot_pane(cx, &config, request, None, TabId(0), None)
-            })
-            .expect("boot the pane");
-        let pane_read = pane.clone();
-        let handle = cx
-            .update(|cx| {
-                cx.open_window(
-                    gpui::WindowOptions {
-                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                            origin: gpui::Point::default(),
-                            size: gpui::size(px(900.), px(600.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |_, _| pane,
-                )
-            })
-            .expect("open the pane's window");
-        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
-
-        // The paint clock: refresh-then-draw (a bare draw may skip
-        // render/paint — the rename-slot pin's precedent), parked so
-        // the pane's event pump lands between frames. The assertion
-        // channel is the WALK LOG — what the paint actually shaped,
-        // not the engine's rows (the PTY reader updates the grid
-        // ahead of any paint, so engine truth can race ahead of
-        // pixels; the walk log cannot).
-        let frame = |cx: &mut gpui::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-            });
-        };
-        let painted = |cx: &mut gpui::VisualTestContext, needle: &str| {
-            cx.update(|_, cx| {
-                pane_read
-                    .read(cx)
-                    .walk_log
-                    .lock()
-                    .expect("walk log")
-                    .rows
-                    .iter()
-                    .any(|row| row.contains(needle))
-            })
-        };
-        // The wrapped shape: a row that fills the grid's whole width
-        // continues at the next row's first cell, so the trimmed rows
-        // joined hold a wrapped line's full text.
-        let painted_wrapped = |cx: &mut gpui::VisualTestContext, needle: &str| {
-            cx.update(|_, cx| {
-                let joined: String = pane_read
-                    .read(cx)
-                    .walk_log
-                    .lock()
-                    .expect("walk log")
-                    .rows
-                    .iter()
-                    .map(|row| row.trim_end())
-                    .collect::<Vec<_>>()
-                    .join("");
-                joined.contains(needle)
-            })
-        };
-        let wait_painted = |cx: &mut gpui::VisualTestContext, needle: &str| -> Vec<String> {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            loop {
-                frame(cx);
-                if painted(cx, needle) {
-                    return Vec::new();
-                }
-                if std::time::Instant::now() >= deadline {
-                    return cx.update(|_, cx| {
-                        pane_read
-                            .read(cx)
-                            .walk_log
-                            .lock()
-                            .expect("walk log")
-                            .rows
-                            .clone()
-                    });
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        };
-        let missed = wait_painted(cx, "P$");
-        assert!(
-            missed.is_empty(),
-            "the first prompt never painted: {missed:?}"
-        );
-
-        // The paste, both shapes. Fitting: the real paste-cache
-        // path's own length. Over-width: past the grid's width — the
-        // bracketed-paste preview paints the WHOLE text (wrapped over
-        // rows), never a scrolled window that hides its head.
-        let fits = "/home/jpt/.cache/dropterm/paste/paste-20261119-101010-1.png";
-        terminal.lock().expect("engine lock").paste(fits);
-        let missed = wait_painted(cx, fits);
-        assert!(
-            missed.is_empty(),
-            "the fitting pasted path never painted: {missed:?}"
-        );
-
-        // A clean line for the over-width shape (^U), then the paste.
-        let engine = terminal.lock().expect("engine lock");
-        engine.input_scroll(&b"\x15"[..]);
-        drop(engine);
-        let missed = wait_painted(cx, "P$ ");
-        assert!(
-            missed.is_empty(),
-            "the cleared prompt never painted: {missed:?}"
-        );
-        let long = format!("/tmp/paste-20261119-{}.png", "x".repeat(160));
-        terminal.lock().expect("engine lock").paste(&long);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            frame(cx);
-            if painted_wrapped(cx, &long) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the over-width pasted path must paint whole (the bracketed-paste \
-                 preview), not hide behind a scrolled window: {:?}",
-                cx.update(|_, cx| {
-                    pane_read
-                        .read(cx)
-                        .walk_log
-                        .lock()
-                        .expect("walk log")
-                        .rows
-                        .clone()
-                })
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert!(
-            missed.is_empty(),
-            "the over-width pasted path must paint whole (the bracketed-paste              preview), not hide behind a scrolled window: {missed:?}"
-        );
-
-        // The report's own reveal, still whole after it: one
-        // backspace redraws the line (a char shorter at the tail)
-        // and the path stays on the painted rows.
-        let engine = terminal.lock().expect("engine lock");
-        engine.input_scroll(&b"\x7f"[..]);
-        drop(engine);
-        let shortened = format!("/tmp/paste-20261119-{}.pn", "x".repeat(160));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            frame(cx);
-            if painted_wrapped(cx, &shortened) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the backspace redraw must keep the pasted path painted: {:?}",
-                cx.update(|_, cx| {
-                    pane_read
-                        .read(cx)
-                        .walk_log
-                        .lock()
-                        .expect("walk log")
-                        .rows
-                        .clone()
-                })
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-
-        // Teardown: the gpui test scheduler demands determinism, and
-        // the pane's PTY reader thread keeps scheduling wakeups while
-        // its shell lives. Exit bash and let the reader drain to EOF
-        // before the test ends.
-        let engine = terminal.lock().expect("engine lock");
-        engine.input_scroll(&b"\x15"[..]); // ^U: the line is the pasted path; exit needs it clear
-        engine.input_scroll("exit\r".as_bytes());
-        drop(engine);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while {
-            cx.run_until_parked();
-            terminal
-                .lock()
-                .expect("engine lock")
-                .foreground_child_running()
-        } {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the pane's shell never exited for teardown"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        // The reader's own endgame (its EIO wakeup and final
-        // bookkeeping) lands after the child's reap; settle until a
-        // full quiet second passes so the scheduler never sees the
-        // reader thread again.
-        let quiet_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let quiet = std::time::Instant::now();
-        while std::time::Instant::now() < quiet_deadline {
-            cx.run_until_parked();
-            if quiet.elapsed() >= std::time::Duration::from_secs(1) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
-
-    // --- the veil's pixels: a reverse-video span paints its block ---
-
-    // Linux-only (macos-build mb-2): boots a live /bin/sh pane — the
-    // pasted_paths ignore's thread-affinity limitation, deterministic
-    // on the mac target (see the pane-boot twin above).
-    #[cfg(target_os = "linux")]
-    #[gpui::test]
-    fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) {
-        // The hidden-paste veil, pixels side. bash's bracketed-paste
-        // preview draws wholly in SGR-7 reverse video (a pty probe
-        // holds the bytes: `\x1b[7m`…text…`\x1b[27m`, and the
-        // backspace redraw plain — the report's own reveal), so the
-        // pane's row painter owes every run background a pass under
-        // its glyphs: gpui's `ShapedLine::paint` paints glyphs,
-        // underlines and strikes only, and without the pane's own
-        // `paint_background` call an INVERSE cell's glyphs paint in
-        // the swapped foreground — the pane background — over the
-        // pane background. Text and caret present, line reading as
-        // blank. This pins real rasterized pixels: the reversed span
-        // must hold a solid highlight block as wide as its three
-        // cells — the block caret is one cell and cannot counterfeit
-        // three.
-        cx.update(gpui_component::init);
-        let config = request_config();
-        let (terminal, pane) = cx
-            .update(|cx| {
-                let request = PaneRequest::for_command(
-                    &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
-                    None,
-                    &config,
-                );
-                boot_pane(cx, &config, request, None, TabId(0), None)
-            })
-            .expect("boot the pane");
-        let pane_read = pane.clone();
-        let handle = cx
-            .update(|cx| {
-                cx.open_window(
-                    gpui::WindowOptions {
-                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                            origin: gpui::Point::default(),
-                            size: gpui::size(px(900.), px(600.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |_, _| pane,
-                )
-            })
-            .expect("open the pane's window");
-        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
-
-        // The paint clock: refresh-then-draw (a bare draw may skip
-        // render/paint), parked so the pane's event pump lands
-        // between frames — the ignored walk test's own precedent.
-        let frame = |cx: &mut gpui::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-            });
-        };
-        // Feed the pane's shell a printf whose output is Q, a
-        // three-cell reverse span, E — output, not echoed input: the
-        // bytes pass back through the pty into the grid.
-        terminal
-            .lock()
-            .expect("engine lock")
-            .input_scroll("printf 'Q\u{1b}[7mWWW\u{1b}[27mE'\r".as_bytes());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            frame(cx);
-            let painted = cx.update(|_, cx| {
-                pane_read
-                    .read(cx)
-                    .walk_log
-                    .lock()
-                    .expect("walk log")
-                    .rows
-                    .iter()
-                    .any(|row| row.contains("QWWWE"))
-            });
-            if painted {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the reverse span never painted: {:?}",
-                cx.update(|_, cx| {
-                    pane_read
-                        .read(cx)
-                        .walk_log
-                        .lock()
-                        .expect("walk log")
-                        .rows
-                        .clone()
-                })
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-
-        // One more frame, then the scene itself: the rendered frame's
-        // quads must hold the reversed span's background — a block
-        // one cell tall and about three cells wide (the block caret
-        // is a single cell and cannot counterfeit two more). The
-        // raster path (`Window::render_to_image`) needs a headless
-        // renderer this gpui-pre only configures on macOS, so the
-        // scene walk — the tab-bar caret test's own channel — is the
-        // pane's pixel truth on Linux. Quads ride scaled pixels; the
-        // engine's cell metrics ride logical — one scale factor
-        // reconciles them.
-        frame(cx);
-        let cell_w = terminal.lock().expect("engine lock").size().cell_width;
-        let cell_h = terminal.lock().expect("engine lock").size().cell_height;
-        let (block, quad_count) = cx.update(|window, _| {
-            let scale = window.scale_factor();
-            let quads = &window.rendered_scene().quads;
-            (
-                quads.iter().any(|quad| {
-                    quad.bounds.size.width.as_f32() >= 1.8 * cell_w * scale
-                        && (quad.bounds.size.height.as_f32() - cell_h * scale).abs() <= 2. * scale
-                }),
-                quads.len(),
-            )
-        });
-        assert!(
-            block,
-            "the reverse span's background quad never painted ({quad_count} quads \
-             in the frame, none one cell tall and ≥ two cells wide) — the pane \
-             painted its glyphs but not the run's background, the hidden-paste \
-             veil"
-        );
-    }
-}
+mod tests;

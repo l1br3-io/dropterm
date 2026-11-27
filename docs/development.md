@@ -184,8 +184,10 @@ The checklist's runtime rows in [testing.md](testing.md) need a live
 COSMIC session; the validation VM is where they walk when no spare
 hardware is at hand. The guest is a Pop!_OS 24.04 COSMIC image under
 virt-manager/QEMU — `/dev/kvm`, virtio-gpu with virgl: cosmic-comp
-renders GLES and libcosmic falls back to GL, so no guest Vulkan is
-needed (cosmic-epoch#3831/#3844). One-time guest setup: install
+renders GLES and the GPUI frontend draws on the same GL stack (the
+[gpui-spike](research/gpui-spike.md) walked this VM on llvmpipe
+fallback), so no guest Vulkan is needed (cosmic-epoch#3831/#3844).
+One-time guest setup: install
 `qemu-guest-agent` (the harness's only channel in — no SSH), auto-login
 via greetd so reboots return to the desktop unattended, then snapshot
 the stock state and name it; every walk rewinds to it first.
@@ -351,7 +353,7 @@ On every Kit bump — and any time the border is questioned:
 3. Check the release for a public border opt-out (changelog, `Root`
    docs, the `window_border` constant). If one exists: drop the copy,
    depend on the real crate again, re-run the verification below, and
-   retire the entry — kit-root-border's row moves to its archive.
+   retire the entry — kit-root-border's row is marked retired in the index.
 4. Re-run the verification on the sway-headless rig and the COSMIC
    validation VM (the walk routes are the ones above):
 
@@ -374,3 +376,17 @@ so the patched sources stay the lockfile's versions plus the one arm.
 
 The module map - the two crates, the module inventory, the load-bearing seams,
 and where the reasoning lives - is in [architecture.md](architecture.md).
+
+### The panel containers
+
+`src/panels.rs` is the host-owned panel container model (the
+panel-containers spec): the edge rails and overlay panels the shell
+declares and positions - never a script. The overlays carry the open
+door with its focus-return claim and the armed-pair-dies-on-close
+rule; the rails carry the shared per-edge size memory (one memory per
+edge, not per consumer) with no close door - a rail stands by its
+config gate (`panel_rail_enabled`, default off). The shell owns every
+transition: the model pins them headless, the shell's images panel is
+the first overlay consumer, and the right rail is the dormant seam
+`panel-slot` docks plugin views into. Adding a container kind is an
+additive ruling (the spec's ask-first line), never a local addition.

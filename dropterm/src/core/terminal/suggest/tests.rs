@@ -40,6 +40,17 @@ fn obs() -> Observation<'static> {
         // no delay, a line stable forever — today, bit-for-bit.
         delay_ms: 0,
         typed_idle_ms: u16::MAX,
+        // The history-context clear case (suggest-depth spec): no
+        // readable cwd, the toggle on — commits record contextless,
+        // today's ring behavior bit-for-bit.
+        working_cwd: None,
+        history_context: true,
+        // The fuzzy rung's clear case (suggest-depth spec): on, the
+        // full ladder.
+        menu_fuzzy: true,
+        // The env tier's empty default: no names, a silent tier —
+        // every pre-existing test rides today bit-for-bit.
+        env_names: &[],
     }
 }
 
@@ -400,8 +411,9 @@ fn a_keystroke_on_an_established_showing_dismisses_instantly() {
 #[test]
 fn ring_evicts_the_oldest_past_the_cap() {
     let mut ring = VecDeque::new();
+    let mut contexts = HashMap::new();
     for i in 0..=RING_CAP {
-        commit(&mut ring, &format!("cmd-{i}"));
+        commit(&mut ring, &mut contexts, &format!("cmd-{i}"), None);
     }
     assert_eq!(ring.len(), RING_CAP);
     assert_eq!(
@@ -414,9 +426,10 @@ fn ring_evicts_the_oldest_past_the_cap() {
 #[test]
 fn ring_promotes_a_retyped_command_to_most_recent() {
     let mut ring = VecDeque::new();
-    commit(&mut ring, "ls");
-    commit(&mut ring, "cd");
-    commit(&mut ring, "ls");
+    let mut contexts = HashMap::new();
+    commit(&mut ring, &mut contexts, "ls", None);
+    commit(&mut ring, &mut contexts, "cd", None);
+    commit(&mut ring, &mut contexts, "ls", None);
     assert_eq!(ring.len(), 2, "the retype promoted, never duplicated");
     assert_eq!(ring.back().map(String::as_str), Some("ls"));
 }
@@ -424,8 +437,9 @@ fn ring_promotes_a_retyped_command_to_most_recent() {
 #[test]
 fn ring_never_records_blank_lines() {
     let mut ring = VecDeque::new();
-    commit(&mut ring, "");
-    commit(&mut ring, " \t ");
+    let mut contexts = HashMap::new();
+    commit(&mut ring, &mut contexts, "", None);
+    commit(&mut ring, &mut contexts, " \t ", None);
     assert!(ring.is_empty());
 }
 
@@ -725,6 +739,7 @@ fn source_rank_pins_the_ruled_priority() {
     assert_eq!(source_rank(SuggestionSource::Specs), 2);
     assert_eq!(source_rank(SuggestionSource::Catalog), 3);
     assert_eq!(source_rank(SuggestionSource::Generator), 4);
+    assert_eq!(source_rank(SuggestionSource::Env), 5);
     for pair in ruled_order.windows(2) {
         assert!(
             source_rank(pair[0]) < source_rank(pair[1]),
@@ -742,10 +757,11 @@ fn menu_source_rank_pins_the_scoped_first_order() {
     // context). The ghost's `source_rank` stays locked
     // history-first; only the list leads with the keyword's scope.
     assert_eq!(menu_source_rank(SuggestionSource::Path), 0);
-    assert_eq!(menu_source_rank(SuggestionSource::Specs), 1);
-    assert_eq!(menu_source_rank(SuggestionSource::Generator), 2);
-    assert_eq!(menu_source_rank(SuggestionSource::History), 3);
-    assert_eq!(menu_source_rank(SuggestionSource::Catalog), 4);
+    assert_eq!(menu_source_rank(SuggestionSource::Env), 1);
+    assert_eq!(menu_source_rank(SuggestionSource::Specs), 2);
+    assert_eq!(menu_source_rank(SuggestionSource::Generator), 3);
+    assert_eq!(menu_source_rank(SuggestionSource::History), 4);
+    assert_eq!(menu_source_rank(SuggestionSource::Catalog), 5);
     // The two orders are genuinely distinct seams: history is first
     // in the ghost's table and demoted below the scoped tier in the
     // menu's alone — the amendment would silently undo itself if
@@ -1708,6 +1724,81 @@ fn an_unmapped_alias_behaves_exactly_as_today() {
     assert_eq!(step_typed("gc che", &mut suggest), None);
 }
 
+// --- the insert polish (suggest-depth, SP-D7) ---
+
+#[test]
+fn menu_accepts_append_the_trailing_space() {
+    // Depth finding 5: an explicit insert that ends the line gains
+    // one space — the next word is always wanted after a completed
+    // command or argument.
+    let mut menu = MenuState::new();
+    assert!(menu.open(vec![MenuCandidate {
+        label: "cargo test".to_string(),
+        suffix: "est".to_string(),
+        description: None,
+        source: SuggestionSource::History,
+    }]));
+    assert_eq!(
+        menu.press(MenuKey::Accept, "cargo t", MENU_VISIBLE_ROWS),
+        MenuOutcome::Accepted {
+            suffix: "est ".to_string()
+        }
+    );
+}
+
+#[test]
+fn the_trailing_space_withholds_after_separators_and_assignments() {
+    // A path separator invites the next path segment; an `=` ends an
+    // assignment — neither wants the space.
+    let mut menu = MenuState::new();
+    assert!(menu.open(vec![MenuCandidate {
+        label: "src/".to_string(),
+        suffix: "rc/".to_string(),
+        description: None,
+        source: SuggestionSource::Path,
+    }]));
+    assert_eq!(
+        menu.press(MenuKey::Accept, "s", MENU_VISIBLE_ROWS),
+        MenuOutcome::Accepted {
+            suffix: "rc/".to_string()
+        }
+    );
+    let mut menu = MenuState::new();
+    assert!(menu.open(vec![MenuCandidate {
+        label: "FOO=".to_string(),
+        suffix: "OO=".to_string(),
+        description: None,
+        source: SuggestionSource::History,
+    }]));
+    assert_eq!(
+        menu.press(MenuKey::Accept, "F", MENU_VISIBLE_ROWS),
+        MenuOutcome::Accepted {
+            suffix: "OO=".to_string()
+        },
+        "the completed text ends in `=` — an assignment awaits its value, not a space"
+    );
+}
+
+#[test]
+fn the_trailing_space_withholds_on_an_empty_insert() {
+    // A row that writes nothing (the ladder's exact-ci shape) never
+    // degrades into a lone space; the exact-cs twin is the
+    // two-stage Enter's Execute, not an insert at all.
+    let mut menu = MenuState::new();
+    assert!(menu.open(vec![MenuCandidate {
+        label: "Cargo T".to_string(),
+        suffix: String::new(),
+        description: None,
+        source: SuggestionSource::History,
+    }]));
+    assert_eq!(
+        menu.press(MenuKey::Accept, "cargo t", MENU_VISIBLE_ROWS),
+        MenuOutcome::Accepted {
+            suffix: String::new()
+        }
+    );
+}
+
 #[test]
 fn resolve_alias_returns_the_input_unmapped() {
     let aliases = HashMap::from([("gc".to_string(), "git checkout".to_string())]);
@@ -1740,16 +1831,28 @@ fn resolve_alias_terminates_a_cycle_unmapped() {
 }
 
 #[test]
-fn resolve_alias_stops_at_three_expansions() {
-    // Depth 4 stops at 3 (OQ-2, locked): `a1→a2→a3→a4→git` resolves
-    // a1 to a4, never following the fourth expansion to git.
-    let aliases = HashMap::from([
+fn resolve_alias_stops_at_five_expansions() {
+    // The cap is Warp's own limit now (suggest-depth spec, LG4 /
+    // OQ default): five hops followed, the sixth never —
+    // `a1→…→a6→git` resolves a1 to a6, and a five-hop chain whose
+    // end maps to `git` resolves git whole.
+    let six = HashMap::from([
         ("a1".to_string(), "a2".to_string()),
         ("a2".to_string(), "a3".to_string()),
         ("a3".to_string(), "a4".to_string()),
-        ("a4".to_string(), "git".to_string()),
+        ("a4".to_string(), "a5".to_string()),
+        ("a5".to_string(), "a6".to_string()),
+        ("a6".to_string(), "git".to_string()),
     ]);
-    assert_eq!(resolve_alias("a1", &aliases), "a4");
+    assert_eq!(resolve_alias("a1", &six), "a6");
+    let five = HashMap::from([
+        ("b1".to_string(), "b2".to_string()),
+        ("b2".to_string(), "b3".to_string()),
+        ("b3".to_string(), "b4".to_string()),
+        ("b4".to_string(), "b5".to_string()),
+        ("b5".to_string(), "git status".to_string()),
+    ]);
+    assert_eq!(resolve_alias("b1", &five), "git");
 }
 
 #[test]
@@ -2413,6 +2516,809 @@ fn seed_history_commits_in_order_deduping_and_capping() {
     assert_eq!(suggest.ring.len(), RING_CAP);
 }
 
+// --- the history store (suggest-depth) ---
+
+#[test]
+fn a_commit_records_the_cwd_the_command_ran_in() {
+    let mut suggest = adopted();
+    // Idle typing refreshes the capture but records nothing.
+    step(
+        &Observation {
+            before_cursor: "$ cargo test",
+            cursor_column: 12,
+            ..obs()
+        },
+        &mut suggest,
+    );
+    // Enter: the child takes the foreground, and the commit pairs
+    // the command with the cwd the observation carried.
+    step(
+        &Observation {
+            foreground_child: true,
+            working_cwd: Some("/src/dropterm"),
+            ..obs()
+        },
+        &mut suggest,
+    );
+    assert_eq!(
+        suggest.cwd_by_command.get("cargo test").map(String::as_str),
+        Some("/src/dropterm"),
+        "the commit records the command's working directory"
+    );
+}
+
+#[test]
+fn a_commit_hands_the_store_the_command_and_its_cwd() {
+    let mut suggest = adopted();
+    step(
+        &Observation {
+            before_cursor: "$ just check",
+            cursor_column: 12,
+            ..obs()
+        },
+        &mut suggest,
+    );
+    step(
+        &Observation {
+            foreground_child: true,
+            working_cwd: Some("/src/dropterm"),
+            ..obs()
+        },
+        &mut suggest,
+    );
+    assert_eq!(
+        suggest.take_store_commit(),
+        Some(("just check".to_string(), Some("/src/dropterm".to_string()))),
+        "the persistence cue carries the command and its context"
+    );
+    assert_eq!(suggest.take_store_commit(), None, "the handoff is one-shot");
+}
+
+#[test]
+fn the_store_round_trips_a_restart_with_order_and_context() {
+    let mut store = HistoryStore::new();
+    commit_store(&mut store, "cargo test", Some("/src/dropterm"));
+    commit_store(&mut store, "just check", Some("/just"));
+    commit_store(&mut store, "ls", None);
+    let text = history_store_text(&store).expect("the store serializes");
+    let parsed = parse_history_store(&text).expect("the store parses back");
+    assert_eq!(parsed.version, HISTORY_STORE_VERSION);
+    let mut revived = Suggest::new();
+    revived.seed_history_contexted(
+        parsed
+            .entries
+            .into_iter()
+            .map(|entry| (entry.command, entry.cwd)),
+    );
+    assert_eq!(
+        revived.ring.iter().map(String::as_str).collect::<Vec<_>>(),
+        vec!["cargo test", "just check", "ls"],
+        "the revived ring keeps the store's order"
+    );
+    assert_eq!(
+        revived.cwd_by_command.get("cargo test").map(String::as_str),
+        Some("/src/dropterm"),
+        "the context rides through the restart"
+    );
+    assert!(
+        !revived.cwd_by_command.contains_key("ls"),
+        "a contextless entry stays contextless"
+    );
+}
+
+#[test]
+fn the_store_rejects_garbage_and_wrong_versions() {
+    assert_eq!(parse_history_store("not ron at all"), None);
+    let wrong = HistoryStore {
+        version: HISTORY_STORE_VERSION + 1,
+        ..HistoryStore::new()
+    };
+    let text = history_store_text(&wrong).expect("serializes");
+    assert_eq!(
+        parse_history_store(&text),
+        None,
+        "an unknown version never loads"
+    );
+}
+
+#[test]
+fn the_cap_and_dedupe_hold_with_context_present() {
+    let mut suggest = Suggest::new();
+    suggest.seed_history_contexted([
+        ("ls".to_string(), Some("/a".to_string())),
+        ("cd".to_string(), Some("/b".to_string())),
+    ]);
+    // A retype promotes the command and moves its context — one cwd
+    // per command, the most recent.
+    suggest.seed_history_contexted([("ls".to_string(), Some("/c".to_string()))]);
+    assert_eq!(
+        suggest.ring.iter().map(String::as_str).collect::<Vec<_>>(),
+        vec!["cd", "ls"],
+        "the retype promoted, never duplicated"
+    );
+    assert_eq!(
+        suggest.cwd_by_command.get("ls").map(String::as_str),
+        Some("/c")
+    );
+    assert_eq!(
+        suggest.cwd_by_command.get("cd").map(String::as_str),
+        Some("/b")
+    );
+    // The cap: the overflow evicts the oldest seats and their
+    // contexts die with them.
+    let overflow: Vec<(String, Option<String>)> = (1..=RING_CAP)
+        .map(|i| (format!("cmd-{i}"), Some(format!("/dir-{i}"))))
+        .collect();
+    suggest.seed_history_contexted(overflow);
+    assert_eq!(suggest.ring.len(), RING_CAP);
+    assert!(
+        !suggest.cwd_by_command.contains_key("cd"),
+        "the evicted entry's context died with its seat"
+    );
+    assert!(!suggest.cwd_by_command.contains_key("ls"));
+    assert_eq!(suggest.ring.front().map(String::as_str), Some("cmd-1"));
+    assert_eq!(
+        suggest.cwd_by_command.get("cmd-256").map(String::as_str),
+        Some("/dir-256")
+    );
+}
+
+#[test]
+fn history_context_off_returns_the_recency_only_ring() {
+    let mut suggest = adopted();
+    step(
+        &Observation {
+            before_cursor: "$ git stash",
+            cursor_column: 11,
+            ..obs()
+        },
+        &mut suggest,
+    );
+    step(
+        &Observation {
+            foreground_child: true,
+            working_cwd: Some("/src/dropterm"),
+            history_context: false,
+            ..obs()
+        },
+        &mut suggest,
+    );
+    assert_eq!(
+        suggest.ring.back().map(String::as_str),
+        Some("git stash"),
+        "the ring still records, recency-only"
+    );
+    assert!(suggest.cwd_by_command.is_empty(), "no context captured");
+    assert_eq!(suggest.take_store_commit(), None, "no persistence cue");
+}
+
+// --- the context-first ranking (suggest-depth, SP-D3) ---
+
+/// An anchored suggest seeded with mixed contexts: `git status` ran
+/// in /a (oldest), `git pull` in /b, `git push` in /a, and `git log`
+/// contextless (newest overall — so a recency-only walk answers
+/// `log`, a context-first one `push` from /a).
+fn context_suggest() -> Suggest {
+    let mut suggest = Suggest::new();
+    let settle = Observation {
+        before_cursor: "$ ",
+        cursor_column: 2,
+        fresh_prompt: true,
+        ..obs()
+    };
+    step(&settle, &mut suggest);
+    suggest.seed_history_contexted([
+        ("git status".to_string(), Some("/a".to_string())),
+        ("git pull".to_string(), Some("/b".to_string())),
+        ("git push".to_string(), Some("/a".to_string())),
+        ("git log".to_string(), None),
+    ]);
+    suggest
+}
+
+/// The menu's history rows under a working observation at "$ git"
+/// in /a.
+fn context_history_rows(suggest: &Suggest, o: &Observation<'_>) -> Vec<String> {
+    candidates("git", suggest, o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::History)
+        .map(|row| row.label)
+        .collect()
+}
+
+#[test]
+fn menu_history_ranks_cwd_matches_first_recency_among_equals() {
+    let suggest = context_suggest();
+    let o = Observation {
+        before_cursor: "$ git",
+        cursor_column: 5,
+        working_cwd: Some("/a"),
+        ..obs()
+    };
+    assert_eq!(
+        context_history_rows(&suggest, &o),
+        vec![
+            "git push".to_string(),
+            "git status".to_string(),
+            "git log".to_string(),
+            "git pull".to_string(),
+        ],
+        "the /a entries lead (recency among them), then the rest recency-first"
+    );
+}
+
+#[test]
+fn the_ghosts_history_choice_agrees_with_the_menus_first_row() {
+    let mut suggest = context_suggest();
+    let o = Observation {
+        before_cursor: "$ git",
+        cursor_column: 5,
+        working_cwd: Some("/a"),
+        ..obs()
+    };
+    let showing = step(&o, &mut suggest).expect("history answers");
+    assert_eq!(
+        showing.suffix, " push",
+        "the cwd-matching entry wins the ghost"
+    );
+    let rows = context_history_rows(&suggest, &o);
+    assert_eq!(
+        rows.first().map(String::as_str),
+        Some("git push"),
+        "the ghost's single choice is the menu's first history row"
+    );
+}
+
+// --- the match ladder (suggest-depth, SP-D4) ---
+
+/// The menu's history rows for a typed segment, labels only.
+fn ladder_history_rows(suggest: &Suggest, o: &Observation<'_>, typed: &str) -> Vec<String> {
+    candidates(typed, suggest, o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::History)
+        .map(|row| row.label)
+        .collect()
+}
+
+#[test]
+fn the_ladder_orders_exact_cs_exact_ci_prefix_then_fuzzy() {
+    let mut suggest = Suggest::new();
+    // Oldest first: a fuzzy-only shape, an exact-ci twin, a prefix
+    // extension, and the exact-cs entry itself.
+    suggest.seed_history([
+        "cargo".to_string(),
+        "CrGO".to_string(),
+        "crgo-test".to_string(),
+        "crgo".to_string(),
+    ]);
+    let o = Observation {
+        before_cursor: "$ crgo",
+        cursor_column: 6,
+        ..obs()
+    };
+    let rows = candidates("crgo", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::History)
+        .map(|row| (row.label, row.suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![
+            ("crgo".to_string(), String::new()),
+            ("CrGO".to_string(), String::new()),
+            ("crgo-test".to_string(), "-test".to_string()),
+            ("cargo".to_string(), String::new()),
+        ],
+        "exact-cs leads exact-ci leads prefix, fuzzy last — and a row that does not cs-extend the line carries no suffix (the honest-write rule)"
+    );
+}
+
+#[test]
+fn fuzzy_rows_order_by_descending_score_not_recency() {
+    let mut suggest = Suggest::new();
+    // Recency answers clock first; the scorer's contiguous `lk` in
+    // slack beats the gapped one in clock (the record's consecutive-
+    // run bonus and gap penalties), so score order must win.
+    suggest.seed_history(["hat".to_string(), "cart".to_string()]);
+    let o = Observation {
+        before_cursor: "$ at",
+        cursor_column: 4,
+        ..obs()
+    };
+    assert_eq!(
+        ladder_history_rows(&suggest, &o, "at"),
+        vec!["hat".to_string(), "cart".to_string()]
+    );
+}
+
+#[test]
+fn punctuation_only_queries_never_fuzz() {
+    let mut suggest = Suggest::new();
+    suggest.seed_history(["rm -rf /tmp".to_string(), "--flag x".to_string()]);
+    let o = Observation {
+        before_cursor: "$ -",
+        cursor_column: 3,
+        ..obs()
+    };
+    assert_eq!(
+        ladder_history_rows(&suggest, &o, "-"),
+        vec!["--flag x".to_string()],
+        "the punctuation gate keeps rm -rf out of the fuzzy rung (a subsequence of one dash is noise)"
+    );
+}
+
+#[test]
+fn the_fuzzy_toggle_restores_the_prefix_ladder() {
+    let mut suggest = Suggest::new();
+    suggest.seed_history(["hat".to_string(), "atlas".to_string(), "cart".to_string()]);
+    let on = Observation {
+        before_cursor: "$ at",
+        cursor_column: 4,
+        ..obs()
+    };
+    assert_eq!(
+        ladder_history_rows(&suggest, &on, "at"),
+        vec!["atlas".to_string(), "hat".to_string(), "cart".to_string()],
+        "the prefix rung stays ahead of the fuzzy rows while the toggle is on"
+    );
+    let off = Observation {
+        before_cursor: "$ at",
+        cursor_column: 4,
+        menu_fuzzy: false,
+        ..obs()
+    };
+    assert_eq!(
+        ladder_history_rows(&suggest, &off, "at"),
+        vec!["atlas".to_string()],
+        "off removes the fuzzy rung alone — exact and prefix rows stay"
+    );
+}
+
+// --- the env-var tier (suggest-depth, SP-D5) ---
+
+/// A tiny spawn-truth name set for the env tier's pins.
+static ENV_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    vec![
+        "HOME".to_string(),
+        "HOSTNAME".to_string(),
+        "PATH".to_string(),
+    ]
+});
+
+fn env_obs(before_cursor: &'static str, column: usize) -> Observation<'static> {
+    Observation {
+        before_cursor,
+        cursor_column: column,
+        env_names: &ENV_NAMES,
+        ..obs()
+    }
+}
+
+#[test]
+fn env_fragments_complete_at_the_argument_position() {
+    let suggest = adopted();
+    let o = env_obs("$ echo $HO", 10);
+    let mut ghost = adopted();
+    let showing = step(&o, &mut ghost).expect("the env tier answers");
+    assert_eq!(showing.suffix, "ME", "$HO ghosts to the plain $HOME form");
+    let rows = candidates("echo $HO", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Env)
+        .map(|row| (row.label, row.suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![
+            ("$HOME".to_string(), "ME".to_string()),
+            ("$HOSTNAME".to_string(), "STNAME".to_string()),
+        ],
+        "the ladder over the names, each row carrying its append-only suffix"
+    );
+}
+
+#[test]
+fn env_fragments_complete_at_the_command_position() {
+    let suggest = adopted();
+    let o = env_obs("$ $HO", 5);
+    let rows = candidates("$HO", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Env)
+        .map(|row| row.label)
+        .collect::<Vec<_>>();
+    assert_eq!(rows, vec!["$HOME".to_string(), "$HOSTNAME".to_string()]);
+}
+
+#[test]
+fn the_braced_fragment_completes_the_closed_name_form() {
+    let suggest = adopted();
+    let o = env_obs("$ echo ${HO", 11);
+    let mut ghost = adopted();
+    let showing = step(&o, &mut ghost).expect("the env tier answers");
+    assert_eq!(
+        showing.suffix, "ME}",
+        "${{HO}} ghosts to the closed ${{HOME}} form"
+    );
+    let rows = candidates("echo ${HO", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Env)
+        .map(|row| (row.label, row.suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![
+            ("${HOME}".to_string(), "ME}".to_string()),
+            ("${HOSTNAME}".to_string(), "STNAME}".to_string()),
+        ],
+        "the braced form closes itself — the ${{name}} replacement, append-only"
+    );
+}
+
+#[test]
+fn env_rows_stay_silent_over_ssh() {
+    let suggest = adopted();
+    let o = Observation {
+        paths_eligible: false,
+        ..env_obs("$ echo $HO", 10)
+    };
+    assert!(
+        candidates("echo $HO", &suggest, &o)
+            .into_iter()
+            .all(|row| row.source != SuggestionSource::Env),
+        "the wrong machine's env is silence (the shared spawn gate)"
+    );
+}
+
+// --- the live-prompt gates (rich-input RI-3; the overlay lane's
+// --- from suggest-overlay SO-7): unsure hides ---
+
+fn live_gates() -> OverlayGates {
+    OverlayGates {
+        focused: true,
+        no_foreground_child: true,
+        at_bottom: true,
+        prompt_detection: PromptDetection::Live,
+    }
+}
+
+#[test]
+fn every_gate_passing_makes_the_overlays_live() {
+    assert!(overlays_live(&live_gates()));
+}
+
+#[test]
+fn a_foreground_child_stands_the_overlays_aside() {
+    let gates = OverlayGates {
+        no_foreground_child: false,
+        ..live_gates()
+    };
+    assert!(!overlays_live(&gates));
+}
+
+#[test]
+fn an_unfocused_or_scrolled_view_stands_the_overlays_aside() {
+    let unfocused = OverlayGates {
+        focused: false,
+        ..live_gates()
+    };
+    assert!(!overlays_live(&unfocused));
+
+    let scrolled = OverlayGates {
+        at_bottom: false,
+        ..live_gates()
+    };
+    assert!(!overlays_live(&scrolled));
+}
+
+#[test]
+fn an_unsure_prompt_hides_the_overlays() {
+    // The default-hide ruling: a missed overlay costs richness, a
+    // wrongly-shown overlay can insert into a program's input —
+    // every other gate may hold, unsure alone stands the overlays
+    // aside.
+    let gates = OverlayGates {
+        prompt_detection: PromptDetection::Unsure,
+        ..live_gates()
+    };
+    assert!(!overlays_live(&gates));
+}
+
+// --- Tab's fill while the menu shows (suggest-parity; on the overlay
+// --- lane from suggest-overlay SO-3, each tier at its own anchor SO-4b) ---
+
+/// A menu row as the fill reads it: the label and its tier.
+fn fill_row(label: &str, source: SuggestionSource) -> MenuCandidate {
+    MenuCandidate {
+        label: label.to_string(),
+        suffix: String::new(),
+        description: None,
+        source,
+    }
+}
+
+#[test]
+fn the_tab_fill_extends_the_lcp_else_cycles() {
+    use super::{TabFill, tab_fill};
+    use SuggestionSource::Catalog;
+
+    // The LCP of the case-sensitive prefix rows extends "gi" (the
+    // rows that share it — gimp diverges and would cap the LCP at
+    // the query itself, the Cycle case below).
+    let rows = vec![fill_row("git", Catalog), fill_row("git-status", Catalog)];
+    assert_eq!(
+        tab_fill(&rows, "gi"),
+        TabFill::Insert {
+            beyond: "t".to_string(),
+            close: false
+        }
+    );
+    // One row left standing closes the menu.
+    assert_eq!(
+        tab_fill(&rows, "git-st"),
+        TabFill::Insert {
+            beyond: "atus".to_string(),
+            close: true
+        }
+    );
+    // No common extension: cycle.
+    assert_eq!(
+        tab_fill(&[fill_row("git", Catalog), fill_row("gimp", Catalog)], "gi"),
+        TabFill::Cycle
+    );
+    // Case-sensitive: a capital row never fills a lowercase query.
+    assert_eq!(
+        tab_fill(&[fill_row("Git", Catalog), fill_row("Gimp", Catalog)], "gi"),
+        TabFill::Cycle
+    );
+    // No prefix rows at all: cycle.
+    assert_eq!(
+        tab_fill(&[fill_row("cargo", Catalog)], "gi"),
+        TabFill::Cycle
+    );
+    // A line-equal row's empty continuation poisons the common
+    // prefix: Tab over an already-filled line cycles, never grows.
+    assert_eq!(tab_fill(&rows, "git"), TabFill::Cycle);
+}
+
+#[test]
+fn the_fill_anchors_a_path_row_at_the_tokens_final_component() {
+    use super::{TabFill, tab_fill};
+    use SuggestionSource::Path;
+
+    // A path row's label is the bare listing entry, so the token is
+    // never its prefix: the row reads past the token's final
+    // component.
+    assert_eq!(
+        tab_fill(&[fill_row("Documents/", Path)], "cd ~/Doc"),
+        TabFill::Insert {
+            beyond: "uments/".to_string(),
+            close: true
+        }
+    );
+    // Two rows fill their shared component, and the menu stands.
+    assert_eq!(
+        tab_fill(
+            &[
+                fill_row("Documents/", Path),
+                fill_row("Documentaries/", Path)
+            ],
+            "cd ~/Docum"
+        ),
+        TabFill::Insert {
+            beyond: "ent".to_string(),
+            close: false
+        }
+    );
+    // The bare `~` root: the empty component, the whole entry the
+    // continuation.
+    assert_eq!(
+        tab_fill(&[fill_row(".config/", Path)], "ls ~"),
+        TabFill::Insert {
+            beyond: ".config/".to_string(),
+            close: true
+        }
+    );
+    // Control: two entries sharing nothing past the component fill
+    // nothing.
+    assert_eq!(
+        tab_fill(
+            &[fill_row("Documents/", Path), fill_row("Downloads/", Path)],
+            "cd ~/Do"
+        ),
+        TabFill::Cycle
+    );
+}
+
+#[test]
+fn the_fill_anchors_a_history_row_at_the_whole_typed_segment() {
+    use super::{TabFill, tab_fill};
+    use SuggestionSource::History;
+
+    let rows = vec![
+        fill_row("cd src", History),
+        fill_row("cd src-cache", History),
+    ];
+    assert_eq!(
+        tab_fill(&rows, "cd s"),
+        TabFill::Insert {
+            beyond: "rc".to_string(),
+            close: false
+        }
+    );
+    assert_eq!(
+        tab_fill(&rows, "cd src-ca"),
+        TabFill::Insert {
+            beyond: "che".to_string(),
+            close: true
+        },
+        "the row the line outgrew contributes nothing"
+    );
+}
+
+#[test]
+fn the_fill_never_reinserts_the_typed_words_of_a_history_row() {
+    // The grow-the-line shape (the owner's 2026-11-24 report): a
+    // history row read past the token re-inserted the words already
+    // typed (`cd` Tab → `cd cd`). The whole segment is its anchor.
+    use super::{TabFill, tab_fill};
+    use SuggestionSource::History;
+
+    assert_eq!(
+        tab_fill(&[fill_row("cd", History)], "cd"),
+        TabFill::Cycle,
+        "a line-equal row has nothing to append"
+    );
+    assert_eq!(
+        tab_fill(&[fill_row("cd src", History)], "cd"),
+        TabFill::Insert {
+            beyond: " src".to_string(),
+            close: true
+        }
+    );
+}
+
+// --- the path rows: `./` and `../` leave every listing (suggest-overlay, SO-1) ---
+
+#[test]
+fn the_menu_path_tier_never_offers_the_dot_chain() {
+    // `.` and `..` are dot-prefixed names like any other: behind a
+    // non-dot component they hide, and no listing offers `./` or
+    // `../`.
+    let entries = listing(&[(".", true), ("..", true), ("src", true)]);
+    let suggest = adopted();
+    let o = Observation {
+        path_listing: Some(&entries),
+        before_cursor: "$ ~/",
+        cursor_column: 4,
+        ..obs()
+    };
+    let rows = candidates("~/", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Path)
+        .map(|row| (row.label, row.suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![("src/".to_string(), "src/".to_string())],
+        "no `./` and no `../` row; an empty component's suffix is the whole entry"
+    );
+}
+
+#[test]
+fn the_ghost_path_tier_is_silent_on_dotdot_over_an_empty_listing() {
+    // The engine's listing for an empty directory is empty
+    // (`an_empty_directory_lists_nothing`), so `~/..` has nothing to
+    // match. Control: one entry extending the `..` still answers,
+    // so the silence is the listing's, not a dead provider.
+    let mut suggest = adopted();
+    let empty: Vec<(String, bool)> = Vec::new();
+    let o = Observation {
+        path_listing: Some(&empty),
+        before_cursor: "$ ~/..",
+        cursor_column: 6,
+        ..obs()
+    };
+    assert_eq!(
+        step(&o, &mut suggest),
+        None,
+        "`~/..` ghosts nothing over an empty listing"
+    );
+    let entries = listing(&[("..cache", true)]);
+    let showing = step_path("~/..", Some(&entries), &mut suggest)
+        .expect("a real entry extending the `..` still ghosts");
+    assert_eq!(showing.suffix, "cache/");
+}
+
+#[test]
+fn the_dotfile_rule_stands_for_ordinary_dotfiles() {
+    let entries = listing(&[(".hidden", false), ("readme", false)]);
+    let suggest = adopted();
+    let o = Observation {
+        path_listing: Some(&entries),
+        before_cursor: "$ ~/r",
+        cursor_column: 5,
+        ..obs()
+    };
+    let rows = candidates("~/r", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Path)
+        .map(|row| row.label)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec!["readme".to_string()],
+        "an ordinary dotfile hides behind a non-dot component"
+    );
+    // Control: the dot-prefixed component is what shows it.
+    let dot = Observation {
+        path_listing: Some(&entries),
+        before_cursor: "$ ~/.",
+        cursor_column: 4,
+        ..obs()
+    };
+    let rows = candidates("~/.", &suggest, &dot)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Path)
+        .map(|row| row.label)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![".hidden".to_string()],
+        "the typed dot shows the dotfile"
+    );
+}
+
+#[test]
+fn the_path_tier_widens_ci_and_fuzzy() {
+    let entries = listing(&[("slt-old", false), ("slack.txt", false)]);
+    let suggest = adopted();
+    let o = Observation {
+        path_listing: Some(&entries),
+        before_cursor: "$ ~/slt",
+        cursor_column: 7,
+        ..obs()
+    };
+    let rows = candidates("~/slt", &suggest, &o)
+        .into_iter()
+        .filter(|row| row.source == SuggestionSource::Path)
+        .map(|row| (row.label, row.suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![
+            ("slt-old".to_string(), "-old".to_string()),
+            ("slack.txt".to_string(), String::new()),
+        ],
+        "the path tier rides the same ladder — the fuzzy entry lists but never carries a suffix"
+    );
+}
+
+#[test]
+fn ranking_without_context_falls_back_to_recency_only() {
+    let suggest = context_suggest();
+    let recency = vec![
+        "git log".to_string(),
+        "git push".to_string(),
+        "git pull".to_string(),
+        "git status".to_string(),
+    ];
+    // No readable cwd: today's walk exactly.
+    let unreadable = Observation {
+        before_cursor: "$ git",
+        cursor_column: 5,
+        ..obs()
+    };
+    assert_eq!(context_history_rows(&suggest, &unreadable), recency);
+    // The toggle off: recency-only even with the cwd known.
+    let off = Observation {
+        before_cursor: "$ git",
+        cursor_column: 5,
+        working_cwd: Some("/a"),
+        history_context: false,
+        ..obs()
+    };
+    assert_eq!(context_history_rows(&suggest, &off), recency);
+}
+
 // --- the menu's full candidate collection (suggest-menu) ---
 
 #[test]
@@ -2755,12 +3661,11 @@ fn open_lands_the_collection_in_source_order_and_declines_an_empty_one() {
 }
 
 #[test]
-fn move_clamps_at_the_edges_and_the_scroll_window_follows() {
-    // Ten rows over the eight-row budget (OQ-2, locked): walking
-    // past the bottom clamps at the last row while the scroll
-    // window follows (the selection always visible), and walking
-    // past the top clamps at the first with the window back at the
-    // top.
+fn move_wraps_at_both_ends_and_the_scroll_window_follows() {
+    // Warp's completions menu cycles (suggest-parity spec, its
+    // `cycle = true`): up from the first row lands on the last, down
+    // from the last lands on the first — the clamp is gone — and
+    // the scroll window follows so the selection stays visible.
     let rows: Vec<MenuCandidate> = (0..10)
         .map(|i| MenuCandidate {
             label: format!("row-{i}"),
@@ -2771,32 +3676,159 @@ fn move_clamps_at_the_edges_and_the_scroll_window_follows() {
         .collect();
     let mut menu = MenuState::new();
     menu.open(rows);
-    for _ in 0..12 {
-        menu.press(MenuKey::Down);
-    }
-    assert_eq!(menu.selected(), 9, "clamped at the last row");
+    menu.press(MenuKey::Up, "", MENU_VISIBLE_ROWS);
+    assert_eq!(menu.selected(), 9, "up from the first wraps to the last");
     assert_eq!(menu.scroll(), 2, "the window follows: rows 2..10 visible");
+    menu.press(MenuKey::Down, "", MENU_VISIBLE_ROWS);
+    assert_eq!(menu.selected(), 0, "down from the last wraps to the first");
+    assert_eq!(menu.scroll(), 0);
     for _ in 0..12 {
-        menu.press(MenuKey::Up);
+        menu.press(MenuKey::Down, "", MENU_VISIBLE_ROWS);
+    }
+    assert_eq!(menu.selected(), 2, "a longer walk cycles: 12 mod 10");
+    assert_eq!(
+        menu.scroll(),
+        0,
+        "a mid-list selection keeps the window at the top"
+    );
+    for _ in 0..12 {
+        menu.press(MenuKey::Up, "", MENU_VISIBLE_ROWS);
     }
     assert_eq!(menu.selected(), 0);
     assert_eq!(menu.scroll(), 0);
 }
 
 #[test]
+fn the_row_height_is_a_fraction_of_the_cell_that_doubles_with_it() {
+    use super::{menu_hint_height, menu_row_height};
+
+    for cell_h in [12., 20., 26.5] {
+        let comfortable = menu_row_height(cell_h, false);
+        let compact = menu_row_height(cell_h, true);
+        assert!(
+            compact < comfortable,
+            "compact rows are the tighter density at cell {cell_h}"
+        );
+        assert!(
+            comfortable >= 2. * cell_h,
+            "a comfortable row holds its two text lines"
+        );
+        assert!(
+            compact >= cell_h && comfortable < 3. * cell_h,
+            "one line and its padding, never a third"
+        );
+        // The scaling pin: every vertical size doubles when the cell
+        // does.
+        assert_eq!(menu_row_height(2. * cell_h, false), 2. * comfortable);
+        assert_eq!(menu_row_height(2. * cell_h, true), 2. * compact);
+        assert_eq!(menu_hint_height(2. * cell_h), 2. * menu_hint_height(cell_h));
+    }
+}
+
+#[test]
+fn the_row_budget_caps_at_eight_half_the_pane_and_never_below_one() {
+    use super::{MENU_VISIBLE_ROWS, menu_visible_rows};
+
+    // A tall pane: the ceiling alone.
+    assert_eq!(menu_visible_rows(2000., 45., 0.), MENU_VISIBLE_ROWS);
+    assert_eq!(
+        menu_visible_rows(720., 45., 0.),
+        8,
+        "exactly eight fit a 720 px half"
+    );
+    // About half the pane: the rest of the rows scroll.
+    assert_eq!(
+        menu_visible_rows(600., 45., 0.),
+        6,
+        "300 px over 45 px rows"
+    );
+    assert_eq!(menu_visible_rows(100., 45., 0.), 1);
+    // The hint line is paid for first.
+    assert_eq!(menu_visible_rows(600., 45., 25.), 6);
+    assert_eq!(menu_visible_rows(300., 45., 25.), 2);
+    assert_eq!(
+        menu_visible_rows(50., 45., 25.),
+        1,
+        "nothing fits: one row still shows"
+    );
+    // A pane without the room for a row, or a hint taller than the
+    // half: never below one.
+    assert_eq!(menu_visible_rows(40., 45., 0.), 1);
+    assert_eq!(menu_visible_rows(40., 45., 60.), 1);
+    // Control: the budget follows the cell, through the row height.
+    let compact = |pane_h: f32| menu_visible_rows(pane_h, menu_row_height(20., true), 0.);
+    assert_eq!(compact(600.), 12.min(MENU_VISIBLE_ROWS));
+    assert_eq!(compact(200.), 4);
+}
+
+#[test]
+fn the_scroll_window_follows_the_budget_it_is_given() {
+    // The row budget is the pane's (suggest-overlay SO-10), handed
+    // to the press: with three rows to show, the window keeps the
+    // selection inside those three.
+    let rows: Vec<MenuCandidate> = (0..10)
+        .map(|i| MenuCandidate {
+            label: format!("row-{i}"),
+            suffix: format!("-{i}"),
+            description: None,
+            source: SuggestionSource::Specs,
+        })
+        .collect();
+    let mut menu = MenuState::new();
+    menu.open(rows);
+    menu.press(MenuKey::Up, "", 3);
+    assert_eq!(menu.selected(), 9, "up from the first wraps to the last");
+    assert_eq!(
+        menu.scroll(),
+        7,
+        "the window follows a budget of three: rows 7..10 visible"
+    );
+    menu.press(MenuKey::Down, "", 3);
+    assert_eq!(menu.selected(), 0);
+    assert_eq!(menu.scroll(), 0);
+    for _ in 0..4 {
+        menu.press(MenuKey::Down, "", 3);
+    }
+    assert_eq!(menu.selected(), 4);
+    assert_eq!(
+        menu.scroll(),
+        2,
+        "the fifth row: the window starts at row two"
+    );
+}
+
+#[test]
+fn an_empty_menu_declines_navigation() {
+    // The empty-menu decline (suggest-parity spec): a spent menu —
+    // open implies non-empty rows, so only a closed one carries an
+    // empty set — answers Noop to every navigation and stays closed.
+    let mut menu = MenuState::new();
+    menu.press(MenuKey::Up, "", MENU_VISIBLE_ROWS);
+    menu.press(MenuKey::Down, "", MENU_VISIBLE_ROWS);
+    assert!(!menu.is_open());
+    assert_eq!(menu.selected(), 0);
+    assert_eq!(menu.scroll(), 0);
+}
+
+#[test]
 fn accept_returns_only_the_selected_suffix_then_closes() {
-    // The accept's whole payload is the suffix string — the exact
+    // The accept's whole payload is the outcome's suffix — the exact
     // bytes input_no_scroll writes; the label never reaches the
     // PTY. After the accept the menu is closed and spent.
     let mut menu = MenuState::new();
     menu.open(menu_rows(&[("git status", "atus"), ("stash", "ash")]));
-    menu.press(MenuKey::Down);
-    assert_eq!(menu.press(MenuKey::Accept).as_deref(), Some("ash"));
+    menu.press(MenuKey::Down, "", MENU_VISIBLE_ROWS);
+    assert_eq!(
+        menu.press(MenuKey::Accept, "git st", MENU_VISIBLE_ROWS),
+        MenuOutcome::Accepted {
+            suffix: "ash ".to_string()
+        }
+    );
     assert!(!menu.is_open());
     assert!(menu.rows().is_empty());
     assert_eq!(
-        menu.press(MenuKey::Accept),
-        None,
+        menu.press(MenuKey::Accept, "git st", MENU_VISIBLE_ROWS),
+        MenuOutcome::Noop,
         "a closed menu accepts nothing"
     );
 }
@@ -2808,8 +3840,61 @@ fn any_other_key_closes_the_menu() {
     // through the normal handler (the widget's routing, Task 3).
     let mut menu = MenuState::new();
     menu.open(menu_rows(&[("stash", "ash")]));
-    assert_eq!(menu.press(MenuKey::Other), None);
+    assert_eq!(
+        menu.press(MenuKey::Other, "", MENU_VISIBLE_ROWS),
+        MenuOutcome::Noop
+    );
     assert!(!menu.is_open());
+}
+
+#[test]
+fn enter_on_an_equal_line_executes_instead_of_accepting() {
+    // Warp's two-stage Enter (suggest-parity spec): the typed line
+    // already equals the selection — nothing to write — so the press
+    // yields Execute: close, write nothing, the caller forwards the
+    // Enter bytes and the command runs. The directory-slash rule
+    // tolerates the trailing slash: `dir` against a selected `dir/`
+    // is equal too.
+    let mut menu = MenuState::new();
+    menu.open(menu_rows(&[("git status", ""), ("other", "")]));
+    assert_eq!(
+        menu.press(MenuKey::Accept, "git status", MENU_VISIBLE_ROWS),
+        MenuOutcome::Execute
+    );
+    assert!(!menu.is_open());
+    let mut menu = MenuState::new();
+    menu.open(menu_rows(&[("dir/", "/")]));
+    assert_eq!(
+        menu.press(MenuKey::Accept, "dir", MENU_VISIBLE_ROWS),
+        MenuOutcome::Execute,
+        "the slash tolerance"
+    );
+    assert!(!menu.is_open());
+}
+
+#[test]
+fn selected_equals_is_the_slash_tolerant_line_check() {
+    // The routing layer's pre-check (suggest-parity spec): the
+    // engine answers "does the typed line already equal the
+    // selection" without reaching into the rows — the exact rule the
+    // two-stage Enter's Execute outcome rides, slash tolerance
+    // included, and only the selected row's label ever counts.
+    let mut menu = MenuState::new();
+    menu.open(menu_rows(&[
+        ("git status", ""),
+        ("git status --short", " --short"),
+    ]));
+    assert!(menu.selected_equals("git status"));
+    assert!(
+        !menu.selected_equals("git status --short"),
+        "only the selected row's label counts"
+    );
+    menu.press(MenuKey::Down, "", MENU_VISIBLE_ROWS);
+    assert!(menu.selected_equals("git status --short"));
+    let mut menu = MenuState::new();
+    menu.open(menu_rows(&[("dir/", "/")]));
+    assert!(menu.selected_equals("dir"), "the slash tolerance");
+    assert!(!menu.selected_equals("dirt"), "a partial is not equal");
 }
 
 #[test]
@@ -4129,6 +5214,219 @@ name = "zzz-cached"
     );
 }
 
+// --- the corpus audit (suggest-depth, SP-D8) ---
+
+/// Warp's command-signatures coverage list, the audit's yardstick
+/// (suggest-depth spec, LG3): the pinned rev's 496 top-level command
+/// names, vendored offline with attribution.
+const WARP_CORPUS: &str = include_str!("../../../../../scripts/warp-corpus-coverage.txt");
+
+/// The audit's name view of a tier: the loader's own parse, so the
+/// audit and the runtime agree on what a command is.
+fn tier_names(text: &str) -> Vec<String> {
+    parse_completions(text)
+        .expect("the tier parses under the schema")
+        .into_iter()
+        .map(|command| command.name)
+        .collect()
+}
+
+/// The yardstick's names: the vendored list's non-comment lines.
+fn warp_corpus_names() -> Vec<String> {
+    WARP_CORPUS
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_corpus_audit_names_its_gaps_against_warp() {
+    // The audit (suggest-depth spec, LG3 / SP-D8): DropTerm's merged
+    // corpus — the core floor plus the extended tier, unique names —
+    // diffed against Warp's pinned corpus offline. The merged count,
+    // the coverage count, and the gap list itself are pinned: any
+    // corpus regeneration or yardstick drift names exactly what
+    // moved. The 98 gaps are shell builtins with nothing static to
+    // extract (cd, export, while …) and generator-only specs (php,
+    // composer …) — filling them wants generator support, recorded
+    // as the follow-up, never guessed here.
+    let mut merged: Vec<String> = tier_names(CORE_TIER);
+    merged.extend(tier_names(EXTENDED_TIER));
+    merged.sort();
+    merged.dedup();
+    // The extended tier ships duplicate top-level tables today
+    // (autojump, broot, ns — thrice — and swagger-typescript-api):
+    // 92 + 532 tables, 619 unique names. The extractor now dedupes
+    // at the source; the data collapses at the next regeneration
+    // (ask-first, the spec's own boundary) and this pin follows.
+    assert_eq!(merged.len(), 619, "the merged corpus's unique commands");
+
+    let warp = warp_corpus_names();
+    assert_eq!(warp.len(), 496, "the yardstick's commands");
+    let merged_set: std::collections::HashSet<&str> = merged.iter().map(String::as_str).collect();
+    let covered: Vec<&String> = warp
+        .iter()
+        .filter(|name| merged_set.contains(name.as_str()))
+        .collect();
+    assert_eq!(
+        covered.len(),
+        398,
+        "Warp's commands the merged corpus covers"
+    );
+    let gaps: Vec<String> = warp
+        .into_iter()
+        .filter(|name| !merged_set.contains(name.as_str()))
+        .collect();
+    assert_eq!(
+        gaps,
+        vec![
+            "ack",
+            "apt-get",
+            "aptitude",
+            "atlas",
+            "awk",
+            "az",
+            "cd",
+            "claude",
+            "cloudflared",
+            "codex",
+            "composer",
+            "copilot",
+            "cosign",
+            "create-video",
+            "dd",
+            "dirname",
+            "django-admin",
+            "dnf",
+            "do",
+            "doppler",
+            "dotslash",
+            "drush",
+            "elif",
+            "else",
+            "exec",
+            "expo",
+            "expo-cli",
+            "export",
+            "fastly",
+            "fig-teams@latest",
+            "flutter",
+            "fly",
+            "flyctl",
+            "for",
+            "fvm",
+            "gsutil",
+            "hasura",
+            "heroku",
+            "hub",
+            "hugo",
+            "if",
+            "index",
+            "ip",
+            "j",
+            "journalctl",
+            "kubecolor",
+            "mask",
+            "meteor",
+            "mise",
+            "mongocli",
+            "mpv",
+            "nano",
+            "nativescript",
+            "nocorrect",
+            "noglob",
+            "nylas",
+            "oc",
+            "okteto",
+            "openssl",
+            "pacman",
+            "paru",
+            "pass",
+            "php",
+            "pipenv",
+            "pprof",
+            "pscale",
+            "pulumi",
+            "pushd",
+            "rails",
+            "repeat",
+            "ros2",
+            "ruff",
+            "sdk",
+            "sfdx",
+            "shopify",
+            "source",
+            "st2",
+            "stripe",
+            "task",
+            "tcpdump",
+            "terragrunt",
+            "then",
+            "time",
+            "timedatectl",
+            "tns",
+            "tsh",
+            "twilio",
+            "until",
+            "vagrant",
+            "valet",
+            "vault",
+            "watch",
+            "webpack",
+            "while",
+            "wp",
+            "yay",
+            "yc",
+            "z",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>(),
+        "the audit names its gaps — builtins and generator-only specs, never a guess"
+    );
+}
+
+#[test]
+fn curated_entries_win_conflicts() {
+    // The overlay's conflict rule (suggest-depth spec, LG3): the
+    // user's curated entry replaces the extended tier's same-named
+    // command, and the embedded floor beats the extended tier —
+    // curation always wins over bulk.
+    let mut extended = parse_completions(EXTENDED_TIER).expect("the tier parses");
+    extended.truncate(3);
+    let sample = extended[0].name.clone();
+    let user = vec![SpecCommand {
+        name: sample.clone(),
+        ..extended[0].clone()
+    }];
+    // Distinct-by-construction: give the curated entry a sentinel
+    // description the tier's own entry does not carry.
+    let mut user = user;
+    user[0].description = Some("the curated verdict".to_string());
+    let merged = merge_tiers(&extended, user);
+    let winner = merged
+        .iter()
+        .find(|command| command.name == sample)
+        .expect("the conflicted name survives the merge");
+    assert_eq!(
+        winner.description.as_deref(),
+        Some("the curated verdict"),
+        "the user's curated entry replaced the tier's"
+    );
+    // The embedded floor's own names never yield to the tier either.
+    for builtin in builtin_specs() {
+        let still = merged
+            .iter()
+            .find(|command| command.name == builtin.name)
+            .expect("the floor's name survives");
+        assert_eq!(
+            still.description, builtin.description,
+            "the floor beats the tier"
+        );
+    }
+}
+
 #[test]
 fn the_command_counter_counts_only_top_level_tables() {
     // The caption's count (suggest-embed spec): one line opening a
@@ -4147,5 +5445,55 @@ fn the_command_counter_counts_only_top_level_tables() {
         count_commands(EXTENDED_TIER.as_bytes()),
         532,
         "the generated extended tier carries its census'd 532 commands"
+    );
+}
+
+// --- the segment carve (rich-input RI-8) ---
+
+#[test]
+fn the_carve_takes_the_last_segment_boundary() {
+    // Through substitutions, pipes, and `;`-chains: the cursor's own
+    // segment is what completes.
+    assert_eq!(super::current_segment("git sta"), "git sta");
+    assert_eq!(super::current_segment("cd a; gi"), "gi");
+    assert_eq!(super::current_segment("git status | gr"), "gr");
+    assert_eq!(super::current_segment("echo $(gi"), "gi");
+    assert_eq!(super::current_segment("echo $(git sta"), "git sta");
+    // Nested: the pipe inside the substitution splits the
+    // substitution's own segment.
+    assert_eq!(super::current_segment("echo $(git status | gr"), "gr");
+    // The second char of `||` rides the first.
+    assert_eq!(super::current_segment("a || b; gi"), "gi");
+}
+
+#[test]
+fn quotes_and_escapes_never_split_a_segment() {
+    // A boundary inside quotes or escaped is no boundary.
+    assert_eq!(super::current_segment("echo \"a;b\" gi"), "echo \"a;b\" gi");
+    assert_eq!(super::current_segment("echo 'a|b' | gr"), "gr");
+    assert_eq!(super::current_segment("echo \\; gi"), "echo \\; gi");
+    // A boundary after a closing quote still splits.
+    assert_eq!(super::current_segment("echo \"x\"; gi"), "gi");
+}
+
+#[test]
+fn the_seats_read_the_carved_segment() {
+    // The mid-pipeline acceptance, seat-level: the pipe's right
+    // side, the `;`-chain's tail, and the substitution's own line
+    // are all command positions.
+    assert!(super::is_command_position(super::current_segment(
+        "git status | gr"
+    )));
+    assert!(super::is_command_position(super::current_segment(
+        "cd a; gi"
+    )));
+    assert!(super::is_command_position(super::current_segment(
+        "echo $(gi"
+    )));
+    // The specs scope reads the segment's own first word — without
+    // the carve this would have read "echo".
+    assert_eq!(
+        super::completed_words(super::current_segment("echo $(git sta"))[0],
+        "git"
     );
 }
