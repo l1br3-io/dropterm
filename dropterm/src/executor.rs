@@ -5,6 +5,13 @@
 //! the two-surface show (measure, destroy, create shaped), in-place
 //! resize where GPUI allows it, recreate where it does not.
 //!
+//! Two translations sit behind [`Verdict`]. The layer-shell one is
+//! the layer surface's. The plain one is window mode's, and two
+//! verdicts run it: [`Verdict::PlainWindow`], a Wayland session
+//! without the layer-shell protocol, and [`Verdict::X11Window`], an
+//! X11 session. The window options, the show and hide translation,
+//! and the size memory are one code path for both backends.
+//!
 //! The decision layer runs unchanged from [`crate::core`]: this
 //! executor reconciles each intent against the surfaces it holds.
 //! GPUI's layer surfaces fix anchor, margins, layer, zone, and
@@ -414,10 +421,11 @@ struct LiveWindow {
 /// intent into ordered [`Action`]s under one of the two surface
 /// strategies the startup dispatch picked ([`Verdict`]): the
 /// layer-shell translation every walk pins today, or the plain
-/// xdg-toplevel translation a layer-shell-less session (GNOME)
-/// runs. One executor, two strategies — the window-content
-/// scaffolding, tabs, render, and destroy-on-hide lifecycle are the
-/// shell's, shared above this seam.
+/// toplevel translation that both window-mode verdicts run, on
+/// Wayland (a layer-shell-less session, GNOME) and on X11. One
+/// executor, two strategies — the window-content scaffolding, tabs,
+/// render, and destroy-on-hide lifecycle are the shell's, shared
+/// above this seam.
 #[derive(Debug)]
 pub(crate) struct GpuiExecutor {
     mode: Verdict,
@@ -465,8 +473,9 @@ impl GpuiExecutor {
 
     /// The executor for a dispatched surface strategy: the startup
     /// verdict threads straight through — `LayerShell` is the
-    /// layer translation's bare self, `PlainWindow` swaps every
-    /// layer-specific translation for its toplevel twin.
+    /// layer translation's bare self; either window-mode verdict
+    /// (`PlainWindow`, `X11Window`) swaps every layer-specific
+    /// translation for its toplevel twin.
     pub(crate) fn with_mode(mode: Verdict) -> Self {
         Self {
             mode,
@@ -538,16 +547,16 @@ impl GpuiExecutor {
     }
 
     /// Records a window's last live size at its destroy, for its next
-    /// show. Only the plain strategy keeps it: a layer surface has no
-    /// border to drag, so its size is never the user's. A zero width
-    /// or height is no size a window opens at.
+    /// show. Only window mode keeps it, on either backend: a layer
+    /// surface has no border to drag, so its size is never the user's.
+    /// A zero width or height is no size a window opens at.
     pub(crate) fn remember_window_size(&mut self, px: (u32, u32), geometry: Geometry) {
         if px.0 == 0 || px.1 == 0 {
             return;
         }
         match self.mode {
             Verdict::LayerShell => {}
-            Verdict::PlainWindow => {
+            Verdict::PlainWindow | Verdict::X11Window => {
                 self.remembered = Some(RememberedSize {
                     px,
                     height_percent: geometry.height_percent,
@@ -793,7 +802,7 @@ impl SurfaceExecutor for GpuiExecutor {
     fn execute(&mut self, intent: SurfaceIntent) -> Vec<Action> {
         match self.mode {
             Verdict::LayerShell => self.execute_layer_shell(intent),
-            Verdict::PlainWindow => self.execute_plain_window(intent),
+            Verdict::PlainWindow | Verdict::X11Window => self.execute_plain_window(intent),
         }
     }
 }
@@ -838,14 +847,15 @@ impl GpuiExecutor {
         }
     }
 
-    /// The plain-window translation (a layer-shell-less session,
-    /// GNOME today): show opens a normal toplevel at the configured
-    /// size and asks the platform for its focus, hide destroys, a
-    /// shape is one in-place resize — and the layer vocabulary has
-    /// no toplevel meaning, so its intents translate to nothing. The
-    /// measuring pass never runs here: the shell seeds the machine's
-    /// retained output at boot, so no `Measure` intent arrives; the
-    /// arm stays total (and silent) should one ever.
+    /// The plain-window translation (window mode: a layer-shell-less
+    /// Wayland session such as GNOME, or an X11 session): show opens
+    /// a normal toplevel at the configured size and asks the platform
+    /// for its focus, hide destroys, a shape is one in-place resize,
+    /// and the layer vocabulary has no toplevel meaning, so its
+    /// intents translate to nothing. The measuring pass never runs
+    /// here: the shell seeds the machine's retained output at boot,
+    /// so no `Measure` intent arrives; the arm stays total (and
+    /// silent) should one ever.
     fn execute_plain_window(&mut self, intent: SurfaceIntent) -> Vec<Action> {
         match intent {
             // The layer vocabulary has no toplevel meaning: no
@@ -1618,6 +1628,11 @@ mod tests {
 
     // --- the plain-window strategy (gnome-window Task 2) ---
 
+    /// Both window-mode verdicts. Every pin in this section runs under
+    /// each, because the executor routes them to one translation: a
+    /// verdict that drifted to the other translation fails its leg.
+    const WINDOW_MODES: [Verdict; 2] = [Verdict::PlainWindow, Verdict::X11Window];
+
     #[test]
     fn plain_show_opens_a_normal_window_of_the_configured_size_and_activates() {
         // The plain strategy's show: one open of a `WindowKind::Normal`
@@ -1626,45 +1641,47 @@ mod tests {
         // an explicit action, not an open-time flag (GPUI's wayland
         // backend ignores `WindowOptions.focus`; `activate_window`'s
         // xdg-activation token is the real path).
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let handle = SurfaceHandle::next();
-        let actions = exec.execute(SurfaceIntent::Show {
-            handle,
-            geometry: plain_geometry(),
-            output: (1280, 720),
-            layer: Layer::Overlay,
-            keyboard: KeyboardMode::Exclusive,
-            zone: ExclusiveZone::CoversReserved,
-        });
-        match actions.as_slice() {
-            [
-                Action::OpenShaped {
-                    handle: opened,
-                    options,
-                },
-                Action::Activate { handle: activated },
-            ] => {
-                assert_eq!(*opened, handle);
-                assert_eq!(*activated, handle);
-                // A Normal kind cannot carry anchor, margins, layer, or
-                // zone — the placement vocabulary exists only on the
-                // LayerShell variant, so the type pins the chunk's
-                // no-layer-commands boundary by construction.
-                assert!(matches!(options.kind, WindowKind::Normal));
-                let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
-                    panic!("the plain window carries windowed bounds");
-                };
-                // Full width (100%) has no explicit ask a toplevel can
-                // make — the whole output's width stands in for fill.
-                assert_eq!(bounds.size.width, px(1280.), "fill -> the output width");
-                assert_eq!(bounds.size.height, px(288.), "40% of 720");
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let handle = SurfaceHandle::next();
+            let actions = exec.execute(SurfaceIntent::Show {
+                handle,
+                geometry: plain_geometry(),
+                output: (1280, 720),
+                layer: Layer::Overlay,
+                keyboard: KeyboardMode::Exclusive,
+                zone: ExclusiveZone::CoversReserved,
+            });
+            match actions.as_slice() {
+                [
+                    Action::OpenShaped {
+                        handle: opened,
+                        options,
+                    },
+                    Action::Activate { handle: activated },
+                ] => {
+                    assert_eq!(*opened, handle);
+                    assert_eq!(*activated, handle);
+                    // A Normal kind cannot carry anchor, margins, layer, or
+                    // zone — the placement vocabulary exists only on the
+                    // LayerShell variant, so the type pins the chunk's
+                    // no-layer-commands boundary by construction.
+                    assert!(matches!(options.kind, WindowKind::Normal));
+                    let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+                        panic!("the plain window carries windowed bounds");
+                    };
+                    // Full width (100%) has no explicit ask a toplevel can
+                    // make — the whole output's width stands in for fill.
+                    assert_eq!(bounds.size.width, px(1280.), "fill -> the output width");
+                    assert_eq!(bounds.size.height, px(288.), "40% of 720");
+                }
+                other => panic!("the plain show opens then activates: {other:?}"),
             }
-            other => panic!("the plain show opens then activates: {other:?}"),
+            // The open's apply half: adoption re-points the handle.
+            let window = fake_window(21);
+            exec.adopt(handle, window);
+            assert_eq!(exec.window_of(handle), window);
         }
-        // The open's apply half: adoption re-points the handle.
-        let window = fake_window(21);
-        exec.adopt(handle, window);
-        assert_eq!(exec.window_of(handle), window);
     }
 
     #[test]
@@ -1721,17 +1738,19 @@ mod tests {
         // size and the percents it was read under, the executor opens
         // the next show under those percents at that size, not at the
         // percents' own.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        exec.remember_window_size((900, 500), plain_geometry());
-        assert_eq!(
-            plain_opened(
-                &mut exec,
-                plain_geometry(),
-                Layer::Overlay,
-                ExclusiveZone::CoversReserved
-            ),
-            Size::new(px(900.), px(500.))
-        );
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            exec.remember_window_size((900, 500), plain_geometry());
+            assert_eq!(
+                plain_opened(
+                    &mut exec,
+                    plain_geometry(),
+                    Layer::Overlay,
+                    ExclusiveZone::CoversReserved
+                ),
+                Size::new(px(900.), px(500.))
+            );
+        }
     }
 
     #[test]
@@ -1740,32 +1759,34 @@ mod tests {
         // wins over the size remembered before it. The decision reads
         // the percents alone, so it holds whether the window was shown
         // or hidden when the edit landed.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        exec.remember_window_size((900, 500), plain_geometry());
-        let mut taller = plain_geometry();
-        taller.height_percent = 60;
-        assert_eq!(
-            plain_opened(
-                &mut exec,
-                taller,
-                Layer::Overlay,
-                ExclusiveZone::CoversReserved
-            ),
-            Size::new(px(1280.), px(432.)),
-            "60% of 720 at full width: the edit's size, not the remembered one"
-        );
-        let mut narrower = plain_geometry();
-        narrower.width_percent = 50;
-        assert_eq!(
-            plain_opened(
-                &mut exec,
-                narrower,
-                Layer::Overlay,
-                ExclusiveZone::CoversReserved
-            ),
-            Size::new(px(640.), px(288.)),
-            "40% of 720 at half width"
-        );
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            exec.remember_window_size((900, 500), plain_geometry());
+            let mut taller = plain_geometry();
+            taller.height_percent = 60;
+            assert_eq!(
+                plain_opened(
+                    &mut exec,
+                    taller,
+                    Layer::Overlay,
+                    ExclusiveZone::CoversReserved
+                ),
+                Size::new(px(1280.), px(432.)),
+                "60% of 720 at full width: the edit's size, not the remembered one"
+            );
+            let mut narrower = plain_geometry();
+            narrower.width_percent = 50;
+            assert_eq!(
+                plain_opened(
+                    &mut exec,
+                    narrower,
+                    Layer::Overlay,
+                    ExclusiveZone::CoversReserved
+                ),
+                Size::new(px(640.), px(288.)),
+                "40% of 720 at half width"
+            );
+        }
     }
 
     #[test]
@@ -1773,20 +1794,22 @@ mod tests {
         // `edge` and `h_align` place a layer surface and feed no pixel
         // of a toplevel. An edit to either is no size ask, so it must
         // not throw away the size the user resized to.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        exec.remember_window_size((900, 500), plain_geometry());
-        let mut moved = plain_geometry();
-        moved.edge = Edge::Bottom;
-        moved.h_align = HAlign::Right;
-        assert_eq!(
-            plain_opened(
-                &mut exec,
-                moved,
-                Layer::Overlay,
-                ExclusiveZone::CoversReserved
-            ),
-            Size::new(px(900.), px(500.))
-        );
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            exec.remember_window_size((900, 500), plain_geometry());
+            let mut moved = plain_geometry();
+            moved.edge = Edge::Bottom;
+            moved.h_align = HAlign::Right;
+            assert_eq!(
+                plain_opened(
+                    &mut exec,
+                    moved,
+                    Layer::Overlay,
+                    ExclusiveZone::CoversReserved
+                ),
+                Size::new(px(900.), px(500.))
+            );
+        }
     }
 
     #[test]
@@ -1794,24 +1817,26 @@ mod tests {
         // A shape is an explicit size ask (a settings edit, a grab-bar
         // drag). The size remembered before it is spent, and the next
         // show is the percents' own until a hide reads the window anew.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        exec.remember_window_size((900, 500), plain_geometry());
-        exec.execute(SurfaceIntent::Shape {
-            handle: SurfaceHandle::next(),
-            geometry: plain_geometry(),
-            output: (1280, 720),
-            height: ShapeHeight::Percent,
-        });
-        assert_eq!(
-            plain_opened(
-                &mut exec,
-                plain_geometry(),
-                Layer::Overlay,
-                ExclusiveZone::CoversReserved
-            ),
-            Size::new(px(1280.), px(288.)),
-            "40% of 720 at full width: the percents' size"
-        );
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            exec.remember_window_size((900, 500), plain_geometry());
+            exec.execute(SurfaceIntent::Shape {
+                handle: SurfaceHandle::next(),
+                geometry: plain_geometry(),
+                output: (1280, 720),
+                height: ShapeHeight::Percent,
+            });
+            assert_eq!(
+                plain_opened(
+                    &mut exec,
+                    plain_geometry(),
+                    Layer::Overlay,
+                    ExclusiveZone::CoversReserved
+                ),
+                Size::new(px(1280.), px(288.)),
+                "40% of 720 at full width: the percents' size"
+            );
+        }
     }
 
     #[test]
@@ -1819,27 +1844,29 @@ mod tests {
         // `edge`, `h_align`, `layer`, and the zone `respect_panel`
         // resolves to are layer-shell placement. None is an input of a
         // toplevel's size, so every combination opens the same window.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let mut sizes = Vec::new();
-        for edge in [Edge::Top, Edge::Bottom] {
-            for h_align in [HAlign::Left, HAlign::Center, HAlign::Right] {
-                for layer in [Layer::Overlay, Layer::Top] {
-                    for zone in [ExclusiveZone::CoversReserved, ExclusiveZone::InsideReserved] {
-                        let geometry = Geometry {
-                            edge,
-                            h_align,
-                            ..plain_geometry()
-                        };
-                        sizes.push(plain_opened(&mut exec, geometry, layer, zone));
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let mut sizes = Vec::new();
+            for edge in [Edge::Top, Edge::Bottom] {
+                for h_align in [HAlign::Left, HAlign::Center, HAlign::Right] {
+                    for layer in [Layer::Overlay, Layer::Top] {
+                        for zone in [ExclusiveZone::CoversReserved, ExclusiveZone::InsideReserved] {
+                            let geometry = Geometry {
+                                edge,
+                                h_align,
+                                ..plain_geometry()
+                            };
+                            sizes.push(plain_opened(&mut exec, geometry, layer, zone));
+                        }
                     }
                 }
             }
+            assert!(
+                sizes.windows(2).all(|pair| pair[0] == pair[1]),
+                "every placement opens the same size: {sizes:?}"
+            );
+            assert_eq!(sizes[0], Size::new(px(1280.), px(288.)));
         }
-        assert!(
-            sizes.windows(2).all(|pair| pair[0] == pair[1]),
-            "every placement opens the same size: {sizes:?}"
-        );
-        assert_eq!(sizes[0], Size::new(px(1280.), px(288.)));
     }
 
     #[test]
@@ -1854,37 +1881,41 @@ mod tests {
     #[test]
     fn a_degenerate_viewport_is_not_remembered() {
         // A zero width or height is no size a window opens at.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        exec.remember_window_size((0, 500), plain_geometry());
-        assert!(exec.remembered.is_none());
-        exec.remember_window_size((900, 0), plain_geometry());
-        assert!(exec.remembered.is_none());
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            exec.remember_window_size((0, 500), plain_geometry());
+            assert!(exec.remembered.is_none());
+            exec.remember_window_size((900, 0), plain_geometry());
+            assert!(exec.remembered.is_none());
+        }
     }
 
     #[test]
     fn plain_show_narrows_by_the_configured_width() {
         // A configured 50% width names an explicit pixel ask — the
         // toplevel opens at exactly that width, not the output's.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let mut geometry = plain_geometry();
-        geometry.width_percent = 50;
-        let actions = exec.execute(SurfaceIntent::Show {
-            handle: SurfaceHandle::next(),
-            geometry,
-            output: (1920, 1080),
-            layer: Layer::Overlay,
-            keyboard: KeyboardMode::Exclusive,
-            zone: ExclusiveZone::CoversReserved,
-        });
-        let [Action::OpenShaped { options, .. }, Action::Activate { .. }] = actions.as_slice()
-        else {
-            panic!("the plain show opens then activates: {actions:?}");
-        };
-        let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
-            panic!("the plain window carries windowed bounds");
-        };
-        assert_eq!(bounds.size.width, px(960.), "50% of 1920");
-        assert_eq!(bounds.size.height, px(432.), "40% of 1080");
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let mut geometry = plain_geometry();
+            geometry.width_percent = 50;
+            let actions = exec.execute(SurfaceIntent::Show {
+                handle: SurfaceHandle::next(),
+                geometry,
+                output: (1920, 1080),
+                layer: Layer::Overlay,
+                keyboard: KeyboardMode::Exclusive,
+                zone: ExclusiveZone::CoversReserved,
+            });
+            let [Action::OpenShaped { options, .. }, Action::Activate { .. }] = actions.as_slice()
+            else {
+                panic!("the plain show opens then activates: {actions:?}");
+            };
+            let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+                panic!("the plain window carries windowed bounds");
+            };
+            assert_eq!(bounds.size.width, px(960.), "50% of 1920");
+            assert_eq!(bounds.size.height, px(432.), "40% of 1080");
+        }
     }
 
     #[test]
@@ -1892,23 +1923,25 @@ mod tests {
         // Hidden = the window destroyed: the plain strategy's destroy
         // is the layer strategy's — liveness asserted, the remove
         // derived, retirement apply-time.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let handle = SurfaceHandle::next();
-        exec.execute(SurfaceIntent::Show {
-            handle,
-            geometry: plain_geometry(),
-            output: (1280, 720),
-            layer: Layer::Overlay,
-            keyboard: KeyboardMode::Exclusive,
-            zone: ExclusiveZone::CoversReserved,
-        });
-        exec.adopt(handle, fake_window(22));
-        let actions = exec.execute(SurfaceIntent::Destroy { handle });
-        assert!(matches!(
-            actions.as_slice(),
-            [Action::Remove { handle: h }] if *h == handle
-        ));
-        exec.retire(handle);
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let handle = SurfaceHandle::next();
+            exec.execute(SurfaceIntent::Show {
+                handle,
+                geometry: plain_geometry(),
+                output: (1280, 720),
+                layer: Layer::Overlay,
+                keyboard: KeyboardMode::Exclusive,
+                zone: ExclusiveZone::CoversReserved,
+            });
+            exec.adopt(handle, fake_window(22));
+            let actions = exec.execute(SurfaceIntent::Destroy { handle });
+            assert!(matches!(
+                actions.as_slice(),
+                [Action::Remove { handle: h }] if *h == handle
+            ));
+            exec.retire(handle);
+        }
     }
 
     #[test]
@@ -1916,12 +1949,14 @@ mod tests {
         // No measuring window exists in the plain strategy — the shell
         // seeds the machine's retained output at boot instead — so the
         // honest translation of a Measure intent is nothing.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let actions = exec.execute(SurfaceIntent::Measure {
-            handle: SurfaceHandle::next(),
-            keyboard: KeyboardMode::Exclusive,
-        });
-        assert!(actions.is_empty());
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let actions = exec.execute(SurfaceIntent::Measure {
+                handle: SurfaceHandle::next(),
+                keyboard: KeyboardMode::Exclusive,
+            });
+            assert!(actions.is_empty());
+        }
     }
 
     #[test]
@@ -1930,38 +1965,40 @@ mod tests {
         // so a shape intent lands as one in-place resize at the newly
         // computed size (and spends any remembered size, which the
         // size-memory pins below cover).
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let handle = SurfaceHandle::next();
-        exec.execute(SurfaceIntent::Show {
-            handle,
-            geometry: plain_geometry(),
-            output: (1280, 720),
-            layer: Layer::Overlay,
-            keyboard: KeyboardMode::Exclusive,
-            zone: ExclusiveZone::CoversReserved,
-        });
-        exec.adopt(handle, fake_window(23));
-        let mut edited = plain_geometry();
-        edited.height_percent = 60;
-        let actions = exec.execute(SurfaceIntent::Shape {
-            handle,
-            geometry: edited,
-            output: (1280, 720),
-            height: ShapeHeight::Percent,
-        });
-        match actions.as_slice() {
-            [
-                Action::Resize {
-                    handle: h,
-                    width,
-                    height,
-                },
-            ] => {
-                assert_eq!(*h, handle);
-                assert_eq!(*width, Some(1280), "fill carries the output width");
-                assert_eq!(*height, 432, "60% of 720");
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let handle = SurfaceHandle::next();
+            exec.execute(SurfaceIntent::Show {
+                handle,
+                geometry: plain_geometry(),
+                output: (1280, 720),
+                layer: Layer::Overlay,
+                keyboard: KeyboardMode::Exclusive,
+                zone: ExclusiveZone::CoversReserved,
+            });
+            exec.adopt(handle, fake_window(23));
+            let mut edited = plain_geometry();
+            edited.height_percent = 60;
+            let actions = exec.execute(SurfaceIntent::Shape {
+                handle,
+                geometry: edited,
+                output: (1280, 720),
+                height: ShapeHeight::Percent,
+            });
+            match actions.as_slice() {
+                [
+                    Action::Resize {
+                        handle: h,
+                        width,
+                        height,
+                    },
+                ] => {
+                    assert_eq!(*h, handle);
+                    assert_eq!(*width, Some(1280), "fill carries the output width");
+                    assert_eq!(*height, 432, "60% of 720");
+                }
+                other => panic!("a plain shape resizes in place: {other:?}"),
             }
-            other => panic!("a plain shape resizes in place: {other:?}"),
         }
     }
 
@@ -1970,30 +2007,32 @@ mod tests {
         // A toplevel has no keyboard-interactivity knob and no
         // exclusive zone — the WM owns focus, the layout owns space —
         // so neither intent moves anything in this mode.
-        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
-        let handle = SurfaceHandle::next();
-        exec.execute(SurfaceIntent::Show {
-            handle,
-            geometry: plain_geometry(),
-            output: (1280, 720),
-            layer: Layer::Overlay,
-            keyboard: KeyboardMode::Exclusive,
-            zone: ExclusiveZone::CoversReserved,
-        });
-        exec.adopt(handle, fake_window(24));
-        assert!(
-            exec.execute(SurfaceIntent::Hold {
+        for mode in WINDOW_MODES {
+            let mut exec = GpuiExecutor::with_mode(mode);
+            let handle = SurfaceHandle::next();
+            exec.execute(SurfaceIntent::Show {
                 handle,
-                keyboard: KeyboardHold::Exclusive,
-            })
-            .is_empty()
-        );
-        assert!(
-            exec.execute(SurfaceIntent::Rezone {
-                handle,
-                zone: ExclusiveZone::InsideReserved,
-            })
-            .is_empty()
-        );
+                geometry: plain_geometry(),
+                output: (1280, 720),
+                layer: Layer::Overlay,
+                keyboard: KeyboardMode::Exclusive,
+                zone: ExclusiveZone::CoversReserved,
+            });
+            exec.adopt(handle, fake_window(24));
+            assert!(
+                exec.execute(SurfaceIntent::Hold {
+                    handle,
+                    keyboard: KeyboardHold::Exclusive,
+                })
+                .is_empty()
+            );
+            assert!(
+                exec.execute(SurfaceIntent::Rezone {
+                    handle,
+                    zone: ExclusiveZone::InsideReserved,
+                })
+                .is_empty()
+            );
+        }
     }
 }

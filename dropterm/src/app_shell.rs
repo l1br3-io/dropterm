@@ -94,13 +94,18 @@ pub(crate) fn exit_after_from_env(raw: Option<&str>) -> Option<Duration> {
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// The plain strategy's output size: the first display's bounds, the
-/// wayland backend's registry order (its `primary_display` is
-/// unimplemented and returns `None`). Rounded display metadata, not
-/// the layer path's fractional-safe granted bounds — the accepted
+/// Window mode's output size: the first display's bounds. Each
+/// backend fills that slot differently (gpui-pre-linux 0.3.12).
+/// Wayland returns one display per output in registry order, and its
+/// `primary_display` is unimplemented and returns `None`
+/// (`wayland/client.rs:1263`). X11 returns one display per X screen,
+/// and a screen spans every monitor (`x11/client.rs:1647`,
+/// `x11/display.rs:40`), so there the percents size the window
+/// against all of them together. Rounded display metadata, not the
+/// layer path's fractional-safe granted bounds — the accepted
 /// trade of sizing a toplevel with no measuring surface (the spec's
 /// plain-mode open question 3); `None` when the session advertises
-/// no display at all, a broken compositor the caller refuses on.
+/// no display at all, a broken session the caller refuses on.
 fn primary_output(cx: &App) -> Option<(u32, u32)> {
     let size = cx.displays().first()?.bounds().size;
     #[expect(
@@ -112,6 +117,33 @@ fn primary_output(cx: &App) -> Option<(u32, u32)> {
         size.width.as_f32().round() as u32,
         size.height.as_f32().round() as u32,
     ))
+}
+
+/// Window mode found no display to size its window under. No show
+/// could then open a window, so the boot ends here.
+#[derive(Debug, PartialEq, Eq)]
+struct NoDisplay;
+
+/// Window mode's retained output, seeded at boot from display
+/// metadata: no measuring surface exists for a toplevel, so the
+/// machine's retained-output arm turns every show into the
+/// steady-state direct open, with no `Measure` intent and no probe
+/// window. A layer-shell boot retains nothing: its probe is the
+/// fractional-safe read, and it never reads display metadata.
+fn seed_window_mode_output(
+    cx: &mut App,
+    shell: &Entity<Shell>,
+    mode: Verdict,
+) -> Result<(), NoDisplay> {
+    if mode.is_window_mode() {
+        let output = primary_output(cx).ok_or(NoDisplay)?;
+        println!(
+            "dropterm: plain-window mode: retained output {output:?} from display metadata \
+             (no measuring pass)"
+        );
+        shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
+    }
+    Ok(())
 }
 
 /// A window's viewport in whole pixels, the unit window options take.
@@ -922,7 +954,7 @@ impl Shell {
     /// own gates doing the work. The config-echo refresh re-applies
     /// it — `from_config` reads the user's toggle, moot in this mode.
     fn plain_mode_inputs(mode: Verdict, mut inputs: SurfaceInputs) -> SurfaceInputs {
-        if mode == Verdict::PlainWindow {
+        if mode.is_window_mode() {
             inputs.slide_animation_enabled = false;
         }
         inputs
@@ -1698,18 +1730,28 @@ impl Shell {
             // window: nothing to reload, nothing to log.
             return;
         }
-        let config = DropTermConfig::load_from(&dropterm::core::config::store::store_dir());
+        self.apply_config_echo(
+            &DropTermConfig::load_from(&dropterm::core::config::store::store_dir()),
+            actions,
+        );
+    }
+
+    /// The echo's apply half: everything a signaled reload does with
+    /// the config it loaded. It takes that config in hand, split from
+    /// the load, because the load reads the real store directory and
+    /// a unit test must not depend on what is there.
+    fn apply_config_echo(&mut self, config: &DropTermConfig, actions: &mut Vec<Action>) {
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
-        self.config = config.clone();
+        self.config.clone_from(config);
         self.settings.config_epoch += 1;
         // gpui-parity Task 1: the config echo reloads the
         // completions table on a background thread — an edited
         // `completions.toml` or the extended toggle's flip applies
         // live at the pane pass below (the libcosmic echo's own
         // re-arm).
-        self.specs.arm_reload(&config);
+        self.specs.arm_reload(config);
         // The theme-files rescan (F2): every echo re-reads the themes
         // dir — the themes watch and the config watch share this
         // channel — so a dropped, edited, or deleted scheme file is
@@ -1724,7 +1766,7 @@ impl Shell {
         // theme-defaults td-2: the funnel is shared with the
         // system-mode flip (a config echo and an OS flip stage the
         // same way).
-        self.stage_theme_if_changed(&config);
+        self.stage_theme_if_changed(config);
         // The live-opacity fix: an opacity edit stages the fleet
         // retune — the alpha is baked into each pane's skin at
         // spawn, so the live flip is the tick's apply point (the
@@ -1749,7 +1791,7 @@ impl Shell {
             );
             self.pending_font_family = Some(config.font_name.clone());
         }
-        let new_inputs = SurfaceInputs::from_config(&config);
+        let new_inputs = SurfaceInputs::from_config(config);
         let old_geometry = self.inputs.geometry;
         let old_zone = ExclusiveZone::from_panel_respect(self.inputs.respect_panel);
         let new_zone = ExclusiveZone::from_panel_respect(new_inputs.respect_panel);
@@ -1774,7 +1816,7 @@ impl Shell {
         // The plain strategy's slide-less patch, re-applied (the
         // constructor's own comment): `from_config` reads the user's
         // toggle back in, and it stays moot in this mode.
-        if self.mode == Verdict::PlainWindow {
+        if self.mode.is_window_mode() {
             new_inputs.slide_animation_enabled = false;
         }
         let mut intents =
@@ -7877,25 +7919,16 @@ pub(crate) fn boot(
             manifest_wake,
         )
     });
-    // The plain strategy's retained output: display metadata stands
-    // in for the measuring pass (spec open question 3's ruling — no
+    // Window mode's retained output: display metadata stands in for
+    // the measuring pass (spec open question 3's ruling — no
     // measuring surface exists for a toplevel, and the layer path's
-    // fractional-safe stretch has no Normal twin). The machine's
-    // retained-output arm then makes every show the steady-state
-    // direct open — no Measuring state, no probe window. The layer
-    // path never reads display metadata (its probe is the
-    // fractional-safe read); this is the one mode-gated exception.
-    if surface_mode == Verdict::PlainWindow {
-        let Some(output) = primary_output(cx) else {
-            eprintln!("dropterm: no display available to size the plain window under; exiting");
-            cx.quit();
-            return;
-        };
-        println!(
-            "dropterm: plain-window mode: retained output {output:?} from display metadata \
-             (no measuring pass)"
-        );
-        shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
+    // fractional-safe stretch has no Normal twin). The layer path
+    // never reads display metadata (its probe is the fractional-safe
+    // read); this is the one mode-gated exception.
+    if seed_window_mode_output(cx, &shell, surface_mode).is_err() {
+        eprintln!("dropterm: no display available to size the plain window under; exiting");
+        cx.quit();
+        return;
     }
     // The keyboard's shell verbs ride the weak handle (the
     // shell-chords slice): the boot-time fleet (the first tab and
@@ -9436,21 +9469,25 @@ mod tests {
         }
     }
 
-    // --- the plain strategy's close button (gnome-window Task 8) ---
+    // --- window mode's close button (gnome-window Task 8) ---
 
-    #[gpui::test]
-    fn the_x_button_hides_the_plain_window_and_the_app_keeps_running(
+    /// Both window-mode verdicts, for the tests that can loop: the
+    /// pure ones, with no shell to stand up.
+    const WINDOW_MODES: [Verdict; 2] = [Verdict::PlainWindow, Verdict::X11Window];
+
+    /// The close contract under one window-mode verdict: the window
+    /// manager's close request is refused, so GPUI never destroys the
+    /// window on its own. The hook queues a hide, the tick dispatches
+    /// it down the one hide path, and the machine, the published phase
+    /// (`--is-visible` derives from it), and the executor's registry
+    /// all read hidden. The daemon outlives its window: the shell
+    /// shows again afterwards.
+    fn x_button_hides_the_window_and_the_app_keeps_running(
         cx: &mut gpui::TestAppContext,
+        mode: Verdict,
     ) {
-        // The plain strategy's close contract: the window manager's
-        // close request is refused, so GPUI never destroys the window
-        // on its own. The hook queues a hide, the tick dispatches it
-        // down the one hide path, and the machine, the published phase
-        // (`--is-visible` derives from it), and the executor's registry
-        // all read hidden. The daemon outlives its window: the shell
-        // shows again afterwards.
         let ((shell, _verbs, _tray, phase), cx) =
-            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::PlainWindow);
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
         // No startup verb. As the first pump's own toggle it would arm
         // the debounce the close's hide rides, and it could hide the
         // window by itself; the close request has to be the only input.
@@ -9520,6 +9557,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_x_button_hides_the_plain_window_and_the_app_keeps_running(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        x_button_hides_the_window_and_the_app_keeps_running(cx, Verdict::PlainWindow);
+    }
+
+    #[gpui::test]
+    fn the_x_button_hides_the_x11_window_and_the_app_keeps_running(cx: &mut gpui::TestAppContext) {
+        x_button_hides_the_window_and_the_app_keeps_running(cx, Verdict::X11Window);
+    }
+
+    #[gpui::test]
     fn a_layer_shell_window_carries_no_close_hook(cx: &mut gpui::TestAppContext) {
         // The hook is the plain strategy's alone. A layer surface is
         // never framed, so the open that registers the hook for a
@@ -9558,18 +9607,15 @@ mod tests {
         );
     }
 
-    // --- the plain strategy's size memory, the shell's half (gnome-window Task 4) ---
+    // --- window mode's size memory, the shell's half (gnome-window Task 4) ---
 
-    #[gpui::test]
-    fn a_border_resize_survives_a_hide_and_show_and_never_reaches_the_config(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        // The remove arm reads the window's last live size before the
-        // removal, and the next show opens at it. The read is also
-        // where the config stays out: a border resize changes no
-        // percent and no surface input.
+    /// The remove arm reads the window's last live size before the
+    /// removal, and the next show opens at it. The read is also
+    /// where the config stays out: a border resize changes no
+    /// percent and no surface input.
+    fn border_resize_survives_a_hide_and_show(cx: &mut gpui::TestAppContext, mode: Verdict) {
         let ((shell, verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::PlainWindow);
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 shell.pending_startup = None;
@@ -9631,22 +9677,228 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn a_border_resize_survives_a_hide_and_show_and_never_reaches_the_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        border_resize_survives_a_hide_and_show(cx, Verdict::PlainWindow);
+    }
+
+    #[gpui::test]
+    fn a_border_resize_survives_a_hide_and_show_in_the_x11_window(cx: &mut gpui::TestAppContext) {
+        border_resize_survives_a_hide_and_show(cx, Verdict::X11Window);
+    }
+
     #[test]
     fn the_plain_inputs_patch_kills_the_slide_and_keeps_the_focus_loss_setting() {
         // `hide_on_focus_loss` applies in window mode as on the
         // drawer: the one patch plain mode makes to the surface inputs
-        // kills the slide and nothing else.
-        for hide_on_focus_loss in [true, false] {
-            let mut inputs = SurfaceInputs::from_config(&DropTermConfig::default());
-            inputs.hide_on_focus_loss = hide_on_focus_loss;
-            inputs.slide_animation_enabled = true;
-            let patched = Shell::plain_mode_inputs(Verdict::PlainWindow, inputs);
-            assert!(
-                !patched.slide_animation_enabled,
-                "a toplevel cannot slide itself anywhere"
-            );
-            assert_eq!(patched.hide_on_focus_loss, hide_on_focus_loss);
+        // kills the slide and nothing else, on either backend.
+        for mode in WINDOW_MODES {
+            for hide_on_focus_loss in [true, false] {
+                let mut inputs = SurfaceInputs::from_config(&DropTermConfig::default());
+                inputs.hide_on_focus_loss = hide_on_focus_loss;
+                inputs.slide_animation_enabled = true;
+                let patched = Shell::plain_mode_inputs(mode, inputs);
+                assert!(
+                    !patched.slide_animation_enabled,
+                    "{mode:?}: a toplevel cannot slide itself anywhere"
+                );
+                assert_eq!(patched.hide_on_focus_loss, hide_on_focus_loss);
+            }
         }
+    }
+
+    // --- window mode's slide, boot seed, and show (x11-window Task 3) ---
+    //
+    // One scaffold per test: each helper below stands one shell up,
+    // so a test that needs both verdicts is a pair of thin twins.
+
+    /// Whether a shell built under `mode` starts with the slide
+    /// armed. The test config arms it, so the answer is what the
+    /// constructor's patch decided.
+    fn fresh_shell_slides(cx: &mut gpui::TestAppContext, mode: Verdict) -> bool {
+        assert!(
+            SurfaceInputs::from_config(&window_test_config()).slide_animation_enabled,
+            "the test config arms the slide, so a disarmed shell is the patch's doing"
+        );
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+        cx.update(|_window, cx| shell.read(cx).inputs.slide_animation_enabled)
+    }
+
+    #[gpui::test]
+    fn a_plain_window_shell_is_built_with_the_slide_off(cx: &mut gpui::TestAppContext) {
+        // A toplevel cannot slide itself off-screen: an armed slide
+        // would animate content inside a static rectangle.
+        assert!(
+            !fresh_shell_slides(cx, Verdict::PlainWindow),
+            "the constructor disarms the slide"
+        );
+    }
+
+    #[gpui::test]
+    fn an_x11_window_shell_is_built_with_the_slide_off(cx: &mut gpui::TestAppContext) {
+        assert!(
+            !fresh_shell_slides(cx, Verdict::X11Window),
+            "the constructor disarms the slide"
+        );
+    }
+
+    /// Whether a shell under `mode` still has the slide after one
+    /// config echo from a config that arms it. The echo recomputes
+    /// the surface inputs, so the constructor's patch has to hold a
+    /// second time there.
+    fn slide_after_a_config_echo(cx: &mut gpui::TestAppContext, mode: Verdict) -> bool {
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_echo(&window_test_config(), &mut actions);
+                shell.inputs.slide_animation_enabled
+            })
+        })
+    }
+
+    #[gpui::test]
+    fn a_config_echo_leaves_the_plain_windows_slide_off(cx: &mut gpui::TestAppContext) {
+        assert!(!slide_after_a_config_echo(cx, Verdict::PlainWindow));
+    }
+
+    #[gpui::test]
+    fn a_config_echo_leaves_the_x11_windows_slide_off(cx: &mut gpui::TestAppContext) {
+        assert!(!slide_after_a_config_echo(cx, Verdict::X11Window));
+    }
+
+    #[gpui::test]
+    fn a_config_echo_leaves_the_layer_shells_slide_armed(cx: &mut gpui::TestAppContext) {
+        // The control for the two tests above: the echo does hand the
+        // armed slide to a surface that can slide, so their `false`
+        // is the window-mode patch and not an echo that did nothing.
+        assert!(slide_after_a_config_echo(cx, Verdict::LayerShell));
+    }
+
+    /// What [`boot_seed`] observed on one shell.
+    #[derive(Debug, PartialEq, Eq)]
+    struct BootSeed {
+        /// The seed's own result.
+        seeded: Result<(), NoDisplay>,
+        /// The output the machine retains afterwards.
+        retained: Option<(u32, u32)>,
+        /// The display the seed could read.
+        display: Option<(u32, u32)>,
+    }
+
+    /// The boot's retained-output seed, run on a fresh `mode` shell.
+    fn boot_seed(cx: &mut gpui::TestAppContext, mode: Verdict) -> BootSeed {
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+        cx.update(|_window, cx| {
+            let display = primary_output(cx);
+            let seeded = seed_window_mode_output(cx, &shell, mode);
+            let retained = shell.read(cx).machine.output_size;
+            BootSeed {
+                seeded,
+                retained,
+                display,
+            }
+        })
+    }
+
+    fn window_mode_boot_seeds_the_retained_output(cx: &mut gpui::TestAppContext, mode: Verdict) {
+        // Window mode has no measuring pass. The boot seeds the
+        // machine's retained output from display metadata, and every
+        // show after that is the direct open. Without the seed a show
+        // asks the executor for a `Measure`, which the plain
+        // translation answers with nothing, so no window would open.
+        let BootSeed {
+            seeded,
+            retained,
+            display,
+        } = boot_seed(cx, mode);
+        let display = display.expect("the test session advertises a display");
+        assert_eq!(seeded, Ok(()), "{mode:?}: the boot goes on");
+        assert_eq!(
+            retained,
+            Some(display),
+            "{mode:?}: the machine retains the display's size"
+        );
+    }
+
+    #[gpui::test]
+    fn a_plain_window_boot_seeds_the_retained_output_from_the_display(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        window_mode_boot_seeds_the_retained_output(cx, Verdict::PlainWindow);
+    }
+
+    #[gpui::test]
+    fn an_x11_window_boot_seeds_the_retained_output_from_the_display(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        window_mode_boot_seeds_the_retained_output(cx, Verdict::X11Window);
+    }
+
+    #[gpui::test]
+    fn a_layer_shell_boot_retains_no_output(cx: &mut gpui::TestAppContext) {
+        // The layer path never reads display metadata: its measuring
+        // pass is the fractional-safe read. The seed leaves it alone
+        // and the boot goes on.
+        let BootSeed {
+            seeded,
+            retained,
+            display: _,
+        } = boot_seed(cx, Verdict::LayerShell);
+        assert_eq!(seeded, Ok(()));
+        assert_eq!(retained, None);
+    }
+
+    /// A dispatched `show` under one window-mode verdict, from the
+    /// boot's own seed: the verb alone takes the machine to a shown
+    /// window. One pump is the whole show: a measuring pass would
+    /// leave the machine in its `Measuring` state with no window.
+    fn dispatched_show_opens_a_window_without_a_measuring_pass(
+        cx: &mut gpui::TestAppContext,
+        mode: Verdict,
+    ) {
+        let ((shell, verbs, _tray, phase), cx) =
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| shell.pending_startup = None);
+            seed_window_mode_output(cx, &shell, mode)
+                .expect("the test session advertises a display");
+        });
+        verbs.send(cli::Action::Show).expect("the show verb queues");
+        pump_and_apply(&shell, cx);
+
+        let state = cx.update(|_window, cx| shell.read(cx).machine.state);
+        let SurfaceState::Shown(handle) = state else {
+            panic!("{mode:?}: a dispatched show opens the window outright, got {state:?}");
+        };
+        assert!(
+            cx.update(|_window, cx| shell.read(cx).executor.is_live(handle)),
+            "{mode:?}: the show's open landed in the executor's registry"
+        );
+        assert_eq!(
+            *phase.lock().expect("the phase lock"),
+            SurfacePhase::Shown,
+            "{mode:?}: --is-visible derives shown"
+        );
+    }
+
+    #[gpui::test]
+    fn a_dispatched_show_opens_a_plain_window_without_a_measuring_pass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::PlainWindow);
+    }
+
+    #[gpui::test]
+    fn a_dispatched_show_opens_an_x11_window_without_a_measuring_pass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::X11Window);
     }
 
     #[test]
