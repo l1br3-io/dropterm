@@ -345,6 +345,17 @@ pub enum HostEvent {
         /// The validated spec, whole.
         spec: crate::core::slots::DialogSpec,
     },
+    /// One `dropterm.output(name)` call (output-channels spec): the
+    /// calling plugin reached for a channel — fire-and-forget, the
+    /// drain giving it a rail seat on first creation only. The name is
+    /// a slug, validated at the port; the plugin is the frame's
+    /// stamp, so a handler's channel is its own plugin's.
+    OutputOpen {
+        /// The plugin that called — the dispatching handler's owner.
+        plugin: String,
+        /// The channel's slug — its section's title.
+        name: String,
+    },
 }
 
 /// The pre-spawn halves of both channels, waiting inside the gate
@@ -1099,6 +1110,11 @@ struct TimeoutFrame {
     /// nested inside a handler never begins a unit, so the enclosing
     /// dispatch's tab stands — nested emits inherit, by design.
     ctx_tab: Cell<Option<u32>>,
+    /// The dispatching plugin's id (output-channels spec): set from the
+    /// registry entry's owner before each handler call and restored
+    /// after it. The restore is what keeps a nested emit from leaving
+    /// the sibling's owner on the frame.
+    ctx_plugin: RefCell<Option<String>>,
 }
 
 impl TimeoutFrame {
@@ -1110,6 +1126,7 @@ impl TimeoutFrame {
             hard_tripped: Cell::new(false),
             soft_armed: Cell::new(false),
             ctx_tab: Cell::new(None),
+            ctx_plugin: RefCell::new(None),
         }
     }
 
@@ -1121,7 +1138,38 @@ impl TimeoutFrame {
         self.soft_logged.set(false);
         self.hard_tripped.set(false);
         self.ctx_tab.set(None);
+        *self.ctx_plugin.borrow_mut() = None;
         *self.label.borrow_mut() = label.to_string();
+    }
+
+    /// Stamp `owner` as the dispatching plugin for the enclosing
+    /// scope; the guard restores the prior stamp when it drops.
+    fn stamp_plugin(&self, owner: Option<String>) -> PluginStamp<'_> {
+        PluginStamp {
+            frame: self,
+            prior: self.ctx_plugin.replace(owner),
+        }
+    }
+
+    /// A copy of the stamp — the plugin whose handler is dispatching,
+    /// for a verb that runs under it.
+    fn dispatching_plugin(&self) -> Option<String> {
+        self.ctx_plugin.borrow().clone()
+    }
+}
+
+/// The scope guard [`TimeoutFrame::stamp_plugin`] hands back: the
+/// frame's owner stamp is the handler's until this drops, then the
+/// prior stamp returns — on every exit path, a raise and the hard
+/// cap's abort included.
+struct PluginStamp<'a> {
+    frame: &'a TimeoutFrame,
+    prior: Option<String>,
+}
+
+impl Drop for PluginStamp<'_> {
+    fn drop(&mut self) {
+        *self.frame.ctx_plugin.borrow_mut() = self.prior.take();
     }
 }
 
@@ -1606,6 +1654,59 @@ fn install_port(
         Ok(())
     })?;
 
+    // The output channel factory (output-channels spec): the calling
+    // plugin is read off the frame, so a handler's channel is the
+    // handler's own and a nested emit's is the nested handler's. The
+    // name is a command slug — it becomes the section's `#id` in the
+    // style tree — so it validates here; a bad name, or a call no
+    // plugin owns, costs one line and returns nil.
+    let output_events = events.clone();
+    let output_frame = frame.clone();
+    let output = lua.create_function(move |lua, name: Value| {
+        let kind = name.type_name();
+        let text = match lua.coerce_string(name) {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                log(
+                    &output_events,
+                    format!("output channel rejected: the name is a {kind}, not a string"),
+                );
+                return Ok(Value::Nil);
+            }
+            Err(err) => return Err(err),
+        };
+        let Ok(text) = text.to_str() else {
+            log(
+                &output_events,
+                "output channel rejected: the name is not UTF-8 text",
+            );
+            return Ok(Value::Nil);
+        };
+        let name: &str = &text;
+        if !valid_command_name(name) {
+            log(
+                &output_events,
+                format!(
+                    "output channel '{name}' rejected: channel names are lowercase slugs \
+                     (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
+                ),
+            );
+            return Ok(Value::Nil);
+        }
+        let Some(plugin) = output_frame.dispatching_plugin() else {
+            log(
+                &output_events,
+                format!("output channel '{name}' dropped: no plugin owns this call"),
+            );
+            return Ok(Value::Nil);
+        };
+        let _ = output_events.send(HostEvent::OutputOpen {
+            plugin,
+            name: name.to_owned(),
+        });
+        Ok(Value::Table(lua.create_table()?))
+    })?;
+
     let module = lua.create_table()?;
     module.set("on", on)?;
     module.set("emit", emit)?;
@@ -1616,6 +1717,7 @@ fn install_port(
     module.set("send_text", send_text)?;
     module.set("dialog", dialog)?;
     module.set("panel_view", panel_view)?;
+    module.set("output", output)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;
@@ -1690,6 +1792,7 @@ fn dispatch(
         // documented; the settings ctx rides the second — an existing
         // one-parameter handler ignores it, a settings-aware one
         // reads it (plugin-manifest PM4).
+        let _stamp = frame.stamp_plugin(owner);
         if let Err(err) = handler.call::<()>((payload.clone(), settings_value)) {
             if frame.hard_tripped.get() {
                 // The hook logged the reload line; this interpreter is
@@ -1806,6 +1909,7 @@ fn load_scripts(
         // with the port closures.
         *current_plugin.borrow_mut() = Some(id.clone());
         frame.begin(false, format_args!("loading {id}"));
+        let _stamp = frame.stamp_plugin(Some(id.clone()));
         let result = lua.load(text).set_name(id.clone()).exec();
         *current_plugin.borrow_mut() = None;
         match result {
@@ -1955,6 +2059,7 @@ fn query_tab_titles(
         events,
     );
     frame.begin(true, format_args!("the tab title query"));
+    let _stamp = frame.stamp_plugin(owner);
     let mut values = Vec::new();
     let mut raise_logged = false;
     for ask in tabs {
@@ -2026,6 +2131,7 @@ fn query_panel_views(
                 ),
             }))
             .unwrap_or(mlua::Value::Nil);
+        let _stamp = frame.stamp_plugin(owner);
         let answer = match handler.call::<Option<Table>>(ctx) {
             Ok(answer) => answer,
             Err(err) => {
@@ -2133,6 +2239,7 @@ fn run_command(
         };
         frame.begin(true, format_args!("command '{name}'"));
         frame.ctx_tab.set(Some(tab));
+        let _stamp = frame.stamp_plugin(owner);
         if let Err(err) = handler.call::<()>(value) {
             if frame.hard_tripped.get() {
                 // The hook logged the reload line; the abort unwinds.
@@ -2200,6 +2307,7 @@ fn query_segments(
                 continue;
             }
         };
+        let _stamp = frame.stamp_plugin(owner);
         let answer = match handler.call::<Option<Table>>(ctx) {
             Ok(answer) => answer,
             Err(err) => {
@@ -5639,6 +5747,351 @@ mod tests {
         assert!(
             answered,
             "the panel ctx carries the view owner's settings: {events:?}"
+        );
+    }
+
+    // --- output channels (output-channels spec, OC1) ---
+
+    /// The channel opens the events carry, in arrival order: the
+    /// (plugin, name) pair off every `OutputOpen`.
+    fn output_opens(events: &[HostEvent]) -> Vec<(String, String)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputOpen { plugin, name } => Some((plugin.clone(), name.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_load_time_output_opens_one_channel_under_the_loading_plugin() {
+        let dir = TempDir::new("output-load");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!("{PORT}\nassert(d.output('build') ~= nil, 'a handle comes back')"),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "build".to_owned())],
+            "one call, one open, under the script's own plugin id: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_output_inside_a_command_handler_opens_under_that_plugin() {
+        let dir = TempDir::new("output-command");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('deploy', 'Deploy', function() d.output('deploy-log') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "deploy".to_owned(),
+            tab: 1,
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "deploy-log".to_owned())],
+            "the command's handler opens under the plugin that registered it: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_output_inside_an_event_handler_opens_under_that_plugin() {
+        let dir = TempDir::new("output-event");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!("{PORT}\nd.on('ping', function() d.output('event-log') end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "ping");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "event-log".to_owned())],
+            "the event's handler opens under the plugin that registered it: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_output_inside_a_segment_handler_opens_under_that_plugin() {
+        let dir = TempDir::new("output-segment");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.status_segment('seg', function()\n\
+                   d.output('segment-log')\n\
+                   return {{ text = 'x', side = 'left' }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::QuerySegments {
+            token: 1,
+            ctx: serde_json::json!({}),
+        });
+        // The reply lands after the handler ran, so the open precedes
+        // it on the channel: waited for by token, never for silence.
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::SegmentValues { token: 1, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "segment-log".to_owned())],
+            "the segment's handler opens under the plugin that registered it: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_output_inside_the_tab_title_provider_opens_under_that_plugin() {
+        let dir = TempDir::new("output-titles");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_title(function()\n\
+                   d.output('title-log')\n\
+                   return 'a title'\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::QueryTabTitles {
+            token: 1,
+            tabs: vec![TabTitleAsk {
+                tab: 1,
+                title: String::new(),
+            }],
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabTitles { token: 1, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "title-log".to_owned())],
+            "the provider opens under the plugin that took the seat: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_output_inside_a_panel_view_opens_under_that_plugin() {
+        let dir = TempDir::new("output-view");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks' }}, function()\n\
+                   d.output('view-log')\n\
+                   return {{ rows = {{}} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::PanelAsk {
+            token: 1,
+            views: vec!["tasks".to_owned()],
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::PanelAnswer { token: 1, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "view-log".to_owned())],
+            "the view's handler opens under the plugin that registered it: {events:?}"
+        );
+    }
+
+    /// The nested-emit pin (output-channels spec): the owner follows
+    /// the handler, never the dispatch. `a`'s command handler emits to
+    /// `b`; `b` opens its channel, then `a` opens its own — each
+    /// under its own plugin id, in call order.
+    #[test]
+    fn a_nested_emit_leaves_the_enclosing_plugins_owner_on_the_frame() {
+        let dir = TempDir::new("output-nested");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('go', 'Go', function()\n\
+                   d.emit('cross', {{}})\n\
+                   d.output('a-log')\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!("{PORT}\nd.on('cross', function() d.output('b-log') end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "go".to_owned(),
+            tab: 1,
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens(&events),
+            vec![
+                ("b".to_owned(), "b-log".to_owned()),
+                ("a".to_owned(), "a-log".to_owned())
+            ],
+            "b's handler opens under b, and a's later call finds a again: {events:?}"
+        );
+    }
+
+    /// The restore holds on the raising path too: a nested handler
+    /// that raises must not leave its owner on the frame.
+    #[test]
+    fn a_raising_nested_handler_still_restores_the_enclosing_owner() {
+        let dir = TempDir::new("output-nested-raise");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('go', 'Go', function()\n\
+                   d.emit('cross', {{}})\n\
+                   d.output('a-log')\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!("{PORT}\nd.on('cross', function() error('boom') end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "go".to_owned(),
+            tab: 1,
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens(&events),
+            vec![("a".to_owned(), "a-log".to_owned())],
+            "the raise path restores too — a's call still opens under a: {events:?}"
+        );
+    }
+
+    #[test]
+    fn bad_channel_names_cost_one_line_each_and_open_nothing() {
+        let dir = TempDir::new("output-bad-name");
+        let overlong = "x".repeat(MAX_COMMAND_NAME_LEN + 1);
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 assert(d.output('Build') == nil, 'an uppercase name is not a slug')\n\
+                 assert(d.output('') == nil, 'the empty name is not a slug')\n\
+                 assert(d.output({{}}) == nil, 'a table is not a name')\n\
+                 assert(d.output('\\xff') == nil, 'a byte string is not text')\n\
+                 assert(d.output('{overlong}') == nil, 'an overlong name is not a slug')\n\
+                 d.output('good')"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens(&events),
+            vec![("toolkit".to_owned(), "good".to_owned())],
+            "only the slug opens: {events:?}"
+        );
+        let lines: Vec<&String> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        for shape in [
+            "output channel 'Build' rejected".to_owned(),
+            "output channel '' rejected".to_owned(),
+            "output channel rejected: the name is a table".to_owned(),
+            "output channel rejected: the name is not UTF-8 text".to_owned(),
+            format!("output channel '{overlong}' rejected"),
+        ] {
+            assert_eq!(
+                lines.iter().filter(|line| line.contains(&shape)).count(),
+                1,
+                "'{shape}' costs exactly one line: {lines:?}"
+            );
+        }
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("output channel"))
+                .count(),
+            5,
+            "five bad names, five lines, nothing else: {lines:?}"
+        );
+    }
+
+    /// A call with no plugin on the frame — a handler whose entry no
+    /// scan stamped — costs one line and opens nothing.
+    #[test]
+    fn an_output_with_no_owner_on_the_frame_drops_with_one_line() {
+        let (events_tx, events_rx) = mpsc::channel();
+        let frame = Rc::new(TimeoutFrame::new());
+        let current_plugin = Rc::new(std::cell::RefCell::new(None));
+        let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
+        let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let Some(generation) =
+            Generation::build(&events_tx, &frame, &current_plugin, &settings, &manifests)
+        else {
+            panic!("the port installs");
+        };
+        frame.begin(true, format_args!("a bare unit"));
+        generation
+            .lua
+            .load("local d = require('dropterm')\nassert(d.output('build') == nil)")
+            .set_name("bare")
+            .exec()
+            .expect("the ownerless call returns nil instead of raising");
+        drop(generation);
+        drop(events_tx);
+        let events: Vec<HostEvent> = events_rx.try_iter().collect();
+        assert!(
+            output_opens(&events).is_empty(),
+            "no owner on the frame, no open: {events:?}"
+        );
+        let lines: Vec<&String> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("output channel 'build' dropped: no plugin owns"))
+                .count(),
+            1,
+            "the ownerless call costs exactly one line: {lines:?}"
         );
     }
 }
