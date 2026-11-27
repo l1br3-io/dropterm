@@ -288,19 +288,28 @@ fn fit_drops_present_segments_in_precedence_order() {
     assert!(roomy.dropped.is_empty());
     assert_eq!(roomy.path, PathFit::Full);
     // Tight (310 px leaves under one elided path-cell of room): the
-    // paste chip yields before the grid, the grid before the tab —
-    // the DROP_ORDER prefix restricted to present seats, the path
-    // re-expanding into each freed width.
+    // script progress chip yields first, then the paste chip before
+    // the grid, the grid before the tab, the DROP_ORDER prefix
+    // restricted to present seats, the path re-expanding into each
+    // freed width.
     let tight = band_fit(310.0, 60.0, &widths, path);
     assert_eq!(
         tight.dropped,
-        vec![SegmentId::Pasted, SegmentId::Grid, SegmentId::Tab]
+        vec![
+            SegmentId::ScriptProgress,
+            SegmentId::Pasted,
+            SegmentId::Grid,
+            SegmentId::Tab
+        ]
     );
     // Absent seats are skipped, never phantom-dropped.
     let mut no_pasted = widths.clone();
     no_pasted.retain(|(id, _)| *id != SegmentId::Pasted);
     let tight_without = band_fit(310.0, 60.0, &no_pasted, path);
-    assert_eq!(tight_without.dropped, vec![SegmentId::Grid, SegmentId::Tab]);
+    assert_eq!(
+        tight_without.dropped,
+        vec![SegmentId::ScriptProgress, SegmentId::Grid, SegmentId::Tab]
+    );
 }
 
 #[test]
@@ -1894,4 +1903,166 @@ fn an_item_without_a_title_reads_its_id() {
     assert_eq!(item.title, "deploy");
     assert_eq!(item.display(), "deploy …");
     assert_eq!(item.tip(), "Task progress: deploy …. Click to copy.");
+}
+
+// --- the script progress seat (progress-slot spec, task PG2) ---
+
+/// A band carrying the two chips the squeeze walks, the script
+/// progress chip and the pasted-images chip, beside a short path:
+/// `◐ Deploying 30%` (120 px) and `▦ 3 images` (80 px) at 8 px a
+/// character, over the process cluster's 66 px of fixed room.
+fn two_chip_band() -> StatusSegments {
+    StatusSegments {
+        process: "sh".to_owned(),
+        path: Some("~/src".to_owned()),
+        pasted: Some(3),
+        script_progress: Some(ProgressItem {
+            done: 3,
+            ..deploy_item()
+        }),
+        ..StatusSegments::default()
+    }
+}
+
+#[test]
+fn the_seat_sits_between_zoom_and_scrolled_and_drops_first() {
+    assert_eq!(
+        RIGHT_CLUSTER,
+        [
+            SegmentId::Profile,
+            SegmentId::Grid,
+            SegmentId::Tab,
+            SegmentId::Zoom,
+            SegmentId::ScriptProgress,
+            SegmentId::Scrolled,
+            SegmentId::Pasted,
+            SegmentId::Clock,
+        ]
+    );
+    assert_eq!(
+        DROP_ORDER,
+        [
+            SegmentId::ScriptProgress,
+            SegmentId::Pasted,
+            SegmentId::Grid,
+            SegmentId::Tab,
+            SegmentId::Zoom,
+            SegmentId::Profile,
+            SegmentId::Branch,
+            SegmentId::Duration,
+            SegmentId::Progress,
+            SegmentId::Exit,
+            SegmentId::Scrolled,
+            SegmentId::Clock,
+        ]
+    );
+}
+
+#[test]
+fn the_chip_lays_left_of_the_pasted_chip_and_drops_before_it() {
+    let segments = two_chip_band();
+
+    // Roomy: both chips lay, the script chip left of the pasted one
+    // (the cluster's draw order) and dimmed with its cluster.
+    let roomy = band_vm(
+        &segments,
+        600.0,
+        &script_measure,
+        None,
+        None,
+        None,
+        &fixture_engine(),
+    );
+    let ids: Vec<SegmentId> = roomy.rows.iter().map(|row| row.id).collect();
+    assert_eq!(
+        ids,
+        [
+            SegmentId::Process,
+            SegmentId::Path,
+            SegmentId::ScriptProgress,
+            SegmentId::Pasted,
+        ]
+    );
+    let chip = roomy
+        .rows
+        .iter()
+        .find(|row| row.id == SegmentId::ScriptProgress)
+        .expect("the chip lays");
+    assert_eq!(chip.text, "◐ Deploying 30%");
+    assert!(chip.dimmed, "the right cluster's dim");
+
+    // Squeezed: the chip gives way first and the pasted chip, the
+    // next in drop order, stands.
+    let squeezed = band_vm(
+        &segments,
+        200.0,
+        &script_measure,
+        None,
+        None,
+        None,
+        &fixture_engine(),
+    );
+    let ids: Vec<SegmentId> = squeezed.rows.iter().map(|row| row.id).collect();
+    assert_eq!(
+        ids,
+        [SegmentId::Process, SegmentId::Path, SegmentId::Pasted],
+        "the chip drops before the pasted chip"
+    );
+}
+
+#[test]
+fn the_seat_wears_the_progress_glyph_and_the_model_s_tip_and_copy() {
+    assert_eq!(segment_icon(SegmentId::ScriptProgress), Some("\u{25D0}"));
+
+    let segments = two_chip_band();
+    let item = segments.script_progress.as_ref().expect("the item stands");
+    assert_eq!(
+        segment_tip(SegmentId::ScriptProgress, &segments),
+        item.tip()
+    );
+    assert_eq!(
+        copy_text(SegmentId::ScriptProgress, &segments),
+        item.display(),
+        "the display without the glyph"
+    );
+
+    // A cancellable item tips the cancel verb.
+    let mut cancellable = segments.clone();
+    cancellable
+        .script_progress
+        .as_mut()
+        .expect("the item stands")
+        .cancellable = true;
+    assert_eq!(
+        segment_tip(SegmentId::ScriptProgress, &cancellable),
+        "Task progress: Deploying 30%. Click to cancel."
+    );
+
+    // Absent: no tip and no payload, like every other absent seat.
+    assert_eq!(
+        segment_tip(SegmentId::ScriptProgress, &StatusSegments::default()),
+        ""
+    );
+    assert_eq!(
+        copy_text(SegmentId::ScriptProgress, &StatusSegments::default()),
+        ""
+    );
+}
+
+#[test]
+fn copy_all_carries_the_chip_s_value_in_row_order() {
+    let mut segments = StatusSegments {
+        zoom_percent: Some(125),
+        clock: Some("14:32".to_owned()),
+        ..StatusSegments::default()
+    };
+    segments.script_progress = Some(ProgressItem {
+        done: 3,
+        ..deploy_item()
+    });
+    assert_eq!(
+        copy_all_text(&segments),
+        "+125% Deploying 30% 14:32",
+        "the chip's value sits where its seat does, after the zoom's"
+    );
 }

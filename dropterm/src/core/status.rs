@@ -148,6 +148,11 @@ pub enum SegmentId {
     Pasted,
     /// The pre-formatted wall clock.
     Clock,
+    /// The one open script progress item (progress-slot spec): the
+    /// band's third action chip. Its click is the item's cancel while
+    /// the item is cancellable and a copy otherwise; the chip exists
+    /// only while an item stands.
+    ScriptProgress,
 }
 
 /// The left cluster's segments in draw order — full alpha, except
@@ -169,12 +174,15 @@ pub const LEFT_CLUSTER: [SegmentId; 6] = [
 /// between Zoom and Clock (status-scrolled OQ-2): state of the
 /// view, beside time. The pasted-count chip sits between Scrolled
 /// and Clock (paste-chip spec OQ-2): state of the session beside
-/// state of the view.
-pub const RIGHT_CLUSTER: [SegmentId; 7] = [
+/// state of the view. The script progress chip sits between Zoom and
+/// Scrolled (progress-slot spec OQ-2): a script's long job, shown
+/// only while one stands.
+pub const RIGHT_CLUSTER: [SegmentId; 8] = [
     SegmentId::Profile,
     SegmentId::Grid,
     SegmentId::Tab,
     SegmentId::Zoom,
+    SegmentId::ScriptProgress,
     SegmentId::Scrolled,
     SegmentId::Pasted,
     SegmentId::Clock,
@@ -182,8 +190,10 @@ pub const RIGHT_CLUSTER: [SegmentId; 7] = [
 /// Drop precedence under width pressure — first-dropped first.
 /// Process and path are absent by construction: the disc never
 /// yields, and the path elides before anything else gives way.
-/// The pasted-count chip yields before everything (paste-chip
-/// spec): the band's most redundant fact — the path already sits
+/// The script progress chip yields first (progress-slot spec):
+/// script-provided content gives way before the builtins, the
+/// script seats' own rule. The pasted-count chip yields next
+/// (paste-chip spec): the band's most redundant fact — the path already sits
 /// in the grid, the files on disk. Facts the shell itself knows
 /// (`$COLUMNS×$LINES`) follow,
 /// then slow-moving identity (tab position, zoom, profile), the
@@ -195,7 +205,8 @@ pub const RIGHT_CLUSTER: [SegmentId; 7] = [
 /// "what's happening now" — it must survive while the command's
 /// own narration stands), and the clock is last — tmux keeps time
 /// to the bitter end.
-pub const DROP_ORDER: [SegmentId; 11] = [
+pub const DROP_ORDER: [SegmentId; 12] = [
+    SegmentId::ScriptProgress,
     SegmentId::Pasted,
     SegmentId::Grid,
     SegmentId::Tab,
@@ -699,6 +710,13 @@ pub struct StatusSegments {
     /// spec), the shell's render order — an empty vec is today's band
     /// exactly (the pin): no group lays, nothing consumes room.
     pub script: Vec<ScriptSegmentValue>,
+    /// The one open script progress item (progress-slot spec), absent
+    /// when nothing stands and when hidden: the same
+    /// indistinguishable `None` as every conditional seat, so the
+    /// chip exists only while a script's item does. The display and
+    /// the tip are the item's own ([`ProgressItem::display`],
+    /// [`ProgressItem::tip`]).
+    pub script_progress: Option<ProgressItem>,
 }
 
 /// The app-side inputs to [`resolve_segments`] — plain data only, so
@@ -942,6 +960,7 @@ pub fn resolve_segments(inputs: &StatusInputs, toggles: StatusToggles) -> Status
         // stale-keep overlays its live state after (status-segments
         // spec).
         script: Vec::new(),
+        script_progress: None,
     }
 }
 
@@ -999,10 +1018,11 @@ pub fn scrolled_tip(lines: u16) -> String {
 
 /// The leading glyph a segment's display carries (user-ruled
 /// 2026-11-09, then re-ruled the same day): every segment carries a
-/// mark. Ten ride the display as monochrome text shapes — the branch,
+/// mark. Eleven ride the display as monochrome text shapes — the branch,
 /// grid, tab, and profile glyphs the first ruling gave the ambiguous
 /// values, plus the duration, progress, path, zoom, pasted, and clock
-/// glyphs the follow-up gave the rest (a row where every item wears
+/// glyphs the follow-up gave the rest, the script progress chip
+/// wearing the progress mark too (a row where every item wears
 /// its mark parses faster than one where only some do). The other
 /// three segments own their marks already — the process segment's
 /// disc, the exit chip's `✗`, the scrolled chip's `↑` — and a text
@@ -1025,8 +1045,10 @@ pub fn segment_icon(id: SegmentId) -> Option<&'static str> {
         SegmentId::Profile => Some("\u{25C9}"),
         // ⧗ — the command's cost, run out.
         SegmentId::Duration => Some("\u{29D7}"),
-        // ◐ — a dial half-spent, the spinner's own quarter.
-        SegmentId::Progress => Some("\u{25D0}"),
+        // ◐ — a dial half-spent, the spinner's own quarter. The
+        // script progress chip wears it too: a script's job reads
+        // like the command's own.
+        SegmentId::Progress | SegmentId::ScriptProgress => Some("\u{25D0}"),
         // ⌂ — where you stand, the house of the cwd.
         SegmentId::Path => Some("\u{2302}"),
         // ⇕ — the size verbs, up and down.
@@ -1107,6 +1129,12 @@ pub fn segment_tip(id: SegmentId, segments: &StatusSegments) -> String {
         // The action chips' own verbs, verbatim.
         SegmentId::Scrolled => segments.scrolled.map_or_else(String::new, scrolled_tip),
         SegmentId::Pasted => segments.pasted.map_or_else(String::new, pasted_tip),
+        // The script progress chip: the item's own tip, whose verb
+        // follows the item's cancellable flag.
+        SegmentId::ScriptProgress => segments
+            .script_progress
+            .as_ref()
+            .map_or_else(String::new, ProgressItem::tip),
         SegmentId::Clock => segments
             .clock
             .as_ref()
@@ -1497,6 +1525,14 @@ pub fn copy_text(id: SegmentId, segments: &StatusSegments) -> String {
             .and_then(|progress| progress.value)
             .map(|value| value.to_string())
             .unwrap_or_default(),
+        // The chip's display without its glyph, the copy segments'
+        // convention: `Deploying 30%`, never `◐ Deploying 30%`. A
+        // cancellable chip's click is the cancel and never reaches
+        // this arm; the menu's Copy row does.
+        SegmentId::ScriptProgress => segments
+            .script_progress
+            .as_ref()
+            .map_or_else(String::new, ProgressItem::display),
         // The action chip has no copyable value — the jump is the
         // verb (status-scrolled spec). The widget's press routing
         // never reaches this arm; empty is defensive.
@@ -1832,6 +1868,12 @@ pub fn band_vm(
             prefixed_display(SegmentId::Zoom, &format!("{percent:+}%")),
         )
     });
+    let script_progress = segments.script_progress.as_ref().map(|item| {
+        display(
+            SegmentId::ScriptProgress,
+            prefixed_display(SegmentId::ScriptProgress, &item.display()),
+        )
+    });
     let scrolled = segments
         .scrolled
         .map(|lines| display(SegmentId::Scrolled, scrolled_display(lines)));
@@ -1857,6 +1899,10 @@ pub fn band_vm(
         (SegmentId::Grid, grid.unwrap_or_default()),
         (SegmentId::Tab, tab.unwrap_or_default()),
         (SegmentId::Zoom, zoom.unwrap_or_default()),
+        (
+            SegmentId::ScriptProgress,
+            script_progress.unwrap_or_default(),
+        ),
         (SegmentId::Scrolled, scrolled.unwrap_or_default()),
         (SegmentId::Pasted, pasted.unwrap_or_default()),
         (SegmentId::Clock, clock),
