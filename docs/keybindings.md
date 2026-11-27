@@ -57,7 +57,11 @@ A [Panel](plugins.md#panels) binds the same way: its row appears under a **Plugi
 
 ## The summon key
 
-The key that summons DropTerm is bound outside the app, in the desktop's own shortcut settings, so it has no row in the table above. Every desktop runs the same command, `dropterm` (a bare `dropterm` is `dropterm toggle`); the per-desktop recipes are in [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut).
+The summon - the global key that toggles the drop-down from anywhere, while DropTerm is hidden - is a different animal from the table above: it must fire without DropTerm holding the keyboard, so it lives outside `custom_key_binds` on both platforms.
+
+**macOS**: the summon is DropTerm's own in-app global hotkey, `Alt+Space` by default (iTerm2's familiar default), registered through Carbon's `RegisterEventHotKey` - no Accessibility permission, ever. Press it anywhere - Finder, a fullscreen app, another Space - and the drop-down toggles. Change it in the [Settings window](settings.md)'s **Summon hotkey** field (the Drop-down card): submit commits, an invalid spec refuses and snaps back, and the row carries the registration state beneath the input (the chord when registered, the refusal's reason when another app holds the key) - a save re-registers live, no restart. On quit the key releases; a relaunch re-registers from the config ([`hotkey`](configuration.md)). If another app already holds the chord, DropTerm logs the refusal, the field says so, and the CLI verbs (`dropterm toggle`) keep working regardless.
+
+**Linux**: the key that summons DropTerm is bound outside the app, in the desktop's own shortcut settings, so it has no row in the table above. Every desktop runs the same command, `dropterm` (a bare `dropterm` is `dropterm toggle`); the per-desktop recipes are in [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). The `hotkey` config key parses there but is inert: no in-app registration exists on Linux, and the writer/onboarding surface keeps its seat.
 
 | Desktop | Where the bind is made | What it summons |
 |---|---|---|

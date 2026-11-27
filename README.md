@@ -76,7 +76,7 @@ cargo build --locked        # target/release/dropterm
 ./target/release/dropterm
 ```
 
-`just check` runs the same gates it does on Linux (fmt, clippy, tests, docs). The settings, session, and completions files seat under `~/Library/Application Support/dropterm/` there ([configuration](docs/configuration.md)). A native global summon key arrives with the portability initiative's hotkey module — until then, launch the binary directly; the CLI verbs (`dropterm toggle` and friends) drive a running instance over its local socket.
+`just check` runs the same gates it does on Linux (fmt, clippy, tests, docs). The settings, session, and completions files seat under `~/Library/Application Support/dropterm/` there ([configuration](docs/configuration.md)). A native global summon key (`Alt+Space` by default, no Accessibility permission) registers at launch — see [keybindings](docs/keybindings.md); the CLI verbs (`dropterm toggle` and friends) drive a running instance over its local socket.
 
 ## Setting up the shortcut
 
