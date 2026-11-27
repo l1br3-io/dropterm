@@ -100,6 +100,102 @@ the prior value and shows the row's inline error. An enum default
 outside its value list, or an enum row without the list, is a row
 error - logged once, the row skipped.
 
+### Profiles
+
+`profiles[]` declares shell profiles the plugin offers - nothing more.
+The host lists each one on the settings window's
+[Plugins page](settings.md#plugins-page) with the command it would run,
+and nothing runs until you add it:
+
+```json
+{
+  "name": "Ops helpers",
+  "profiles": [
+    {
+      "id": "web-prod",
+      "name": "web-prod",
+      "command": "ssh web-prod",
+      "env": { "TERM": "xterm-256color" }
+    }
+  ]
+}
+```
+
+Keys are kebab-case. Each row carries the profile form's own fields:
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | the declaration's slug (lowercase letters, digits, hyphens, 64 at most), unique in the plugin - it names the offer on the page and is never written to a profile |
+| `name` | yes | the profile's name, which is its id everywhere: the tab's `+` folder, Switch Profile, the palette. Matched against your profiles exactly, case-sensitive |
+| `command` | yes | the command line to run, split on whitespace with no quoting - the [profile form's](settings.md#the-edit-form) own rule, shown on the card in full |
+| `cwd` | no | the working directory, verbatim - never checked to exist |
+| `env` | no | an object whose values are all strings: extra environment variables for the profile's tabs, each a `KEY=VALUE` line on the card |
+| `color-scheme` | no | a scheme the registry knows - a built-in, or one of your loaded schemes |
+| `font-size` | no | a whole number; the form's band applies, 6 to 32 |
+| `scrollback-lines` | no | a whole number: the scrollback capacity the profile's terminals start with |
+
+There is no `input-mode` key - the profile form has no row for it
+either - so an added profile follows the global pick.
+
+**The scan checks shape.** A wrong-shaped row costs one log line and
+the row - never a sibling row, never the plugin - in the
+`dropterm: plugins:` namespace, after `<plugin-id>: `. Each of these is
+a whole `profiles` array, and each costs exactly the line beside it:
+
+| A row like this | The log line says | The row |
+|---|---|---|
+| `[{ "name": "a", "command": "true" }]` | `a declared profile is missing its 'id'; skipping the profile` | is skipped |
+| `[{ "id": 7, "name": "a", "command": "true" }]` | `a declared profile has an 'id' that is not a string; skipping the profile` | is skipped |
+| `[{ "id": "Web Prod", "name": "a", "command": "true" }]` | `profile 'Web Prod' has an id that would not register: names are lowercase slugs (letters, digits, hyphens) up to 64 characters; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true" }, { "id": "web-prod", "name": "b", "command": "true" }]` | `profile 'web-prod' declared twice; keeping the first` | the first stands |
+| `[{ "id": "web-prod", "command": "true" }]` | `profile 'web-prod' has a blank 'name'; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": 5, "command": "true" }]` | `profile 'web-prod' has a 'name' that is not a string; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a" }]` | `profile 'web-prod' has a 'command' with no program to run; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": ["ssh", "web"] }]` | `profile 'web-prod' has a 'command' that is not a string; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true", "cwd": 5 }]` | `profile 'web-prod' has a 'cwd' that is not a string; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true", "env": [] }]` | `profile 'web-prod' has an 'env' that is not an object of strings; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true", "color-scheme": 5 }]` | `profile 'web-prod' has a 'color-scheme' that is not a string; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true", "font-size": "12" }]` | `profile 'web-prod' has a 'font-size' that is not a whole number from 0 to 65535; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true", "scrollback-lines": 1.5 }]` | `profile 'web-prod' has a 'scrollback-lines' that is not a whole number from 0 to 4294967295; skipping the profile` | is skipped |
+| `[{ "id": "web-prod", "name": "a", "command": "true", "shell": "zsh" }]` | `ignoring unknown profile key 'shell'` | stands |
+
+A row carrying several faults costs the first line only, in the order
+of the table. An absent key, `null`, an empty `env`, and a blank `cwd`
+all read as unset.
+
+**The page checks everything else.** Whether the name is free, whether
+the scheme is in your registry, whether the font size sits in its band,
+and whether each env key is well-formed are judged by the profile
+form's own planner when the Plugins page lists the offer - one
+rulebook, the form's. A declaration the form would reject is listed
+with the form's reason and no button. A `cwd` that is right on the
+author's machine and wrong on yours passes both checks: it is on the
+card before you add it.
+
+Each offer's card stands in one of four states:
+
+| The profile | The card shows |
+|---|---|
+| no profile of yours carries the name | **Add to profiles** |
+| a profile of that name equals the declaration | **Added** |
+| a profile of that name differs from the declaration | **Update**, with the hint `replaces your '<name>'` |
+| the profile form would reject it | the form's reason, and no button |
+
+**Adding is a snapshot.** **Add to profiles** copies the declared values
+into your profiles through the same write the form's Save makes. From
+then on the profile is yours: edit it, make it the default, remove the
+plugin - it stays, and the plugin's later changes do not touch it.
+Nothing records which declaration a profile came from beyond its name,
+so a profile of that name you never added from this plugin reads as
+**Added** or **Update** just the same: the page cannot tell the
+plugin's change from your own edit to the same name. **Update**
+replaces whatever profile carries the name, on the click only - rename
+a profile you want to keep before accepting an update over it. An
+update changes the declared fields alone.
+
+A declared profile is an offer: the host lists it and runs nothing
+until you add it; read the command - it runs as you.
+
 ### Activation
 
 `activation` lists the extra events that load the script. Each
