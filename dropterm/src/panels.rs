@@ -639,3 +639,267 @@ mod rail_tests {
         assert_eq!(laid[0].rows[0].runs[0].text, "a's", "the survivor keeps");
     }
 }
+
+// --- the output channels (output-channels, OC2) ---
+
+/// The most lines one channel keeps: a ring, the oldest leaving
+/// first. The bound guards the rail's layout pass, which lays out
+/// every kept line of every channel on each repaint.
+pub const MAX_CHANNEL_LINES: usize = 200;
+
+/// One output channel: a seat keyed by its plugin and its name,
+/// holding its lines oldest first. The content lives in the shell,
+/// never in the interpreter, so it survives every reload.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Channel {
+    plugin: String,
+    name: String,
+    lines: Vec<String>,
+}
+
+/// The host-owned output channels (output-channels spec): one seat
+/// per (plugin id, name), each a ring of at most
+/// [`MAX_CHANNEL_LINES`] lines, kept in creation order. Pure state,
+/// the `PanelRail` discipline beside it: the shell owns the drain and
+/// the sweep, this pins the decisions headless.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OutputChannels {
+    channels: Vec<Channel>,
+}
+
+/// One channel as the rail paints it ([`OutputChannels::sections`]).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the rail's painter reads the sections")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputSection<'a> {
+    /// The plugin that owns the channel.
+    pub plugin: &'a str,
+    /// The channel's slug, the section's title.
+    pub name: &'a str,
+    /// The channel's lines, oldest first.
+    pub lines: &'a [String],
+}
+
+impl OutputChannels {
+    /// Take the channel's seat. Idempotent: `true` when this call
+    /// created the seat, `false` when it already stood.
+    pub fn open(&mut self, plugin: &str, name: &str) -> bool {
+        if self.channel(plugin, name).is_some() {
+            return false;
+        }
+        self.channels.push(Channel {
+            plugin: plugin.to_owned(),
+            name: name.to_owned(),
+            lines: Vec::new(),
+        });
+        true
+    }
+
+    /// Append one line. Past [`MAX_CHANNEL_LINES`] the oldest line
+    /// leaves. A channel that does not stand takes nothing.
+    pub fn line(&mut self, plugin: &str, name: &str, text: String) {
+        let Some(channel) = self.channel(plugin, name) else {
+            return;
+        };
+        if channel.lines.len() == MAX_CHANNEL_LINES {
+            channel.lines.remove(0);
+        }
+        channel.lines.push(text);
+    }
+
+    /// Empty the channel. Its seat stands: a clear is not a close. A
+    /// channel that does not stand changes nothing.
+    pub fn clear(&mut self, plugin: &str, name: &str) {
+        if let Some(channel) = self.channel(plugin, name) {
+            channel.lines.clear();
+        }
+    }
+
+    /// The channels in creation order.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rail's painter reads the sections")
+    )]
+    pub fn sections(&self) -> impl Iterator<Item = OutputSection<'_>> {
+        self.channels.iter().map(|channel| OutputSection {
+            plugin: &channel.plugin,
+            name: &channel.name,
+            lines: channel.lines.as_slice(),
+        })
+    }
+
+    fn channel(&mut self, plugin: &str, name: &str) -> Option<&mut Channel> {
+        self.channels
+            .iter_mut()
+            .find(|channel| channel.plugin == plugin && channel.name == name)
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    /// The seats in creation order, each as (plugin, name).
+    fn seats(store: &OutputChannels) -> Vec<(String, String)> {
+        store
+            .sections()
+            .map(|section| (section.plugin.to_owned(), section.name.to_owned()))
+            .collect()
+    }
+
+    /// One channel's lines, oldest first — `None` when no such
+    /// channel stands.
+    fn lines(store: &OutputChannels, plugin: &str, name: &str) -> Option<Vec<String>> {
+        store
+            .sections()
+            .find(|section| section.plugin == plugin && section.name == name)
+            .map(|section| section.lines.to_vec())
+    }
+
+    /// A channel opened is one seat; opened again it is the same
+    /// seat, and only the first open says it created one.
+    #[test]
+    fn opening_twice_is_one_seat_and_only_the_first_open_creates_it() {
+        let mut store = OutputChannels::default();
+        assert!(seats(&store).is_empty(), "a fresh store holds no seat");
+        assert!(
+            store.open("toolkit", "build"),
+            "the first open creates the seat"
+        );
+        assert!(
+            !store.open("toolkit", "build"),
+            "the second open finds the seat standing"
+        );
+        assert_eq!(
+            seats(&store),
+            vec![("toolkit".to_owned(), "build".to_owned())],
+            "one seat, empty until its first line"
+        );
+        assert_eq!(
+            lines(&store, "toolkit", "build"),
+            Some(Vec::new()),
+            "the section exists from creation, with no line"
+        );
+    }
+
+    /// A channel is scoped to its plugin: two plugins may both open
+    /// `build` and hold two channels apart.
+    #[test]
+    fn two_plugins_hold_the_same_named_channel_apart() {
+        let mut store = OutputChannels::default();
+        store.open("a", "build");
+        store.open("b", "build");
+        store.line("a", "build", "a's line".to_owned());
+        store.line("b", "build", "b's line".to_owned());
+        assert_eq!(
+            seats(&store),
+            vec![
+                ("a".to_owned(), "build".to_owned()),
+                ("b".to_owned(), "build".to_owned())
+            ]
+        );
+        assert_eq!(
+            lines(&store, "a", "build"),
+            Some(vec!["a's line".to_owned()]),
+            "a's line never reaches b's channel"
+        );
+        assert_eq!(
+            lines(&store, "b", "build"),
+            Some(vec!["b's line".to_owned()])
+        );
+    }
+
+    /// Lines append in call order.
+    #[test]
+    fn lines_append_in_call_order() {
+        let mut store = OutputChannels::default();
+        store.open("toolkit", "build");
+        store.line("toolkit", "build", "compile started".to_owned());
+        store.line("toolkit", "build", "compile done in 12.4s".to_owned());
+        store.line("toolkit", "build", "42".to_owned());
+        assert_eq!(
+            lines(&store, "toolkit", "build"),
+            Some(vec![
+                "compile started".to_owned(),
+                "compile done in 12.4s".to_owned(),
+                "42".to_owned()
+            ])
+        );
+    }
+
+    /// The ring: a channel keeps its newest 200 lines, the oldest
+    /// leaving first.
+    #[test]
+    fn the_201st_line_evicts_the_oldest() {
+        let mut store = OutputChannels::default();
+        store.open("toolkit", "build");
+        for number in 1..=201 {
+            store.line("toolkit", "build", number.to_string());
+        }
+        let kept = lines(&store, "toolkit", "build").expect("the channel stands");
+        assert_eq!(kept.len(), MAX_CHANNEL_LINES, "the ring holds its bound");
+        assert_eq!(kept[0], "2", "the first line left");
+        assert_eq!(kept[MAX_CHANNEL_LINES - 1], "201", "the newest stays");
+        store.line("toolkit", "build", "202".to_owned());
+        let kept = lines(&store, "toolkit", "build").expect("the channel stands");
+        assert_eq!(kept.len(), MAX_CHANNEL_LINES);
+        assert_eq!(kept[0], "3", "the ring keeps turning");
+        assert_eq!(kept[MAX_CHANNEL_LINES - 1], "202");
+    }
+
+    /// `clear` empties the channel; the seat stands and takes lines
+    /// again.
+    #[test]
+    fn clear_empties_the_channel_and_the_seat_stands() {
+        let mut store = OutputChannels::default();
+        store.open("toolkit", "build");
+        store.line("toolkit", "build", "first".to_owned());
+        store.clear("toolkit", "build");
+        assert_eq!(
+            seats(&store),
+            vec![("toolkit".to_owned(), "build".to_owned())],
+            "clear is not a close"
+        );
+        assert_eq!(lines(&store, "toolkit", "build"), Some(Vec::new()));
+        store.line("toolkit", "build", "after the clear".to_owned());
+        assert_eq!(
+            lines(&store, "toolkit", "build"),
+            Some(vec!["after the clear".to_owned()]),
+            "the channel writes on after a clear"
+        );
+    }
+
+    /// A line or a clear for a channel that was never opened changes
+    /// nothing: no seat, no line.
+    #[test]
+    fn a_line_or_clear_for_an_unopened_channel_changes_nothing() {
+        let mut store = OutputChannels::default();
+        store.line("toolkit", "build", "orphan".to_owned());
+        store.clear("toolkit", "build");
+        assert!(
+            seats(&store).is_empty(),
+            "no seat is created by a line: {:?}",
+            seats(&store)
+        );
+    }
+
+    /// Sections come in creation order, and reaching for a standing
+    /// channel again moves nothing.
+    #[test]
+    fn sections_come_in_creation_order() {
+        let mut store = OutputChannels::default();
+        for name in ["deploy", "build", "test"] {
+            store.open("toolkit", name);
+        }
+        store.open("toolkit", "deploy");
+        assert_eq!(
+            store
+                .sections()
+                .map(|section| section.name)
+                .collect::<Vec<_>>(),
+            vec!["deploy", "build", "test"]
+        );
+    }
+}
