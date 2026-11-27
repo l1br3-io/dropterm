@@ -4,7 +4,7 @@ A native, Yakuake/Guake-style cross-platform drop-down terminal, written in Rust
 
 The terminal slides down from the top (or bottom) edge of the screen and is toggled with a global keyboard shortcut. It is a true layer-shell overlay - not a minimize/restore window trick - so it stays above other windows, is hidden from Alt-Tab and the dock, and keeps your shell session alive while hidden.
 
-On GNOME, which offers no layer-shell, DropTerm runs in an experimental window mode instead: the same shortcut summons a normal terminal window.
+On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an experimental window mode instead: the same shortcut summons a normal terminal window.
 
 - App ID: `io.github.l1br3_io.dropterm`
 - License: GPL-3.0-only (see [Credits](#credits))
@@ -33,6 +33,8 @@ sudo cp -a usr/. /usr/
 ```
 
 ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release also ships `vendor.tar`, the complete dependency snapshot for `just build-vendored` offline rebuilds. Releases from 0.6.0 on also ship a signed `sha256sums.sig`; download it plus [keys/allowed_signers](https://raw.githubusercontent.com/l1br3-io/dropterm/main/keys/allowed_signers) and check the checksums with `ssh-keygen -Y verify -f allowed_signers -I dropterm-release -s sha256sums.sig -n file < sha256sums` before running `sha256sum -c` — [keys/README.md](keys/README.md) carries the details. (v0.5.0 predates signing.) To uninstall, remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` — or, from a source checkout, `sudo just uninstall`.
+
+The binary loads two X11 libraries on every desktop, Wayland included, because both backends are compiled into it and the session picks one at run time: `libxcb.so.1` and `libxkbcommon-x11.so.0` (`libxcb1` and `libxkbcommon-x11-0` on Debian and Ubuntu). `ldd dropterm` shows whether both are present, and its list is the whole of the X11 side: the graphics driver loads its own libraries at run time, which `ldd` cannot see.
 
 ### From source
 
@@ -84,6 +86,7 @@ The other desktops bind the same command through their own settings. DropTerm ne
 - **Hyprland**: `bind = , F12, exec, dropterm` in `~/.config/hypr/hyprland.conf`
 - **KDE Plasma**: System Settings → Keyboard → Shortcuts → Add New → Command or Script, command `dropterm`, then assign it a key
 - **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/known-issues.md)
+- **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/known-issues.md) too. This recipe has not been walked by hand.
 
 For everything else the command line can do - scripting new tabs, the tab verbs, and `--is-visible` - see the [CLI reference](docs/cli.md).
 
@@ -134,11 +137,11 @@ The details live in the `docs/` directory:
 - **Profiles** - named presets like `ssh web-prod` as a first-class tab: each carries its own command, working directory, color scheme, font size, scrollback, and environment variables, and the context menu's Switch Profile respawns any tab under another profile in place ([configuration](docs/configuration.md#profiles)). New tabs inherit the active tab's working directory, with a configurable default directory and editable spawn defaults.
 - **The status band** - a 28 px strip beside the grab bar narrating the active terminal: foreground process, working directory with git branch, profile, cell dimensions, tab position, zoom delta, and clock - every segment click-to-copy, each one individually toggleable ([status bar](docs/status-bar.md)).
 - **Desktop integration** - the per-tab context menu with pin/unpin; a close-confirmation guardrail for tabs running foreground processes; desktop notifications when the bell rings while hidden ([bell](docs/bell.md)); remote control from the CLI - `new-tab` and the tab verbs over the single-instance D-Bus seam ([CLI reference](docs/cli.md)); a status-area tray icon on desktops that host one (left-click toggles the dropdown, the menu carries Help/About and a first-class Quit; a session without an SNI host simply shows no icon - nothing else changes); and desktop integration end to end.
-- **Window mode (experimental)** - on GNOME, which offers no layer-shell, the same shortcut summons a normal terminal window: placed by the desktop, resizable with the size remembered for the session, and closed by its X button without ending the session. No edge anchoring or always-on-top; a companion GNOME Shell extension is planned.
+- **Window mode (experimental)** - on GNOME, which offers no layer-shell, and on X11 sessions, the same shortcut summons a normal terminal window: placed by the desktop, resizable with the size remembered for the session, and closed by its X button without ending the session. No edge anchoring or always-on-top; on GNOME a companion GNOME Shell extension is planned.
 
 ## Known risks
 
-A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (the toggle must be a COSMIC custom shortcut), no main-app Flatpak, and the GNOME window mode, which is experimental and not yet walked by hand — each detailed in [Known issues](docs/known-issues.md).
+A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (the toggle must be a COSMIC custom shortcut), no main-app Flatpak, and window mode on GNOME and X11, which is experimental and not yet walked by hand — each detailed in [Known issues](docs/known-issues.md).
 
 ## Non-goals
 

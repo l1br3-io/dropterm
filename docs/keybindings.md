@@ -60,7 +60,10 @@ The key that summons DropTerm is bound outside the app, in the desktop's own sho
 | COSMIC | Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts, or the Keybindings tab's **Global** group (**Configure for me**) | the drop-down |
 | sway, Hyprland, KDE Plasma | the window manager's or desktop's own settings (see the README) | the drop-down |
 | GNOME | Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut | a normal window (experimental) |
+| Xfce | Settings → Keyboard → Application Shortcuts → Add | a normal window (experimental) |
 
 On GNOME the bind is yours to make by hand: DropTerm reads a bound shortcut only on COSMIC, so the **Global** group lists none there and the first-run guide opens at every start until it is dismissed. GNOME has no layer-shell, so the key summons a normal window instead of a drop-down ([Known issues](known-issues.md)). The GNOME recipe has not yet been walked by hand.
+
+Xfce is the same story on X11: the bind is made by hand, the **Global** group lists nothing, the first-run guide opens at every start, and the key summons the experimental window mode instead of a drop-down. Type `dropterm` as the command, click OK, then press the key. The tab and dialog names here are Xfce's own, from [its keyboard documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard); this recipe has not been walked by hand.
 
 From a script, the same bind is a GNOME custom keybinding under `org.gnome.settings-daemon.plugins.media-keys`: add a path to `custom-keybindings`, then set `name`, `command`, and `binding` on it through the relocatable `org.gnome.settings-daemon.plugins.media-keys.custom-keybinding` schema. `custom-keybindings` holds the whole list, so a script has to keep the entries already there.
