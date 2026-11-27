@@ -72,7 +72,8 @@ gpui::actions!(
         CloseConfirmPressVerb,
         DismissSettings,
         DismissPalette,
-        DismissDialog
+        DismissDialog,
+        KeepKeyboard
     ]
 );
 
@@ -3518,11 +3519,12 @@ impl Shell {
     /// The drain's pending dialog mounts at the render's head
     /// (dialog-slot): the pump has no window and the mount carries
     /// none — creation only, the keyboard is the entity's own
-    /// first-paint repair. The focus-escape latch reads after (the
-    /// pump closes on it; state changes never land in a render).
-    fn mount_pending_dialog(&mut self, cx: &mut Context<Self>) {
+    /// first-paint repair. The window builds the input kind's field
+    /// state and moves no focus. The focus-escape latch reads after
+    /// (the pump closes on it; state changes never land in a render).
+    fn mount_pending_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spec) = self.pending_dialog.take() {
-            self.mount_dialog(spec, cx);
+            self.mount_dialog(spec, window, cx);
         }
         if self
             .dialog
@@ -3534,7 +3536,12 @@ impl Shell {
         }
     }
 
-    fn mount_dialog(&mut self, spec: dropterm::core::slots::DialogSpec, cx: &mut Context<Self>) {
+    fn mount_dialog(
+        &mut self,
+        spec: dropterm::core::slots::DialogSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.dialog.is_some() {
             println!("dropterm: plugins: dialog replaced (one live seat)");
             self.close_dialog(cx);
@@ -3549,41 +3556,47 @@ impl Shell {
         let bg = tab_bar::hsla(pane_background.r, pane_background.g, pane_background.b);
         let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
         let shell = cx.entity();
-        let on_press: crate::dialog_slot::DialogPressFn = std::rc::Rc::new({
+        // The kind's dismiss word and the correlation key, read before
+        // the spec rides into the entity: the shell is the one place
+        // a payload is built.
+        let dismiss_word = match spec.kind {
+            dropterm::core::slots::DialogKind::Buttons(_) => "dismiss",
+            dropterm::core::slots::DialogKind::Input { .. } => "input:dismiss",
+            dropterm::core::slots::DialogKind::Pick { .. } => "pick:dismiss",
+        };
+        let request_id = spec.request_id.clone();
+        let on_outcome: crate::dialog_slot::DialogOutcomeFn = std::rc::Rc::new({
             let shell = shell.clone();
-            move |button_id, _window, cx| {
+            move |outcome, _window, cx| {
+                use crate::dialog_slot::DialogOutcome;
+                let event = dropterm::core::slots::SlotEvent {
+                    surface: "dialog".to_owned(),
+                    slot: "dialog".to_owned(),
+                    element_id: match &outcome {
+                        DialogOutcome::Press(id) => id.clone(),
+                        DialogOutcome::Submit(_) | DialogOutcome::Dismiss => String::new(),
+                    },
+                    kind: match &outcome {
+                        DialogOutcome::Press(_) => "press",
+                        DialogOutcome::Submit(_) => "input:submit",
+                        DialogOutcome::Dismiss => dismiss_word,
+                    }
+                    .to_owned(),
+                    request_id: request_id.clone(),
+                    value: match outcome {
+                        DialogOutcome::Submit(text) => Some(text),
+                        _ => None,
+                    },
+                };
                 shell.update(cx, |shell, cx| {
-                    shell.emit_slot_event(&dropterm::core::slots::SlotEvent {
-                        surface: "dialog".to_owned(),
-                        slot: "dialog".to_owned(),
-                        element_id: button_id.to_owned(),
-                        kind: "press".to_owned(),
-                        request_id: None,
-                        value: None,
-                    });
-                    shell.close_dialog(cx);
-                });
-            }
-        });
-        let on_dismiss: crate::dialog_slot::DialogDismissFn = std::rc::Rc::new({
-            let shell = shell.clone();
-            move |_window, cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.emit_slot_event(&dropterm::core::slots::SlotEvent {
-                        surface: "dialog".to_owned(),
-                        slot: "dialog".to_owned(),
-                        element_id: String::new(),
-                        kind: "dismiss".to_owned(),
-                        request_id: None,
-                        value: None,
-                    });
+                    shell.emit_slot_event(&event);
                     shell.close_dialog(cx);
                 });
             }
         });
         let engine = self.style_engine.borrow();
         let dialog = cx.new(|cx| {
-            crate::dialog_slot::DialogSlot::new(spec, &palette, &engine, on_press, on_dismiss, cx)
+            crate::dialog_slot::DialogSlot::new(spec, &palette, &engine, on_outcome, window, cx)
         });
         // The close path's repair handle, captured while the read is
         // safe (the palette's own shape).
@@ -7246,7 +7259,7 @@ impl Shell {
 
 impl gpui::Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.mount_pending_dialog(cx);
+        self.mount_pending_dialog(window, cx);
         self.frames += 1;
         let b = window.bounds();
         if self.last_bounds.as_ref() != Some(&b) {
@@ -8166,6 +8179,9 @@ pub(crate) fn boot(
     // context bindings, registered once beside the Kit init — the Kit
     // Root's traversal binding eats an unclaimed bare Tab otherwise.
     view::bind_pane_keys(cx);
+    // The dialog slot's input kind claims Tab the same way
+    // (input-slot): the Root's traversal would take it off the field.
+    crate::dialog_slot::bind_input_keys(cx);
     // The system-mode watch (theme-defaults td-2) spawns before the
     // boot theme apply: fallback-then-correct — the apply below reads
     // the cell (dark until the portal answers) and never blocks, and
@@ -13362,6 +13378,187 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(title, "prefix=saved", "the push reached the ctx");
+    }
+
+    // --- the dialog's outcomes through the shell (input-slot, IS2) ---
+
+    /// The slot-event listener fixture: the handler opens a dialog
+    /// whose title is the event's sorted key list, kind, element,
+    /// `request_id` and value. A script's only road back to the shell
+    /// is a host event, and the pending spec is one the test can
+    /// read after a drain (the plugin-settings test's own channel).
+    const SLOT_ECHO: &str = "local d = require('dropterm')\n\
+d.on('slot-event', function(p)\n\
+  local keys = {}\n\
+  for key in pairs(p) do keys[#keys + 1] = key end\n\
+  table.sort(keys)\n\
+  d.dialog({ title = table.concat(keys, ' ') .. ' | ' .. p.kind .. ' | ' .. p.element_id .. ' | ' .. (p.request_id or '-') .. ' | ' .. (p.value or '-'),\n\
+             buttons = { { id = 'echo', label = 'echo' } } })\n\
+end)";
+
+    /// A Shell over a plugins dir holding the slot-event listener,
+    /// with the given dialog mounted as a probe window's root: the
+    /// shell's own `mount_dialog` built the dialog and its sink, the
+    /// real bus carries what the sink emits, and the listener's
+    /// dialog comes back as the shell's pending spec.
+    fn mount_dialog_in_shell(
+        cx: &mut gpui::TestAppContext,
+        spec: dropterm::core::slots::DialogSpec,
+    ) -> (
+        gpui::VisualTestContext,
+        Entity<Shell>,
+        Entity<crate::dialog_slot::DialogSlot>,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("dialog-outcome");
+        let plugins = dir.0.join("plugins");
+        std::fs::create_dir_all(plugins.join("listener")).expect("the plugin dir");
+        std::fs::write(plugins.join("listener").join("plugin.lua"), SLOT_ECHO)
+            .expect("the fixture writes");
+        let shell = shell_over_plugins(plugins, cx);
+        // The startup mark, as the pump sends it: the interpreter
+        // holds its startup window for it before it takes work.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::StartupMark { elapsed_ms: 0 });
+            });
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(1000.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    shell.update(cx, |shell, cx| shell.mount_dialog(spec, window, cx));
+                    shell
+                        .read(cx)
+                        .dialog
+                        .clone()
+                        .expect("the dialog took the seat")
+                },
+            )
+            .expect("the window opens")
+        });
+        let dialog = cx.update(|cx| window.root(cx).expect("the dialog is its window's root"));
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        // The harness binds the dialog's own Escape chord, as the
+        // shell's boot does.
+        cx.update(|_window, cx| {
+            cx.bind_keys([gpui::KeyBinding::new(
+                "escape",
+                DismissDialog,
+                Some("dialog"),
+            )]);
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        (cx, shell, dialog)
+    }
+
+    /// Drain the shell's host the way the pump does until the
+    /// listener's echo dialog lands as the shell's pending spec, or
+    /// the deadline passes (the lua-host tests' own wait-for-the-reply
+    /// rule: no silence heuristic). The shell's boot asks are round
+    /// trips only the drain answers, so a test that never drains
+    /// parks the interpreter behind them.
+    fn echoed_dialog_title(
+        cx: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+    ) -> Option<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let pending = cx.update(|_window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    shell.pending_dialog.as_ref().map(|spec| spec.title.clone())
+                })
+            });
+            if pending.is_some() || Instant::now() >= deadline {
+                return pending;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// An input dialog spec carrying a `request_id`.
+    fn input_dialog_spec() -> dropterm::core::slots::DialogSpec {
+        dropterm::core::slots::DialogSpec {
+            title: "New branch".to_owned(),
+            body: Vec::new(),
+            request_id: Some("new-branch".to_owned()),
+            kind: dropterm::core::slots::DialogKind::Input {
+                placeholder: None,
+                value: None,
+            },
+        }
+    }
+
+    #[gpui::test]
+    fn a_submit_reaches_the_bus_as_input_submit_with_its_value_and_request_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, shell, _dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        cx.simulate_input("feature/x");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some("element_id kind request_id slot surface value | input:submit |  | new-branch | feature/x".to_owned()),
+            "one Enter is one input:submit, six keys, the typed text and the request_id"
+        );
+        cx.update(|_window, cx| {
+            assert!(
+                shell.read(cx).dialog.is_none(),
+                "the outcome closed the seat"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn an_escape_reaches_the_bus_as_input_dismiss_and_nothing_else(cx: &mut gpui::TestAppContext) {
+        let (mut cx, shell, _dialog) = mount_dialog_in_shell(cx, input_dialog_spec());
+        cx.simulate_input("draft");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some(
+                "element_id kind request_id slot surface | input:dismiss |  | new-branch | -"
+                    .to_owned()
+            ),
+            "Escape is one input:dismiss, five keys, and no value"
+        );
+    }
+
+    #[gpui::test]
+    fn a_button_dialog_through_the_shell_keeps_its_four_keys(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::slots::{DialogButton, DialogKind};
+        // The shipped payload, byte for byte, through the one sink:
+        // no request_id given, so neither additive key rides.
+        let spec = dropterm::core::slots::DialogSpec {
+            title: "Ping".to_owned(),
+            body: Vec::new(),
+            request_id: None,
+            kind: DialogKind::Buttons(vec![DialogButton {
+                id: "ok".to_owned(),
+                label: "OK".to_owned(),
+                class: None,
+                style: Vec::new(),
+            }]),
+        };
+        let (mut cx, shell, _dialog) = mount_dialog_in_shell(cx, spec);
+        cx.simulate_keystrokes("tab enter");
+        assert_eq!(
+            echoed_dialog_title(&mut cx, &shell),
+            Some("element_id kind slot surface | press | ok | - | -".to_owned()),
+            "the button dialog's press carries exactly four keys"
+        );
     }
     // --- the Plugins page's write path (plugin-manifest PM5) ---
 
