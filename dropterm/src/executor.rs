@@ -422,6 +422,31 @@ struct LiveWindow {
 pub(crate) struct GpuiExecutor {
     mode: Verdict,
     live: HashMap<SurfaceHandle, LiveWindow>,
+    /// The plain strategy's size memory ([`RememberedSize`]); always
+    /// `None` under the layer-shell strategy.
+    remembered: Option<RememberedSize>,
+}
+
+/// A plain window's size as the user left it, kept for the rest of the
+/// run. It belongs to the configured percents it was read under: a
+/// settings edit or a grab-bar drag rewrites those, and that explicit
+/// ask replaces it. The position keys (`edge`, `h_align`) feed no
+/// pixel of a toplevel, so an edit to either leaves it standing. A
+/// border resize never reaches the config.
+#[derive(Debug, Clone, Copy)]
+struct RememberedSize {
+    px: (u32, u32),
+    height_percent: u8,
+    width_percent: u8,
+}
+
+impl RememberedSize {
+    /// Whether a show's geometry still asks for the percents this size
+    /// was read under.
+    fn matches(self, geometry: Geometry) -> bool {
+        self.height_percent == geometry.height_percent
+            && self.width_percent == geometry.width_percent
+    }
 }
 
 impl GpuiExecutor {
@@ -434,6 +459,7 @@ impl GpuiExecutor {
         Self {
             mode: Verdict::LayerShell,
             live: HashMap::new(),
+            remembered: None,
         }
     }
 
@@ -445,6 +471,7 @@ impl GpuiExecutor {
         Self {
             mode,
             live: HashMap::new(),
+            remembered: None,
         }
     }
 
@@ -496,6 +523,38 @@ impl GpuiExecutor {
     #[cfg(test)]
     pub(crate) fn is_live(&self, handle: SurfaceHandle) -> bool {
         self.live.contains_key(&handle)
+    }
+
+    /// The size a plain show opens at: the size remembered from the
+    /// user's last resize while the configured percents still match,
+    /// else the percents' size on the output.
+    fn plain_open_size(&self, geometry: Geometry, output: (u32, u32)) -> (u32, u32) {
+        self.remembered
+            .filter(|remembered| remembered.matches(geometry))
+            .map_or_else(
+                || configured_size(geometry, output),
+                |remembered| remembered.px,
+            )
+    }
+
+    /// Records a window's last live size at its destroy, for its next
+    /// show. Only the plain strategy keeps it: a layer surface has no
+    /// border to drag, so its size is never the user's. A zero width
+    /// or height is no size a window opens at.
+    pub(crate) fn remember_window_size(&mut self, px: (u32, u32), geometry: Geometry) {
+        if px.0 == 0 || px.1 == 0 {
+            return;
+        }
+        match self.mode {
+            Verdict::LayerShell => {}
+            Verdict::PlainWindow => {
+                self.remembered = Some(RememberedSize {
+                    px,
+                    height_percent: geometry.height_percent,
+                    width_percent: geometry.width_percent,
+                });
+            }
+        }
     }
 
     /// The creation a handle's window was shaped by (the reconcile's
@@ -683,11 +742,18 @@ impl GpuiExecutor {
     }
 }
 
+/// The size a geometry's percents ask for on an output, as a toplevel
+/// has to name it: height from the percent language, width the
+/// explicit ask or (at fill, where a toplevel has no "both anchors" to
+/// name) the whole output's width.
+fn configured_size(geometry: Geometry, output: (u32, u32)) -> (u32, u32) {
+    let (width, height_px) = sized(geometry, output, ShapeHeight::Percent);
+    (width.unwrap_or(output.0), height_px)
+}
+
 /// The plain strategy's window options: a `WindowKind::Normal`
-/// toplevel at the configured size — height from the percent
-/// language, width the explicit ask or (at fill, where a toplevel
-/// has no "both anchors" to name) the whole output's width. The
-/// placement vocabulary (anchor, margins, layer, zone,
+/// toplevel at `size`, which [`GpuiExecutor::plain_open_size`] picks.
+/// The placement vocabulary (anchor, margins, layer, zone,
 /// keyboard-interactivity) lives only on the `LayerShell` kind; a
 /// toplevel's placement is the compositor's, so none of it exists
 /// here to mis-apply. The frame is the server's: server-side
@@ -700,9 +766,7 @@ impl GpuiExecutor {
     clippy::cast_precision_loss,
     reason = "px of a <= 2^24 output share: exact in f32"
 )]
-pub(crate) fn plain_window_options(geometry: Geometry, output: (u32, u32)) -> WindowOptions {
-    let (width, height_px) = sized(geometry, output, ShapeHeight::Percent);
-    let width_px = width.unwrap_or(output.0);
+pub(crate) fn plain_window_options(size: (u32, u32)) -> WindowOptions {
     WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("DropTerm".into()),
@@ -714,7 +778,7 @@ pub(crate) fn plain_window_options(geometry: Geometry, output: (u32, u32)) -> Wi
             // has no position API, and GNOME places new windows
             // itself (the spec's plain-mode ceiling, not a choice).
             origin: point(px(0.), px(0.)),
-            size: Size::new(px(width_px as f32), px(height_px as f32)),
+            size: Size::new(px(size.0 as f32), px(size.1 as f32)),
         })),
         app_id: Some(dropterm::core::APP_ID.to_string()),
         window_background: WindowBackgroundAppearance::Transparent,
@@ -802,7 +866,7 @@ impl GpuiExecutor {
             } => vec![
                 Action::OpenShaped {
                     handle,
-                    options: plain_window_options(geometry, output),
+                    options: plain_window_options(self.plain_open_size(geometry, output)),
                 },
                 Action::Activate { handle },
             ],
@@ -812,6 +876,10 @@ impl GpuiExecutor {
                 output,
                 height,
             } => {
+                // A shape is an explicit size ask (a settings edit, a
+                // grab-bar drag): the size the user resized by hand is
+                // spent, and the next hide reads the window anew.
+                self.remembered = None;
                 let (width, height_px) = sized(geometry, output, height);
                 // The fill convention (`None`, compositor-controlled
                 // width) is a layer-surface meaning; a toplevel must
@@ -1607,7 +1675,7 @@ mod tests {
         // hide), and an unset option would leave that to GPUI's
         // default. The title names the window where the shell shows
         // one (GNOME's top bar, alt-tab).
-        let options = plain_window_options(plain_geometry(), (1280, 720));
+        let options = plain_window_options((1280, 288));
         assert_eq!(options.window_decorations, Some(WindowDecorations::Server));
         assert_eq!(
             options
@@ -1616,6 +1684,181 @@ mod tests {
                 .as_deref(),
             Some("DropTerm")
         );
+    }
+
+    // --- the plain strategy's size memory (gnome-window Task 4) ---
+
+    /// A plain show's opened window size under the given placement
+    /// inputs: the size-memory and inert-key pins read the open through
+    /// this one door.
+    fn plain_opened(
+        exec: &mut GpuiExecutor,
+        geometry: Geometry,
+        layer: Layer,
+        zone: ExclusiveZone,
+    ) -> Size<Pixels> {
+        let actions = exec.execute(SurfaceIntent::Show {
+            handle: SurfaceHandle::next(),
+            geometry,
+            output: (1280, 720),
+            layer,
+            keyboard: KeyboardMode::Exclusive,
+            zone,
+        });
+        let [Action::OpenShaped { options, .. }, Action::Activate { .. }] = actions.as_slice()
+        else {
+            panic!("a plain show opens then activates: {actions:?}");
+        };
+        let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+            panic!("the plain window carries windowed bounds");
+        };
+        bounds.size
+    }
+
+    #[test]
+    fn a_remembered_resize_reopens_the_plain_window_at_that_size() {
+        // Size memory, the executor's half. Told the window's last live
+        // size and the percents it was read under, the executor opens
+        // the next show under those percents at that size, not at the
+        // percents' own.
+        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
+        exec.remember_window_size((900, 500), plain_geometry());
+        assert_eq!(
+            plain_opened(
+                &mut exec,
+                plain_geometry(),
+                Layer::Overlay,
+                ExclusiveZone::CoversReserved
+            ),
+            Size::new(px(900.), px(500.))
+        );
+    }
+
+    #[test]
+    fn an_edited_percent_replaces_the_remembered_size() {
+        // A settings edit rewrites a percent, and that explicit ask
+        // wins over the size remembered before it. The decision reads
+        // the percents alone, so it holds whether the window was shown
+        // or hidden when the edit landed.
+        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
+        exec.remember_window_size((900, 500), plain_geometry());
+        let mut taller = plain_geometry();
+        taller.height_percent = 60;
+        assert_eq!(
+            plain_opened(
+                &mut exec,
+                taller,
+                Layer::Overlay,
+                ExclusiveZone::CoversReserved
+            ),
+            Size::new(px(1280.), px(432.)),
+            "60% of 720 at full width: the edit's size, not the remembered one"
+        );
+        let mut narrower = plain_geometry();
+        narrower.width_percent = 50;
+        assert_eq!(
+            plain_opened(
+                &mut exec,
+                narrower,
+                Layer::Overlay,
+                ExclusiveZone::CoversReserved
+            ),
+            Size::new(px(640.), px(288.)),
+            "40% of 720 at half width"
+        );
+    }
+
+    #[test]
+    fn an_edit_to_an_inert_key_keeps_the_remembered_size() {
+        // `edge` and `h_align` place a layer surface and feed no pixel
+        // of a toplevel. An edit to either is no size ask, so it must
+        // not throw away the size the user resized to.
+        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
+        exec.remember_window_size((900, 500), plain_geometry());
+        let mut moved = plain_geometry();
+        moved.edge = Edge::Bottom;
+        moved.h_align = HAlign::Right;
+        assert_eq!(
+            plain_opened(
+                &mut exec,
+                moved,
+                Layer::Overlay,
+                ExclusiveZone::CoversReserved
+            ),
+            Size::new(px(900.), px(500.))
+        );
+    }
+
+    #[test]
+    fn a_shape_intent_spends_the_remembered_size() {
+        // A shape is an explicit size ask (a settings edit, a grab-bar
+        // drag). The size remembered before it is spent, and the next
+        // show is the percents' own until a hide reads the window anew.
+        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
+        exec.remember_window_size((900, 500), plain_geometry());
+        exec.execute(SurfaceIntent::Shape {
+            handle: SurfaceHandle::next(),
+            geometry: plain_geometry(),
+            output: (1280, 720),
+            height: ShapeHeight::Percent,
+        });
+        assert_eq!(
+            plain_opened(
+                &mut exec,
+                plain_geometry(),
+                Layer::Overlay,
+                ExclusiveZone::CoversReserved
+            ),
+            Size::new(px(1280.), px(288.)),
+            "40% of 720 at full width: the percents' size"
+        );
+    }
+
+    #[test]
+    fn the_position_keys_leave_the_plain_open_untouched() {
+        // `edge`, `h_align`, `layer`, and the zone `respect_panel`
+        // resolves to are layer-shell placement. None is an input of a
+        // toplevel's size, so every combination opens the same window.
+        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
+        let mut sizes = Vec::new();
+        for edge in [Edge::Top, Edge::Bottom] {
+            for h_align in [HAlign::Left, HAlign::Center, HAlign::Right] {
+                for layer in [Layer::Overlay, Layer::Top] {
+                    for zone in [ExclusiveZone::CoversReserved, ExclusiveZone::InsideReserved] {
+                        let geometry = Geometry {
+                            edge,
+                            h_align,
+                            ..plain_geometry()
+                        };
+                        sizes.push(plain_opened(&mut exec, geometry, layer, zone));
+                    }
+                }
+            }
+        }
+        assert!(
+            sizes.windows(2).all(|pair| pair[0] == pair[1]),
+            "every placement opens the same size: {sizes:?}"
+        );
+        assert_eq!(sizes[0], Size::new(px(1280.), px(288.)));
+    }
+
+    #[test]
+    fn a_layer_shell_executor_remembers_no_size() {
+        // A layer surface has no border to drag: its size is the
+        // config's and the compositor's, so the record is refused.
+        let mut exec = GpuiExecutor::new();
+        exec.remember_window_size((900, 500), plain_geometry());
+        assert!(exec.remembered.is_none());
+    }
+
+    #[test]
+    fn a_degenerate_viewport_is_not_remembered() {
+        // A zero width or height is no size a window opens at.
+        let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
+        exec.remember_window_size((0, 500), plain_geometry());
+        assert!(exec.remembered.is_none());
+        exec.remember_window_size((900, 0), plain_geometry());
+        assert!(exec.remembered.is_none());
     }
 
     #[test]
@@ -1685,8 +1928,8 @@ mod tests {
     fn plain_shape_resizes_in_place() {
         // A toplevel's placement is the WM's — only the size is ours,
         // so a shape intent lands as one in-place resize at the newly
-        // computed size (the geometry mapping's full treatment is
-        // Task 4's; the translation's shape is pinned here).
+        // computed size (and spends any remembered size, which the
+        // size-memory pins below cover).
         let mut exec = GpuiExecutor::with_mode(Verdict::PlainWindow);
         let handle = SurfaceHandle::next();
         exec.execute(SurfaceIntent::Show {

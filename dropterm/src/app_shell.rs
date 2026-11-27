@@ -114,6 +114,19 @@ fn primary_output(cx: &App) -> Option<(u32, u32)> {
     ))
 }
 
+/// A window's viewport in whole pixels, the unit window options take.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a viewport's px are non-negative and fit u32 by any display standard"
+)]
+fn viewport_px(size: gpui::Size<Pixels>) -> (u32, u32) {
+    (
+        size.width.as_f32().round() as u32,
+        size.height.as_f32().round() as u32,
+    )
+}
+
 /// Whether the drag handlers may act: the decision layer's
 /// [`dropterm::core::surface_lifecycle::grab_bar_acts_on`] guard, read
 /// through (shown and at rest — no drag arms while a slide animates).
@@ -2581,6 +2594,22 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
         }
         Action::Remove { handle } => {
             let window = shell.read(cx).executor.window_of(handle);
+            // The size memory's one read: every hide of a plain window
+            // ends in this arm (the verb, a focus loss, the X button),
+            // so the window's last live size is taken here, before the
+            // removal makes it unreachable. The executor keeps it only
+            // under the plain strategy.
+            let live = window
+                .update(cx, |_, window, _| window.viewport_size())
+                .ok()
+                .map(viewport_px);
+            if let Some(px) = live {
+                shell.update(cx, |shell, _| {
+                    shell
+                        .executor
+                        .remember_window_size(px, shell.inputs.geometry);
+                });
+            }
             let _ = window.update(cx, |_, window, _| window.remove_window());
             shell.update(cx, |shell, _| shell.executor.retire(handle));
             println!(
@@ -9515,6 +9544,97 @@ mod tests {
             ),
             "nothing moved: the machine never left hidden"
         );
+    }
+
+    // --- the plain strategy's size memory, the shell's half (gnome-window Task 4) ---
+
+    #[gpui::test]
+    fn a_border_resize_survives_a_hide_and_show_and_never_reaches_the_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The remove arm reads the window's last live size before the
+        // removal, and the next show opens at it. The read is also
+        // where the config stays out: a border resize changes no
+        // percent and no surface input.
+        let ((shell, verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, DropTermConfig::default(), Verdict::PlainWindow);
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.pending_startup = None;
+                shell.machine.output_size = Some((1280, 720));
+            });
+        });
+        show_and_apply(&shell, cx);
+        let SurfaceState::Shown(first) = cx.update(|_window, cx| shell.read(cx).machine.state)
+        else {
+            panic!("the plain strategy shows a window");
+        };
+        let window = cx.update(|_window, cx| shell.read(cx).executor.window_of(first));
+        // The user drags the window manager's border.
+        gpui::VisualTestContext::from_window(window, cx)
+            .simulate_resize(gpui::Size::new(px(900.), px(500.)));
+
+        verbs.send(cli::Action::Hide).expect("the hide verb queues");
+        pump_and_apply(&shell, cx);
+        assert!(
+            matches!(
+                cx.update(|_window, cx| shell.read(cx).machine.state),
+                SurfaceState::Hidden
+            ),
+            "the verb hides the window"
+        );
+
+        show_and_apply(&shell, cx);
+        let SurfaceState::Shown(second) = cx.update(|_window, cx| shell.read(cx).machine.state)
+        else {
+            panic!("the plain strategy shows the window again");
+        };
+        let reopened = cx.update(|_window, cx| shell.read(cx).executor.window_of(second));
+        assert_eq!(
+            cx.update(|_window, cx| reopened.update(cx, |_, window, _| window.viewport_size()))
+                .expect("the reopened window stands"),
+            gpui::Size::new(px(900.), px(500.)),
+            "the next show opens at the size the user left"
+        );
+        let (height_percent, width_percent, geometry) = cx.update(|_window, cx| {
+            let shell = shell.read(cx);
+            (
+                shell.config.height_percent,
+                shell.config.width_percent,
+                shell.inputs.geometry,
+            )
+        });
+        assert_eq!(
+            (height_percent, width_percent),
+            (
+                dropterm::core::config::DEFAULT_HEIGHT_PERCENT,
+                dropterm::core::config::DEFAULT_WIDTH_PERCENT,
+            ),
+            "a border resize writes nothing to the config"
+        );
+        assert_eq!(
+            geometry,
+            dropterm::core::geometry::Geometry::from_config(&DropTermConfig::default()),
+            "and nothing to the surface inputs"
+        );
+    }
+
+    #[test]
+    fn the_plain_inputs_patch_kills_the_slide_and_keeps_the_focus_loss_setting() {
+        // `hide_on_focus_loss` applies in window mode as on the
+        // drawer: the one patch plain mode makes to the surface inputs
+        // kills the slide and nothing else.
+        for hide_on_focus_loss in [true, false] {
+            let mut inputs = SurfaceInputs::from_config(&DropTermConfig::default());
+            inputs.hide_on_focus_loss = hide_on_focus_loss;
+            inputs.slide_animation_enabled = true;
+            let patched = Shell::plain_mode_inputs(Verdict::PlainWindow, inputs);
+            assert!(
+                !patched.slide_animation_enabled,
+                "a toplevel cannot slide itself anywhere"
+            );
+            assert_eq!(patched.hide_on_focus_loss, hide_on_focus_loss);
+        }
     }
 
     #[test]
