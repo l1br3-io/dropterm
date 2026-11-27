@@ -911,7 +911,7 @@ impl SettingsWindow {
                         .text_size(gpui::px(13.))
                         .text_color(cx.theme().muted_foreground)
                         .debug_selector(|| "plugins-empty".to_string())
-                        .child("No plugin declares settings yet."),
+                        .child(PLUGINS_EMPTY_LEAD),
                 )
                 .child(
                     gpui::div()
@@ -925,7 +925,21 @@ impl SettingsWindow {
                 .into_any_element();
         }
         let mut page = v_flex().gap_4().min_w_0();
+        // One sentence per page, above the first offer it can stand
+        // over: the trust review begins where the first command does.
+        let mut trust_shown = false;
         for group in &groups {
+            if !trust_shown && !group.profiles.is_empty() {
+                page = page.child(
+                    gpui::div()
+                        .min_w_0()
+                        .text_size(gpui::px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(OFFER_TRUST_SENTENCE)
+                        .debug_selector(|| "plugin-offers-trust".to_string()),
+                );
+                trust_shown = true;
+            }
             page = page.child(self.plugin_group_card(group, window, cx));
         }
         page.into_any_element()
@@ -965,6 +979,10 @@ impl SettingsWindow {
                             .text_size(gpui::px(15.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(cx.theme().popover_foreground)
+                            .debug_selector({
+                                let hook = format!("plugin-group-{}", group.id);
+                                move || hook
+                            })
                             .child(group.display_name.clone()),
                     )
                     .when(group.display_name != group.id, |head| {
@@ -3055,6 +3073,19 @@ impl SettingsWindow {
     }
 }
 
+// --- the Plugins page's copy (profile-contrib PR3) ---
+
+/// The one trust sentence above the first offered profile on the
+/// Plugins page (the spec's open question 5, on its default). An offer
+/// is a command that will run as the user: the sentence says so before
+/// the first one they can add.
+const OFFER_TRUST_SENTENCE: &str =
+    "Profiles a plugin offers run nothing until you add them. Read the command.";
+
+/// The Plugins page's empty-state lead: nothing declared, neither a
+/// settings row nor a profile.
+const PLUGINS_EMPTY_LEAD: &str = "No plugin declares settings or profiles yet.";
+
 // --- the offered profile's card lines (profile-contrib PR3) ---
 
 /// One line an offered profile's card shows under its name
@@ -3285,6 +3316,22 @@ mod tests {
             "Working directory: /srv/web"
         );
         assert_eq!(OfferLine::Command("ssh web-prod").text(), "ssh web-prod");
+    }
+
+    // --- the Plugins page's copy (profile-contrib PR3) ---
+
+    #[test]
+    fn the_trust_sentence_and_the_empty_states_lead_are_the_chunks_copy() {
+        // The card's copy is part of the trust mediation (Checkpoint
+        // PR-B reviews it), so the two sentences are pinned as text.
+        assert_eq!(
+            OFFER_TRUST_SENTENCE,
+            "Profiles a plugin offers run nothing until you add them. Read the command."
+        );
+        assert_eq!(
+            PLUGINS_EMPTY_LEAD,
+            "No plugin declares settings or profiles yet."
+        );
     }
 
     /// A profile with a name and a command and nothing else.
