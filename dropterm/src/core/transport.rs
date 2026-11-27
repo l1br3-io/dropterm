@@ -188,6 +188,21 @@ pub enum Verdict {
     PlainWindow,
 }
 
+impl Verdict {
+    /// Whether the session's window manager can ask this surface to
+    /// close: a toplevel carries the compositor's close request (the
+    /// frame's X button, alt-F4), and the app answers it with a hide;
+    /// a layer surface is never framed, so no request ever reaches it.
+    /// Exhaustive on purpose: a new verdict has to say which side it
+    /// falls on.
+    pub fn hides_on_window_close(self) -> bool {
+        match self {
+            Verdict::LayerShell => false,
+            Verdict::PlainWindow => true,
+        }
+    }
+}
+
 /// Decide the surface strategy from the registry's advertised global
 /// names. Pure — no I/O — so the decision is unit-testable headless;
 /// the frontend's probe feeds it the real registry's names.
@@ -459,5 +474,14 @@ mod tests {
             forward_outcome(&Err(zbus::Error::Handshake("stale".into()))),
             ForwardOutcome::Refused
         ));
+    }
+
+    #[test]
+    fn a_toplevel_hides_on_a_window_close_and_a_layer_surface_has_none() {
+        // The close hook's gate: only a toplevel faces the window
+        // manager's close request (the frame's X button, alt-F4). A
+        // layer surface is never framed, so it never gets one.
+        assert!(Verdict::PlainWindow.hides_on_window_close());
+        assert!(!Verdict::LayerShell.hides_on_window_close());
     }
 }

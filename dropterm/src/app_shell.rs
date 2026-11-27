@@ -320,6 +320,11 @@ pub(crate) struct Shell {
     /// edge), waiting for the tick's App-level apply point — see
     /// [`queue_shell_actions`].
     deferred_actions: Vec<Action>,
+    /// Verbs queued from an App-level callback that holds the shell
+    /// but no `Context` for it, waiting for the tick's dispatch beside
+    /// the forwarded and tray wires. The window manager's close
+    /// request arrives this way ([`register_window_close_hook`]).
+    queued_verbs: Vec<cli::Action>,
     machine: SurfaceMachine,
     /// The startup dispatch's pick, threaded in at boot: the
     /// executor's strategy and the one inputs patch plain mode
@@ -986,6 +991,7 @@ impl Shell {
             frames: 0,
             last_bounds: None,
             deferred_actions: Vec::new(),
+            queued_verbs: Vec::new(),
             machine: SurfaceMachine::default(),
             mode,
             executor: GpuiExecutor::with_mode(mode),
@@ -1178,6 +1184,12 @@ impl Shell {
         }
     }
 
+    /// Queues a verb for the tick's dispatch from a callback that has
+    /// the shell but no `Context` for it.
+    fn queue_verb(&mut self, verb: cli::Action) {
+        self.queued_verbs.push(verb);
+    }
+
     /// The mouse dispatch's queued window actions (the drag edge),
     /// handed to pump's returned actions — the tick's App-level
     /// apply point, outside any input dispatch. Logged so a walk
@@ -1366,6 +1378,13 @@ impl Shell {
                 );
                 actions.push(Action::OpenAbout);
             }
+        }
+        // The window manager's close request (the plain strategy's X
+        // button): the window's close hook queues it at whatever moment
+        // it arrives, and it dispatches here so it rides the same
+        // debounced hide funnel a forwarded `hide` does.
+        for verb in std::mem::take(&mut self.queued_verbs) {
+            self.dispatch(cx, verb, &mut actions, &mut tab_verbs);
         }
         // The panes' handed-up signals: one drain (repeat Hide sends
         // coalesce — a second hide on a hidden surface decides
@@ -2275,6 +2294,32 @@ pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell
     });
 }
 
+/// The plain strategy's close hook: the window manager's close request
+/// (the frame's X button, alt-F4) queues a hide and is refused, so GPUI
+/// never destroys the window on its own. The hide then rides the one
+/// path every hide rides, which keeps the machine, the published phase,
+/// and the executor's registry truthful. A destroy-first close would
+/// leave the machine `Shown` over no window, and `--is-visible` would
+/// answer true with nothing on screen. `Window::on_window_should_close`
+/// is the public hook at the pin; the `on_window_closed` observer slot
+/// takes one subscriber, and the Settings dispatcher owns it. A shell
+/// that is already gone cannot queue the hide, and then the window is
+/// allowed to close.
+fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<Shell>) {
+    let shell = shell.downgrade();
+    window.on_window_should_close(cx, move |_, cx| {
+        shell
+            .update(cx, |shell, _| {
+                println!(
+                    "dropterm: window close requested -> hide queued at +{}ms",
+                    shell.boot.elapsed().as_millis()
+                );
+                shell.queue_verb(cli::Action::Hide);
+            })
+            .is_err()
+    });
+}
+
 /// The tray drain's one mapping (tray Task T3): the tray port's
 /// neutral vocabulary onto the verb queue's own actions — Help maps
 /// to nothing yet, because the shipped menu carries no Help item
@@ -2420,6 +2465,12 @@ fn open_shaped_window(
     label: &str,
 ) {
     match cx.open_window(options, |window, cx| {
+        // A framed toplevel has a close button. Its request has to
+        // reach the shell as a hide, or the machine would read `Shown`
+        // over no window once the user clicked it.
+        if shell.read(cx).mode.hides_on_window_close() {
+            register_window_close_hook(window, cx, shell);
+        }
         // The slide's canvas rule: the Kit styles the window root with
         // the theme background (WindowState's root styling) — a
         // full-window opaque backdrop in the terminal's own background
@@ -8959,6 +9010,28 @@ mod tests {
         std::sync::mpsc::Sender<crate::tray::TrayAction>,
         &mut gpui::VisualTestContext,
     ) {
+        let ((shell, verbs, tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, config, Verdict::LayerShell);
+        (shell, verbs, tray, cx)
+    }
+
+    /// The mode-aware verb-wire scaffold's handles: the shell, both
+    /// senders, and the published phase's handle — a plain-mode shell
+    /// has no measuring pass, so a test seeds the retained output
+    /// itself, and the phase is what `--is-visible` derives from.
+    type VerbWire = (
+        Entity<Shell>,
+        std::sync::mpsc::Sender<cli::Action>,
+        std::sync::mpsc::Sender<crate::tray::TrayAction>,
+        Arc<std::sync::Mutex<SurfacePhase>>,
+    );
+
+    /// [`shell_with_verb_wire`] under a chosen surface strategy.
+    fn shell_with_verb_wire_in_mode(
+        cx: &mut gpui::TestAppContext,
+        config: DropTermConfig,
+        mode: Verdict,
+    ) -> (VerbWire, &mut gpui::VisualTestContext) {
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
         let (verbs_tx, verbs_rx) = std::sync::mpsc::channel();
@@ -8966,16 +9039,18 @@ mod tests {
         let (signals_tx, signals_rx) = std::sync::mpsc::channel();
         let (_config_tx, config_rx) = std::sync::mpsc::channel();
         let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let phase = Arc::new(std::sync::Mutex::new(SurfacePhase::Hidden));
         let mut tabs = tab_bar::TabList::default();
         tabs.spawn(false);
         let shell = cx.update(|_window, cx| {
             let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            let shell_phase = Arc::clone(&phase);
             cx.new(|_| {
                 Shell::new(
                     Instant::now(),
-                    Verdict::LayerShell,
+                    mode,
                     SurfaceInputs::from_config(&config),
-                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    shell_phase,
                     Arc::new(Mutex::new(0u32)),
                     verbs_rx,
                     cli::Action::default(),
@@ -9009,7 +9084,7 @@ mod tests {
                 )
             })
         });
-        (shell, verbs_tx, tray_tx, cx)
+        ((shell, verbs_tx, tray_tx, phase), cx)
     }
 
     /// The pane-signal tests' scaffold handles: the shell, both wires
@@ -9297,6 +9372,145 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action, Action::OpenAbout)),
             "the tray's About must arrive as the About window action"
+        );
+    }
+
+    /// The shell's own show path (the `show` verb's body), applied the
+    /// way the tick applies a pump's actions: a fixture that stands the
+    /// surface up without dispatching a verb, so the toggle debounce
+    /// such a verb arms is not what a later close has to get past.
+    fn show_and_apply(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) {
+        let actions = cx.update(|_window, cx| {
+            let mut actions = Vec::new();
+            shell.update(cx, |shell, _| shell.show_intent(&mut actions));
+            actions
+        });
+        cx.update(|_, cx| {
+            for action in actions {
+                apply_action(cx, shell, action);
+            }
+        });
+    }
+
+    // --- the plain strategy's close button (gnome-window Task 8) ---
+
+    #[gpui::test]
+    fn the_x_button_hides_the_plain_window_and_the_app_keeps_running(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The plain strategy's close contract: the window manager's
+        // close request is refused, so GPUI never destroys the window
+        // on its own. The hook queues a hide, the tick dispatches it
+        // down the one hide path, and the machine, the published phase
+        // (`--is-visible` derives from it), and the executor's registry
+        // all read hidden. The daemon outlives its window: the shell
+        // shows again afterwards.
+        let ((shell, _verbs, _tray, phase), cx) =
+            shell_with_verb_wire_in_mode(cx, DropTermConfig::default(), Verdict::PlainWindow);
+        // No startup verb. As the first pump's own toggle it would arm
+        // the debounce the close's hide rides, and it could hide the
+        // window by itself; the close request has to be the only input.
+        // The retained output is the boot's seed in production: plain
+        // mode has no measuring pass, so the show needs it here.
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.pending_startup = None;
+                shell.machine.output_size = Some((1280, 720));
+            });
+        });
+        show_and_apply(&shell, cx);
+        let SurfaceState::Shown(handle) = cx.update(|_window, cx| shell.read(cx).machine.state)
+        else {
+            panic!("the plain strategy shows a window");
+        };
+        let window = cx.update(|_window, cx| shell.read(cx).executor.window_of(handle));
+        assert_eq!(
+            *phase.lock().expect("the phase lock"),
+            SurfacePhase::Shown,
+            "the phase publishes the show"
+        );
+
+        // The user's X button.
+        let closed = gpui::VisualTestContext::from_window(window, cx).simulate_close();
+        assert!(
+            !closed,
+            "the hook refuses the close: the hide path removes the window, never GPUI"
+        );
+        assert!(
+            cx.update(|_window, cx| window.update(cx, |_, _, _| ()).is_ok()),
+            "a refused close leaves the window standing"
+        );
+
+        pump_and_apply(&shell, cx);
+
+        assert!(
+            matches!(
+                cx.update(|_window, cx| shell.read(cx).machine.state),
+                SurfaceState::Hidden
+            ),
+            "the close's hide runs the machine to hidden"
+        );
+        assert_eq!(
+            *phase.lock().expect("the phase lock"),
+            SurfacePhase::Hidden,
+            "the served phase flips, so --is-visible answers false"
+        );
+        assert!(
+            cx.update(|_window, cx| window.update(cx, |_, _, _| ()).is_err()),
+            "the remove arm destroyed the window"
+        );
+        assert!(
+            !cx.update(|_window, cx| shell.read(cx).executor.is_live(handle)),
+            "the executor retires the closed surface's handle"
+        );
+
+        // The daemon outlives its window: the next summon shows again.
+        show_and_apply(&shell, cx);
+        assert!(
+            matches!(
+                cx.update(|_window, cx| shell.read(cx).machine.state),
+                SurfaceState::Shown(_)
+            ),
+            "the shell shows again after the close"
+        );
+    }
+
+    #[gpui::test]
+    fn a_layer_shell_window_carries_no_close_hook(cx: &mut gpui::TestAppContext) {
+        // The hook is the plain strategy's alone. A layer surface is
+        // never framed, so the open that registers the hook for a
+        // plain-mode shell registers nothing here, and a close request
+        // on the window queues no hide and moves no state.
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, DropTermConfig::default(), Verdict::LayerShell);
+        // No startup verb: the first pump's own toggle would move the
+        // machine whatever the close request does.
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| shell.pending_startup = None);
+        });
+        let handle = dropterm::core::intent::SurfaceHandle::next();
+        cx.update(|_, cx| {
+            open_shaped_window(
+                cx,
+                &shell,
+                handle,
+                gpui::WindowOptions::default(),
+                "close-hook probe",
+            );
+        });
+        let window = cx.update(|_window, cx| shell.read(cx).executor.window_of(handle));
+        gpui::VisualTestContext::from_window(window, cx).simulate_close();
+        assert!(
+            cx.update(|_window, cx| shell.read(cx).queued_verbs.is_empty()),
+            "a close request on a layer-shell shell's window queues no verb"
+        );
+        pump_and_apply(&shell, cx);
+        assert!(
+            matches!(
+                cx.update(|_window, cx| shell.read(cx).machine.state),
+                SurfaceState::Hidden
+            ),
+            "nothing moved: the machine never left hidden"
         );
     }
 
