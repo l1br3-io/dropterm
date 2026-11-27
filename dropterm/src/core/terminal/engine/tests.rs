@@ -5449,6 +5449,7 @@ fn rich_terminal() -> Terminal {
 /// included: it is read once at construction).
 fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
     let (tx, _rx) = mpsc::unbounded_channel();
     let mut options = TerminalOptions {
         input_mode: InputMode::Rich,
@@ -5464,6 +5465,11 @@ fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
         &Options {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             drain_on_exit: true,
+            // The PS1 harness (the macos-process amendment): the
+            // overlay pins read `$`-shaped prompts, and only a shell
+            // honoring an inherited PS1 prints one everywhere — mac's
+            // bash-as-sh defaults to `sh-3.2$`, dash to `$ `.
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
         &options,
