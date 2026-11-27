@@ -50,7 +50,7 @@ use notify::Watcher as _;
 
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
-use crate::panels::{DEFAULT_RAIL_WIDTH, OverlayPanel, PanelContainer, PanelRail};
+use crate::panels::{DEFAULT_RAIL_WIDTH, OutputChannels, OverlayPanel, PanelContainer, PanelRail};
 use crate::status_bar;
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
@@ -499,6 +499,10 @@ pub(crate) struct Shell {
     /// The right rail's ask/drain state (panel-slot): the sections'
     /// store and the one cadence's bookkeeping.
     panel_rail: PanelRail,
+    /// The output channels (output-channels spec): one host-owned
+    /// seat per (plugin, name) — the rail's second tenant, its
+    /// content surviving every interpreter reload.
+    output_channels: OutputChannels,
     images_thumbs: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
     /// The fleet's size, published for the dbus mirror's `TabCount`
     /// (py-5): written at every fleet change, mirrored by the served
@@ -1158,6 +1162,7 @@ impl Shell {
             rail,
             panel_views: Vec::new(),
             panel_rail,
+            output_channels: OutputChannels::default(),
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -6125,6 +6130,20 @@ impl Shell {
         cx.notify();
     }
 
+    /// One channel's open (output-channels spec): the seat is taken
+    /// — idempotent, the store's own rule — and the log lines the
+    /// open costs come back for the drain to print: the creation
+    /// line, on the seat's first open only.
+    fn open_output_channel(&mut self, plugin: &str, name: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.output_channels.open(plugin, name) {
+            lines.push(format!(
+                "dropterm: plugins: output channel '{name}' opened by '{plugin}'"
+            ));
+        }
+        lines
+    }
+
     /// The commands registry's sync (script-commands spec): the
     /// keybind editor's runtime rows, merged with the manifest-declared
     /// set one seat per slug (plugin-manifest advertising — the
@@ -6342,7 +6361,21 @@ impl Shell {
                     cx.notify();
                 }
                 dropterm::core::lua_host::HostEvent::OutputOpen { plugin, name } => {
-                    println!("dropterm: plugins: output channel '{name}' opened by '{plugin}'");
+                    let lines = self.open_output_channel(&plugin, &name);
+                    for line in &lines {
+                        println!("{line}");
+                    }
+                    if !lines.is_empty() {
+                        cx.notify();
+                    }
+                }
+                dropterm::core::lua_host::HostEvent::OutputLine { plugin, name, text } => {
+                    self.output_channels.line(&plugin, &name, text);
+                    cx.notify();
+                }
+                dropterm::core::lua_host::HostEvent::OutputClear { plugin, name } => {
+                    self.output_channels.clear(&plugin, &name);
+                    cx.notify();
                 }
                 dropterm::core::lua_host::HostEvent::PanelViewsSync { views } => {
                     self.note_panel_views(views, cx);
@@ -15179,5 +15212,214 @@ end)";
             Vec::<String>::new(),
             "nothing is switched on"
         );
+    // --- the output channels through the shell (output-channels, OC2) ---
+
+    /// The seats the shell's channel store holds, in creation order.
+    fn output_seats(shell: &Shell) -> Vec<(String, String)> {
+        shell
+            .output_channels
+            .sections()
+            .map(|section| (section.plugin.to_owned(), section.name.to_owned()))
+            .collect()
+    }
+
+    /// Drain the shell's host the way the pump does until `settled`
+    /// holds, or the deadline passes (returns whether it held). A
+    /// channel event has no reply to wait for, so each fixture ends
+    /// by opening a sentinel channel: the host is serial and the drain
+    /// reads in arrival order, so once the sentinel stands every
+    /// earlier event has landed.
+    fn drain_until(
+        cx: &mut gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        mut settled: impl FnMut(&Shell) -> bool,
+    ) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let held = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    settled(shell)
+                })
+            });
+            if held || Instant::now() >= deadline {
+                return held;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A Shell over a plugins dir holding one plugin, `toolkit`,
+    /// whose script is the port line plus `script`, with the host's
+    /// first work item sent: the load runs on the host's own thread
+    /// from here.
+    fn shell_over_output_plugin(script: &str, cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let dir = ScratchDir::new("output-channels");
+        let plugins = dir.0.join("plugins");
+        std::fs::create_dir_all(plugins.join("toolkit")).expect("the plugin dir");
+        std::fs::write(
+            plugins.join("toolkit").join("plugin.lua"),
+            format!("local d = require('dropterm')\n{script}"),
+        )
+        .expect("the fixture writes");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        shell
+    }
+
+    /// The sentinel every channel fixture opens last.
+    const OUTPUT_SENTINEL: &str = "zz-sentinel";
+
+    fn sentinel_stands(shell: &Shell) -> bool {
+        output_seats(shell)
+            .iter()
+            .any(|(_, name)| name == OUTPUT_SENTINEL)
+    }
+
+    #[gpui::test]
+    fn the_drain_gives_a_channel_one_seat_however_often_the_script_reaches_for_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_output_plugin(
+            "d.output('build')\n\
+             d.output('build')\n\
+             d.output('deploy')\n\
+             d.output('zz-sentinel')",
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the sentinel's open lands once the load ran"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                output_seats(shell),
+                vec![
+                    ("toolkit".to_owned(), "build".to_owned()),
+                    ("toolkit".to_owned(), "deploy".to_owned()),
+                    ("toolkit".to_owned(), OUTPUT_SENTINEL.to_owned())
+                ],
+                "one seat per channel the script reached for, in creation order"
+            );
+            assert!(
+                !shell.config.panel_rail_enabled,
+                "the rail's gate stands off by default: the seats are the host's whatever the rail shows"
+            );
+        });
+    }
+
+    /// The open's one log line rides the first creation only.
+    #[gpui::test]
+    fn an_open_costs_its_creation_line_only_on_the_first_creation(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("output-open-lines");
+        let plugins = dir.0.join("plugins");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.open_output_channel("toolkit", "build"),
+                    vec![
+                        "dropterm: plugins: output channel 'build' opened by 'toolkit'".to_owned()
+                    ],
+                    "the first open says so"
+                );
+                assert!(
+                    shell.open_output_channel("toolkit", "build").is_empty(),
+                    "a standing seat costs no second line"
+                );
+                assert_eq!(
+                    shell.open_output_channel("toolkit", "deploy").len(),
+                    1,
+                    "another channel is another creation"
+                );
+            });
+        });
+    }
+
+    /// One channel's lines as the store holds them — `None` when no
+    /// such channel stands.
+    fn output_lines(shell: &Shell, plugin: &str, name: &str) -> Option<Vec<String>> {
+        shell
+            .output_channels
+            .sections()
+            .find(|section| section.plugin == plugin && section.name == name)
+            .map(|section| section.lines.to_vec())
+    }
+
+    /// Lines and clears cross the drain into the store, under the
+    /// identities fixed at the open — the docs' first example, a
+    /// second handle, a number, and a cleared channel that writes on.
+    #[gpui::test]
+    fn lines_and_clears_reach_the_channel_store_through_the_drain(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_output_plugin(
+            "local build = d.output('build')\n\
+             build:line('compile started')\n\
+             build:line('compile done in 12.4s')\n\
+             d.output('build'):line('via a second handle')\n\
+             local deploy = d.output('deploy')\n\
+             deploy:line(42)\n\
+             deploy:clear()\n\
+             deploy:line('after the clear')\n\
+             local cleared = d.output('cleared')\n\
+             cleared:line('goes away')\n\
+             cleared:clear()\n\
+             d.output('zz-sentinel')",
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the sentinel's open lands once the load ran"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                output_seats(shell),
+                vec![
+                    ("toolkit".to_owned(), "build".to_owned()),
+                    ("toolkit".to_owned(), "deploy".to_owned()),
+                    ("toolkit".to_owned(), "cleared".to_owned()),
+                    ("toolkit".to_owned(), OUTPUT_SENTINEL.to_owned())
+                ],
+                "one seat per channel, however many handles reached for it"
+            );
+            assert_eq!(
+                output_lines(shell, "toolkit", "build"),
+                Some(vec![
+                    "compile started".to_owned(),
+                    "compile done in 12.4s".to_owned(),
+                    "via a second handle".to_owned()
+                ]),
+                "a second handle writes into the same channel"
+            );
+            assert_eq!(
+                output_lines(shell, "toolkit", "deploy"),
+                Some(vec!["after the clear".to_owned()]),
+                "the clear emptied the channel — the 42 is gone — and the seat took a line again"
+            );
+            assert_eq!(
+                output_lines(shell, "toolkit", "cleared"),
+                Some(Vec::new()),
+                "clear empties; the seat stands"
+            );
+            assert!(
+                !shell.config.panel_rail_enabled,
+                "the rail's gate stands off: the lines accumulate host-side anyway"
+            );
+        });
     }
 }

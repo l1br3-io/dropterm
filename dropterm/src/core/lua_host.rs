@@ -356,6 +356,25 @@ pub enum HostEvent {
         /// The channel's slug — its section's title.
         name: String,
     },
+    /// One `:line(text)` call on a channel handle (output-channels
+    /// spec): a line for the named channel, already capped at the
+    /// port. The identity is the handle's own, fixed at the open.
+    OutputLine {
+        /// The plugin that opened the channel.
+        plugin: String,
+        /// The channel's slug.
+        name: String,
+        /// The line's text, verbatim up to the byte cap.
+        text: String,
+    },
+    /// One `:clear()` call on a channel handle (output-channels
+    /// spec): the named channel empties; its seat stands.
+    OutputClear {
+        /// The plugin that opened the channel.
+        plugin: String,
+        /// The channel's slug.
+        name: String,
+    },
 }
 
 /// The pre-spawn halves of both channels, waiting inside the gate
@@ -1700,11 +1719,72 @@ fn install_port(
             );
             return Ok(Value::Nil);
         };
+        // The handle's two methods close over the channel's identity,
+        // so every handle speaks for the channel it was opened for.
+        let line_events = output_events.clone();
+        let line_plugin = plugin.clone();
+        let line_name = name.to_owned();
+        let line = lua.create_function(move |lua, (_handle, text): (Value, Value)| {
+            let kind = text.type_name();
+            let text = match lua.coerce_string(text) {
+                Ok(Some(text)) => text,
+                Ok(None) => {
+                    log(
+                        &line_events,
+                        format!(
+                            "output channel '{line_name}' (plugin '{line_plugin}'): \
+                             the line is a {kind}, not a string or a number"
+                        ),
+                    );
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            };
+            let Ok(text) = text.to_str() else {
+                log(
+                    &line_events,
+                    format!(
+                        "output channel '{line_name}' (plugin '{line_plugin}'): \
+                         the line is not UTF-8 text"
+                    ),
+                );
+                return Ok(());
+            };
+            let (kept, cut) = cut_line(&text);
+            if cut {
+                log(
+                    &line_events,
+                    format!(
+                        "output channel '{line_name}' (plugin '{line_plugin}'): \
+                         a line longer than {MAX_LINE_BYTES} bytes was cut there"
+                    ),
+                );
+            }
+            let _ = line_events.send(HostEvent::OutputLine {
+                plugin: line_plugin.clone(),
+                name: line_name.clone(),
+                text: kept.to_owned(),
+            });
+            Ok(())
+        })?;
+        let clear_events = output_events.clone();
+        let clear_plugin = plugin.clone();
+        let clear_name = name.to_owned();
+        let clear = lua.create_function(move |_lua, _handle: Value| {
+            let _ = clear_events.send(HostEvent::OutputClear {
+                plugin: clear_plugin.clone(),
+                name: clear_name.clone(),
+            });
+            Ok(())
+        })?;
+        let handle = lua.create_table()?;
+        handle.set("line", line)?;
+        handle.set("clear", clear)?;
         let _ = output_events.send(HostEvent::OutputOpen {
             plugin,
             name: name.to_owned(),
         });
-        Ok(Value::Table(lua.create_table()?))
+        Ok(Value::Table(handle))
     })?;
 
     let module = lua.create_table()?;
@@ -1835,6 +1915,26 @@ fn display_value(lua: &Lua, value: Value) -> String {
             _ => "value".to_owned(),
         },
     }
+}
+
+/// The most one channel line carries, in bytes (output-channels
+/// spec): a longer line is cut there, on its character boundary.
+/// With the shell's line count this bounds what the rail lays out.
+const MAX_LINE_BYTES: usize = 4096;
+
+/// Cap one channel line at [`MAX_LINE_BYTES`] on its character
+/// boundary: the kept text, and whether anything was cut.
+fn cut_line(text: &str) -> (&str, bool) {
+    if text.len() <= MAX_LINE_BYTES {
+        return (text, false);
+    }
+    // The cap may fall inside a multi-byte character; the boundary
+    // before it is a few bytes back at most (0 is always one).
+    let mut end = MAX_LINE_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
 }
 
 /// Load the active set's scripts (plugin-manifest spec): the scan
@@ -6092,6 +6192,245 @@ mod tests {
                 .count(),
             1,
             "the ownerless call costs exactly one line: {lines:?}"
+        );
+    }
+
+    // --- the channel handle: line and clear (output-channels spec, OC2) ---
+
+    /// The channel traffic the events carry, in arrival order: one
+    /// `line <name>: <text>` or `clear <name>` per event.
+    fn output_trace(events: &[HostEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputLine { name, text, .. } => Some(format!("line {name}: {text}")),
+                HostEvent::OutputClear { name, .. } => Some(format!("clear {name}")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The (plugin, name) identity of every line and clear event, in
+    /// arrival order.
+    fn output_identities(events: &[HostEvent]) -> Vec<(String, String)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputLine { plugin, name, .. }
+                | HostEvent::OutputClear { plugin, name } => Some((plugin.clone(), name.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log lines the events carry.
+    fn log_lines(events: &[HostEvent]) -> Vec<&String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(line),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn line_takes_a_string_verbatim_and_a_number_as_tostring_does() {
+        let dir = TempDir::new("output-line");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local build = d.output('build')\n\
+                 build:line('x')\n\
+                 build:line(42)\n\
+                 build:line(12.0)\n\
+                 build:line(1 / 3)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_trace(&events),
+            vec![
+                "line build: x".to_owned(),
+                "line build: 42".to_owned(),
+                "line build: 12.0".to_owned(),
+                "line build: 0.33333333333333".to_owned(),
+            ],
+            "a string verbatim, a number as Lua's own tostring renders it, in call order: {events:?}"
+        );
+    }
+
+    /// The byte cap: a line is cut at [`MAX_LINE_BYTES`] on its
+    /// character boundary, and each cut costs one line naming the
+    /// channel. A line at the cap passes whole and costs nothing.
+    #[test]
+    fn a_line_past_the_byte_cap_is_cut_on_its_character_boundary_with_one_line() {
+        let dir = TempDir::new("output-line-cap");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local build = d.output('build')\n\
+                 build:line(string.rep('a', 5000))\n\
+                 build:line(string.rep('b', 4096))\n\
+                 build:line(string.rep('c', 4095) .. 'é' .. 'd')\n\
+                 build:line(string.rep('e', 4094) .. 'é' .. 'f')\n\
+                 build:line(string.rep('g', 4093) .. '\\u{{1F600}}')"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let trace = output_trace(&events);
+        assert_eq!(
+            trace,
+            vec![
+                format!("line build: {}", "a".repeat(MAX_LINE_BYTES)),
+                format!("line build: {}", "b".repeat(MAX_LINE_BYTES)),
+                format!("line build: {}", "c".repeat(MAX_LINE_BYTES - 1)),
+                format!("line build: {}é", "e".repeat(MAX_LINE_BYTES - 2)),
+                format!("line build: {}", "g".repeat(MAX_LINE_BYTES - 3)),
+            ],
+            "cut at the cap, never inside a character: a straddling character leaves whole: {events:?}"
+        );
+        let lines = log_lines(&events);
+        let cuts: Vec<&&String> = lines
+            .iter()
+            .filter(|line| line.contains("was cut"))
+            .collect();
+        assert_eq!(
+            cuts.len(),
+            4,
+            "each cut costs exactly one line; the line exactly at the cap costs none: {lines:?}"
+        );
+        assert!(
+            cuts.iter()
+                .all(|line| line.contains("output channel 'build'")),
+            "every cut line names the channel: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_neither_a_string_nor_a_number_costs_one_line_and_no_event() {
+        let dir = TempDir::new("output-line-bad");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local build = d.output('build')\n\
+                 build:line({{}})\n\
+                 build:line(nil)\n\
+                 build:line(true)\n\
+                 build:line(function() end)\n\
+                 build:line('\\xff')\n\
+                 build:line('after')"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_trace(&events),
+            vec!["line build: after".to_owned()],
+            "only the string lands, and the handler runs on past every drop: {events:?}"
+        );
+        let lines = log_lines(&events);
+        for shape in [
+            "the line is a table",
+            "the line is a nil",
+            "the line is a boolean",
+            "the line is a function",
+            "the line is not UTF-8 text",
+        ] {
+            assert_eq!(
+                lines.iter().filter(|line| line.contains(shape)).count(),
+                1,
+                "'{shape}' costs exactly one line: {lines:?}"
+            );
+        }
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("output channel 'build'"))
+                .count(),
+            5,
+            "five dropped lines, five lines in the log, nothing else: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn clear_yields_one_clear_event_and_the_channel_takes_lines_after_it() {
+        let dir = TempDir::new("output-clear");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local build = d.output('build')\n\
+                 build:line('one')\n\
+                 build:clear()\n\
+                 build:line('two')\n\
+                 local deploy = d.output('deploy')\n\
+                 deploy:line('three')\n\
+                 deploy:clear()"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_trace(&events),
+            vec![
+                "line build: one".to_owned(),
+                "clear build".to_owned(),
+                "line build: two".to_owned(),
+                "line deploy: three".to_owned(),
+                "clear deploy".to_owned(),
+            ],
+            "one clear per call, for its own channel only, in call order: {events:?}"
+        );
+    }
+
+    /// The handle's identity is fixed at the open: a second handle to
+    /// the same channel sends to the same (plugin, name), and another
+    /// plugin's same-named channel is another identity.
+    #[test]
+    fn two_handles_to_one_channel_and_two_plugins_to_one_name_keep_their_identities() {
+        let dir = TempDir::new("output-handles");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 local build = d.output('build')\n\
+                 build:line('first')\n\
+                 d.output('build'):line('second')\n\
+                 d.output('build'):clear()"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!("{PORT}\nd.output('build'):line('b wrote this')"),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_identities(&events),
+            vec![
+                ("a".to_owned(), "build".to_owned()),
+                ("a".to_owned(), "build".to_owned()),
+                ("a".to_owned(), "build".to_owned()),
+                ("b".to_owned(), "build".to_owned()),
+            ],
+            "every handle the factory returns speaks for the channel it was opened for: {events:?}"
         );
     }
 }
