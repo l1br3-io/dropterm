@@ -118,7 +118,7 @@ The details live in the `docs/` directory:
 - [Script commands](docs/script-commands.md) - plugins registering keybindable commands: `dropterm.command` rows beside the built-ins in the Keybindings editor, fire-and-forget dispatch with `{ tab }`, and `dropterm.send_text` as v1's one host verb
 - [Styling](docs/styling.md) - the CSS-convention style engine: quoted-kebab declarations, compound selectors, the specificity cascade over the whole surface, and the two sources (manifest `styles`, the `dropterm.styles` verb)
 - [Styling](docs/styling.md) - the CSS-convention style engine: quoted-kebab declarations, compound selectors, the specificity cascade over the whole surface, and the two sources (manifest `styles`, the `dropterm.styles` verb)
-- [Script dialogs and panel views](docs/plugins.md) - the typed-slots surfaces: `dropterm.dialog` opens a host-owned modal and presses return as `slot-event`s, `dropterm.panel_view` docks a titled view into the right rail (`panel_rail_enabled`), and [the panel containers](docs/panel-containers.md) are the shell side
+- [Script dialogs and panel views](docs/plugins.md) - the typed-slots surfaces: `dropterm.dialog` opens a host-owned modal (buttons, a text field, or a pick list) and presses and answers return as `slot-event`s, `dropterm.panel_view` docks a titled view into the right rail (`panel_rail_enabled`), and [the panel containers](docs/panel-containers.md) are the shell side
 - [Slide animation](docs/animation.md) - the 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME
 - [Bell notifications](docs/bell.md) - hidden-terminal bells and the per-tab latch
 - [Autosuggestions](docs/autosuggestions.md) - fish-style ghost text from the tab's own history; Right accepts, Alt+Right takes a word
