@@ -5463,22 +5463,7 @@ impl Shell {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
             }
             PanelVerb::CopyImage(path) => {
-                // The read runs off-thread (the cache file can be
-                // megabytes); only a real read reaches the write, in
-                // the sniffed format.
-                std::thread::spawn(move || match std::fs::read(&path) {
-                    Ok(bytes) => {
-                        let mime = dropterm::core::paste_cache::sniff_image_format(&bytes)
-                            .map_or("application/octet-stream", |format| format.mime());
-                        crate::terminal::clipboard::write_image_data_control(bytes, mime);
-                    }
-                    Err(err) => {
-                        println!(
-                            "dropterm: panel image read failed for {}: {err}",
-                            path.display()
-                        );
-                    }
-                });
+                crate::terminal::clipboard::copy_image_file(path);
             }
             PanelVerb::Repaste(path) => {
                 // The same channel a text paste uses — bracketed

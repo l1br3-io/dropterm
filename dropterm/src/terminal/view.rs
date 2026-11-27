@@ -879,13 +879,14 @@ impl TerminalPane {
     }
 
     /// The paste-image road (paste-image spec, PI-1; the libcosmic
-    /// handler's port): with no text offer standing, one data-control
-    /// image read off the UI thread; the bytes land in the paste
-    /// cache (core's exclusive-create write) and the FILE'S PATH
-    /// pastes as text — the same channel a text paste uses, so
-    /// bracketed paste rides unchanged. The path is the paste's one
-    /// grid trace; the ledger row records it shell-side through the
-    /// [`PaneSignal::ImagePasted`] hand-up (the panel that lists
+    /// handler's port): with no text offer standing, one image read,
+    /// then the bytes land in the paste cache (core's exclusive-create
+    /// write) and the FILE'S PATH pastes as text — the same channel a
+    /// text paste uses, so bracketed paste rides unchanged. The read's
+    /// road is the backend's: GPUI on the UI thread on X11, one
+    /// data-control read off it on Wayland. The path is the paste's
+    /// one grid trace; the ledger row records it shell-side through
+    /// the [`PaneSignal::ImagePasted`] hand-up (the panel that lists
     /// rows rides the chrome slices).
     #[expect(
         clippy::unused_self,
@@ -896,68 +897,88 @@ impl TerminalPane {
             "dropterm: pane action Paste{} — no text offer; trying the image road",
             if primary { "Primary" } else { "" }
         );
+        if clipboard::read_rides_gpui(clipboard::backend(), primary) {
+            let read = clipboard::read_image_gpui(cx, primary);
+            cx.spawn(async move |this, cx| Self::land_image_paste(this, cx, read).await)
+                .detach();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
                 .spawn(async move { clipboard::read_image_blocking(primary) })
                 .await;
-            let bytes = match read {
-                clipboard::ImageRead::Bytes(bytes) => bytes,
-                clipboard::ImageRead::None => {
-                    println!("dropterm: paste image — no image offer either; nothing pasted");
-                    return;
-                }
-                clipboard::ImageRead::Refused(refusal) => {
-                    println!("dropterm: paste image refused — {refusal:?}");
-                    let _ = this.update(cx, |pane, _| {
-                        if let Some(signals) = &pane.shell_signals {
-                            let _ = signals.send(PaneSignal::PasteRefused(refusal));
-                        }
-                    });
-                    return;
-                }
-            };
-            let cached = cx
-                .background_executor()
-                .spawn(async move {
-                    dropterm::core::paste_cache::write_paste_image(&bytes).map(|path| (path, bytes))
-                })
-                .await;
-            let Some((path, bytes)) = cached else {
-                // The cache's own refusals (unresolvable cache dir, a
-                // failed write) reach the same verdict the read-side
-                // cap refusal does — the paste's one visible failure.
-                println!("dropterm: paste image — the paste cache refused; nothing pasted");
+            Self::land_image_paste(this, cx, read).await;
+        })
+        .detach();
+    }
+
+    /// What an image paste does with its read, on either road: the
+    /// bytes into the paste cache (that write off the UI thread, since
+    /// the file can be megabytes) and the cached file's path through
+    /// the engine's paste; the paste's honest silence when no image
+    /// offer stood; the band's refusal chip on a refusal, the cache's
+    /// own included.
+    async fn land_image_paste(
+        this: gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        read: clipboard::ImageRead,
+    ) {
+        let bytes = match read {
+            clipboard::ImageRead::Bytes(bytes) => bytes,
+            clipboard::ImageRead::None => {
+                println!("dropterm: paste image — no image offer either; nothing pasted");
+                return;
+            }
+            clipboard::ImageRead::Refused(refusal) => {
+                println!("dropterm: paste image refused — {refusal:?}");
                 let _ = this.update(cx, |pane, _| {
                     if let Some(signals) = &pane.shell_signals {
-                        let _ = signals.send(PaneSignal::PasteRefused(
-                            dropterm::core::status::PasteRefusal::Failed,
-                        ));
+                        let _ = signals.send(PaneSignal::PasteRefused(refusal));
                     }
                 });
                 return;
-            };
-            let _ = this.update(cx, |pane, cx| {
-                println!(
-                    "dropterm: paste image — {} pastes at the prompt ({} bytes cached)",
-                    path,
-                    bytes.len()
-                );
-                let mut engine = pane.terminal.lock().expect("engine lock");
-                engine.paste(&path);
-                engine.needs_update = true;
-                drop(engine);
+            }
+        };
+        let cached = cx
+            .background_executor()
+            .spawn(async move {
+                dropterm::core::paste_cache::write_paste_image(&bytes).map(|path| (path, bytes))
+            })
+            .await;
+        let Some((path, bytes)) = cached else {
+            // The cache's own refusals (unresolvable cache dir, a
+            // failed write) reach the same verdict the read-side
+            // cap refusal does — the paste's one visible failure.
+            println!("dropterm: paste image — the paste cache refused; nothing pasted");
+            let _ = this.update(cx, |pane, _| {
                 if let Some(signals) = &pane.shell_signals {
-                    let _ = signals.send(PaneSignal::ImagePasted(
-                        pane.id,
-                        std::path::PathBuf::from(&path),
-                        bytes,
+                    let _ = signals.send(PaneSignal::PasteRefused(
+                        dropterm::core::status::PasteRefusal::Failed,
                     ));
                 }
-                cx.notify();
             });
-        })
-        .detach();
+            return;
+        };
+        let _ = this.update(cx, |pane, cx| {
+            println!(
+                "dropterm: paste image — {} pastes at the prompt ({} bytes cached)",
+                path,
+                bytes.len()
+            );
+            let mut engine = pane.terminal.lock().expect("engine lock");
+            engine.paste(&path);
+            engine.needs_update = true;
+            drop(engine);
+            if let Some(signals) = &pane.shell_signals {
+                let _ = signals.send(PaneSignal::ImagePasted(
+                    pane.id,
+                    std::path::PathBuf::from(&path),
+                    bytes,
+                ));
+            }
+            cx.notify();
+        });
     }
 
     /// The copy actions' shared body: the selection out of the engine,
