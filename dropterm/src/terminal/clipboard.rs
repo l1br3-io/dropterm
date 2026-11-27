@@ -84,6 +84,48 @@ pub(crate) fn write_rides_gpui(backend: Backend, focused: bool, primary: bool) -
     }
 }
 
+/// Whether the images panel's Copy image has a road on `backend`: the
+/// data-control write on Wayland, and none on X11. GPUI's X11
+/// clipboard writes text only at the pin (gpui-pre-linux 0.3.12,
+/// `x11/client.rs:1828-1853`: both writes hand `item.text()` to
+/// `set_text`), so the verb says so in one line there instead of
+/// dropping the copy silently.
+fn image_copy_rides_data_control(backend: Backend) -> bool {
+    match backend {
+        Backend::Wayland => true,
+        Backend::X11 => false,
+    }
+}
+
+/// The images panel's Copy image (py-6): the file's bytes, in their
+/// sniffed format, to the clipboard, by backend. The read runs on its
+/// own thread, since the file can be megabytes. On Wayland the bytes
+/// take the data-control write. On X11 there is no road for them
+/// ([`image_copy_rides_data_control`]): one line says so, and the
+/// file is not read at all.
+pub(crate) fn copy_image_file(path: std::path::PathBuf) {
+    if !image_copy_rides_data_control(backend()) {
+        println!(
+            "dropterm: panel Copy image — unavailable on X11 (GPUI's X11 clipboard writes \
+             text only at this pin); nothing copied"
+        );
+        return;
+    }
+    std::thread::spawn(move || match std::fs::read(&path) {
+        Ok(bytes) => {
+            let mime = dropterm::core::paste_cache::sniff_image_format(&bytes)
+                .map_or("application/octet-stream", |format| format.mime());
+            write_image_data_control(bytes, mime);
+        }
+        Err(err) => {
+            println!(
+                "dropterm: panel image read failed for {}: {err}",
+                path.display()
+            );
+        }
+    });
+}
+
 /// Whether a text read rides GPUI on `backend`. On Wayland only the
 /// regular read does; the primary read keeps its data-control road.
 /// On X11 every read does. Focus is no input here: the regular read
@@ -125,9 +167,10 @@ pub(crate) fn write_data_control(text: String, primary: bool) {
 
 /// Serve one data-control image copy on its own thread (the images
 /// panel's Copy-image verb, py-6): the row's bytes in their sniffed
-/// format — GPUI's clipboard carries no image seat, so the
-/// data-control protocol is the write's only road, serving unfocused
-/// exactly like the text half above.
+/// format. The Wayland road, and the only one Copy image has: X11 has
+/// no data-control protocol, and GPUI's X11 clipboard writes text
+/// only, so there the verb has no road
+/// ([`image_copy_rides_data_control`]).
 pub(crate) fn write_image_data_control(bytes: Vec<u8>, mime: &'static str) {
     std::thread::spawn(move || {
         let options = wl_clipboard_rs::copy::Options::new();
@@ -354,6 +397,64 @@ pub(crate) fn read_image_blocking(primary: bool) -> ImageRead {
     ImageRead::Bytes(bytes)
 }
 
+/// Whether the paste cache holds an image offer's format. It decodes
+/// PNG, JPEG, GIF, and WebP. GPUI's X11 clipboard can answer in five
+/// more (gpui-pre-linux 0.3.12, `x11/clipboard.rs:1026-1057`, over
+/// its `ImageFormat`'s nine), and those have no road here.
+pub(crate) fn paste_cache_holds(format: gpui::ImageFormat) -> bool {
+    matches!(
+        format,
+        gpui::ImageFormat::Png
+            | gpui::ImageFormat::Jpeg
+            | gpui::ImageFormat::Gif
+            | gpui::ImageFormat::Webp
+    )
+}
+
+/// One image read through GPUI, the X11 road, on the UI thread (the
+/// module docs say why). GPUI's X11 read answers with the offer's own
+/// bytes, in the offer's format. No image entry is the paste's honest
+/// silence. An entry in a format the paste cache does not hold takes
+/// the road an undecodable offer takes, the failed refusal, and names
+/// the format in one line. The paste cap lands after the read, as
+/// after every other. The cache's own sniff of the bytes stays the
+/// content gate; the format named here is never trusted for it.
+pub(crate) fn read_image_gpui(cx: &App, primary: bool) -> ImageRead {
+    let item = if primary {
+        cx.read_from_primary()
+    } else {
+        cx.read_from_clipboard()
+    };
+    let Some((format, bytes)) = image_offer_of(item) else {
+        return ImageRead::None;
+    };
+    if !paste_cache_holds(format) {
+        println!(
+            "dropterm: image offer refused — {format:?}, a format the paste cache does not hold"
+        );
+        return ImageRead::Refused(dropterm::core::status::PasteRefusal::Failed);
+    }
+    match classify_read(bytes.len()) {
+        None => ImageRead::Bytes(bytes),
+        Some(refusal) => {
+            println!(
+                "dropterm: image offer refused — over the {}-byte paste cap",
+                dropterm::core::paste_cache::PASTE_PAYLOAD_CAP
+            );
+            ImageRead::Refused(refusal)
+        }
+    }
+}
+
+/// The image entry of a GPUI clipboard read, when it holds one: the
+/// offer's format and its bytes in that format.
+fn image_offer_of(item: Option<ClipboardItem>) -> Option<(gpui::ImageFormat, Vec<u8>)> {
+    item?.into_entries().find_map(|entry| match entry {
+        gpui::ClipboardEntry::Image(image) => Some((image.format, image.bytes)),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,6 +615,78 @@ mod tests {
         assert_eq!(
             cx.update(|cx| read_primary_text_capped_gpui(cx)),
             TextRead::Refused(dropterm::core::status::PasteRefusal::OverCap)
+        );
+    }
+
+    // --- the image roads (x11-window Task 6) ---
+
+    #[test]
+    fn copy_image_has_a_data_control_road_on_wayland_and_none_on_x11() {
+        // GPUI's X11 clipboard writes text only at the pin, so the
+        // images panel's Copy image has no road on X11. The verb says
+        // so in one line; this is the decision it prints for.
+        assert!(image_copy_rides_data_control(Backend::Wayland));
+        assert!(!image_copy_rides_data_control(Backend::X11));
+    }
+
+    #[test]
+    fn the_paste_cache_holds_four_of_the_nine_formats_an_x11_offer_comes_in() {
+        use gpui::ImageFormat::{Bmp, Gif, Ico, Jpeg, Png, Pnm, Svg, Tiff, Webp};
+        for held in [Png, Jpeg, Gif, Webp] {
+            assert!(paste_cache_holds(held), "{held:?}");
+        }
+        for unheld in [Svg, Bmp, Tiff, Ico, Pnm] {
+            assert!(!paste_cache_holds(unheld), "{unheld:?}");
+        }
+    }
+
+    /// A clipboard item holding one image entry, its bytes in `format`.
+    fn image_item(format: gpui::ImageFormat, bytes: &[u8]) -> ClipboardItem {
+        ClipboardItem::new_image(&gpui::Image::from_bytes(format, bytes.to_vec()))
+    }
+
+    #[gpui::test]
+    fn an_x11_image_paste_read_answers_in_the_three_outcomes(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::paste_cache::PASTE_PAYLOAD_CAP;
+        use dropterm::core::status::PasteRefusal;
+        use gpui::ImageFormat::{Gif, Png, Svg};
+
+        // No image offer is the paste's honest silence, on either
+        // selection.
+        assert_eq!(cx.update(|cx| read_image_gpui(cx, false)), ImageRead::None);
+        assert_eq!(cx.update(|cx| read_image_gpui(cx, true)), ImageRead::None);
+        // A text offer is no image offer.
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("text".into())));
+        assert_eq!(cx.update(|cx| read_image_gpui(cx, false)), ImageRead::None);
+
+        // An image entry in a format the cache holds is the paste's
+        // payload: the offer's bytes, as offered.
+        let png = b"\x89PNG\r\n\x1a\nfake".to_vec();
+        cx.update(|cx| cx.write_to_clipboard(image_item(Png, &png)));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, false)),
+            ImageRead::Bytes(png)
+        );
+        let gif = b"GIF89afake".to_vec();
+        cx.update(|cx| cx.write_to_primary(image_item(Gif, &gif)));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, true)),
+            ImageRead::Bytes(gif)
+        );
+
+        // An entry in a format the cache does not hold takes the road
+        // an undecodable offer takes: the failed refusal.
+        cx.update(|cx| cx.write_to_clipboard(image_item(Svg, b"<svg/>")));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, false)),
+            ImageRead::Refused(PasteRefusal::Failed)
+        );
+
+        // The paste cap lands after the read, as after every other.
+        cx.update(|cx| cx.write_to_clipboard(image_item(Png, &vec![0; PASTE_PAYLOAD_CAP + 1])));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, false)),
+            ImageRead::Refused(PasteRefusal::OverCap)
         );
     }
 }
