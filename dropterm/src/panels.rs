@@ -665,13 +665,13 @@ struct Channel {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OutputChannels {
     channels: Vec<Channel>,
+    /// Whether a channel has already opened where the rail could not
+    /// show it — the shell's notice is said once a session, and the
+    /// store lives as long as the session.
+    opened_unseen: bool,
 }
 
 /// One channel as the rail paints it ([`OutputChannels::sections`]).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the rail's painter reads the sections")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputSection<'a> {
     /// The plugin that owns the channel.
@@ -717,11 +717,25 @@ impl OutputChannels {
         }
     }
 
+    /// Drop every channel whose plugin is absent from
+    /// `live_plugins`; returns how many left.
+    pub fn sweep<'a>(&mut self, live_plugins: impl IntoIterator<Item = &'a str>) -> usize {
+        let live: std::collections::HashSet<&str> = live_plugins.into_iter().collect();
+        let before = self.channels.len();
+        self.channels
+            .retain(|channel| live.contains(channel.plugin.as_str()));
+        before - self.channels.len()
+    }
+
+    /// Record that a channel opened where the rail could not show it;
+    /// `true` the first time in this store's life.
+    pub fn note_opened_unseen(&mut self) -> bool {
+        let first = !self.opened_unseen;
+        self.opened_unseen = true;
+        first
+    }
+
     /// The channels in creation order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the rail's painter reads the sections")
-    )]
     pub fn sections(&self) -> impl Iterator<Item = OutputSection<'_>> {
         self.channels.iter().map(|channel| OutputSection {
             plugin: &channel.plugin,
@@ -882,6 +896,73 @@ mod channel_tests {
             seats(&store).is_empty(),
             "no seat is created by a line: {:?}",
             seats(&store)
+        );
+    }
+
+    /// The sweep drops only the channels whose plugin is gone, keeps
+    /// the survivors' lines and order, and says how many left.
+    #[test]
+    fn the_sweep_drops_only_the_gone_plugins_channels() {
+        let mut store = OutputChannels::default();
+        for (plugin, name) in [
+            ("a", "build"),
+            ("b", "build"),
+            ("a", "deploy"),
+            ("c", "test"),
+        ] {
+            store.open(plugin, name);
+            store.line(plugin, name, format!("{name}, by {plugin}"));
+        }
+        assert_eq!(store.sweep(["b", "c"]), 2, "a's two channels left");
+        assert_eq!(
+            seats(&store),
+            vec![
+                ("b".to_owned(), "build".to_owned()),
+                ("c".to_owned(), "test".to_owned())
+            ],
+            "the survivors keep their seats and their creation order"
+        );
+        assert_eq!(
+            lines(&store, "b", "build"),
+            Some(vec!["build, by b".to_owned()]),
+            "a survivor keeps its lines"
+        );
+        assert_eq!(
+            store.sweep(["b", "c"]),
+            0,
+            "a sweep with nothing to drop is quiet"
+        );
+        assert_eq!(store.sweep([]), 2, "an empty scan sweeps everything");
+    }
+
+    /// A channel the sweep removed is not resurrected by a line or a
+    /// clear that arrives late from the old interpreter.
+    #[test]
+    fn a_swept_channel_is_not_resurrected_by_a_late_line() {
+        let mut store = OutputChannels::default();
+        store.open("toolkit", "build");
+        assert_eq!(store.sweep(["other"]), 1, "the plugin left the scan");
+        store.line("toolkit", "build", "late".to_owned());
+        store.clear("toolkit", "build");
+        assert!(
+            seats(&store).is_empty(),
+            "a swept channel stays swept: {:?}",
+            seats(&store)
+        );
+    }
+
+    /// The unseen-open notice is the store's to say once: the first
+    /// record answers `true`, every later one `false`.
+    #[test]
+    fn an_unseen_open_is_recorded_once() {
+        let mut store = OutputChannels::default();
+        assert!(
+            store.note_opened_unseen(),
+            "the first channel opening unseen is news"
+        );
+        assert!(
+            !store.note_opened_unseen(),
+            "the next one is not: the notice is said once"
         );
     }
 
