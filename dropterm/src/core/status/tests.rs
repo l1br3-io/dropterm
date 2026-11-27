@@ -1671,3 +1671,227 @@ fn the_ordered_key_filters_and_reorders_the_render() {
     let ids: Vec<&str> = restored.iter().map(|slot| slot.id.as_str()).collect();
     assert_eq!(ids, vec!["net", "git", "mem"]);
 }
+
+// --- the script progress item (progress-slot spec) ---
+
+/// The item `open('deploy', { title = 'Deploying', total = 10 })`
+/// leaves on the seat, before any advance.
+fn deploy_item() -> ProgressItem {
+    ProgressItem {
+        id: "deploy".to_owned(),
+        title: "Deploying".to_owned(),
+        total: Some(10),
+        done: 0,
+        cancellable: false,
+    }
+}
+
+#[test]
+fn an_item_opens_advances_clamps_at_its_total_and_finishes() {
+    let mut seat = ProgressSeat::default();
+    assert_eq!(seat.item(), None, "a fresh seat holds nothing");
+    let opened = seat.open(
+        "deploy",
+        ProgressOptions {
+            title: Some("Deploying".to_owned()),
+            total: Some(10),
+            cancellable: true,
+        },
+    );
+    assert_eq!(opened, Ok(ProgressOpen::Fresh));
+    assert_eq!(
+        seat.item(),
+        Some(&ProgressItem {
+            cancellable: true,
+            ..deploy_item()
+        }),
+        "the item stands whole, nothing done yet"
+    );
+
+    assert_eq!(seat.advance("deploy", 3), Ok(Some(3)));
+    assert_eq!(seat.item().map(|item| item.done), Some(3));
+
+    // Past the total clamps at the total, and finishing is the
+    // script's call: wrap-up work is still work.
+    assert_eq!(seat.advance("deploy", 50), Ok(Some(10)));
+    assert_eq!(seat.item().map(|item| item.done), Some(10));
+
+    assert_eq!(seat.finish("deploy"), Ok(()));
+    assert_eq!(seat.item(), None, "the chip leaves on finish");
+}
+
+#[test]
+fn reopening_the_standing_id_is_refused_and_leaves_it_untouched() {
+    let mut seat = ProgressSeat::default();
+    seat.open("deploy", ProgressOptions::default())
+        .expect("the first open stands");
+    let standing = seat.item().cloned();
+    let refused = seat.open(
+        "deploy",
+        ProgressOptions {
+            title: Some("Again".to_owned()),
+            total: Some(5),
+            cancellable: true,
+        },
+    );
+    assert_eq!(refused, Err(ProgressRefusal::Standing("deploy".to_owned())));
+    assert_eq!(
+        seat.item(),
+        standing.as_ref(),
+        "the refused open changes nothing"
+    );
+}
+
+#[test]
+fn opening_another_id_replaces_the_standing_item_and_reports_it() {
+    let mut seat = ProgressSeat::default();
+    seat.open(
+        "deploy",
+        ProgressOptions {
+            title: Some("Deploying".to_owned()),
+            total: Some(10),
+            cancellable: false,
+        },
+    )
+    .expect("the first open stands");
+    seat.advance("deploy", 3).expect("it advances");
+    let opened = seat.open("build", ProgressOptions::default());
+    assert_eq!(
+        opened,
+        Ok(ProgressOpen::Replaced(ProgressItem {
+            done: 3,
+            ..deploy_item()
+        })),
+        "the replaced item comes back whole, so the line can name it"
+    );
+    assert_eq!(seat.item().map(|item| item.id.as_str()), Some("build"));
+    assert_eq!(
+        seat.advance("deploy", 1),
+        Err(ProgressRefusal::Unknown("deploy".to_owned())),
+        "the replaced id no longer addresses anything"
+    );
+}
+
+#[test]
+fn advancing_an_indeterminate_item_is_a_quiet_no_op() {
+    let mut seat = ProgressSeat::default();
+    seat.open("deploy", ProgressOptions::default())
+        .expect("the open stands");
+    assert_eq!(
+        seat.advance("deploy", 4),
+        Ok(None),
+        "nothing to advance against: the port logs and sends nothing"
+    );
+    assert_eq!(seat.item().map(|item| item.done), Some(0));
+}
+
+#[test]
+fn an_unknown_id_is_refused_by_advance_and_by_finish() {
+    let unknown = ProgressRefusal::Unknown("deploy".to_owned());
+    let mut seat = ProgressSeat::default();
+    assert_eq!(
+        seat.advance("deploy", 1),
+        Err(unknown.clone()),
+        "on an empty seat"
+    );
+    assert_eq!(
+        seat.finish("deploy"),
+        Err(unknown.clone()),
+        "on an empty seat"
+    );
+
+    // A standing item of another id is no cover for a stranger's id.
+    seat.open("build", ProgressOptions::default())
+        .expect("the open stands");
+    assert_eq!(seat.advance("deploy", 1), Err(unknown.clone()));
+    assert_eq!(seat.finish("deploy"), Err(unknown));
+    assert!(
+        seat.item().is_some(),
+        "the stranger's finish removed nothing"
+    );
+}
+
+#[test]
+fn the_display_reads_a_floored_percent_with_a_total() {
+    let mut item = deploy_item();
+    assert_eq!(item.display(), "Deploying 0%");
+    item.done = 3;
+    assert_eq!(item.display(), "Deploying 30%");
+    item.total = Some(3);
+    item.done = 1;
+    assert_eq!(item.display(), "Deploying 33%", "floored, never rounded up");
+    item.done = 2;
+    assert_eq!(item.display(), "Deploying 66%");
+    item.done = 3;
+    assert_eq!(item.display(), "Deploying 100%", "the total reads whole");
+}
+
+#[test]
+fn the_display_reads_an_ellipsis_without_a_total() {
+    let mut item = deploy_item();
+    item.total = None;
+    assert_eq!(item.display(), "Deploying …");
+    // A hand-built zero total has no honest share of anything: it
+    // reads the same, and never divides by zero.
+    item.total = Some(0);
+    item.done = 0;
+    assert_eq!(item.display(), "Deploying …");
+}
+
+#[test]
+fn the_percent_survives_a_total_near_the_counter_s_ceiling() {
+    // done * 100 overflows u32 well before u32::MAX: the product
+    // runs wider or the chip reads a wrapped percent.
+    let full = ProgressItem {
+        total: Some(u32::MAX),
+        done: u32::MAX,
+        ..deploy_item()
+    };
+    assert_eq!(full.display(), "Deploying 100%");
+    let short = ProgressItem {
+        done: u32::MAX - 1,
+        ..full.clone()
+    };
+    assert_eq!(short.display(), "Deploying 99%");
+
+    // The advance that reaches such a total saturates: the sum of
+    // two near-ceiling counters has no room in u32, and the clamp
+    // must see the true sum, never a wrapped one.
+    let mut seat = ProgressSeat::default();
+    seat.open(
+        "deploy",
+        ProgressOptions {
+            total: Some(u32::MAX),
+            ..ProgressOptions::default()
+        },
+    )
+    .expect("the open stands");
+    assert_eq!(seat.advance("deploy", u32::MAX - 1), Ok(Some(u32::MAX - 1)));
+    assert_eq!(
+        seat.advance("deploy", u32::MAX),
+        Ok(Some(u32::MAX)),
+        "saturating at the total"
+    );
+}
+
+#[test]
+fn the_tip_names_the_cancel_verb_only_while_cancellable() {
+    let mut item = deploy_item();
+    assert_eq!(item.tip(), "Task progress: Deploying 0%. Click to copy.");
+    item.cancellable = true;
+    assert_eq!(item.tip(), "Task progress: Deploying 0%. Click to cancel.");
+    item.total = None;
+    item.cancellable = false;
+    assert_eq!(item.tip(), "Task progress: Deploying …. Click to copy.");
+}
+
+#[test]
+fn an_item_without_a_title_reads_its_id() {
+    let mut seat = ProgressSeat::default();
+    seat.open("deploy", ProgressOptions::default())
+        .expect("the open stands");
+    let item = seat.item().expect("the item stands");
+    assert_eq!(item.title, "deploy");
+    assert_eq!(item.display(), "deploy …");
+    assert_eq!(item.tip(), "Task progress: deploy …. Click to copy.");
+}

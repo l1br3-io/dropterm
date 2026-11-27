@@ -456,6 +456,152 @@ impl ScriptSegmentsState {
     }
 }
 
+/// One open script progress item (progress-slot spec): what the
+/// band's chip shows. One is live at a time: the host replaces a
+/// standing item on a different id, so the chip's click names one id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressItem {
+    pub id: String,
+    pub title: String,
+    /// `None` is indeterminate: the chip shows `…`.
+    pub total: Option<u32>,
+    pub done: u32,
+    pub cancellable: bool,
+}
+
+impl ProgressItem {
+    /// The chip's value without its glyph (the glyph is the seat's,
+    /// [`segment_icon`]): `<title> <percent>%` with a total, `<title> …`
+    /// without one. The percent is whole-number, floored.
+    pub fn display(&self) -> String {
+        match self.total {
+            Some(total) if total > 0 => format!("{} {}%", self.title, self.percent(total)),
+            _ => format!("{} …", self.title),
+        }
+    }
+
+    /// The chip's hover tip: the fact, then the click verb, which is
+    /// the cancel while the item is cancellable and the band's copy
+    /// otherwise.
+    pub fn tip(&self) -> String {
+        format!(
+            "Task progress: {}. Click to {}.",
+            self.display(),
+            if self.cancellable { "cancel" } else { "copy" }
+        )
+    }
+
+    /// The done share of `total` as a whole percent, floored. The
+    /// product runs in `u64` because `done * 100` overflows `u32` for
+    /// a total near its ceiling.
+    fn percent(&self, total: u32) -> u32 {
+        let share = u64::from(self.done.min(total)) * 100 / u64::from(total);
+        u32::try_from(share).expect("the share is at most total * 100 / total")
+    }
+}
+
+/// What `dropterm.progress.open` was asked for, before the seat's
+/// rules apply: the port validates the shapes, the seat keeps the
+/// state.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProgressOptions {
+    /// `None` titles the item with its own id.
+    pub title: Option<String>,
+    /// `None` is indeterminate: the chip shows `…`.
+    pub total: Option<u32>,
+    pub cancellable: bool,
+}
+
+/// What one [`ProgressSeat::open`] did. The seat's event and its log
+/// line hang off which of the two it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgressOpen {
+    /// Nothing stood: the item is the seat's first.
+    Fresh,
+    /// The item took another id's place: the prior item, whole, for
+    /// the one line that names both.
+    Replaced(ProgressItem),
+}
+
+/// Why a progress verb changed nothing. Each is one log line at the
+/// port, and no event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgressRefusal {
+    /// `open` named the id already standing.
+    Standing(String),
+    /// `advance` or `finish` named an id nothing stands for.
+    Unknown(String),
+}
+
+/// The one live script progress item (progress-slot spec): the pure
+/// state behind `dropterm.progress`, one seat per interpreter
+/// generation. The id addresses the item across dispatches; it never
+/// multiplexes items, which is what keeps the chip's click
+/// unambiguous.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ProgressSeat {
+    item: Option<ProgressItem>,
+}
+
+impl ProgressSeat {
+    /// Stand `id`'s item on the seat. A standing item of another id
+    /// is replaced and reported; the standing id itself is refused.
+    pub fn open(
+        &mut self,
+        id: impl Into<String>,
+        opts: ProgressOptions,
+    ) -> Result<ProgressOpen, ProgressRefusal> {
+        let id = id.into();
+        if self.item.as_ref().is_some_and(|item| item.id == id) {
+            return Err(ProgressRefusal::Standing(id));
+        }
+        let item = ProgressItem {
+            title: opts.title.unwrap_or_else(|| id.clone()),
+            id,
+            total: opts.total,
+            done: 0,
+            cancellable: opts.cancellable,
+        };
+        Ok(match self.item.replace(item) {
+            None => ProgressOpen::Fresh,
+            Some(prior) => ProgressOpen::Replaced(prior),
+        })
+    }
+
+    /// Move `id`'s item forward by `by`, clamped at its total. An
+    /// indeterminate item has nothing to move: `Ok(None)`, the quiet
+    /// no-op the port answers with neither a line nor an event.
+    pub fn advance(&mut self, id: &str, by: u32) -> Result<Option<u32>, ProgressRefusal> {
+        let item = self.standing_mut(id)?;
+        let Some(total) = item.total else {
+            return Ok(None);
+        };
+        item.done = item.done.saturating_add(by).min(total);
+        Ok(Some(item.done))
+    }
+
+    /// Remove `id`'s item from the seat.
+    pub fn finish(&mut self, id: &str) -> Result<(), ProgressRefusal> {
+        self.standing_mut(id)?;
+        self.item = None;
+        Ok(())
+    }
+
+    /// The item now standing.
+    pub fn item(&self) -> Option<&ProgressItem> {
+        self.item.as_ref()
+    }
+
+    /// The standing item `id` names: the refusal when nothing stands,
+    /// or when another id's item does.
+    fn standing_mut(&mut self, id: &str) -> Result<&mut ProgressItem, ProgressRefusal> {
+        self.item
+            .as_mut()
+            .filter(|item| item.id == id)
+            .ok_or_else(|| ProgressRefusal::Unknown(id.to_owned()))
+    }
+}
+
 /// The resolved segments of the active tab's status band, left
 /// cluster then right, values without labels — a path reads as a
 /// path. The disc's fill state rides `running`; the process name is
