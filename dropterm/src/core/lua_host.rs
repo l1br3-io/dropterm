@@ -630,12 +630,58 @@ type SharedSettings = std::rc::Rc<std::cell::RefCell<StoreValues>>;
 /// resolves against the rows it holds.
 type SharedManifests = std::rc::Rc<std::cell::RefCell<Vec<ScannedPlugin>>>;
 
-/// The host thread's resident state (plugin-storage spec): loaded
-/// whole and tolerantly at thread start, before the first generation,
-/// and lived in across every interpreter generation — no teardown
-/// touches it. Shared between the host thread and every generation's
-/// port closures the settings carry's way.
-type SharedState = std::rc::Rc<std::cell::RefCell<StateValues>>;
+/// The host thread's resident state (plugin-storage spec): the values
+/// loaded whole and tolerantly at thread start, before the first
+/// generation, and lived in across every interpreter generation — no
+/// teardown touches them — beside the dirty mark its flush reads. A
+/// `set` lands in the values at once and on disk once its unit of work
+/// ends, however many sets the unit made.
+#[derive(Default)]
+struct ResidentState {
+    values: StateValues,
+    /// Set by every write; cleared by the flush that lands it.
+    dirty: bool,
+}
+
+/// The resident state, shared between the host thread and every
+/// generation's port closures the settings carry's way.
+type SharedState = std::rc::Rc<std::cell::RefCell<ResidentState>>;
+
+/// Write the resident state back if a write marked it (plugin-storage
+/// spec): the one flush, called wherever a unit of work ends. A clean
+/// store costs nothing. A failed write costs one line and keeps the
+/// mark, so the next unit retries.
+fn flush_state(state: &SharedState, path: &Path, events: &Sender<HostEvent>) {
+    let mut state = state.borrow_mut();
+    if !state.dirty {
+        return;
+    }
+    match plugins_manifest::write_state(path, &state.values) {
+        Ok(()) => state.dirty = false,
+        Err(err) => log(
+            events,
+            format!(
+                "{STATE_FILE_NAME} would not write: {err}; retrying after the next unit of work"
+            ),
+        ),
+    }
+}
+
+/// Flushes the resident state when the host thread leaves it
+/// (plugin-storage spec). Every exit path drops this on the way out —
+/// a port that will not install, a dead command channel — so none has
+/// to remember the flush, and a return added later cannot forget it.
+struct FlushOnExit {
+    state: SharedState,
+    path: PathBuf,
+    events: Sender<HostEvent>,
+}
+
+impl Drop for FlushOnExit {
+    fn drop(&mut self) {
+        flush_state(&self.state, &self.path, &self.events);
+    }
+}
 
 /// The state file's path (plugin-storage spec): the plugins dir's
 /// parent holds it, the settings store's own rule — derived from the
@@ -830,11 +876,20 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
     // the first generation, its lines sent out here and never again —
     // every generation's port closures share this one cell, so no
     // teardown touches what the scripts stored.
-    let (state_values, state_logs) = read_state(&state_file_path(plugins_dir));
+    let state_path = state_file_path(plugins_dir);
+    let (state_values, state_logs) = read_state(&state_path);
     for line in state_logs {
         log(events, line);
     }
-    let shared_state: SharedState = Rc::new(std::cell::RefCell::new(state_values));
+    let shared_state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState {
+        values: state_values,
+        dirty: false,
+    }));
+    let _flush_on_exit = FlushOnExit {
+        state: Rc::clone(&shared_state),
+        path: state_path.clone(),
+        events: events.clone(),
+    };
     // The activation machine's memory (plugin-manifest spec): the
     // active set and the scan registry, living across generations.
     let mut state = ActivationState::new(Rc::clone(&manifests), Rc::clone(&settings));
@@ -847,6 +902,10 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
     // reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
     loop {
+        // The last unit's writes land before a rebuild starts (a
+        // tripped cap, a reload): the rebuild can be long, and a
+        // generation that will not build is the thread's last.
+        flush_state(&shared_state, &state_path, events);
         let Some(generation) = Generation::build(
             events,
             &frame,
@@ -903,6 +962,10 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
         }
         let mut reload_requested = false;
         loop {
+            // The last unit's writes land before the thread can block
+            // on its next command: an idle host never sits on an
+            // unwritten store.
+            flush_state(&shared_state, &state_path, events);
             let command = match held.take().map_or_else(
                 || pull_command(commands, deferred_activation),
                 Pulled::Command,
@@ -1855,6 +1918,7 @@ fn install_port(
         };
         let stored = read_cell
             .borrow()
+            .values
             .get(&plugin)
             .and_then(|keys| keys.get(&key))
             .cloned();
@@ -1895,12 +1959,16 @@ fn install_port(
         };
         if value.is_nil() {
             let mut state = write_cell.borrow_mut();
-            if let Some(keys) = state.get_mut(&plugin) {
-                keys.remove(&key);
-                if keys.is_empty() {
-                    state.remove(&plugin);
-                }
+            let Some(keys) = state.values.get_mut(&plugin) else {
+                return Ok(());
+            };
+            if keys.remove(&key).is_none() {
+                return Ok(());
             }
+            if keys.is_empty() {
+                state.values.remove(&plugin);
+            }
+            state.dirty = true;
             return Ok(());
         }
         let json = match state_value_json(lua, &value) {
@@ -1912,17 +1980,16 @@ fn install_port(
         };
         let keys_after = write_cell
             .borrow()
+            .values
             .get(&plugin)
             .map_or(0, |keys| keys.len() + usize::from(!keys.contains_key(&key)));
         if let Some(cap) = plugins_manifest::state_cap_broken(&key, &json, keys_after) {
             log(&write_log, set_refusal(&plugin, &key, cap));
             return Ok(());
         }
-        write_cell
-            .borrow_mut()
-            .entry(plugin)
-            .or_default()
-            .insert(key, json);
+        let mut state = write_cell.borrow_mut();
+        state.values.entry(plugin).or_default().insert(key, json);
+        state.dirty = true;
         Ok(())
     })?;
 
@@ -6444,7 +6511,7 @@ mod tests {
         let current_plugin = Rc::new(std::cell::RefCell::new(None));
         let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let state: SharedState = Rc::new(std::cell::RefCell::new(StateValues::new()));
+        let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -6778,13 +6845,8 @@ mod tests {
 
     /// Seed a fixture's state file with one plugin's keys.
     fn seed_state(root: &TempDir, plugin: &str, rows: &[(&str, serde_json::Value)]) {
-        let values = plugins_manifest::StateValues::from([(
-            plugin.to_owned(),
-            rows.iter()
-                .map(|(key, value)| ((*key).to_owned(), value.clone()))
-                .collect(),
-        )]);
-        plugins_manifest::write_state(&state_file(root), &values).expect("seed the state file");
+        plugins_manifest::write_state(&state_file(root), &state_of(plugin, rows))
+            .expect("seed the state file");
     }
 
     #[test]
@@ -6918,7 +6980,7 @@ mod tests {
         let current_plugin = Rc::new(std::cell::RefCell::new(None));
         let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let state: SharedState = Rc::new(std::cell::RefCell::new(StateValues::new()));
+        let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -6968,7 +7030,7 @@ mod tests {
             "each ownerless write costs exactly one line: {lines:?}"
         );
         assert!(
-            state.borrow().is_empty(),
+            state.borrow().values.is_empty(),
             "no owner on the frame, nothing written"
         );
     }
@@ -7514,6 +7576,281 @@ mod tests {
             ]
             .map(str::to_owned),
             "each cap passes on one side and refuses on the other; a refused write leaves what stood: {lines:?}"
+        );
+    }
+
+    // --- durability: the dirty mark and its flush (plugin-storage spec, STO3) ---
+
+    /// One plugin's keys as the state file should hold them.
+    fn state_of(plugin: &str, rows: &[(&str, serde_json::Value)]) -> StateValues {
+        StateValues::from([(
+            plugin.to_owned(),
+            rows.iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                .collect(),
+        )])
+    }
+
+    /// Wait for a fixture's state file to appear (a flush may still be
+    /// under way) and read it back through the tolerant reader.
+    fn state_on_disk(root: &TempDir) -> StateValues {
+        let deadline = Instant::now() + LONG_WAIT;
+        loop {
+            if state_file(root).is_file() {
+                let (values, logs) = plugins_manifest::read_state(&state_file(root));
+                assert!(logs.is_empty(), "{logs:?}");
+                return values;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the state file never appeared: {}",
+                state_file(root).display()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// One unit, five writes, one flush — and none of it before the
+    /// unit ends. The handler blocks inside a C call (reading a pipe
+    /// from a shell that waits for a file the test creates), so the
+    /// test can look at the disk while the unit is still open.
+    #[test]
+    fn a_units_writes_land_once_and_only_once_the_unit_ends() {
+        let root = TempDir::new("state-one-write");
+        let plugins = state_plugins(&root);
+        let gate = root.join("gate");
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('burst', 'Five writes', function()\n\
+                   for i = 1, 5 do d.state.set('k' .. i, i) end\n\
+                   print('half', 5)\n\
+                   local release = io.popen('while [ ! -e \"{gate}\" ]; do sleep 0.01; done')\n\
+                   release:read('a')\n\
+                   release:close()\n\
+                   print('done', 5)\n\
+                 end)",
+                gate = gate.display(),
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "burst");
+        let lines = logs_until(&host, |line| line.contains("half\t5"), LONG_WAIT);
+        // The unit is open: the handler is back in Lua or inside its
+        // C call, and cannot return until the gate file exists.
+        let on_disk = fs::read(state_file(&root)).ok();
+        fs::write(&gate, "").expect("open the gate");
+        assert_eq!(
+            on_disk, None,
+            "nothing reaches the disk while the unit is open: {lines:?}"
+        );
+        logs_until(&host, |line| line.contains("done\t5"), LONG_WAIT);
+        assert_eq!(
+            state_on_disk(&root),
+            state_of(
+                "toolkit",
+                &[
+                    ("k1", serde_json::json!(1)),
+                    ("k2", serde_json::json!(2)),
+                    ("k3", serde_json::json!(3)),
+                    ("k4", serde_json::json!(4)),
+                    ("k5", serde_json::json!(5)),
+                ]
+            ),
+            "the unit's five writes land together once it ends"
+        );
+    }
+
+    #[test]
+    fn a_value_survives_a_reload_and_reads_in_the_next_dispatch() {
+        let root = TempDir::new("state-reload");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a value', function() d.state.set('k', 'v') end)\n\
+                 d.command('take', 'Take it', function() print('take', d.state.get('k')) end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        let mut lines = logs_until_quiet(&host);
+        host.send(HostCommand::Reload);
+        lines.extend(logs_until_quiet(&host));
+        run(&host, "take");
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("loaded toolkit"))
+                .count(),
+            2,
+            "the reload re-ran the script on a fresh interpreter: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            ["take\tv"].map(str::to_owned),
+            "the rebuilt interpreter's handler reads what the old one wrote: {lines:?}"
+        );
+        assert_eq!(
+            state_on_disk(&root),
+            state_of("toolkit", &[("k", serde_json::json!("v"))])
+        );
+    }
+
+    /// The hard-cap path: a handler that writes and then spins is
+    /// aborted and its interpreter torn down — the write is on disk
+    /// all the same, and the rebuilt generation reads it.
+    #[test]
+    fn a_write_before_a_runaway_handler_survives_the_hard_cap_on_disk() {
+        let root = TempDir::new("state-hard-cap");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('spin', 'Write, then spin', function()\n\
+                   d.state.set('k', 'kept')\n\
+                   while true do end\n\
+                 end)\n\
+                 d.command('take', 'Take it', function() print('take', d.state.get('k')) end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "spin");
+        let mut lines = logs_until(
+            &host,
+            |line| line.contains("ran past the hard cap"),
+            LONG_WAIT,
+        );
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            state_on_disk(&root),
+            state_of("toolkit", &[("k", serde_json::json!("kept"))]),
+            "the write is on disk though its handler never returned: {lines:?}"
+        );
+        run(&host, "take");
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            prints(&lines),
+            ["take\tkept"].map(str::to_owned),
+            "and the rebuilt generation still reads it: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn dropping_the_host_handle_flushes_a_pending_set() {
+        let root = TempDir::new("state-drop");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a value', function()\n\
+                   d.state.set('k', 'v')\n\
+                   print('put', 'v')\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        logs_until(&host, |line| line.contains("put\tv"), LONG_WAIT);
+        drop(host);
+        assert_eq!(
+            state_on_disk(&root),
+            state_of("toolkit", &[("k", serde_json::json!("v"))]),
+            "the thread's exit leaves no write behind"
+        );
+    }
+
+    #[test]
+    fn a_failed_flush_costs_one_line_and_the_next_unit_retries() {
+        let root = TempDir::new("state-failed-flush");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a value', function()\n\
+                   d.state.set('k', 'v')\n\
+                   print('put', 'v')\n\
+                 end)\n\
+                 d.command('noop', 'Write nothing', function() print('noop') end)"
+            ),
+        );
+        // The temp path occupied by a directory: no write can start.
+        let temp = root
+            .0
+            .join(format!("{}.tmp", plugins_manifest::STATE_FILE_NAME));
+        fs::create_dir_all(&temp).expect("the temp path as a directory");
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        let mut lines = logs_until(
+            &host,
+            |line| line.contains("plugins-state.json would not write"),
+            LONG_WAIT,
+        );
+        assert!(
+            !state_file(&root).exists(),
+            "a failed write lands nothing: {lines:?}"
+        );
+        fs::remove_dir(&temp).expect("clear the temp path");
+        run(&host, "noop");
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("would not write"))
+                .count(),
+            1,
+            "one line for the failed unit, and none once the retry lands: {lines:?}"
+        );
+        assert_eq!(
+            state_on_disk(&root),
+            state_of("toolkit", &[("k", serde_json::json!("v"))]),
+            "the next unit retries the write it still owes, though it wrote nothing itself: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_unit_without_a_write_writes_nothing() {
+        let root = TempDir::new("state-clean");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a value', function() d.state.set('k', 'v') end)\n\
+                 d.command('noop', 'Write nothing', function() print('noop') end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        logs_until_quiet(&host);
+        assert_eq!(
+            state_on_disk(&root),
+            state_of("toolkit", &[("k", serde_json::json!("v"))])
+        );
+        fs::remove_file(state_file(&root)).expect("take the file away");
+        run(&host, "noop");
+        let lines = logs_until_quiet(&host);
+        assert!(
+            !state_file(&root).exists(),
+            "a unit that wrote nothing costs no write: {lines:?}"
         );
     }
 }
