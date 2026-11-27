@@ -14,7 +14,7 @@ COSMIC does not yet implement the XDG `GlobalShortcuts` portal, so no app can re
 No, and not for want of trying: cosmic-comp does not expose the layer-shell and toplevel-management protocols a true drop-down needs to sandboxed clients. A sandboxed DropTerm could not drop down at all ([Known issues](known-issues.md)).
 
 **Which platforms does it run on?**
-The drop-down runs on COSMIC and on other Wayland desktops that offer the layer-shell protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, DropTerm starts in an experimental window mode: the same shortcut summons a normal terminal window, without the drop-down's anchoring and always-on-top ([portability plan](research/portability-plan.md)). X11, macOS, and Windows are planned.
+The drop-down runs on COSMIC and on other Wayland desktops that offer the layer-shell protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11 sessions, DropTerm starts in an experimental window mode: the same shortcut summons a normal terminal window, without the drop-down's anchoring and always-on-top ([portability plan](research/portability-plan.md)). macOS and Windows are planned.
 
 **How do I uninstall it?**
 Remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` - or, from a source checkout, `sudo just uninstall` ([README: Installing](https://github.com/l1br3-io/dropterm#installing)).
