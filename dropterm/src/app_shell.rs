@@ -5744,7 +5744,7 @@ impl Shell {
 
     /// The release's routing (gn-4): a click (under the 4 px
     /// threshold, and never a double-click's second press) rides
-    /// the copy/jump verb at the release's own hit; a drag
+    /// the cancel/copy/jump verb at the release's own hit; a drag
     /// copies its WYSIWYG selection to both destinations; a
     /// double-click's release selects the display. The selection
     /// persists — the next press clears it.
@@ -5772,12 +5772,16 @@ impl Shell {
             return;
         }
         if status::selection_is_click(anchor, at) {
-            // The click verb: the two action chips jump, every
-            // other rendered seat copies its full un-elided
-            // value — resolved at the release's own hit.
+            // The click verb, resolved at the release's own hit: a
+            // cancellable script progress chip asks its script to
+            // stop (progress-slot spec), the two action chips jump,
+            // and every other rendered seat copies its full
+            // un-elided value.
             let hit = status::segment_at(&rows.rows, at.0, at.1);
             if let Some(id) = hit {
-                if status::click_jumps(id) {
+                if let Some(cancel) = status::progress_cancel(id, &self.status) {
+                    self.emit_slot_event(&cancel);
+                } else if status::click_jumps(id) {
                     match id {
                         status::SegmentId::Pasted => self.open_images_panel(cx),
                         _ => Shell::scroll_active_to_bottom(self, cx),
@@ -12972,6 +12976,140 @@ mod tests {
             None,
             "a chip never outlives the interpreter that opened it"
         );
+    }
+
+    /// Lay a band holding only the script progress chip and release a
+    /// click on it: the press stands inside the chip's rect, as the
+    /// machine's own press would have left it.
+    fn click_progress_chip(
+        shell: &mut Shell,
+        item: dropterm::core::status::ProgressItem,
+        cx: &mut Context<Shell>,
+    ) {
+        shell.status = StatusSegments {
+            script_progress: Some(item),
+            ..StatusSegments::default()
+        };
+        shell.status_rows = Some(std::rc::Rc::new(BandVm {
+            rows: vec![status::BandRowVm {
+                id: status::SegmentId::ScriptProgress,
+                text: "◐ Deploying 30%".to_owned(),
+                x: 100.0,
+                width: 120.0,
+                text_x: 100.0,
+                dimmed: true,
+                attention: false,
+            }],
+            separators: Vec::new(),
+            disc: None,
+            halo_center_x: None,
+            path_fit: status::PathFit::Full,
+            script_rows: Vec::new(),
+        }));
+        let at = (120.0, 5.0);
+        shell.status_press = Some((at, false));
+        shell.status_release(at, cx);
+    }
+
+    #[gpui::test]
+    fn a_cancellable_chip_click_emits_the_four_key_cancel_and_a_plain_one_copies(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("progress-click");
+        let plugins = dir.0.join("plugins");
+        std::fs::create_dir_all(plugins.join("listener")).expect("the plugin dir");
+        std::fs::write(plugins.join("listener").join("plugin.lua"), SLOT_ECHO)
+            .expect("the fixture writes");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        // The startup mark, as the dialog harness sends it (see
+        // `mount_dialog_in_shell`): the listener loads behind it, and
+        // no pump sends a second.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.pending_startup = None;
+                shell.startup_marked = true;
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::StartupMark { elapsed_ms: 0 });
+            });
+        });
+        let item = |cancellable: bool| dropterm::core::status::ProgressItem {
+            id: "deploy".to_owned(),
+            title: "Deploying".to_owned(),
+            total: Some(10),
+            done: 3,
+            cancellable,
+        };
+        // The listener's echo, read once it lands: the shell drains
+        // until the dialog the handler opens is pending.
+        let echo = |cx: &mut gpui::TestAppContext| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let pending = cx.update(|cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.drain_lua_host(cx);
+                        shell.pending_dialog.clone()
+                    })
+                });
+                if pending.is_some() || Instant::now() >= deadline {
+                    return pending;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        // A cancellable chip: the click is the cancel and nothing
+        // else. No copy flashes, the chip stays for the script to
+        // finish, and the listener hears exactly the four keys.
+        cx.update(|cx| shell.update(cx, |shell, cx| click_progress_chip(shell, item(true), cx)));
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).status_copied.map(|(id, _)| id)),
+            None,
+            "the cancel click copies nothing"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).status.script_progress.is_some()),
+            "the chip stays until the script finishes it"
+        );
+        let spec = echo(cx).expect("the listener heard the cancel");
+        assert_eq!(
+            spec.title, "element_id kind slot surface | cancel | deploy | - | -",
+            "exactly the contract's four keys: surface, slot, element_id, kind"
+        );
+
+        // A plain chip: the click is the band's copy, and nothing
+        // rides the bus. The echo above is the positive control.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.pending_dialog = None;
+                shell.status_copied = None;
+            });
+        });
+        cx.update(|cx| shell.update(cx, |shell, cx| click_progress_chip(shell, item(false), cx)));
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).status_copied.map(|(id, _)| id)),
+            Some(status::SegmentId::ScriptProgress),
+            "the copy verb ran: its flash stands"
+        );
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text()),
+            Some("Deploying 30%".to_owned()),
+            "the display without the glyph, the copy segments' payload"
+        );
+        let deadline = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < deadline {
+            let heard = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    shell.pending_dialog.is_some()
+                })
+            });
+            assert!(!heard, "a plain chip's click emits nothing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[gpui::test]

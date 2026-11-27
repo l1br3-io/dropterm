@@ -2134,3 +2134,38 @@ fn key_off_no_row_lays_and_nothing_of_the_item_is_computed() {
         measured.borrow()
     );
 }
+
+// --- the chip's click (progress-slot spec, task PG3) ---
+
+#[test]
+fn a_click_cancels_only_a_cancellable_chip_with_exactly_four_keys() {
+    let mut segments = two_chip_band();
+    // Not cancellable: the click is the band's usual copy, no event.
+    assert_eq!(progress_cancel(SegmentId::ScriptProgress, &segments), None);
+
+    segments
+        .script_progress
+        .as_mut()
+        .expect("the item stands")
+        .cancellable = true;
+    let cancel = progress_cancel(SegmentId::ScriptProgress, &segments)
+        .expect("a cancellable chip's click is the cancel");
+    // The contract's four keys, and nothing else: the shipped
+    // slot-event pin's shape.
+    assert_eq!(
+        serde_json::to_value(&cancel).expect("serializes"),
+        serde_json::json!({
+            "surface": "band",
+            "slot": "progress",
+            "element_id": "deploy",
+            "kind": "cancel",
+        })
+    );
+
+    // No other seat cancels, whatever stands, and no item means no
+    // cancel even on the chip's own seat.
+    assert_eq!(progress_cancel(SegmentId::Scrolled, &segments), None);
+    assert_eq!(progress_cancel(SegmentId::Clock, &segments), None);
+    segments.script_progress = None;
+    assert_eq!(progress_cancel(SegmentId::ScriptProgress, &segments), None);
+}
