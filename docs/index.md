@@ -13,8 +13,11 @@ it stays above other windows and is hidden from Alt-Tab and the dock. Your
 session persists: tabs and their directories save on change and restore on
 launch, reboots included ([sessions](sessions.md)).
 
-It is built for every platform: COSMIC, GNOME, X11, macOS, and Windows
-([the portability plan](research/portability-plan.md)). It follows the
+It runs on COSMIC and on other Wayland desktops that offer the layer-shell
+protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, DropTerm starts
+in an experimental window mode: the same shortcut summons a normal window,
+without the drop-down's anchoring and always-on-top. X11, macOS, and Windows
+are planned ([the portability plan](research/portability-plan.md)). It follows the
 desktop's theme preference, ships twelve built-in color schemes, and honors
 the panel and dock unless you tell it not to ([theming](theming.md)).
 
