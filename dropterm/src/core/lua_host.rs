@@ -1838,22 +1838,22 @@ fn install_port(
     // copy, never a handle into the store — or nil for a key the
     // plugin never set. A wrong-shaped key, or a call no plugin owns,
     // costs one line and reads nil.
-    let get_events = events.clone();
-    let get_state = Rc::clone(state);
-    let get_frame = frame.clone();
+    let read_log = events.clone();
+    let read_cell = Rc::clone(state);
+    let read_frame = frame.clone();
     let get = lua.create_function(move |lua, key: Value| {
         let key = match state_key(&key) {
             Ok(key) => key,
             Err(line) => {
-                log(&get_events, line);
+                log(&read_log, line);
                 return Ok(Value::Nil);
             }
         };
-        let Some(plugin) = get_frame.dispatching_plugin() else {
-            log(&get_events, "state get dropped: no plugin owns this call");
+        let Some(plugin) = read_frame.dispatching_plugin() else {
+            log(&read_log, "state get dropped: no plugin owns this call");
             return Ok(Value::Nil);
         };
-        let stored = get_state
+        let stored = read_cell
             .borrow()
             .get(&plugin)
             .and_then(|keys| keys.get(&key))
@@ -1865,7 +1865,7 @@ fn install_port(
             Ok(value) => Ok(value),
             Err(err) => {
                 log(
-                    &get_events,
+                    &read_log,
                     format!("state get for '{plugin}' ('{key}') would not convert: {err}"),
                 );
                 Ok(Value::Nil)
@@ -1873,8 +1873,62 @@ fn install_port(
         }
     })?;
 
+    // The state store's writer (plugin-storage spec): `set(key, value)`
+    // stores the calling plugin's value; `set(key, nil)`, or a call
+    // with no value, deletes the key. A value outside the vocabulary
+    // (state_value_json) or one past a cap costs one line and writes
+    // nothing — the store only ever moves by whole, admitted values.
+    let write_log = events.clone();
+    let write_cell = Rc::clone(state);
+    let write_frame = frame.clone();
+    let set = lua.create_function(move |lua, (key, value): (Value, Value)| {
+        let key = match state_key(&key) {
+            Ok(key) => key,
+            Err(line) => {
+                log(&write_log, line);
+                return Ok(());
+            }
+        };
+        let Some(plugin) = write_frame.dispatching_plugin() else {
+            log(&write_log, "state set dropped: no plugin owns this call");
+            return Ok(());
+        };
+        if value.is_nil() {
+            let mut state = write_cell.borrow_mut();
+            if let Some(keys) = state.get_mut(&plugin) {
+                keys.remove(&key);
+                if keys.is_empty() {
+                    state.remove(&plugin);
+                }
+            }
+            return Ok(());
+        }
+        let json = match state_value_json(lua, &value) {
+            Ok(json) => json,
+            Err(reason) => {
+                log(&write_log, set_refusal(&plugin, &key, reason));
+                return Ok(());
+            }
+        };
+        let keys_after = write_cell
+            .borrow()
+            .get(&plugin)
+            .map_or(0, |keys| keys.len() + usize::from(!keys.contains_key(&key)));
+        if let Some(cap) = plugins_manifest::state_cap_broken(&key, &json, keys_after) {
+            log(&write_log, set_refusal(&plugin, &key, cap));
+            return Ok(());
+        }
+        write_cell
+            .borrow_mut()
+            .entry(plugin)
+            .or_default()
+            .insert(key, json);
+        Ok(())
+    })?;
+
     let state_table = lua.create_table()?;
     state_table.set("get", get)?;
+    state_table.set("set", set)?;
 
     let module = lua.create_table()?;
     module.set("on", on)?;
@@ -1916,6 +1970,131 @@ fn state_key(key: &Value) -> Result<String, String> {
             other.type_name()
         )),
     }
+}
+
+/// The one line a refused `set` costs: the plugin, the key, the reason.
+fn set_refusal(plugin: &str, key: &str, reason: impl fmt::Display) -> String {
+    format!("state set rejected for '{plugin}' ('{key}'): {reason}")
+}
+
+/// The most tables one state value may nest (plugin-storage spec): the
+/// serde bridge's own limit, pinned by `the_bridge_caps_nesting_at_128_tables`.
+/// The walk below checks it first, so a value the bridge would refuse
+/// for its depth costs the same one line — and the walk, which
+/// recurses once per table, never runs deeper than the bridge would.
+const MAX_STATE_DEPTH: usize = 128;
+
+/// Why a Lua value sits outside the state vocabulary
+/// (plugin-storage spec): each is the one line its `set` costs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Unstorable {
+    /// A function, a thread, or userdata.
+    Unsupported(&'static str),
+    /// A string that is not UTF-8 text.
+    NotUtf8,
+    /// NaN or an infinity.
+    NonFinite,
+    /// Neither an array (integer keys exactly `1..n`) nor an object
+    /// (string keys only).
+    NotArrayOrObject,
+    /// A table among its own ancestors.
+    Recursive,
+    /// Nested past [`MAX_STATE_DEPTH`] tables.
+    TooDeep,
+    /// A table the interpreter would not let the host walk.
+    Unreadable,
+}
+
+impl fmt::Display for Unstorable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(kind) => write!(f, "a value of type {kind} cannot be stored"),
+            Self::NotUtf8 => f.write_str("a string must be UTF-8 text"),
+            Self::NonFinite => f.write_str("a number must be finite"),
+            Self::NotArrayOrObject => f.write_str(
+                "a table must be an array (keys exactly 1..n) or an object (string keys only)",
+            ),
+            Self::Recursive => f.write_str("a table that contains itself cannot be stored"),
+            Self::TooDeep => write!(f, "a value may nest at most {MAX_STATE_DEPTH} tables deep"),
+            Self::Unreadable => f.write_str("a table could not be read"),
+        }
+    }
+}
+
+/// Check a Lua value against the state vocabulary (plugin-storage
+/// spec) before the bridge converts it: a boolean, an integer, a
+/// finite number, a UTF-8 string, an array, or an object of those.
+/// The bridge alone is not enough — it encodes a mixed table as its
+/// array part and reads a non-finite number as `null` (the bridge
+/// pins) — so this walk is what makes those shapes cost their one
+/// line instead. `ancestors` holds the tables enclosing `value` on
+/// the way down: a table found among them contains itself. A nil
+/// never reaches the walk — `set` deletes on it first.
+fn check_storable(value: &Value, ancestors: &mut Vec<Table>) -> Result<(), Unstorable> {
+    match value {
+        Value::Nil | Value::Boolean(_) | Value::Integer(_) => Ok(()),
+        Value::Number(number) if number.is_finite() => Ok(()),
+        Value::Number(_) => Err(Unstorable::NonFinite),
+        Value::String(text) => text.to_str().map(|_| ()).map_err(|_| Unstorable::NotUtf8),
+        Value::Table(table) => {
+            if ancestors.contains(table) {
+                return Err(Unstorable::Recursive);
+            }
+            if ancestors.len() >= MAX_STATE_DEPTH {
+                return Err(Unstorable::TooDeep);
+            }
+            ancestors.push(table.clone());
+            let checked = check_table(table, ancestors);
+            ancestors.pop();
+            checked
+        }
+        other => Err(Unstorable::Unsupported(other.type_name())),
+    }
+}
+
+/// One table's shape and its values: string keys only make an object,
+/// integer keys exactly `1..n` an array, an empty table an object —
+/// anything else is neither — and every value is checked in turn.
+fn check_table(table: &Table, ancestors: &mut Vec<Table>) -> Result<(), Unstorable> {
+    let mut integer_keys: Vec<i64> = Vec::new();
+    let mut all_strings = true;
+    let mut all_integers = true;
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|_| Unstorable::Unreadable)?;
+        match key {
+            Value::String(_) => all_integers = false,
+            Value::Integer(index) => {
+                all_strings = false;
+                integer_keys.push(index);
+            }
+            _ => {
+                all_strings = false;
+                all_integers = false;
+            }
+        }
+        check_storable(&value, ancestors)?;
+    }
+    integer_keys.sort_unstable();
+    let is_array = all_integers
+        && integer_keys
+            .iter()
+            .zip(1..)
+            .all(|(index, slot)| *index == slot);
+    if is_array || all_strings {
+        Ok(())
+    } else {
+        Err(Unstorable::NotArrayOrObject)
+    }
+}
+
+/// One Lua value's JSON for the state store (plugin-storage spec), or
+/// the reason its `set` is refused: the walk admits only the
+/// vocabulary, then the bridge converts. The bridge's own refusal —
+/// never expected on an admitted value — is the same one line.
+fn state_value_json(lua: &Lua, value: &Value) -> Result<serde_json::Value, String> {
+    check_storable(value, &mut Vec::new()).map_err(|why| why.to_string())?;
+    lua.from_value::<serde_json::Value>(value.clone())
+        .map_err(|err| format!("the value would not convert: {err}"))
 }
 
 /// Deliver one event to every handler registered under it, on this
@@ -6753,10 +6932,15 @@ mod tests {
         frame.begin(true, format_args!("a bare unit"));
         generation
             .lua
-            .load("local d = require('dropterm')\nassert(d.state.get('k') == nil)")
+            .load(
+                "local d = require('dropterm')\n\
+                 assert(d.state.get('k') == nil)\n\
+                 d.state.set('k', 1)\n\
+                 d.state.set('k', nil)",
+            )
             .set_name("bare")
             .exec()
-            .expect("the ownerless call returns nil instead of raising");
+            .expect("the ownerless calls return instead of raising");
         drop(generation);
         drop(events_tx);
         let events: Vec<HostEvent> = events_rx.try_iter().collect();
@@ -6773,7 +6957,563 @@ mod tests {
                 .filter(|line| line.contains("state get dropped: no plugin owns this call"))
                 .count(),
             1,
-            "the ownerless call costs exactly one line: {lines:?}"
+            "the ownerless read costs exactly one line: {lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("state set dropped: no plugin owns this call"))
+                .count(),
+            2,
+            "each ownerless write costs exactly one line: {lines:?}"
+        );
+        assert!(
+            state.borrow().is_empty(),
+            "no owner on the frame, nothing written"
+        );
+    }
+
+    // --- the serde bridge's own rules (plugin-storage spec, STO2) ---
+
+    /// What the serde bridge makes of a Lua chunk's return value —
+    /// the list the state docs are written from: the JSON when it
+    /// converts, the error's text when it refuses.
+    fn bridge_json(chunk: &str) -> Result<serde_json::Value, String> {
+        let lua = Lua::new();
+        let value: Value = lua.load(chunk).eval().expect("the chunk returns a value");
+        lua.from_value::<serde_json::Value>(value)
+            .map_err(|err| err.to_string())
+    }
+
+    #[test]
+    fn the_bridge_converts_the_storable_shapes() {
+        for (chunk, expected) in [
+            ("return true", serde_json::json!(true)),
+            ("return false", serde_json::json!(false)),
+            ("return 7", serde_json::json!(7)),
+            ("return math.maxinteger", serde_json::json!(i64::MAX)),
+            ("return math.mininteger", serde_json::json!(i64::MIN)),
+            ("return 2.5", serde_json::json!(2.5)),
+            ("return 3.0", serde_json::json!(3.0)),
+            ("return 'text'", serde_json::json!("text")),
+            ("return {}", serde_json::json!({})),
+            ("return {1, 2, 'x'}", serde_json::json!([1, 2, "x"])),
+            (
+                "return {a = 1, b = 'x'}",
+                serde_json::json!({ "a": 1, "b": "x" }),
+            ),
+            (
+                "return {list = {1, {deep = true}}, empty = {}, nothing = false}",
+                serde_json::json!({ "list": [1, { "deep": true }], "empty": {}, "nothing": false }),
+            ),
+            (
+                "local shared = {1}; return {shared, shared}",
+                serde_json::json!([[1], [1]]),
+            ),
+            (
+                "return '\\u{1F600}\\n\"q\"'",
+                serde_json::json!("\u{1F600}\n\"q\""),
+            ),
+        ] {
+            assert_eq!(bridge_json(chunk), Ok(expected), "{chunk}");
+        }
+    }
+
+    #[test]
+    fn the_bridge_mangles_the_two_shapes_the_port_refuses_itself() {
+        // A table with a border encodes as an array of that length,
+        // and its keyed part leaves without a word.
+        assert_eq!(bridge_json("return {1, x = 2}"), Ok(serde_json::json!([1])));
+        assert_eq!(
+            bridge_json("return {[0] = 'z', [1] = 'a'}"),
+            Ok(serde_json::json!(["a"]))
+        );
+        // A number that is not finite reaches serde_json's visitor,
+        // which reads it as null.
+        assert_eq!(bridge_json("return 0/0"), Ok(serde_json::Value::Null));
+        assert_eq!(bridge_json("return 1/0"), Ok(serde_json::Value::Null));
+        assert_eq!(bridge_json("return -1/0"), Ok(serde_json::Value::Null));
+        assert_eq!(
+            bridge_json("return {ratio = 0/0}"),
+            Ok(serde_json::json!({ "ratio": null }))
+        );
+        // A nil at the top of the value reads the same way: why `set`
+        // deletes on nil before any conversion.
+        assert_eq!(bridge_json("return nil"), Ok(serde_json::Value::Null));
+    }
+
+    #[test]
+    fn the_bridge_refuses_what_json_cannot_carry() {
+        for (chunk, words) in [
+            ("return function() end", "unsupported value type `function`"),
+            (
+                "return {fn = function() end}",
+                "unsupported value type `function`",
+            ),
+            (
+                "return coroutine.create(function() end)",
+                "unsupported value type `thread`",
+            ),
+            (
+                "local cyclic = {}; cyclic.self = cyclic; return cyclic",
+                "recursive table detected",
+            ),
+            ("return '\\xff'", "byte array"),
+            ("return {['\\xff'] = 1}", "byte array"),
+            ("return {[3] = 'c'}", "integer `3`"),
+            ("return {[true] = 1}", "boolean `true`"),
+        ] {
+            let refused = bridge_json(chunk).expect_err("the bridge refuses it");
+            assert!(refused.contains(words), "{chunk}: {refused}");
+        }
+    }
+
+    #[test]
+    fn the_bridge_caps_nesting_at_128_tables() {
+        let nested =
+            |depth: usize| format!("local t = 0; for i = 1, {depth} do t = {{t}} end; return t");
+        let deepest = bridge_json(&nested(128)).expect("128 tables deep converts");
+        let mut depth = 0;
+        let mut value = &deepest;
+        while let Some(inner) = value.as_array().and_then(|items| items.first()) {
+            depth += 1;
+            value = inner;
+        }
+        assert_eq!(
+            depth, 128,
+            "whole, down to the integer at the bottom: {deepest}"
+        );
+        assert!(value.is_i64(), "the bottom is the integer: {deepest}");
+        let refused = bridge_json(&nested(129)).expect_err("129 tables is past the limit");
+        assert!(refused.contains("recursion limit exceeded"), "{refused}");
+    }
+
+    // --- `set`, the vocabulary, and the caps (plugin-storage spec, STO2) ---
+
+    /// The log lines the state verbs refused, without the
+    /// `dropterm: plugins:` prefix.
+    fn state_refusals(lines: &[String]) -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.contains("state "))
+            .map(|line| {
+                line.strip_prefix("dropterm: plugins: ")
+                    .unwrap_or(line)
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn state_set_then_get_in_one_dispatch_and_across_two() {
+        let root = TempDir::new("state-set");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "counter.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('bump', 'Count a run', function()\n\
+                   local runs = d.state.get('runs') or 0\n\
+                   d.state.set('runs', runs + 1)\n\
+                   print('after the set', d.state.get('runs'))\n\
+                 end)\n\
+                 d.command('read', 'Read the count', function()\n\
+                   print('a later dispatch', d.state.get('runs'))\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "bump");
+        run(&host, "bump");
+        run(&host, "read");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            [
+                "after the set\t1",
+                "after the set\t2",
+                "a later dispatch\t2",
+            ]
+            .map(str::to_owned),
+            "the spec's own example: set then get in one dispatch, still there in the next, counting in integers: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn state_set_with_a_nil_or_an_absent_value_deletes_the_key() {
+        let root = TempDir::new("state-delete");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a list', function()\n\
+                   d.state.set('k', {{1, 2}})\n\
+                   print('put', #d.state.get('k'))\n\
+                 end)\n\
+                 d.command('drop-nil', 'Delete with nil', function()\n\
+                   d.state.set('k', nil)\n\
+                   print('after nil', d.state.get('k'))\n\
+                 end)\n\
+                 d.command('drop-absent', 'Delete with no value', function()\n\
+                   d.state.set('k', 2)\n\
+                   d.state.set('k')\n\
+                   print('after absent', d.state.get('k'))\n\
+                 end)\n\
+                 d.command('drop-missing', 'Delete a key never set', function()\n\
+                   d.state.set('never-set', nil)\n\
+                   print('after a missing key', d.state.get('never-set'))\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        for command in ["put", "drop-nil", "drop-absent", "drop-missing"] {
+            run(&host, command);
+        }
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            [
+                "put\t2",
+                "after nil\tnil",
+                "after absent\tnil",
+                "after a missing key\tnil",
+            ]
+            .map(str::to_owned),
+            "nil and an absent value both delete: {lines:?}"
+        );
+        assert!(
+            state_refusals(&lines).is_empty(),
+            "a delete, even of a key never set, costs nothing: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_round_trips_through_state() {
+        let root = TempDir::new("state-table");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('put', 'Put a table', function()\n\
+                   d.state.set('last-run', {{ at = 1735000000, ok = true, tags = {{'a', 1}} }})\n\
+                   local got = d.state.get('last-run')\n\
+                   print('the table', got.at, got.ok, #got.tags, got.tags[1], got.tags[2])\n\
+                   d.state.set('empty', {{}})\n\
+                   local empty = d.state.get('empty')\n\
+                   print('an empty table', next(empty), type(empty))\n\
+                   d.state.set('nested', {{ {{x = 1}}, {{y = 2}} }})\n\
+                   print('nested', d.state.get('nested')[2].y)\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            [
+                "the table\t1735000000\ttrue\t2\ta\t1",
+                "an empty table\tnil\ttable",
+                "nested\t2",
+            ]
+            .map(str::to_owned),
+            "a table comes back with its shape and its types: {lines:?}"
+        );
+    }
+
+    /// The isolation pin (plugin-storage spec): each plugin's `runs`
+    /// is its own, even when one plugin's handler calls the other's.
+    #[test]
+    fn two_plugins_are_isolated_by_their_key_including_through_a_nested_emit() {
+        let root = TempDir::new("state-isolated");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('go', 'Go', function()\n\
+                   d.emit('cross', {{}})\n\
+                   d.state.set('runs', (d.state.get('runs') or 0) + 1)\n\
+                   print('a', d.state.get('runs'))\n\
+                 end)"
+            ),
+        );
+        script_in(
+            &plugins,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('cross', function()\n\
+                   d.state.set('runs', (d.state.get('runs') or 0) + 1)\n\
+                   print('b', d.state.get('runs'))\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "go");
+        run(&host, "go");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["b\t1", "a\t1", "b\t2", "a\t2"].map(str::to_owned),
+            "one key name, two counts: the nested handler writes b's, the enclosing handler finds a's again: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_set_at_load_time_belongs_to_the_loading_plugin() {
+        let root = TempDir::new("state-load-time");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.state.set('loaded-at', 7)\n\
+                 d.command('show', 'Show it', function()\n\
+                   print('from the load', d.state.get('loaded-at'))\n\
+                 end)"
+            ),
+        );
+        script_in(
+            &plugins,
+            "other.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('peek', 'Peek', function()\n\
+                   print('the other plugin', d.state.get('loaded-at'))\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "show");
+        run(&host, "peek");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["from the load\t7", "the other plugin\tnil"].map(str::to_owned),
+            "a load-time set is the loading plugin's own: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn every_unstorable_value_costs_one_line_and_writes_nothing() {
+        let root = TempDir::new("state-unstorable");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local s = d.state\n\
+                 d.command('try', 'Try every bad shape', function()\n\
+                   s.set('k', print)\n\
+                   print('after the function', s.get('k'))\n\
+                   local cyclic = {{}}\n\
+                   cyclic.self = cyclic\n\
+                   s.set('k', cyclic)\n\
+                   print('after the cyclic table', s.get('k'))\n\
+                   s.set('k', {{1, x = 2}})\n\
+                   print('after the mixed table', s.get('k'))\n\
+                   s.set('k', 0 / 0)\n\
+                   print('after the nan', s.get('k'))\n\
+                   s.set('k', 1 / 0)\n\
+                   print('after the infinity', s.get('k'))\n\
+                   s.set('k', {{ok = true, bad = print}})\n\
+                   print('after the nested function', s.get('k'))\n\
+                   s.set('k', {{[0] = 'z'}})\n\
+                   print('after the zero key', s.get('k'))\n\
+                   s.set('k', {{[true] = 1}})\n\
+                   print('after the boolean key', s.get('k'))\n\
+                   s.set('k', '\\xff')\n\
+                   print('after the byte string', s.get('k'))\n\
+                   s.set('k', coroutine.create(function() end))\n\
+                   print('after the thread', s.get('k'))\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "try");
+        let lines = logs_until_quiet(&host);
+        let refused = "state set rejected for 'toolkit' ('k'): ";
+        assert_eq!(
+            state_refusals(&lines),
+            [
+                format!("{refused}a value of type function cannot be stored"),
+                format!("{refused}a table that contains itself cannot be stored"),
+                format!(
+                    "{refused}a table must be an array (keys exactly 1..n) or an object (string keys only)"
+                ),
+                format!("{refused}a number must be finite"),
+                format!("{refused}a number must be finite"),
+                format!("{refused}a value of type function cannot be stored"),
+                format!(
+                    "{refused}a table must be an array (keys exactly 1..n) or an object (string keys only)"
+                ),
+                format!(
+                    "{refused}a table must be an array (keys exactly 1..n) or an object (string keys only)"
+                ),
+                format!("{refused}a string must be UTF-8 text"),
+                format!("{refused}a value of type thread cannot be stored"),
+            ],
+            "one line per refused shape, each naming the plugin, the key, and the reason: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            [
+                "after the function\tnil",
+                "after the cyclic table\tnil",
+                "after the mixed table\tnil",
+                "after the nan\tnil",
+                "after the infinity\tnil",
+                "after the nested function\tnil",
+                "after the zero key\tnil",
+                "after the boolean key\tnil",
+                "after the byte string\tnil",
+                "after the thread\tnil",
+            ]
+            .map(str::to_owned),
+            "the handler runs on past every refusal, and nothing landed: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_wrong_shaped_state_key_costs_one_line_on_both_verbs() {
+        let root = TempDir::new("state-bad-key");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local s = d.state\n\
+                 d.command('try', 'Try bad keys', function()\n\
+                   print('a number key reads', s.get(42))\n\
+                   s.set(42, 'v')\n\
+                   print('after the number key', s.get('42'))\n\
+                   print('a missing key reads', s.get())\n\
+                   s.set()\n\
+                   print('after the missing key', s.get('v'))\n\
+                   print('a byte string key reads', s.get('\\xff'))\n\
+                   s.set('\\xff', 'v')\n\
+                   print('after the byte string key', s.get('v'))\n\
+                   print('a table key reads', s.get({{}}))\n\
+                   print('the store', s.get('42'), s.get('v'))\n\
+                 end)"
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "try");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            state_refusals(&lines),
+            [
+                "state key rejected: the key is of type integer, not string",
+                "state key rejected: the key is of type integer, not string",
+                "state key rejected: the key is of type nil, not string",
+                "state key rejected: the key is of type nil, not string",
+                "state key rejected: the key is not UTF-8 text",
+                "state key rejected: the key is not UTF-8 text",
+                "state key rejected: the key is of type table, not string",
+            ]
+            .map(str::to_owned),
+            "one line per bad key on either verb, and a number is never coerced into a key: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            [
+                "a number key reads\tnil",
+                "after the number key\tnil",
+                "a missing key reads\tnil",
+                "after the missing key\tnil",
+                "a byte string key reads\tnil",
+                "after the byte string key\tnil",
+                "a table key reads\tnil",
+                "the store\tnil\tnil",
+            ]
+            .map(str::to_owned),
+            "the handler runs on, and nothing landed: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn the_state_caps_refuse_one_line_each_and_pass_at_their_boundary() {
+        let root = TempDir::new("state-caps");
+        let plugins = state_plugins(&root);
+        let key_cap = plugins_manifest::MAX_STATE_KEY_BYTES;
+        let value_cap = plugins_manifest::MAX_STATE_VALUE_BYTES;
+        // The plugin holds two keys when the loop starts (`fits` and
+        // `blob`), so k1..k254 fill the count to its cap exactly.
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local s = d.state\n\
+                 local fits = string.rep('k', {key_cap})\n\
+                 local overlong = string.rep('k', {})\n\
+                 d.command('try', 'Ride the caps', function()\n\
+                   s.set(fits, 'fits')\n\
+                   print('the 128-byte key', s.get(fits))\n\
+                   s.set(overlong, 'v')\n\
+                   print('after the 129-byte key', s.get(overlong))\n\
+                   s.set('blob', string.rep('x', {}))\n\
+                   print('the value at the cap', #s.get('blob'))\n\
+                   s.set('blob', string.rep('x', {}))\n\
+                   print('after the value past the cap', #s.get('blob'))\n\
+                   for i = 1, 254 do s.set('k' .. i, i) end\n\
+                   s.set('k1', 'again')\n\
+                   print('the overwrite at the count cap', s.get('k1'))\n\
+                   s.set('one-too-many', 1)\n\
+                   print('after the 257th key', s.get('one-too-many'))\n\
+                 end)",
+                key_cap + 1,
+                value_cap - 2,
+                value_cap - 1,
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "try");
+        let lines = logs_until_quiet(&host);
+        let refused = "state set rejected for 'toolkit' (";
+        assert_eq!(
+            state_refusals(&lines),
+            [
+                format!(
+                    "{refused}'{}'): a key is at most 128 bytes",
+                    "k".repeat(key_cap + 1)
+                ),
+                format!("{refused}'blob'): a value is at most 65536 bytes of JSON"),
+                format!("{refused}'one-too-many'): a plugin keeps at most 256 keys"),
+            ],
+            "three refusals for the three rides past a cap: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            [
+                "the 128-byte key\tfits",
+                "after the 129-byte key\tnil",
+                "the value at the cap\t65534",
+                "after the value past the cap\t65534",
+                "the overwrite at the count cap\tagain",
+                "after the 257th key\tnil",
+            ]
+            .map(str::to_owned),
+            "each cap passes on one side and refuses on the other; a refused write leaves what stood: {lines:?}"
         );
     }
 }
