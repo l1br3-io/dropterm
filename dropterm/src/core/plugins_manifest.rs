@@ -1099,6 +1099,35 @@ pub fn profile_offers(
         .collect()
 }
 
+/// The plan one offered profile's accept gesture makes (profile-contrib
+/// PR3): the offer is re-read from the live scan by the plugin's id
+/// and its own, and planned against the live list — so nothing a card
+/// showed when it rendered is trusted at the click. `None` when no
+/// plugin of that id declares a profile of that id any more. A `Write`
+/// is the gesture's write; every other plan is one line and no write.
+pub fn offer_plan<'a>(
+    manifests: &'a [ScannedPlugin],
+    plugin_id: &str,
+    offer_id: &str,
+    profiles: &[Profile],
+    default: Option<&str>,
+    user_schemes: &[UserScheme],
+) -> Option<(&'a DeclaredProfile, ProfileSavePlan)> {
+    let declared = manifests
+        .iter()
+        .find(|plugin| plugin.id == plugin_id)
+        .and_then(|plugin| {
+            plugin
+                .profiles
+                .iter()
+                .find(|declared| declared.id == offer_id)
+        })?;
+    Some((
+        declared,
+        plan_profile_offer(declared, profiles, default, user_schemes),
+    ))
+}
+
 /// One plugin's declared profiles as offers.
 fn plugin_offers(
     plugin: &ScannedPlugin,
@@ -2936,6 +2965,189 @@ mod tests {
         assert_eq!(
             statuses(&[user_profile("same", "htop")]),
             vec![OfferStatus::Addable, OfferStatus::Added]
+        );
+    }
+
+    // --- the accept gesture's plan (profile-contrib PR3) ---
+
+    /// The profile the docs' example offer adds: every declared field,
+    /// and nothing the declaration did not carry.
+    fn example_profile() -> Profile {
+        Profile {
+            env: Some(BTreeMap::from([(
+                "TERM".to_owned(),
+                "xterm-256color".to_owned(),
+            )])),
+            ..user_profile("web-prod", "ssh web-prod")
+        }
+    }
+
+    /// The owner's walk fixture on disk (profile-contrib PR-C): one
+    /// plugin dir carrying the spec's example manifest beside a
+    /// `plugin.lua` with a single print. The dir lives as long as the
+    /// returned `TempDir`.
+    fn walk_fixture(tag: &str) -> TempDir {
+        let dir = TempDir::new(tag);
+        let plugin = dir.plugin("ops");
+        fs::write(plugin.join(MANIFEST_FILE_NAME), PROFILES_EXAMPLE).expect("the example manifest");
+        fs::write(plugin.join(SCRIPT_FILE_NAME), "print('hi')").expect("the walk's script");
+        dir
+    }
+
+    #[test]
+    fn an_accept_plan_rereads_the_offer_from_the_live_scan_by_its_ids() {
+        // The click trusts nothing a card showed when it rendered: the
+        // offer is looked up again in the scan the shell holds, by the
+        // plugin's id and its own, and planned against the live list.
+        let manifests = scan(&walk_fixture("offer-plan-ids").0).plugins;
+        let (declared, plan) =
+            offer_plan(&manifests, "ops", "web-prod", &[], None, &[]).expect("the example offer");
+        assert_eq!(declared.id, "web-prod");
+        assert_eq!(
+            plan,
+            ProfileSavePlan::Write {
+                profiles: vec![example_profile()],
+                default_after_rename: None,
+            }
+        );
+        assert_eq!(
+            offer_plan(&manifests, "ops", "ghost", &[], None, &[]),
+            None,
+            "an offer the plugin no longer declares"
+        );
+        assert_eq!(
+            offer_plan(&manifests, "nobody", "web-prod", &[], None, &[]),
+            None,
+            "a plugin the scan no longer holds"
+        );
+    }
+
+    #[test]
+    fn the_walk_fixtures_add_lands_where_the_next_launch_reads_it_and_a_second_click_plans_no_write()
+     {
+        // The walk's rows 1 and 2 as a headless test reaches them, over
+        // the real section writer: nothing is the user's before the
+        // click; Add's plan lands the declared profile on the profile
+        // file and the next load reads it; the same click against the
+        // list it wrote plans nothing.
+        let dir = walk_fixture("offer-walk-add");
+        let store = dir.0.join("store");
+        assert!(
+            !store
+                .join(crate::core::config::store::PROFILES_FILE)
+                .exists(),
+            "nothing is the user's before the click"
+        );
+        let manifests = scan(&dir.0).plugins;
+        let (_, plan) =
+            offer_plan(&manifests, "ops", "web-prod", &[], None, &[]).expect("the example offer");
+        let ProfileSavePlan::Write {
+            profiles: written, ..
+        } = plan
+        else {
+            panic!("an addable offer plans a write");
+        };
+        crate::core::settings::ProfileWrite::Profiles(written)
+            .persist(&store, &crate::core::config::DropTermConfig::default())
+            .expect("the add lands");
+        let added = crate::core::config::DropTermConfig::load_from(&store);
+        assert_eq!(added.profiles, vec![example_profile()]);
+
+        // The click's echo hands the reloaded list back; the same click
+        // is the second one.
+        assert_eq!(
+            offer_plan(
+                &manifests,
+                "ops",
+                "web-prod",
+                &added.profiles,
+                added.default_profile.as_deref(),
+                &[],
+            )
+            .map(|(_, plan)| plan),
+            Some(ProfileSavePlan::Unchanged)
+        );
+    }
+
+    #[test]
+    fn the_walk_fixtures_update_replaces_the_copy_in_place_and_leaves_the_default_alone() {
+        // The walk's row 3 as a headless test reaches it: the plugin
+        // changes the command it declares, the rescan sees it, and the
+        // update lands in place — its neighbor and the default naming
+        // the profile untouched.
+        let dir = walk_fixture("offer-walk-update");
+        let store = dir.0.join("store");
+        let neighbor = user_profile("top", "htop");
+        // The user's list as row 2 leaves it, plus a neighbor and a default.
+        crate::core::settings::ProfileWrite::Profiles(vec![neighbor.clone(), example_profile()])
+            .persist(&store, &crate::core::config::DropTermConfig::default())
+            .expect("the user's list");
+        crate::core::settings::ProfileWrite::DefaultProfile(Some("web-prod".to_owned()))
+            .persist(&store, &crate::core::config::DropTermConfig::default())
+            .expect("the user's default");
+        let theirs = crate::core::config::DropTermConfig::load_from(&store);
+
+        fs::write(
+            dir.0.join("ops").join(MANIFEST_FILE_NAME),
+            PROFILES_EXAMPLE.replace(
+                "\"command\": \"ssh web-prod\"",
+                "\"command\": \"ssh web-prod-2\"",
+            ),
+        )
+        .expect("the changed manifest");
+        let rescanned = scan(&dir.0).plugins;
+        let plan = offer_plan(
+            &rescanned,
+            "ops",
+            "web-prod",
+            &theirs.profiles,
+            theirs.default_profile.as_deref(),
+            &[],
+        )
+        .map(|(_, plan)| plan)
+        .expect("the changed offer still stands");
+        let ProfileSavePlan::Write {
+            profiles: updated,
+            default_after_rename,
+        } = plan
+        else {
+            panic!("a changed declaration plans an update, got {plan:?}");
+        };
+        assert_eq!(default_after_rename, None, "the name did not change");
+        crate::core::settings::ProfileWrite::Profiles(updated)
+            .persist(&store, &theirs)
+            .expect("the update lands");
+
+        let reloaded = crate::core::config::DropTermConfig::load_from(&store);
+        assert_eq!(reloaded.profiles.len(), 2);
+        assert_eq!(reloaded.profiles[0], neighbor);
+        assert_eq!(reloaded.profiles[1].command, "ssh web-prod-2");
+        assert_eq!(
+            reloaded.default_profile,
+            Some("web-prod".to_owned()),
+            "the default that names the profile is not rewritten"
+        );
+    }
+
+    #[test]
+    fn a_refused_offer_plans_no_write() {
+        let dir = TempDir::new("offer-plan-refused");
+        let plugin = dir.plugin("ops");
+        fs::write(
+            plugin.join(MANIFEST_FILE_NAME),
+            r#"{ "profiles": [ { "id": "web-prod", "name": "web-prod",
+                "command": "ssh web-prod", "font-size": 40 } ] }"#,
+        )
+        .expect("the refusing manifest");
+        let manifests = scan(&dir.0).plugins;
+        assert_eq!(
+            offer_plan(&manifests, "ops", "web-prod", &[], None, &[]).map(|(_, plan)| plan),
+            Some(ProfileSavePlan::Invalid {
+                errors: vec![(
+                    crate::core::settings::ProfileField::FontSize,
+                    crate::core::settings::ProfileFieldError::FontOutOfRange
+                )],
+            })
         );
     }
 }

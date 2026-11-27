@@ -910,6 +910,7 @@ impl SettingsWindow {
                         .min_w_0()
                         .text_size(gpui::px(13.))
                         .text_color(cx.theme().muted_foreground)
+                        .debug_selector(|| "plugins-empty".to_string())
                         .child("No plugin declares settings yet."),
                 )
                 .child(
@@ -932,9 +933,12 @@ impl SettingsWindow {
 
     /// One plugin's group card: the display name over the dir id, the
     /// declared rows in a bordered group with hairlines between them
-    /// (the section pages' own shape). The JSON rows' text areas are
-    /// full-width editors, so their cards gap the tail below the
-    /// label rather than holding it beside.
+    /// (the section pages' own shape), and — when the plugin offers
+    /// profiles — the **Offered profiles** block after them
+    /// (profile-contrib PR3). The JSON rows' text areas are full-width
+    /// editors, so their cards gap the tail below the label rather than
+    /// holding it beside. A plugin that only offers renders no empty
+    /// rows box.
     fn plugin_group_card(
         &mut self,
         group: &dropterm::core::plugins_manifest::PluginGroup,
@@ -947,6 +951,7 @@ impl SettingsWindow {
             rows =
                 rows.child(self.plugin_setting_card(&group.id, row, index + 1 < count, window, cx));
         }
+        let offers = (!group.profiles.is_empty()).then(|| self.offered_profiles_block(group, cx));
         v_flex()
             .gap_3()
             .min_w_0()
@@ -973,6 +978,49 @@ impl SettingsWindow {
                         )
                     }),
             )
+            .when(!group.rows.is_empty(), |card| {
+                card.child(
+                    v_flex()
+                        .min_w_0()
+                        .border_1()
+                        .rounded_md()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .overflow_hidden()
+                        .child(rows),
+                )
+            })
+            .when_some(offers, gpui::ParentElement::child)
+            .into_any_element()
+    }
+
+    /// The **Offered profiles** block (profile-contrib PR3): one card
+    /// per offer under a heading, hairlines between them — the trust
+    /// review, where every other plugin declaration is reviewed. Each
+    /// card carries the command in full.
+    fn offered_profiles_block(
+        &mut self,
+        group: &dropterm::core::plugins_manifest::PluginGroup,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let block_hook = format!("plugin-offers-{}", group.id);
+        let count = group.profiles.len();
+        let mut cards = v_flex().min_w_0();
+        for (index, offer) in group.profiles.iter().enumerate() {
+            cards = cards.child(self.profile_offer_card(offer, index + 1 < count, cx));
+        }
+        v_flex()
+            .min_w_0()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .min_w_0()
+                    .text_size(gpui::px(12.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Offered profiles")
+                    .debug_selector(move || block_hook.clone()),
+            )
             .child(
                 v_flex()
                     .min_w_0()
@@ -981,9 +1029,137 @@ impl SettingsWindow {
                     .border_color(cx.theme().border)
                     .bg(cx.theme().popover)
                     .overflow_hidden()
-                    .child(rows),
+                    .child(cards),
             )
             .into_any_element()
+    }
+
+    /// One offered profile's card (profile-contrib PR3): the name, the
+    /// declaration's lines — the command in the terminal's monospace,
+    /// wrapping rather than truncating — and the state: a button **Add
+    /// to profiles**, the label **Added**, a button **Update** with the
+    /// hint naming the profile it replaces, or the refusal's reason
+    /// with no button. Update is the quiet button: it replaces the
+    /// user's own copy, so it never shouts louder than Add.
+    fn profile_offer_card(
+        &mut self,
+        offer: &dropterm::core::plugins_manifest::ProfileOffer,
+        hairline: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use dropterm::core::plugins_manifest::OfferStatus;
+        let (plugin_id, declared, status) = (&offer.plugin_id, &offer.declared, &offer.status);
+        let offer_id = declared.id.as_str();
+        let card_hook = format!("plugin-offer-{plugin_id}-{offer_id}");
+        let hook = |part: &str| format!("plugin-offer-{part}-{plugin_id}-{offer_id}");
+        let terminal_font = self.shell.read(cx).config.font_name.clone();
+        let name = declared.profile.name.trim();
+
+        let mut head = v_flex().flex_1().min_w_0().gap_1().child(
+            gpui::div()
+                .min_w_0()
+                .text_size(gpui::px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(name.to_owned())
+                .debug_selector(move || hook("name")),
+        );
+        for line in offer_lines(declared) {
+            let line_hook = match &line {
+                OfferLine::Command(_) => hook("command"),
+                OfferLine::WorkingDirectory(_) => hook("cwd"),
+                OfferLine::Env { key, .. } => {
+                    format!("plugin-offer-env-{plugin_id}-{offer_id}-{key}")
+                }
+            };
+            head = head.child(
+                gpui::div()
+                    .min_w_0()
+                    .when(matches!(line, OfferLine::WorkingDirectory(_)), |text| {
+                        text.text_size(gpui::px(12.))
+                            .text_color(cx.theme().muted_foreground)
+                    })
+                    .when(line.monospaced() && !terminal_font.is_empty(), |text| {
+                        text.font_family(terminal_font.clone())
+                    })
+                    .child(line.text())
+                    .debug_selector(move || line_hook),
+            );
+        }
+
+        let tail = match status {
+            OfferStatus::Addable => gpui::div().child(
+                primary_button(
+                    hook("add"),
+                    "Add to profiles",
+                    self.offer_accept_press(plugin_id, offer_id),
+                )
+                .debug_selector(move || hook("add")),
+            ),
+            OfferStatus::Added => gpui::div()
+                .text_size(gpui::px(13.))
+                .text_color(cx.theme().muted_foreground)
+                .child("Added")
+                .debug_selector(move || hook("added")),
+            OfferStatus::UpdateAvailable => v_flex()
+                .items_end()
+                .gap_1()
+                .child(
+                    small_button(
+                        hook("update"),
+                        "Update",
+                        self.offer_accept_press(plugin_id, offer_id),
+                    )
+                    .debug_selector(move || hook("update")),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(gpui::px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("replaces your '{name}'"))
+                        .debug_selector(move || hook("update-hint")),
+                ),
+            OfferStatus::Refused(reason) => gpui::div()
+                .max_w(gpui::px(320.))
+                .text_size(gpui::px(12.))
+                .text_color(cx.theme().danger)
+                .child(reason.clone())
+                .debug_selector(move || hook("refused")),
+        };
+        v_flex()
+            .min_w_0()
+            .px_4()
+            .py_3()
+            .when(hairline, |card| {
+                card.border_b_1().border_color(cx.theme().border)
+            })
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .min_w_0()
+                    .child(head)
+                    .child(tail),
+            )
+            .debug_selector(move || card_hook)
+            .into_any_element()
+    }
+
+    /// The press that accepts one offer: the shell re-reads it from the
+    /// live scan and re-plans it against the live list, so nothing the
+    /// card showed when it rendered is trusted at the click.
+    fn offer_accept_press(
+        &self,
+        plugin_id: &str,
+        offer_id: &str,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let target = self.shell.clone();
+        let plugin_id = plugin_id.to_owned();
+        let offer_id = offer_id.to_owned();
+        move |_, cx| {
+            target.update(cx, |shell, cx| {
+                shell.profile_offer_accept(&plugin_id, &offer_id, cx);
+            });
+        }
     }
 
     /// One declared row's card: the label and description over the
@@ -2879,6 +3055,58 @@ impl SettingsWindow {
     }
 }
 
+// --- the offered profile's card lines (profile-contrib PR3) ---
+
+/// One line an offered profile's card shows under its name
+/// (profile-contrib PR3). Pure, so the card's texts are pinned
+/// headlessly and the render pins only ask that the lines laid out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OfferLine<'a> {
+    /// The full command line, in the terminal's monospace.
+    Command(&'a str),
+    /// The declared working directory.
+    WorkingDirectory(&'a std::path::Path),
+    /// One declared environment pair, rendered `KEY=VALUE`.
+    Env { key: &'a str, value: &'a str },
+}
+
+impl OfferLine<'_> {
+    /// Whether the line is code, shown the way the terminal would show
+    /// it.
+    fn monospaced(&self) -> bool {
+        matches!(self, Self::Command(_) | Self::Env { .. })
+    }
+
+    /// The line's text.
+    fn text(&self) -> String {
+        match self {
+            Self::Command(command) => (*command).to_owned(),
+            Self::WorkingDirectory(path) => format!("Working directory: {}", path.display()),
+            Self::Env { key, value } => format!("{key}={value}"),
+        }
+    }
+}
+
+/// The lines an offered profile's card shows under its name: the full
+/// command line, the working directory when the declaration sets one,
+/// then each `ENV=VALUE` pair in the map's order. The command is never
+/// shortened — an offer is something the user reads before anything
+/// runs.
+fn offer_lines(declared: &dropterm::core::plugins_manifest::DeclaredProfile) -> Vec<OfferLine<'_>> {
+    let profile = &declared.profile;
+    let mut lines = vec![OfferLine::Command(&profile.command)];
+    if let Some(cwd) = &profile.cwd {
+        lines.push(OfferLine::WorkingDirectory(cwd));
+    }
+    if let Some(env) = &profile.env {
+        lines.extend(env.iter().map(|(key, value)| OfferLine::Env {
+            key: key.as_str(),
+            value: value.as_str(),
+        }));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2996,5 +3224,80 @@ mod tests {
         assert!(pinned_note(ConfigKey::SlideAnimationEnabled).is_some());
         assert!(pinned_note(ConfigKey::RespectPanel).is_some());
         assert_eq!(pinned_note(ConfigKey::HideOnFocusLoss), None);
+    }
+
+    // --- the offered profile's card lines (profile-contrib PR3) ---
+
+    #[test]
+    fn an_offers_lines_are_the_command_then_the_directory_then_each_env_pair() {
+        // The card's texts, exactly: the full command line, the
+        // working directory when the declaration sets one, then each
+        // pair in the map's order — what the user reads before adding.
+        let example = dropterm::core::plugins_manifest::DeclaredProfile {
+            id: "web-prod".to_owned(),
+            profile: Profile {
+                cwd: Some(std::path::PathBuf::from("/srv/web")),
+                env: Some(std::collections::BTreeMap::from([
+                    ("TERM".to_string(), "xterm-256color".to_string()),
+                    ("LC_ALL".to_string(), "C".to_string()),
+                ])),
+                ..bare_profile("web-prod", "ssh web-prod")
+            },
+        };
+        assert_eq!(
+            offer_lines(&example),
+            vec![
+                OfferLine::Command("ssh web-prod"),
+                OfferLine::WorkingDirectory(std::path::Path::new("/srv/web")),
+                OfferLine::Env {
+                    key: "LC_ALL",
+                    value: "C",
+                },
+                OfferLine::Env {
+                    key: "TERM",
+                    value: "xterm-256color",
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bare_offers_lines_are_its_command_alone() {
+        let bare = dropterm::core::plugins_manifest::DeclaredProfile {
+            id: "top".to_owned(),
+            profile: bare_profile("top", "htop"),
+        };
+        assert_eq!(offer_lines(&bare), vec![OfferLine::Command("htop")]);
+    }
+
+    #[test]
+    fn each_offer_line_renders_its_own_text() {
+        assert_eq!(
+            OfferLine::Env {
+                key: "TERM",
+                value: "xterm-256color"
+            }
+            .text(),
+            "TERM=xterm-256color"
+        );
+        assert_eq!(
+            OfferLine::WorkingDirectory(std::path::Path::new("/srv/web")).text(),
+            "Working directory: /srv/web"
+        );
+        assert_eq!(OfferLine::Command("ssh web-prod").text(), "ssh web-prod");
+    }
+
+    /// A profile with a name and a command and nothing else.
+    fn bare_profile(name: &str, command: &str) -> Profile {
+        Profile {
+            name: name.to_string(),
+            command: command.to_string(),
+            cwd: None,
+            color_scheme: None,
+            env: None,
+            font_size: None,
+            scrollback_lines: None,
+            input_mode: None,
+        }
     }
 }
