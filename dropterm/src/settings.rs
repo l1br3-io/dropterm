@@ -882,14 +882,26 @@ impl SettingsWindow {
     /// JSON text area; a rejected write sets the row's inline error
     /// and keeps the prior store value standing.
     fn plugins_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let (manifests, values) = {
+        let (manifests, values, profiles, default, user_schemes) = {
             let shell = self.shell.read(cx);
             (
                 shell.plugin_manifests.clone(),
                 shell.plugin_settings_values.clone(),
+                // The offers' statuses read the live list on every
+                // render: the config echo's reload is what refreshes
+                // them, no cached status of the page's.
+                shell.config.profiles.clone(),
+                shell.config.default_profile.clone(),
+                shell.user_schemes.clone(),
             )
         };
-        let groups = dropterm::core::plugins_manifest::settings_rows(&manifests, &values);
+        let groups = dropterm::core::plugins_manifest::settings_rows(
+            &manifests,
+            &values,
+            &profiles,
+            default.as_deref(),
+            &user_schemes,
+        );
         if groups.is_empty() {
             return v_flex()
                 .gap_2()
