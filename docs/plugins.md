@@ -454,6 +454,69 @@ Declared commands (the manifest section above) advertise without
 running; a runtime registration from the loaded script is what
 dispatch runs.
 
+## Output channels
+
+`dropterm.output(name)` gives a plugin its own visible log: one titled
+section in the right rail, below the panel views - `output` is the
+factory verb, the rail's `panel_rail_enabled` container the target. A
+script's lines in the shared `dropterm:` log interleave with every
+other plugin's; a channel is the plugin's own.
+
+```lua
+local build = dropterm.output('build')
+build:line('compile started')
+build:line('compile done in 12.4s')
+build:clear()
+```
+
+| Method | Does |
+|---|---|
+| `line` | `handle:line(text)` appends one row: a string verbatim, a number as `tostring` renders it; anything else costs one `dropterm:` line and writes nothing |
+| `clear` | `handle:clear()` empties the channel; its section stands |
+
+The name is a slug - lowercase letters, digits, hyphens, up to 64
+characters, the rule every script id follows. A bad name costs one
+`dropterm:` line and returns `nil`.
+
+A channel is scoped to its plugin: its identity is the pair (plugin,
+name), so two plugins may both open `build` and each keeps its own
+lines. The section's title is the name alone - two same-named channels
+are two sections that style alike. Calling `dropterm.output` again
+with the same name, from anywhere in the plugin, returns a handle to
+the same channel.
+
+A channel opened inside a handler belongs to the plugin that
+registered the handler - even when another plugin's handler called it:
+
+```lua
+dropterm.command('build', 'Run the build', function()
+  local log = dropterm.output('build')
+  log:line('compile started')
+end)
+```
+
+The caps: a channel keeps its newest 200 lines (the oldest leave
+first), and a line its first 4,096 bytes (a longer line is cut on a
+character boundary, one `dropterm:` line). Lines are plain wrapping
+text, one `output-line` row each inside an `output-channel` section -
+the [style engine's](styling.md#the-addressable-tree) names for them.
+
+The rail's gate stands: `panel_rail_enabled` (default off) decides
+whether the sections show, and a script never flips the key. Channels
+fill host-side either way; the first channel to open while the rail is
+off costs one `dropterm:` line saying so, once a session.
+
+The content lives in the host, never in the interpreter: a hot reload
+or a hard-cap teardown keeps every line. The script itself starts
+over - its load-time lines append to what is already there, so a
+script that wants a clean log calls `clear()` as it loads. Nothing
+survives a restart - a channel is a view, not storage. Removing a
+plugin's directory drops its channels.
+
+A channel shows whatever a plugin writes, under a title the plugin
+chooses. That is the full-trust model again, with nothing at stake
+beyond the rail's space.
+
 ## Timeouts and reloads
 
 Every unit of Lua work runs under a soft bound (100 ms) and a hard cap

@@ -17,6 +17,7 @@ inline; "Don't ask again" is gone, because any answer, Skip included,
 settles a page for good, and closing the window answers nothing.
 Settings gains **Run setup again** on the Advanced page.
 - **Dialogs that ask** - `dropterm.dialog` grows two kinds beside its buttons: `kind = 'input'` opens one text field (Enter submits the typed text as `input:submit`; Escape or Cancel is `input:dismiss`), and `kind = 'pick'` a single-select list (the arrows and Enter, or a click, answer `pick:select` with the row's id); every answer echoes the dialog's optional `request_id`, and a button dialog's events are byte-identical to before ([plugins](plugins.md#input-and-pick-kinds))
+- **Output channels** - `dropterm.output('name')` gives a plugin its own titled log in the right rail (`panel_rail_enabled`): `line` appends and `clear` empties, a channel keeps its newest 200 lines of up to 4,096 bytes each across hot reloads, and a channel opened inside a handler belongs to the handler's plugin ([plugins](plugins.md#output-channels))
 
 ## v0.5.0 (2026-11-12)
 
