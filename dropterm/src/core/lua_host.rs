@@ -8782,4 +8782,153 @@ mod tests {
             "{events:?}"
         );
     }
+
+    // --- the owner's walk fixture, run headlessly (progress-slot spec, PG5) ---
+
+    /// The walk plugin of Checkpoint PG-C, the files the chunk's
+    /// handoff shows: a manifest declaring two commands, and a script
+    /// whose `deploy` handler runs the docs' `open` and three
+    /// `advance` calls (three of ten), whose `sync` handler opens an
+    /// item with no title and no total, and whose `slot-event` handler
+    /// prints its cancel line and finishes the item, the docs'
+    /// example's own shape.
+    const PROGRESS_WALK_MANIFEST: &str = r#"{
+  "name": "Progress walk",
+  "commands": [
+    { "id": "deploy", "description": "Open a cancellable job at 30%" },
+    { "id": "sync", "description": "Open an untitled, unmeasured job" }
+  ]
+}
+"#;
+
+    const PROGRESS_WALK_SCRIPT: &str = r"local dropterm = require('dropterm')
+
+dropterm.command('deploy', 'Open a cancellable job at 30%', function()
+  dropterm.progress.open('deploy', { title = 'Deploying', total = 10, cancellable = true })
+  dropterm.progress.advance('deploy')
+  dropterm.progress.advance('deploy')
+  dropterm.progress.advance('deploy')
+  print('deploy opened at 30%')
+end)
+
+dropterm.command('sync', 'Open an untitled, unmeasured job', function()
+  dropterm.progress.open('sync')
+  print('sync opened')
+end)
+
+dropterm.on('slot-event', function(p)
+  if p.kind == 'cancel' and p.element_id == 'deploy' then
+    -- the user clicked the chip: stop the work, then finish it
+    print('cancel', p.element_id)
+    dropterm.progress.finish('deploy')
+  end
+end)
+";
+
+    /// Write the walk plugin under `plugins/`, the dir-per-plugin
+    /// layout.
+    fn progress_walk_plugin(plugins: &Path) {
+        let dir = plugins.join("progress-walk");
+        fs::create_dir_all(&dir).expect("create the plugin dir");
+        fs::write(
+            dir.join(plugins_manifest::MANIFEST_FILE_NAME),
+            PROGRESS_WALK_MANIFEST,
+        )
+        .expect("write the manifest");
+        fs::write(dir.join(SCRIPT_FILE_NAME), PROGRESS_WALK_SCRIPT).expect("write the script");
+    }
+
+    /// The walk of Checkpoint PG-C, headlessly. The `deploy` press
+    /// stands the chip at 30% (`Deploying 30%`), the click's cancel
+    /// reaches the handler once and the chip leaves; the `sync` press
+    /// stands `sync …`, and a reload clears it with one line naming
+    /// it. The key's own row (key off, no chip, the open line still
+    /// logged) is the shell's drain pin's.
+    #[test]
+    fn the_walk_fixture_shows_30_percent_cancels_once_and_clears_on_reload() {
+        let scratch = TempDir::new("progress-walk-fixture");
+        let plugins = scratch.join("plugins");
+        progress_walk_plugin(&plugins);
+        let at = |done: u32| {
+            Some(ProgressItem {
+                done,
+                ..deploy_item()
+            })
+        };
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "deploy");
+        let events = events_until_quiet(&host);
+        // The lazy activation's load pays a birth first: its empty
+        // report leads the handler's.
+        let items: Vec<_> = progress_items(&events)
+            .into_iter()
+            .skip_while(Option::is_none)
+            .collect();
+        assert_eq!(
+            items,
+            [at(0), at(1), at(2), at(3)],
+            "the docs' open and three advances of one: {events:?}"
+        );
+        assert_eq!(
+            items
+                .last()
+                .and_then(|item| item.as_ref())
+                .map(ProgressItem::display),
+            Some("Deploying 30%".to_owned()),
+            "the chip the first row reads"
+        );
+        assert!(
+            log_lines(&events)
+                .iter()
+                .any(|line| line.contains("deploy opened at 30%")),
+            "{events:?}"
+        );
+
+        // The click: the band's own four-key cancel rides the bus.
+        host.send(HostCommand::Emit {
+            event: crate::core::slots::SLOT_EVENT.to_owned(),
+            payload: serde_json::json!({
+                "surface": "band",
+                "slot": "progress",
+                "element_id": "deploy",
+                "kind": "cancel",
+            }),
+        });
+        let events = events_until_quiet(&host);
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        assert_eq!(
+            prints(&lines),
+            ["cancel\tdeploy".to_owned()],
+            "the handler prints its cancel line once: {events:?}"
+        );
+        assert_eq!(progress_items(&events), [None], "and the chip leaves");
+
+        // The second command: an item with no title and no total,
+        // then the reload that clears it.
+        run(&host, "sync");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            progress_items(&events),
+            [Some(ProgressItem {
+                id: "sync".to_owned(),
+                title: "sync".to_owned(),
+                total: None,
+                cancellable: false,
+                ..deploy_item()
+            })],
+            "no title, no total: the chip reads `sync …`"
+        );
+        host.send(HostCommand::Reload);
+        let events = events_until_quiet(&host);
+        assert_eq!(progress_items(&events), [None]);
+        assert_eq!(
+            progress_lines(&events),
+            [
+                "dropterm: plugins: progress 'sync' cleared: the interpreter was reloaded"
+                    .to_owned()
+            ],
+            "{events:?}"
+        );
+    }
 }
