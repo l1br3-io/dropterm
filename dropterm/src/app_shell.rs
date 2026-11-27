@@ -16404,6 +16404,68 @@ end)";
         );
     }
 
+    /// A plugin declaring one settings row and no profile.
+    const ROWS_ONLY_MANIFEST: &str = r#"{ "settings": [
+        { "key": "enabled", "type": "boolean", "label": "Enabled" } ] }"#;
+
+    #[gpui::test]
+    fn the_trust_sentence_stands_above_the_first_offer_and_only_when_one_does(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The chunk's placement: above the first offer on the page, not
+        // at the page's top — a plugin with rows but no offers stands
+        // first here, and the sentence comes after it, before the card
+        // it warns about.
+        let (_shell, mut page) = plugins_page_over(
+            cx,
+            scan_of_plugins(
+                "pr-trust",
+                &[("loud", ROWS_ONLY_MANIFEST), ("ops", OFFER_MANIFEST)],
+            ),
+            vec![],
+        );
+        let rows_group = page
+            .debug_bounds("plugin-group-loud")
+            .expect("the rows-only plugin's heading");
+        let trust = page
+            .debug_bounds("plugin-offers-trust")
+            .expect("the trust sentence");
+        let card = page
+            .debug_bounds("plugin-offer-ops-web-prod")
+            .expect("the first offer's card");
+        assert!(
+            rows_group.origin.y + rows_group.size.height <= trust.origin.y,
+            "the sentence follows the rows-only plugin: {rows_group:?} then {trust:?}"
+        );
+        assert!(
+            trust.origin.y + trust.size.height <= card.origin.y,
+            "the sentence stands above the first offer: {trust:?} over {card:?}"
+        );
+
+        // Rows and no offer anywhere: no sentence.
+        let (_shell, mut page) = plugins_page_over(
+            cx,
+            scan_of_plugins("pr-trust-rows", &[("loud", ROWS_ONLY_MANIFEST)]),
+            vec![],
+        );
+        page.debug_bounds("plugin-group-loud")
+            .expect("the rows render");
+        assert_no_hook(
+            &mut page,
+            &["plugin-offers-trust"],
+            "a page with no offer carries no trust sentence",
+        );
+
+        // Nothing declared: the empty state, and no sentence.
+        let (_shell, mut page) = plugins_page_over(cx, vec![], vec![]);
+        page.debug_bounds("plugins-empty").expect("the empty state");
+        assert_no_hook(
+            &mut page,
+            &["plugin-offers-trust"],
+            "the empty page carries no trust sentence",
+        );
+    }
+
     /// The spec's Never-entry, against the source the way the nav
     /// click's pin is: the accept gesture plans through the core
     /// against the live scan and list before anything else, and it
