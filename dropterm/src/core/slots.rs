@@ -2457,7 +2457,7 @@ end)";
     /// fails the pin until the row follows. The backticked form is
     /// required, so a bare word elsewhere in the prose cannot
     /// satisfy the check.
-    const DOCUMENTED_KEYS: [&str; 37] = [
+    const DOCUMENTED_KEYS: [&str; 43] = [
         // the answer table's words
         "kind",
         "spans",
@@ -2506,6 +2506,14 @@ end)";
         "state",
         "get",
         "set",
+        // the progress seat's words (progress-slot); `title` above
+        // is the same key on the options table
+        "progress",
+        "open",
+        "advance",
+        "finish",
+        "total",
+        "cancellable",
     ];
 
     /// The typed-answers section of docs/plugins.md, split to its own
@@ -2870,6 +2878,29 @@ dropterm.state.set('last-run', { at = os.time(), ok = true })";
         assert!(
             typed_answers_section().contains(STATE_EXAMPLE),
             "the plugin-storage spec's Lua example must appear verbatim in the docs"
+        );
+    }
+
+    // --- the progress seat's docs pins (progress-slot, PG4) ---
+
+    /// The progress-slot spec's Lua example, verbatim.
+    const PROGRESS_EXAMPLE: &str = "\
+local dropterm = require('dropterm')
+dropterm.progress.open('deploy', { title = 'Deploying', total = 10, cancellable = true })
+dropterm.progress.advance('deploy', 3)
+dropterm.progress.finish('deploy')
+dropterm.on('slot-event', function(p)
+  if p.kind == 'cancel' and p.element_id == 'deploy' then
+    -- the user clicked the chip: stop the work, then finish it
+    dropterm.progress.finish('deploy')
+  end
+end)";
+
+    #[test]
+    fn the_docs_carry_the_progress_example_verbatim() {
+        assert!(
+            typed_answers_section().contains(PROGRESS_EXAMPLE),
+            "the progress-slot spec's Lua example must appear verbatim in the docs"
         );
     }
 }

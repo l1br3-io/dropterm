@@ -346,8 +346,9 @@ and the slot keeps its prior - never a raise into the terminal.
 
 Interactive slots report back over the bus under one event name,
 `slot-event`, with one payload shape - four keys, no others:
-`surface`, `slot`, `element_id`, `kind`. The dialog surface produces
-them today; the panel surfaces follow. The shape is pinned by test on
+`surface`, `slot`, `element_id`, `kind`. The dialog surface and the
+band's [progress chip](#progress) produce them today; the panel
+surfaces follow. The shape is pinned by test on
 both sides. A dialog's answer can carry two more keys, `request_id`
 and `value`, and only when it has them - [the input and pick
 kinds](#input-and-pick-kinds) below; every other event has exactly the
@@ -743,6 +744,80 @@ Settings are config the user owns; state is memory the plugin owns.
 The file is plain JSON, readable by anything that runs as you. Do not
 keep a token, a password, or a key in state - a plugin can already read
 and write your files, and this is one of them.
+
+## Progress
+
+A plugin running a long job across dispatches can show it in the
+[status band](status-bar.md) and offer a way to stop it.
+`dropterm.progress` is one seat: while an item is open, the band's
+right cluster carries a chip for it - `◐ Deploying 30%` with a total,
+`◐ Deploying …` without one.
+
+```lua
+local dropterm = require('dropterm')
+dropterm.progress.open('deploy', { title = 'Deploying', total = 10, cancellable = true })
+dropterm.progress.advance('deploy', 3)
+dropterm.progress.finish('deploy')
+dropterm.on('slot-event', function(p)
+  if p.kind == 'cancel' and p.element_id == 'deploy' then
+    -- the user clicked the chip: stop the work, then finish it
+    dropterm.progress.finish('deploy')
+  end
+end)
+```
+
+The example shows each call's shape in turn. A real handler opens the
+item once, advances it from each dispatch as the job moves, and
+finishes it when the job ends, on its own or because the user clicked.
+
+`progress` has three calls, and the id addresses the item across them:
+
+| Call | Does |
+|---|---|
+| `open` | `progress.open(id, opts)` stands one item; the chip appears |
+| `advance` | `progress.advance(id, by)` moves it forward. `by` is a positive whole number, 1 when left out, and the item stops at its total |
+| `finish` | `progress.finish(id)` removes the item; the chip leaves |
+
+The options are a closed set:
+
+| Option | Holds |
+|---|---|
+| `title` | a string; the id when absent |
+| `total` | a positive whole number; absent means the work cannot be measured, and the chip shows `…` |
+| `cancellable` | `true` or `false`; `false` when absent |
+
+The id is a slug - lowercase letters, digits, hyphens, up to 64
+characters, the rule every script id follows. Anything else in a call
+- an unknown option, an empty `title` or one that is not a string, a
+zero or fractional `total`, a `by` that is not a positive whole
+number - costs one `dropterm:` line and changes nothing; the handler
+runs on.
+
+One item is live at a time. An `open` naming the id already standing
+costs one line and changes nothing. An `open` naming another id
+replaces the standing item, at the cost of one line naming both. An
+`advance` or `finish` naming an id nothing stands for costs one line.
+Advancing an item with no total is quiet: no line, no change.
+
+Reaching the total does not finish the item. The chip reads `100%`
+until the script calls `finish`, because wrap-up work is still work.
+
+**The cancel is an intent.** Clicking a cancellable chip emits
+`slot-event` with `{ surface = 'band', slot = 'progress',
+element_id = <the item's id>, kind = 'cancel' }` - exactly the four
+keys. The chip stays where it is: the script decides what stopping
+means, and calls `finish` once the work has stopped. A chip that is not
+cancellable copies its text on click, like every other segment.
+
+The chip never outlives its interpreter. A hot reload or a hard-cap
+teardown clears it, at the cost of one `dropterm:` line naming the
+item, and the reloaded script starts with an empty seat. Each call is
+its own dispatch: the host holds the item between them, so nothing has
+to keep running.
+
+`status_bar_show_script_progress` (default on) hides the chip. The
+plugin's item still stands while the key is off, so turning it back on
+shows whatever still stands.
 
 ## Timeouts and reloads
 
