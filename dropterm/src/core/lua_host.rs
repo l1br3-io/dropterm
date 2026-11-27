@@ -68,6 +68,7 @@ use crate::core::plugins_manifest;
 use crate::core::plugins_manifest::{
     Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin, StoreValues,
 };
+use crate::core::plugins_manifest::{STATE_FILE_NAME, StateValues, read_state};
 use crate::core::slots::{self, SlotContent};
 use crate::core::status::{ScriptSide, SegmentAnswer, StatusInputs};
 use crate::core::tabs::{TabTitleAsk, TabTitleValue};
@@ -629,6 +630,25 @@ type SharedSettings = std::rc::Rc<std::cell::RefCell<StoreValues>>;
 /// resolves against the rows it holds.
 type SharedManifests = std::rc::Rc<std::cell::RefCell<Vec<ScannedPlugin>>>;
 
+/// The host thread's resident state (plugin-storage spec): loaded
+/// whole and tolerantly at thread start, before the first generation,
+/// and lived in across every interpreter generation — no teardown
+/// touches it. Shared between the host thread and every generation's
+/// port closures the settings carry's way.
+type SharedState = std::rc::Rc<std::cell::RefCell<StateValues>>;
+
+/// The state file's path (plugin-storage spec): the plugins dir's
+/// parent holds it, the settings store's own rule — derived from the
+/// dir the host scans, so the two cannot drift and a test's scratch
+/// plugins dir carries its own file. A plugins dir with no parent
+/// falls back to the config store dir, as the shell's rule does.
+fn state_file_path(plugins_dir: &Path) -> PathBuf {
+    plugins_dir.parent().map_or_else(
+        || crate::core::config::store::store_dir().join(STATE_FILE_NAME),
+        |dir| dir.join(STATE_FILE_NAME),
+    )
+}
+
 /// The owner plugin's settings as a JSON object (plugin-manifest
 /// PM4): the declared rows' keys, each the stored value when it
 /// matches the row's type and the row's default otherwise — a
@@ -806,6 +826,15 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
     let current_plugin = Rc::new(std::cell::RefCell::new(None));
     let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
     let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The resident state (plugin-storage spec): loaded once, before
+    // the first generation, its lines sent out here and never again —
+    // every generation's port closures share this one cell, so no
+    // teardown touches what the scripts stored.
+    let (state_values, state_logs) = read_state(&state_file_path(plugins_dir));
+    for line in state_logs {
+        log(events, line);
+    }
+    let shared_state: SharedState = Rc::new(std::cell::RefCell::new(state_values));
     // The activation machine's memory (plugin-manifest spec): the
     // active set and the scan registry, living across generations.
     let mut state = ActivationState::new(Rc::clone(&manifests), Rc::clone(&settings));
@@ -818,9 +847,14 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
     // reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
     loop {
-        let Some(generation) =
-            Generation::build(events, &frame, &current_plugin, &settings, &manifests)
-        else {
+        let Some(generation) = Generation::build(
+            events,
+            &frame,
+            &current_plugin,
+            &settings,
+            &manifests,
+            &shared_state,
+        ) else {
             return;
         };
         if first_generation {
@@ -1226,6 +1260,7 @@ impl Generation {
         current_plugin: &Rc<std::cell::RefCell<Option<String>>>,
         settings: &SharedSettings,
         manifests: &SharedManifests,
+        state: &SharedState,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
         // That is the spec's ratified trust model (assumption 2):
@@ -1233,17 +1268,24 @@ impl Generation {
         // sandbox claimed anywhere — the docs state it plainly.
         // Nothing untrusted crosses this state from the host's side.
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::new()) };
-        let (registry, segments, tab_title, commands, panel_views) =
-            match install_port(&lua, events, frame, current_plugin, settings, manifests) {
-                Ok(registries) => registries,
-                Err(err) => {
-                    log(
-                        events,
-                        format!("the dropterm port would not install: {err}"),
-                    );
-                    return None;
-                }
-            };
+        let (registry, segments, tab_title, commands, panel_views) = match install_port(
+            &lua,
+            events,
+            frame,
+            current_plugin,
+            settings,
+            manifests,
+            state,
+        ) {
+            Ok(registries) => registries,
+            Err(err) => {
+                log(
+                    events,
+                    format!("the dropterm port would not install: {err}"),
+                );
+                return None;
+            }
+        };
         if let Err(err) = install_bounds(&lua, events, frame) {
             log(
                 events,
@@ -1329,7 +1371,8 @@ fn install_bounds(
 /// host-side use. Every registration stamps its entry's `owner` from
 /// the loader's current-plugin cell (plugin-manifest PM4): the ctx
 /// carry routes a handler's settings through the plugin that
-/// registered it.
+/// registered it. The state store's verbs ride the same stamp
+/// (plugin-storage spec): `dropterm.state` below.
 fn install_port(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -1337,6 +1380,7 @@ fn install_port(
     current_plugin: &Rc<std::cell::RefCell<Option<String>>>,
     settings: &SharedSettings,
     manifests: &SharedManifests,
+    state: &SharedState,
 ) -> mlua::Result<(Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
 
@@ -1787,6 +1831,51 @@ fn install_port(
         Ok(Value::Table(handle))
     })?;
 
+    // The state store's reader (plugin-storage spec): the calling
+    // plugin is read off the frame, the output channel's rule, so a
+    // handler reads its own plugin's keys and never a sibling's.
+    // `get(key)` hands the stored value back as a fresh Lua value — a
+    // copy, never a handle into the store — or nil for a key the
+    // plugin never set. A wrong-shaped key, or a call no plugin owns,
+    // costs one line and reads nil.
+    let get_events = events.clone();
+    let get_state = Rc::clone(state);
+    let get_frame = frame.clone();
+    let get = lua.create_function(move |lua, key: Value| {
+        let key = match state_key(&key) {
+            Ok(key) => key,
+            Err(line) => {
+                log(&get_events, line);
+                return Ok(Value::Nil);
+            }
+        };
+        let Some(plugin) = get_frame.dispatching_plugin() else {
+            log(&get_events, "state get dropped: no plugin owns this call");
+            return Ok(Value::Nil);
+        };
+        let stored = get_state
+            .borrow()
+            .get(&plugin)
+            .and_then(|keys| keys.get(&key))
+            .cloned();
+        let Some(stored) = stored else {
+            return Ok(Value::Nil);
+        };
+        match lua.to_value(&stored) {
+            Ok(value) => Ok(value),
+            Err(err) => {
+                log(
+                    &get_events,
+                    format!("state get for '{plugin}' ('{key}') would not convert: {err}"),
+                );
+                Ok(Value::Nil)
+            }
+        }
+    })?;
+
+    let state_table = lua.create_table()?;
+    state_table.set("get", get)?;
+
     let module = lua.create_table()?;
     module.set("on", on)?;
     module.set("emit", emit)?;
@@ -1798,6 +1887,7 @@ fn install_port(
     module.set("dialog", dialog)?;
     module.set("panel_view", panel_view)?;
     module.set("output", output)?;
+    module.set("state", state_table)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;
@@ -1810,6 +1900,22 @@ fn install_port(
         command_table,
         panel_views,
     ))
+}
+
+/// A state verb's key argument (plugin-storage spec): a UTF-8 string
+/// passes; anything else is the one log line the call costs — never a
+/// raise, so the handler runs on past it.
+fn state_key(key: &Value) -> Result<String, String> {
+    match key {
+        Value::String(text) => text
+            .to_str()
+            .map(|text| text.to_string())
+            .map_err(|_| "state key rejected: the key is not UTF-8 text".to_owned()),
+        other => Err(format!(
+            "state key rejected: the key is of type {}, not string",
+            other.type_name()
+        )),
+    }
 }
 
 /// Deliver one event to every handler registered under it, on this
@@ -6159,9 +6265,15 @@ mod tests {
         let current_plugin = Rc::new(std::cell::RefCell::new(None));
         let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let Some(generation) =
-            Generation::build(&events_tx, &frame, &current_plugin, &settings, &manifests)
-        else {
+        let state: SharedState = Rc::new(std::cell::RefCell::new(StateValues::new()));
+        let Some(generation) = Generation::build(
+            &events_tx,
+            &frame,
+            &current_plugin,
+            &settings,
+            &manifests,
+            &state,
+        ) else {
             panic!("the port installs");
         };
         frame.begin(true, format_args!("a bare unit"));
@@ -6431,6 +6543,237 @@ mod tests {
                 ("b".to_owned(), "build".to_owned()),
             ],
             "every handle the factory returns speaks for the channel it was opened for: {events:?}"
+        );
+    }
+
+    // --- state: the resident store and `get` (plugin-storage spec, STO2) ---
+
+    /// A scratch root's `plugins/` as the host's plugins dir, so the
+    /// state file the host derives — the plugins dir's parent's
+    /// `plugins-state.json` — lands inside the scratch and goes with
+    /// it. The flat fixtures elsewhere put the plugins dir at the
+    /// scratch root, whose parent is the shared temp dir; they never
+    /// call `set`, so nothing ever lands there.
+    fn state_plugins(root: &TempDir) -> PathBuf {
+        let plugins = root.join("plugins");
+        fs::create_dir_all(&plugins).expect("create the plugins dir");
+        plugins
+    }
+
+    /// The state file a host over [`state_plugins`] reads and writes.
+    fn state_file(root: &TempDir) -> PathBuf {
+        root.join(plugins_manifest::STATE_FILE_NAME)
+    }
+
+    /// Write one fixture script into a plugins dir the caller built
+    /// ([`state_plugins`]), the dir-per-plugin layout.
+    fn script_in(plugins: &Path, name: &str, text: &str) {
+        let id = name.strip_suffix(".lua").unwrap_or(name);
+        let plugin_dir = plugins.join(id);
+        fs::create_dir_all(&plugin_dir).expect("create plugin dir");
+        fs::write(plugin_dir.join(SCRIPT_FILE_NAME), text).expect("write fixture script");
+    }
+
+    /// What the scripts printed, in order: the log lines carrying a
+    /// tab (`print` joins its arguments with tabs; the host's own
+    /// lines never carry one), without the `dropterm: plugins:` prefix.
+    fn prints(lines: &[String]) -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.contains('\t'))
+            .map(|line| {
+                line.strip_prefix("dropterm: plugins: ")
+                    .unwrap_or(line)
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// Run one registered script command.
+    fn run(host: &LuaHost, name: &str) {
+        host.send(HostCommand::RunCommand {
+            name: name.to_owned(),
+            tab: 1,
+        });
+    }
+
+    /// Seed a fixture's state file with one plugin's keys.
+    fn seed_state(root: &TempDir, plugin: &str, rows: &[(&str, serde_json::Value)]) {
+        let values = plugins_manifest::StateValues::from([(
+            plugin.to_owned(),
+            rows.iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                .collect(),
+        )]);
+        plugins_manifest::write_state(&state_file(root), &values).expect("seed the state file");
+    }
+
+    #[test]
+    fn state_get_hands_back_what_the_file_holds_at_launch() {
+        let root = TempDir::new("state-get");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "counter.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('show', 'Show the stored values', function()\n\
+                   local s = d.state\n\
+                   print('runs', s.get('runs'))\n\
+                   print('ratio', s.get('ratio'))\n\
+                   print('ok', s.get('ok'))\n\
+                   print('name', s.get('name'))\n\
+                   local tags = s.get('tags')\n\
+                   print('tags', #tags, tags[1], tags[2])\n\
+                   local last = s.get('last-run')\n\
+                   print('last-run', last.at, last.ok)\n\
+                   print('nothing', next(s.get('nothing')))\n\
+                   print('empty list', #s.get('empty-list'))\n\
+                   print('never set', s.get('never-set'))\n\
+                 end)"
+            ),
+        );
+        seed_state(
+            &root,
+            "counter",
+            &[
+                ("runs", serde_json::json!(4)),
+                ("ratio", serde_json::json!(2.5)),
+                ("ok", serde_json::json!(true)),
+                ("name", serde_json::json!("x")),
+                ("tags", serde_json::json!(["a", 1])),
+                (
+                    "last-run",
+                    serde_json::json!({ "at": 1_735_000_000_i64, "ok": true }),
+                ),
+                ("nothing", serde_json::json!({})),
+                ("empty-list", serde_json::json!([])),
+            ],
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "show");
+        let lines = prints(&logs_until_quiet(&host));
+        assert_eq!(
+            lines,
+            [
+                "runs\t4",
+                "ratio\t2.5",
+                "ok\ttrue",
+                "name\tx",
+                "tags\t2\ta\t1",
+                "last-run\t1735000000\ttrue",
+                "nothing\tnil",
+                "empty list\t0",
+                "never set\tnil",
+            ]
+            .map(str::to_owned),
+            "every storable type comes back as itself; an integer stays an integer: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_malformed_state_file_costs_its_lines_once_per_host_thread() {
+        let root = TempDir::new("state-malformed");
+        let plugins = state_plugins(&root);
+        script_in(&plugins, "quiet.lua", &format!("{PORT}\nprint('loaded')"));
+        fs::write(state_file(&root), "{").expect("a malformed state file");
+
+        let host = LuaHost::new(&plugins);
+        emit(&host, "wake");
+        // A reload rebuilds the interpreter; the resident store is
+        // loaded once, before the first generation.
+        host.send(HostCommand::Reload);
+        let lines = logs_until_quiet(&host);
+        let state_lines: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("plugins-state.json"))
+            .collect();
+        assert_eq!(
+            state_lines.len(),
+            1,
+            "the load's line is sent out once, not once per generation: {lines:?}"
+        );
+        assert!(
+            state_lines[0].starts_with("dropterm: plugins: plugins-state.json is not valid JSON: "),
+            "the line names the file: {state_lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_handed_back_by_state_get_is_a_copy() {
+        let root = TempDir::new("state-copy");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('show', 'Show the tags', function()\n\
+                   local s = d.state\n\
+                   local first = s.get('tags')\n\
+                   first[1] = 'changed'\n\
+                   print('after the change', s.get('tags')[1])\n\
+                   print('a fresh table each call', first ~= s.get('tags'))\n\
+                 end)"
+            ),
+        );
+        seed_state(&root, "toolkit", &[("tags", serde_json::json!(["a", 1]))]);
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "show");
+        let lines = prints(&logs_until_quiet(&host));
+        assert_eq!(
+            lines,
+            ["after the change\ta", "a fresh table each call\ttrue"].map(str::to_owned),
+            "a got table is the plugin's own copy: the store only moves through set: {lines:?}"
+        );
+    }
+
+    /// A call with no plugin on the frame — a handler whose entry no
+    /// scan stamped — costs one line and reads nil.
+    #[test]
+    fn state_calls_with_no_owner_on_the_frame_drop_with_one_line() {
+        let (events_tx, events_rx) = mpsc::channel();
+        let frame = Rc::new(TimeoutFrame::new());
+        let current_plugin = Rc::new(std::cell::RefCell::new(None));
+        let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
+        let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let state: SharedState = Rc::new(std::cell::RefCell::new(StateValues::new()));
+        let Some(generation) = Generation::build(
+            &events_tx,
+            &frame,
+            &current_plugin,
+            &settings,
+            &manifests,
+            &state,
+        ) else {
+            panic!("the port installs");
+        };
+        frame.begin(true, format_args!("a bare unit"));
+        generation
+            .lua
+            .load("local d = require('dropterm')\nassert(d.state.get('k') == nil)")
+            .set_name("bare")
+            .exec()
+            .expect("the ownerless call returns nil instead of raising");
+        drop(generation);
+        drop(events_tx);
+        let events: Vec<HostEvent> = events_rx.try_iter().collect();
+        let lines: Vec<&String> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("state get dropped: no plugin owns this call"))
+                .count(),
+            1,
+            "the ownerless call costs exactly one line: {lines:?}"
         );
     }
 }
