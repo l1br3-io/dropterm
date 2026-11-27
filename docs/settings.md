@@ -11,20 +11,21 @@ Four ways in:
 - press `Ctrl+Shift+I` while the terminal has keyboard focus,
 - pick "Settings…" in the terminal's context menu,
 - click the gear button at the right end of the tab strip,
-- pick a `Settings: …` row in the command palette (ten, one per page, [command palette](command-palette.md)).
+- pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)).
 
 Every trigger opens exactly one window at the requested page (Appearance when none is named) and hides the drop-down in both `hide_on_focus_loss` modes - unless `settings_coexist` is on, which skips the hide. A trigger while the window is open switches the page and asks for focus instead of opening a second window. Summoning the terminal while the window is open - the summon key, the tray toggle, any forwarded verb - closes the window first and queues no return: the show that closed it is the show. With `settings_coexist` on the summon closes nothing: both windows stand together.
 
 ## The sidebar
 
-The window's left column lists ten pages under two headers, the open page marked:
+The window's left column lists eleven pages under three headers, the open page marked:
 
 | Header | Pages |
 |---|---|
 | **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (tab bar position, tab titles, the minimum tab count, new-tab placement and directory, close confirmation, session persistence), Status bar (the master toggle plus one row per segment, [configuration](configuration.md#status-bar)), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
 | **Profiles & keys** | Profiles (the profile manager - its own section below), Keybindings (the shortcut editor - its own section below). |
+| **Plugins** | Plugins (the plugin manager - its own section below). |
 
-Every exposed control appears exactly once across the ten pages - none lost, none duplicated. A section page renders its title over one bordered group of its rows; nothing folds away.
+Every exposed control appears exactly once across the eleven pages - none lost, none duplicated. A section page renders its title over one bordered group of its rows; nothing folds away.
 
 Clicking a page swaps the content pane and writes nothing - navigation, never a write path. An in-flight draft elsewhere survives the turn (start typing in a field, flip pages, flip back - the text is still there); the one exception is leaving Profiles, which clears its draft and any armed delete, so a reopened Profiles page starts from the config.
 
@@ -86,6 +87,44 @@ Save validates the whole draft at once and writes exactly once when every field 
 The scheme recolors the profile's running tabs live; command, cwd, font size, scrollback, and env apply to the profile's next spawn - a running tab is never re-launched. Add and Clone open the same form, Clone seeding a copy under a unique `name (copy)` name.
 
 A draft is page-local: leaving the page - or closing the window - clears it and any armed delete, so a reopened Profiles page starts from the config. Cancel and Escape both drop the draft with no write; the window stays open beneath Escape.
+
+## Plugins page
+
+The page is the plugin manager, and every plugin's
+[manifest](plugins.md#the-manifest) speaks here without its script
+running: the declared [settings rows](plugins.md#settings-rows),
+grouped by plugin, each with the editor its type calls for. A row's
+edit writes the store at once and reaches the plugin on its next
+dispatch.
+
+### Offered profiles
+
+A plugin that [declares profiles](plugins.md#profiles) shows an
+**Offered profiles** block under its rows - one card per offer: the
+profile's name, the full command line in the terminal's font, the
+working directory when declared, and each environment pair. Everything
+it would set is on the card, because nothing runs until you add it,
+and one sentence above the first offer on the page says so.
+
+The card's state is read from your profiles each time the page draws:
+
+| Your profiles | The card shows |
+|---|---|
+| none carries the name | **Add to profiles** |
+| one carries the name and equals the declaration | **Added** |
+| one carries the name and differs from the declaration | **Update**, with the hint `replaces your '<name>'` |
+| the profile form would reject the declaration | the form's reason, and no button - a scheme it does not know, a font size outside 6-32, an env key holding `=` |
+
+**Add to profiles** and **Update** write through the same path as the
+[Profiles form's](#the-edit-form) Save - one whole-list write, no
+dialog - and the page refreshes when the config echo lands. An added
+profile is an ordinary profile from that moment: it lists in the `+`
+folder, Switch Profile, and the palette, it is editable on the
+[Profiles page](#profiles-page), and it outlives the plugin.
+**Update** replaces the profile of that name with what the plugin
+declares now, on the click only. Nothing records where a profile came
+from, so rename one you want to keep before accepting an update over
+it. A plugin with offers and no settings rows still gets a card.
 
 ## While the window is open
 

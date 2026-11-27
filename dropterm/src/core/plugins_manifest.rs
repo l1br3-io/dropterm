@@ -3150,4 +3150,109 @@ mod tests {
             })
         );
     }
+
+    // --- the docs pins (profile-contrib PR4) ---
+
+    fn plugins_doc() -> String {
+        fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/plugins.md"))
+            .expect("plugins.md is in-tree")
+    }
+
+    /// The Profiles subsection of docs/plugins.md.
+    fn profiles_doc_section() -> String {
+        let doc = plugins_doc();
+        doc[doc.find("### Profiles").expect("the Profiles subsection")..].to_owned()
+    }
+
+    /// The data rows of the markdown table whose header line starts
+    /// with `header` in `section`: each cell trimmed, the header row
+    /// and its rule skipped.
+    fn doc_table(section: &str, header: &str) -> Vec<Vec<String>> {
+        let table = &section[section.find(header).expect("the table's header")..];
+        let table = &table[..table.find("\n\n").unwrap_or(table.len())];
+        table
+            .lines()
+            .skip(2)
+            .map(|line| {
+                line.trim()
+                    .trim_matches('|')
+                    .split('|')
+                    .map(|cell| cell.trim().to_owned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The text between a cell's backticks.
+    fn backticked(cell: &str) -> &str {
+        cell.strip_prefix('`')
+            .and_then(|rest| rest.strip_suffix('`'))
+            .expect("a backticked cell")
+    }
+
+    #[test]
+    fn the_docs_carry_the_profiles_example_verbatim() {
+        // The spec's example is the docs' example, byte for byte: what
+        // the scan pin parses is what a plugin author copies.
+        assert!(
+            plugins_doc().contains(PROFILES_EXAMPLE),
+            "docs/plugins.md's Profiles example must carry the spec's JSON verbatim"
+        );
+    }
+
+    #[test]
+    fn every_key_in_the_docs_profiles_table_is_one_the_scan_reads() {
+        // The key table is an author's whole vocabulary. Every key it
+        // lists is one the scan reads - set to a wrong type in an
+        // otherwise sound row, it costs the row its structural line,
+        // never the "unknown key" line an ignored key would draw - and
+        // it is the whole vocabulary: eight keys, no more.
+        let keys: Vec<String> = doc_table(&profiles_doc_section(), "| Key |")
+            .iter()
+            .map(|row| backticked(&row[0]).to_owned())
+            .collect();
+        assert_eq!(keys.len(), 8, "the keys the scan reads: {keys:?}");
+        for key in &keys {
+            let manifest = format!(
+                r#"{{ "profiles": [ {{ "id": "a", "name": "a", "command": "true", "{key}": [] }} ] }}"#
+            );
+            let scan = scan_of("docs-key-read", &manifest);
+            assert!(
+                !scan
+                    .logs
+                    .iter()
+                    .any(|line| line.contains("ignoring unknown profile key")),
+                "the table lists '{key}' but the scan does not read it: {:?}",
+                scan.logs
+            );
+        }
+    }
+
+    #[test]
+    fn every_documented_fault_costs_exactly_the_documented_line() {
+        // The log-line table is executable: each row's first cell is a
+        // real `profiles` array, and scanning it costs exactly the
+        // line the middle cell quotes, leaving the row as the last
+        // cell says.
+        for row in doc_table(&profiles_doc_section(), "| A row like this |") {
+            let rows: serde_json::Value = serde_json::from_str(backticked(&row[0]))
+                .expect("the cell holds a JSON array of rows");
+            let manifest = serde_json::json!({ "profiles": rows }).to_string();
+            let scan = scan_of("docs-fault-lines", &manifest);
+            assert_eq!(
+                scan.logs,
+                vec![format!("p: {}", backticked(&row[1]))],
+                "the documented line for {}",
+                row[0]
+            );
+            let standing = usize::from(row[2] != "is skipped");
+            assert_eq!(
+                scan.plugins[0].profiles.len(),
+                standing,
+                "the row {} for {}",
+                row[2],
+                row[0]
+            );
+        }
+    }
 }
