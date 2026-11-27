@@ -21,8 +21,8 @@ use std::fmt;
 
 use gpui::layer_shell::{self, Anchor, KeyboardInteractivity, Layer as GpuiLayer};
 use gpui::{
-    AnyWindowHandle, Bounds, Pixels, Size, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, point, px,
+    AnyWindowHandle, Bounds, Pixels, Size, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowKind, WindowOptions, point, px,
 };
 
 use dropterm::core::config::{Edge, HAlign, KeyboardMode, Layer, MAX_WIDTH_PERCENT};
@@ -491,6 +491,13 @@ impl GpuiExecutor {
         self.live.remove(&handle);
     }
 
+    /// Whether a handle still has a live record: the registry's side
+    /// of a hide, for the tests that watch a close retire it.
+    #[cfg(test)]
+    pub(crate) fn is_live(&self, handle: SurfaceHandle) -> bool {
+        self.live.contains_key(&handle)
+    }
+
     /// The creation a handle's window was shaped by (the reconcile's
     /// live record); loud on a miss for the same reason as
     /// [`Self::window_of`].
@@ -683,8 +690,12 @@ impl GpuiExecutor {
 /// placement vocabulary (anchor, margins, layer, zone,
 /// keyboard-interactivity) lives only on the `LayerShell` kind; a
 /// toplevel's placement is the compositor's, so none of it exists
-/// here to mis-apply. Undecorated and transparent like the layer
-/// surface — the drawer paints its whole self either way.
+/// here to mis-apply. The frame is the server's: server-side
+/// decorations are asked for outright (what GPUI falls back to when
+/// the option is left unset), because they are what give a toplevel
+/// its title bar and close button, and the shell's close hook answers
+/// that button with a hide. Transparent like the layer surface: the
+/// drawer paints its whole self either way.
 #[expect(
     clippy::cast_precision_loss,
     reason = "px of a <= 2^24 output share: exact in f32"
@@ -693,7 +704,11 @@ pub(crate) fn plain_window_options(geometry: Geometry, output: (u32, u32)) -> Wi
     let (width, height_px) = sized(geometry, output, ShapeHeight::Percent);
     let width_px = width.unwrap_or(output.0);
     WindowOptions {
-        titlebar: None,
+        titlebar: Some(TitlebarOptions {
+            title: Some("DropTerm".into()),
+            ..Default::default()
+        }),
+        window_decorations: Some(WindowDecorations::Server),
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             // The origin is the compositor's to choose: xdg-toplevel
             // has no position API, and GNOME places new windows
@@ -1582,6 +1597,25 @@ mod tests {
         let window = fake_window(21);
         exec.adopt(handle, window);
         assert_eq!(exec.window_of(handle), window);
+    }
+
+    #[test]
+    fn the_plain_window_asks_for_a_frame_and_names_itself() {
+        // The frame is asked for on purpose: server-side decorations
+        // are what give a toplevel its title bar and close button
+        // (the close hook in `app_shell.rs` answers that button with a
+        // hide), and an unset option would leave that to GPUI's
+        // default. The title names the window where the shell shows
+        // one (GNOME's top bar, alt-tab).
+        let options = plain_window_options(plain_geometry(), (1280, 720));
+        assert_eq!(options.window_decorations, Some(WindowDecorations::Server));
+        assert_eq!(
+            options
+                .titlebar
+                .and_then(|titlebar| titlebar.title)
+                .as_deref(),
+            Some("DropTerm")
+        );
     }
 
     #[test]
