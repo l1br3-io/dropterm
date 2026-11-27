@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::core::keybinds::{MAX_COMMAND_NAME_LEN, valid_command_name};
+use crate::core::profile::{Profile, command_line_parts};
 
 /// The script file every plugin dir carries (`plugins/<id>/plugin.lua`).
 pub const SCRIPT_FILE_NAME: &str = "plugin.lua";
@@ -167,6 +168,19 @@ pub struct ScannedPlugin {
     /// The manifest's `styles` rules (style-engine SE3), origin
     /// attached — chrome restyles from launch, no interpreter.
     pub styles: Vec<crate::core::style_engine::Rule>,
+    /// The manifest's `profiles` (profile-contrib PR1): what the
+    /// plugin offers the user, in declaration order.
+    pub profiles: Vec<DeclaredProfile>,
+}
+
+/// One profile a manifest offers the user (profile-contrib PR1): the
+/// slug that names the declaration on the Plugins page, and the
+/// profile it would add, carried verbatim. An offer, never a profile:
+/// nothing runs until the user adds it on that page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclaredProfile {
+    pub id: String,
+    pub profile: Profile,
 }
 
 /// One scan's result: the registry in dir-name order and the log-line
@@ -185,6 +199,7 @@ struct ManifestData {
     commands: Vec<DeclaredCommand>,
     settings: Vec<DeclaredSetting>,
     styles: Vec<crate::core::style_engine::Rule>,
+    profiles: Vec<DeclaredProfile>,
     activation: Activation,
 }
 
@@ -255,6 +270,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                     commands: Vec::new(),
                     settings: Vec::new(),
                     styles: Vec::new(),
+                    profiles: Vec::new(),
                 });
                 continue;
             }
@@ -277,6 +293,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                 commands: data.commands,
                 settings: data.settings,
                 styles: data.styles,
+                profiles: data.profiles,
             });
         }
     }
@@ -297,9 +314,40 @@ struct RawManifest {
     #[serde(default)]
     settings: Vec<RawSetting>,
     #[serde(default)]
+    profiles: Vec<RawProfile>,
+    #[serde(default)]
     styles: Vec<RawStyleRule>,
     #[serde(default)]
     activation: Vec<String>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, serde_json::Value>,
+}
+
+/// One `profiles` entry's serde shape (profile-contrib PR1),
+/// kebab-case as everywhere in the manifest. Every field arrives as
+/// raw JSON on purpose: a wrong-typed field is a fault of its own row,
+/// where a typed field here would fail serde's parse and cost the
+/// whole manifest. [`build_profile`] reads each type by hand, so its
+/// line can name the key.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct RawProfile {
+    #[serde(default)]
+    id: serde_json::Value,
+    #[serde(default)]
+    name: serde_json::Value,
+    #[serde(default)]
+    command: serde_json::Value,
+    #[serde(default)]
+    cwd: serde_json::Value,
+    #[serde(default)]
+    env: serde_json::Value,
+    #[serde(default)]
+    color_scheme: serde_json::Value,
+    #[serde(default)]
+    font_size: serde_json::Value,
+    #[serde(default)]
+    scrollback_lines: serde_json::Value,
     #[serde(flatten)]
     unknown: BTreeMap<String, serde_json::Value>,
 }
@@ -468,6 +516,9 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
         });
     }
 
+    let (profiles, profile_logs) = declared_profiles(id, raw.profiles);
+    logs.extend(profile_logs);
+
     // The manifest's styles (style-engine SE3): each rule object
     // parses by the engine's shared rule parse — a rule object
     // outside the vocabulary, an empty selector or declarations, or
@@ -517,10 +568,167 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
             commands,
             settings,
             styles,
+            profiles,
             activation,
         }),
         logs,
     )
+}
+
+/// The `profiles` array's scan (profile-contrib PR1): one row in, one
+/// declared profile out — or one line, the first fault the row
+/// carries. A duplicate id keeps the first row that stood. The rules
+/// are structural only: the key shapes, and the slug and command-line
+/// rules the rest of the manifest already applies. What depends on
+/// live state — a free name, the font band, the scheme registry, the
+/// env keys — is the profile form's planner's, and nothing here
+/// repeats it.
+fn declared_profiles(
+    plugin_id: &str,
+    raw_profiles: Vec<RawProfile>,
+) -> (Vec<DeclaredProfile>, Vec<String>) {
+    let mut logs = Vec::new();
+    let mut profiles: Vec<DeclaredProfile> = Vec::new();
+    for raw in raw_profiles {
+        for key in raw.unknown.keys() {
+            logs.push(format!("{plugin_id}: ignoring unknown profile key '{key}'"));
+        }
+        let declared = match build_profile(plugin_id, raw) {
+            Ok(declared) => declared,
+            Err(line) => {
+                logs.push(line);
+                continue;
+            }
+        };
+        if profiles.iter().any(|kept| kept.id == declared.id) {
+            logs.push(format!(
+                "{plugin_id}: profile '{}' declared twice; keeping the first",
+                declared.id
+            ));
+            continue;
+        }
+        profiles.push(declared);
+    }
+    (profiles, logs)
+}
+
+/// One declared profile from its raw row; `Err` is the row's whole log
+/// line. The checks run in the order a reader meets the keys and the
+/// first fault returns, so a row carrying several still costs one line.
+fn build_profile(plugin_id: &str, raw: RawProfile) -> Result<DeclaredProfile, String> {
+    let id = match raw.id {
+        serde_json::Value::String(id) => id,
+        serde_json::Value::Null => {
+            return Err(format!(
+                "{plugin_id}: a declared profile is missing its 'id'; skipping the profile"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{plugin_id}: a declared profile has an 'id' that is not a string; \
+                 skipping the profile"
+            ));
+        }
+    };
+    let line = |body: String| format!("{plugin_id}: profile '{id}' {body}; skipping the profile");
+    if !valid_command_name(&id) {
+        return Err(line(format!(
+            "has an id that would not register: names are lowercase slugs \
+             (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
+        )));
+    }
+    let name = match raw.name {
+        serde_json::Value::String(name) if !name.trim().is_empty() => name,
+        serde_json::Value::String(_) | serde_json::Value::Null => {
+            return Err(line("has a blank 'name'".to_owned()));
+        }
+        _ => return Err(line("has a 'name' that is not a string".to_owned())),
+    };
+    let command = match raw.command {
+        serde_json::Value::String(command) if command_line_parts(&command).is_some() => command,
+        serde_json::Value::String(_) | serde_json::Value::Null => {
+            return Err(line("has a 'command' with no program to run".to_owned()));
+        }
+        _ => return Err(line("has a 'command' that is not a string".to_owned())),
+    };
+    let cwd = optional_text(&raw.cwd, "cwd")
+        .map_err(line)?
+        .filter(|path| !path.trim().is_empty())
+        .map(PathBuf::from);
+    let env = declared_env(&raw.env).map_err(line)?;
+    let color_scheme = optional_text(&raw.color_scheme, "color-scheme")
+        .map_err(line)?
+        .map(str::to_owned);
+    let font_size = optional_whole_number::<u16>(&raw.font_size, "font-size", u64::from(u16::MAX))
+        .map_err(line)?;
+    let scrollback_lines = optional_whole_number::<u32>(
+        &raw.scrollback_lines,
+        "scrollback-lines",
+        u64::from(u32::MAX),
+    )
+    .map_err(line)?;
+    Ok(DeclaredProfile {
+        id,
+        profile: Profile {
+            name,
+            command,
+            cwd,
+            color_scheme,
+            env,
+            font_size,
+            scrollback_lines,
+            input_mode: None,
+        },
+    })
+}
+
+/// A declaration's optional text field: `None` when absent or `null`,
+/// the text when it is a string, and `Err` naming the key when it is
+/// neither.
+fn optional_text<'a>(value: &'a serde_json::Value, key: &str) -> Result<Option<&'a str>, String> {
+    match value {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(text) => Ok(Some(text)),
+        _ => Err(format!("has a '{key}' that is not a string")),
+    }
+}
+
+/// A declaration's optional whole-number field, read as `T`: `None`
+/// when absent or `null`, the number when it is a whole one `T` holds,
+/// and `Err` naming the key and its bound (`max`) otherwise.
+fn optional_whole_number<T: TryFrom<u64>>(
+    value: &serde_json::Value,
+    key: &str,
+    max: u64,
+) -> Result<Option<T>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_u64()
+        .and_then(|number| T::try_from(number).ok())
+        .map(Some)
+        .ok_or_else(|| format!("has a '{key}' that is not a whole number from 0 to {max}"))
+}
+
+/// A declaration's `env`: `None` when absent, `null`, or empty; the
+/// pairs when every value is a string; `Err` naming the key otherwise.
+fn declared_env(value: &serde_json::Value) -> Result<Option<BTreeMap<String, String>>, String> {
+    let wrong = || "has an 'env' that is not an object of strings".to_owned();
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(entries) = value.as_object() else {
+        return Err(wrong());
+    };
+    let Some(entries) = entries
+        .iter()
+        .map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_owned())))
+        .collect::<Option<BTreeMap<_, _>>>()
+    else {
+        return Err(wrong());
+    };
+    Ok((!entries.is_empty()).then_some(entries))
 }
 
 /// The six-type vocabulary's parse: `None` is an unknown type word or
@@ -1756,6 +1964,7 @@ mod tests {
             activation: Activation::Lazy,
             commands: Vec::new(),
             styles: Vec::new(),
+            profiles: Vec::new(),
             settings: vec![DeclaredSetting {
                 key: key.to_owned(),
                 label: format!("{key} label"),
@@ -1933,5 +2142,410 @@ mod tests {
                 .any(|l| l.contains("ignoring unknown style property 'frob'")),
             "a declaration drop names itself at the rule's level, not the manifest's"
         );
+    }
+
+    // --- declared profiles: the `profiles` key and its scan
+    // (profile-contrib PR1) ---
+
+    /// The spec's example manifest, verbatim (SPEC-profile-contrib's
+    /// Objective): one plugin offering one profile.
+    const PROFILES_EXAMPLE: &str = r#"{
+  "name": "Ops helpers",
+  "profiles": [
+    {
+      "id": "web-prod",
+      "name": "web-prod",
+      "command": "ssh web-prod",
+      "env": { "TERM": "xterm-256color" }
+    }
+  ]
+}"#;
+
+    /// One plugin dir `p` over `manifest`, scanned.
+    fn scan_of(tag: &str, manifest: &str) -> PluginScan {
+        let dir = TempDir::new(tag);
+        let plugin = dir.plugin("p");
+        fs::write(plugin.join(MANIFEST_FILE_NAME), manifest).expect("write manifest");
+        scan(&dir.0)
+    }
+
+    /// The one declared profile a scan holds — for the pins whose
+    /// manifest offers exactly one row.
+    fn the_one_profile(scan: &PluginScan) -> &DeclaredProfile {
+        assert_eq!(scan.plugins.len(), 1, "{:?}", scan.plugins);
+        assert_eq!(
+            scan.plugins[0].profiles.len(),
+            1,
+            "{:?}",
+            scan.plugins[0].profiles
+        );
+        &scan.plugins[0].profiles[0]
+    }
+
+    #[test]
+    fn the_specs_example_parses_into_one_declared_profile() {
+        let scan = scan_of("profile-example", PROFILES_EXAMPLE);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        let plugin = &scan.plugins[0];
+        assert_eq!(plugin.display_name.as_deref(), Some("Ops helpers"));
+        assert_eq!(
+            plugin.profiles,
+            vec![DeclaredProfile {
+                id: "web-prod".to_owned(),
+                profile: Profile {
+                    name: "web-prod".to_owned(),
+                    command: "ssh web-prod".to_owned(),
+                    cwd: None,
+                    color_scheme: None,
+                    env: Some(BTreeMap::from([(
+                        "TERM".to_owned(),
+                        "xterm-256color".to_owned()
+                    )])),
+                    font_size: None,
+                    scrollback_lines: None,
+                    input_mode: None,
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn a_declared_profile_carries_every_optional_field() {
+        let scan = scan_of(
+            "profile-full",
+            r#"{ "profiles": [ {
+                "id": "web-prod", "name": "web-prod", "command": "ssh web-prod",
+                "cwd": "/srv/web", "color-scheme": "Dracula", "font-size": 12,
+                "scrollback-lines": 50000,
+                "env": { "TERM": "xterm-256color", "LC_ALL": "C" }
+            } ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        let profile = &the_one_profile(&scan).profile;
+        assert_eq!(profile.cwd.as_deref(), Some(Path::new("/srv/web")));
+        assert_eq!(profile.color_scheme.as_deref(), Some("Dracula"));
+        assert_eq!(profile.font_size, Some(12));
+        assert_eq!(profile.scrollback_lines, Some(50_000));
+        let env = profile.env.as_ref().expect("the declared env");
+        assert_eq!(env.get("TERM").map(String::as_str), Some("xterm-256color"));
+        assert_eq!(env.get("LC_ALL").map(String::as_str), Some("C"));
+        // A declaration has no input-mode field (the form has no row
+        // for it either): an added profile follows the global pick.
+        assert_eq!(profile.input_mode, None);
+    }
+
+    #[test]
+    fn absent_null_and_empty_optional_fields_read_unset() {
+        // The three ways a manifest says "nothing here" — an absent
+        // key, an explicit `null`, an empty object, a blank path —
+        // all read as the profile's unset shape, `None`.
+        let scan = scan_of(
+            "profile-unset",
+            r#"{ "profiles": [ {
+                "id": "bare", "name": "bare", "command": "htop"
+            }, {
+                "id": "null", "name": "null", "command": "htop",
+                "cwd": null, "env": null, "color-scheme": null,
+                "font-size": null, "scrollback-lines": null
+            }, {
+                "id": "empty", "name": "empty", "command": "htop",
+                "cwd": "  ", "env": {}
+            } ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        for declared in &scan.plugins[0].profiles {
+            let unset: &Profile = &declared.profile;
+            assert_eq!(unset.cwd, None, "{}", declared.id);
+            assert_eq!(unset.env, None, "{}", declared.id);
+            assert_eq!(unset.color_scheme, None, "{}", declared.id);
+            assert_eq!(unset.font_size, None, "{}", declared.id);
+            assert_eq!(unset.scrollback_lines, None, "{}", declared.id);
+        }
+        assert_eq!(scan.plugins[0].profiles.len(), 3);
+    }
+
+    #[test]
+    fn a_profile_row_without_a_string_id_costs_one_line() {
+        // Missing, and present but not a string: each row is skipped
+        // with its one line, and a line cannot name an id its row
+        // never gave.
+        let scan = scan_of(
+            "profile-no-id",
+            r#"{ "profiles": [
+                { "name": "a", "command": "true" },
+                { "id": 7, "name": "b", "command": "true" }
+            ] }"#,
+        );
+        assert!(scan.plugins[0].profiles.is_empty());
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: a declared profile is missing its 'id'; skipping the profile".to_owned(),
+                "p: a declared profile has an 'id' that is not a string; skipping the profile"
+                    .to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_non_slug_profile_id_costs_one_line() {
+        let scan = scan_of(
+            "profile-bad-id",
+            r#"{ "profiles": [ { "id": "Web Prod", "name": "web-prod",
+                                 "command": "ssh web-prod" } ] }"#,
+        );
+        assert!(scan.plugins[0].profiles.is_empty());
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: profile 'Web Prod' has an id that would not register: names are \
+                 lowercase slugs (letters, digits, hyphens) up to 64 characters; \
+                 skipping the profile"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_duplicate_profile_id_keeps_the_first_with_one_line() {
+        let scan = scan_of(
+            "profile-dup-id",
+            r#"{ "profiles": [
+                { "id": "web-prod", "name": "first", "command": "ssh first" },
+                { "id": "web-prod", "name": "second", "command": "ssh second" }
+            ] }"#,
+        );
+        assert_eq!(the_one_profile(&scan).profile.name, "first");
+        assert_eq!(
+            scan.logs,
+            vec!["p: profile 'web-prod' declared twice; keeping the first".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_broken_row_does_not_reserve_its_id() {
+        // "Keeping the first" keeps the first row that stood: a row
+        // skipped for its own fault was never kept, so its id is free
+        // for the next row carrying it.
+        let scan = scan_of(
+            "profile-dup-after-broken",
+            r#"{ "profiles": [
+                { "id": "web-prod", "command": "ssh nowhere" },
+                { "id": "web-prod", "name": "web-prod", "command": "ssh web-prod" }
+            ] }"#,
+        );
+        assert_eq!(the_one_profile(&scan).profile.command, "ssh web-prod");
+        assert_eq!(
+            scan.logs,
+            vec!["p: profile 'web-prod' has a blank 'name'; skipping the profile".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_blank_profile_name_costs_one_line() {
+        // Absent, empty, and whitespace are one fault: the scan reads
+        // them the way the profile form does, as no name.
+        let scan = scan_of(
+            "profile-blank-name",
+            r#"{ "profiles": [
+                { "id": "a", "command": "true" },
+                { "id": "b", "name": "", "command": "true" },
+                { "id": "c", "name": "   ", "command": "true" },
+                { "id": "d", "name": 5, "command": "true" }
+            ] }"#,
+        );
+        assert!(scan.plugins[0].profiles.is_empty());
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: profile 'a' has a blank 'name'; skipping the profile".to_owned(),
+                "p: profile 'b' has a blank 'name'; skipping the profile".to_owned(),
+                "p: profile 'c' has a blank 'name'; skipping the profile".to_owned(),
+                "p: profile 'd' has a 'name' that is not a string; skipping the profile".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_profile_command_without_a_program_costs_one_line() {
+        let scan = scan_of(
+            "profile-no-program",
+            r#"{ "profiles": [
+                { "id": "a", "name": "a" },
+                { "id": "b", "name": "b", "command": "   " },
+                { "id": "c", "name": "c", "command": ["ssh", "web"] }
+            ] }"#,
+        );
+        assert!(scan.plugins[0].profiles.is_empty());
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: profile 'a' has a 'command' with no program to run; skipping the profile"
+                    .to_owned(),
+                "p: profile 'b' has a 'command' with no program to run; skipping the profile"
+                    .to_owned(),
+                "p: profile 'c' has a 'command' that is not a string; skipping the profile"
+                    .to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_typed_text_field_costs_its_row_one_line() {
+        let scan = scan_of(
+            "profile-wrong-text",
+            r#"{ "profiles": [
+                { "id": "a", "name": "a", "command": "true", "cwd": 5 },
+                { "id": "b", "name": "b", "command": "true", "color-scheme": ["Dracula"] },
+                { "id": "c", "name": "c", "command": "true", "env": ["TERM=xterm"] },
+                { "id": "d", "name": "d", "command": "true", "env": { "TERM": 256 } }
+            ] }"#,
+        );
+        assert!(scan.plugins[0].profiles.is_empty());
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: profile 'a' has a 'cwd' that is not a string; skipping the profile".to_owned(),
+                "p: profile 'b' has a 'color-scheme' that is not a string; skipping the profile"
+                    .to_owned(),
+                "p: profile 'c' has an 'env' that is not an object of strings; skipping the profile"
+                    .to_owned(),
+                "p: profile 'd' has an 'env' that is not an object of strings; skipping the profile"
+                    .to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_typed_number_field_costs_its_row_one_line() {
+        // Structure only: the field must be a whole number the profile
+        // can hold. The band a font size must fall in is a rule about
+        // live state, the profile form's planner's own.
+        let scan = scan_of(
+            "profile-wrong-numbers",
+            r#"{ "profiles": [
+                { "id": "a", "name": "a", "command": "true", "font-size": "12" },
+                { "id": "b", "name": "b", "command": "true", "font-size": 12.5 },
+                { "id": "c", "name": "c", "command": "true", "font-size": -1 },
+                { "id": "d", "name": "d", "command": "true", "font-size": 70000 },
+                { "id": "e", "name": "e", "command": "true", "scrollback-lines": "many" },
+                { "id": "f", "name": "f", "command": "true", "scrollback-lines": 1.5 }
+            ] }"#,
+        );
+        assert!(scan.plugins[0].profiles.is_empty());
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: profile 'a' has a 'font-size' that is not a whole number from 0 to 65535; \
+                 skipping the profile"
+                    .to_owned(),
+                "p: profile 'b' has a 'font-size' that is not a whole number from 0 to 65535; \
+                 skipping the profile"
+                    .to_owned(),
+                "p: profile 'c' has a 'font-size' that is not a whole number from 0 to 65535; \
+                 skipping the profile"
+                    .to_owned(),
+                "p: profile 'd' has a 'font-size' that is not a whole number from 0 to 65535; \
+                 skipping the profile"
+                    .to_owned(),
+                "p: profile 'e' has a 'scrollback-lines' that is not a whole number from 0 to \
+                 4294967295; skipping the profile"
+                    .to_owned(),
+                "p: profile 'f' has a 'scrollback-lines' that is not a whole number from 0 to \
+                 4294967295; skipping the profile"
+                    .to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_scan_leaves_the_live_state_rules_to_the_form() {
+        // The second validation layer is not the scan's: a font size
+        // outside the band, a scheme no registry lists, and an env key
+        // the form would reject are all well-shaped, so each row stands
+        // and is offered — the form's planner refuses it, on the page.
+        let scan = scan_of(
+            "profile-forms-rules",
+            r#"{ "profiles": [
+                { "id": "big", "name": "big", "command": "htop", "font-size": 40 },
+                { "id": "schemed", "name": "schemed", "command": "htop",
+                  "color-scheme": "No such scheme" },
+                { "id": "keyed", "name": "keyed", "command": "htop",
+                  "env": { "A=B": "x" } },
+                { "id": "nameless", "name": "nameless", "command": "htop",
+                  "env": { "": "x" } }
+            ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        let ids: Vec<&str> = scan.plugins[0]
+            .profiles
+            .iter()
+            .map(|declared| declared.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["big", "schemed", "keyed", "nameless"]);
+    }
+
+    #[test]
+    fn an_unknown_profile_key_logs_once_and_the_row_stands() {
+        let scan = scan_of(
+            "profile-unknown-key",
+            r#"{ "profiles": [ { "id": "web-prod", "name": "web-prod",
+                                 "command": "ssh web-prod",
+                                 "shell": "zsh", "input-mode": "rich" } ] }"#,
+        );
+        assert_eq!(the_one_profile(&scan).profile.name, "web-prod");
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: ignoring unknown profile key 'input-mode'".to_owned(),
+                "p: ignoring unknown profile key 'shell'".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_only_profiles_is_in_the_scan_with_no_settings_rows() {
+        let scan = scan_of("profile-only", PROFILES_EXAMPLE);
+        let plugin = &scan.plugins[0];
+        assert!(plugin.has_manifest);
+        assert!(plugin.commands.is_empty());
+        assert!(plugin.settings.is_empty());
+        assert!(plugin.styles.is_empty());
+        assert_eq!(plugin.activation, Activation::Lazy);
+        assert_eq!(plugin.profiles.len(), 1);
+    }
+
+    #[test]
+    fn a_broken_profile_row_costs_its_row_never_a_sibling() {
+        let scan = scan_of(
+            "profile-siblings",
+            r#"{ "commands": [ { "id": "go", "description": "d" } ],
+                "profiles": [
+                    { "id": "broken", "name": "broken", "command": "  " },
+                    { "id": "web-prod", "name": "web-prod", "command": "ssh web-prod" }
+                ] }"#,
+        );
+        let plugin = &scan.plugins[0];
+        assert_eq!(
+            plugin.commands.len(),
+            1,
+            "the plugin stands with its command"
+        );
+        assert_eq!(plugin.profiles.len(), 1, "the good row stands");
+        assert_eq!(plugin.profiles[0].id, "web-prod");
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: profile 'broken' has a 'command' with no program to run; skipping the profile"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_the_profiles_key_declares_none() {
+        let scan = scan_of("profile-none", FULL_MANIFEST);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert!(scan.plugins[0].profiles.is_empty());
     }
 }
