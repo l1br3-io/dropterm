@@ -283,6 +283,7 @@ pub(crate) fn apply_kit_theme(
 /// degrade, never an error surface. Env-and-filesystem glue around
 /// core's pure model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
+#[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
     let environment = gs::detect_environment(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
@@ -1060,6 +1061,7 @@ impl Shell {
             close_confirm_focused: None,
             rename: None,
             settings: crate::settings::SettingsState {
+                #[cfg(target_os = "linux")]
                 summon: load_summon_snapshot(),
                 ..crate::settings::SettingsState::default()
             },
@@ -2285,6 +2287,7 @@ struct Pumped {
 /// launch before the first frame. Shows while no summon binding
 /// exists and the flow is not retired; a binding through any path
 /// retires it.
+#[cfg(target_os = "linux")]
 pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>) {
     let bound = !shell.read(cx).settings.summon.display.is_empty();
     let dismissed = shell.read(cx).config.onboarding_dismissed;
@@ -8032,6 +8035,7 @@ pub(crate) fn boot(
     // Shell::new must stay window-free for the test host. Shows while
     // no summon binding exists and the flow is not retired; a binding
     // through any path retires it.
+    #[cfg(target_os = "linux")]
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
@@ -10606,6 +10610,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[gpui::test]
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
         cx: &mut gpui::TestAppContext,

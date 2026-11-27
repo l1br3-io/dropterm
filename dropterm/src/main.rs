@@ -57,6 +57,10 @@ mod images_panel;
 #[cfg(target_os = "linux")]
 mod kit_check;
 mod notify;
+// The summon-key onboarding walks the Linux desktops' shortcut
+// pages; its snapshot rides the linux-gated core::global_shortcut
+// (macos-hotkey's baseline fix).
+#[cfg(target_os = "linux")]
 mod onboarding;
 mod palette;
 mod panels;

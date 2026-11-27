@@ -208,6 +208,7 @@ struct ShellControl {
 /// startup. The Global row reads it, the first-run prompt's decision
 /// reads it, and the writer module's commits refresh it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
 pub(crate) struct SummonSnapshot {
     pub(crate) environment: dropterm::core::global_shortcut::Environment,
     pub(crate) display: Vec<String>,
@@ -257,6 +258,7 @@ pub(crate) struct SettingsState {
     /// The global-summon snapshot (global-toggle-guidance spec):
     /// loaded at cold startup, read-only here — the writer module's
     /// commits are the one future refresher.
+    #[cfg(target_os = "linux")]
     pub(crate) summon: SummonSnapshot,
 }
 
@@ -276,6 +278,7 @@ impl Default for SettingsState {
             keybind_search: String::new(),
             keybind_capture: None,
             keybind_conflict: None,
+            #[cfg(target_os = "linux")]
             summon: SummonSnapshot::default(),
         }
     }
@@ -1970,6 +1973,7 @@ impl SettingsWindow {
         }
         // The Global group (global-toggle-guidance spec) above the
         // in-app groups, answering the page's search like every row.
+        #[cfg(target_os = "linux")]
         if search.is_empty() || "toggle the overlay".contains(&search.to_lowercase()) {
             page = page.child(self.summon_group(cx));
         }
@@ -2115,6 +2119,7 @@ impl SettingsWindow {
     /// environment's walk beneath, and on COSMIC the keyboard page's
     /// deep link. The writer module's capture replaces the read-only
     /// chip with the arm affordance (global-toggle-cosmic-writer).
+    #[cfg(target_os = "linux")]
     fn summon_group(&self, cx: &App) -> gpui::AnyElement {
         let summon = &self.shell.read(cx).settings.summon;
         let binding_text = if summon.display.is_empty() {
@@ -2212,6 +2217,7 @@ impl SettingsWindow {
     /// only while the writer's own marker entry exists; it removes
     /// exactly that entry through the seam and refreshes this row's
     /// read in the same pass.
+    #[cfg(target_os = "linux")]
     fn summon_revert_button(&self) -> gpui::AnyElement {
         let shell = self.shell.clone();
         small_button(
