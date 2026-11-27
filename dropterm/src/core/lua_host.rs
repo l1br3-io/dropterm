@@ -70,7 +70,10 @@ use crate::core::plugins_manifest::{
 };
 use crate::core::plugins_manifest::{STATE_FILE_NAME, StateValues, read_state};
 use crate::core::slots::{self, SlotContent};
-use crate::core::status::{ScriptSide, SegmentAnswer, StatusInputs};
+use crate::core::status::{
+    ItemMissing, ItemStanding, ProgressItem, ProgressOpen, ProgressOptions, ProgressSeat,
+    ScriptSide, SegmentAnswer, StatusInputs,
+};
 use crate::core::tabs::{TabTitleAsk, TabTitleValue};
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
@@ -376,6 +379,15 @@ pub enum HostEvent {
         /// The channel's slug.
         name: String,
     },
+    /// The script progress seat's whole item (progress-slot spec):
+    /// one report on every change, and `None` at every interpreter
+    /// birth beside [`HostEvent::StylesReset`], so a chip never
+    /// outlives the interpreter that opened it. The shell mirrors it
+    /// and never computes progress of its own.
+    Progress {
+        /// The item now standing, or `None` when the seat is empty.
+        item: Option<ProgressItem>,
+    },
 }
 
 /// The pre-spawn halves of both channels, waiting inside the gate
@@ -647,6 +659,11 @@ struct ResidentState {
 /// generation's port closures the settings carry's way.
 type SharedState = std::rc::Rc<std::cell::RefCell<ResidentState>>;
 
+/// One interpreter generation's progress seat (progress-slot spec):
+/// shared between the generation, which reports what stood when it
+/// dies, and its port's three verbs.
+type SharedProgress = std::rc::Rc<std::cell::RefCell<ProgressSeat>>;
+
 /// Write the resident state back if a write marked it (plugin-storage
 /// spec): the one flush, called wherever a unit of work ends. A clean
 /// store costs nothing. A failed write costs one line and keeps the
@@ -901,6 +918,9 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
     // the reloaded generation — the host is serial, nothing
     // reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
+    // The item that stood when the last generation died (progress-slot
+    // spec): its successor's birth clears the seat and names it once.
+    let mut stood: Option<ProgressItem> = None;
     loop {
         // The last unit's writes land before a rebuild starts (a
         // tripped cap, a reload): the rebuild can be long, and a
@@ -925,6 +945,20 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
         // one marker per birth, before any script loads, and the
         // shell drops all runtime sheets (manifest sheets stand).
         let _ = events.send(HostEvent::StylesReset);
+        // A fresh interpreter is an empty progress seat too
+        // (progress-slot spec): the report clears the chip with the
+        // sheets, before any script loads, and one line names the
+        // item the old interpreter left standing.
+        let _ = events.send(HostEvent::Progress { item: None });
+        if let Some(item) = stood.take() {
+            log(
+                events,
+                format!(
+                    "progress '{}' cleared: the interpreter was reloaded",
+                    item.id
+                ),
+            );
+        }
         // The one load path: the same ten arguments every arm passes,
         // a local closure over the generation's registry tables.
         let load = |state: &mut ActivationState| {
@@ -957,6 +991,7 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
                 // The rescan's own load ran away: recreate WITHOUT the
                 // eager rescan — the fresh generation scans before its
                 // next dispatch (the spin guard).
+                stood = generation.progress.borrow().item().cloned();
                 continue;
             }
         }
@@ -1185,6 +1220,9 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
                 }
             }
         }
+        // What this generation leaves on its progress seat rides to
+        // the next birth's report and line (progress-slot spec).
+        stood = generation.progress.borrow().item().cloned();
         if reload_requested {
             rescan_now = true;
             continue;
@@ -1310,6 +1348,9 @@ struct Generation {
     current_plugin: Rc<std::cell::RefCell<Option<String>>>,
     settings: SharedSettings,
     manifests: SharedManifests,
+    /// This generation's progress seat (progress-slot spec): the host
+    /// loop reads what stood on it when the generation dies.
+    progress: SharedProgress,
 }
 
 impl Generation {
@@ -1331,6 +1372,9 @@ impl Generation {
         // sandbox claimed anywhere — the docs state it plainly.
         // Nothing untrusted crosses this state from the host's side.
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::new()) };
+        // One progress seat per generation (progress-slot spec): a
+        // chip never outlives the interpreter that opened it.
+        let progress: SharedProgress = Rc::new(RefCell::new(ProgressSeat::default()));
         let (registry, segments, tab_title, commands, panel_views) = match install_port(
             &lua,
             events,
@@ -1339,6 +1383,7 @@ impl Generation {
             settings,
             manifests,
             state,
+            &progress,
         ) {
             Ok(registries) => registries,
             Err(err) => {
@@ -1366,6 +1411,7 @@ impl Generation {
             current_plugin: Rc::clone(current_plugin),
             settings: Rc::clone(settings),
             manifests: Rc::clone(manifests),
+            progress,
         })
     }
 }
@@ -1435,7 +1481,13 @@ fn install_bounds(
 /// the loader's current-plugin cell (plugin-manifest PM4): the ctx
 /// carry routes a handler's settings through the plugin that
 /// registered it. The state store's verbs ride the same stamp
-/// (plugin-storage spec): `dropterm.state` below.
+/// (plugin-storage spec): `dropterm.state` below. The progress
+/// table behind `dropterm.progress` (progress-slot spec) is built by
+/// [`install_progress`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one param over: the port's shared carries, one per cell its closures read, the progress seat the fifth"
+)]
 fn install_port(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -1444,6 +1496,7 @@ fn install_port(
     settings: &SharedSettings,
     manifests: &SharedManifests,
     state: &SharedState,
+    progress: &SharedProgress,
 ) -> mlua::Result<(Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
 
@@ -1997,6 +2050,8 @@ fn install_port(
     state_table.set("get", get)?;
     state_table.set("set", set)?;
 
+    let progress = install_progress(lua, events, progress)?;
+
     let module = lua.create_table()?;
     module.set("on", on)?;
     module.set("emit", emit)?;
@@ -2009,6 +2064,7 @@ fn install_port(
     module.set("panel_view", panel_view)?;
     module.set("output", output)?;
     module.set("state", state_table)?;
+    module.set("progress", progress)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;
@@ -2021,6 +2077,261 @@ fn install_port(
         command_table,
         panel_views,
     ))
+}
+
+/// Install the `dropterm.progress` table (progress-slot spec): three
+/// verbs over one seat, `open(id, opts)`, `advance(id, by)`, and
+/// `finish(id)`. Every shape is validated here, so the seat only ever
+/// sees whole values. Each successful change reports the whole item
+/// over [`HostEvent::Progress`]; each wrong shape costs one line and
+/// reports nothing, never a raise, so the handler runs on past it.
+fn install_progress(
+    lua: &Lua,
+    events: &Sender<HostEvent>,
+    seat: &SharedProgress,
+) -> mlua::Result<Table> {
+    let open_events = events.clone();
+    let open_seat = Rc::clone(seat);
+    let open = lua.create_function(move |_lua, (id, opts): (Value, Value)| {
+        let id = match progress_id(&id) {
+            Ok(id) => id,
+            Err(reason) => {
+                log(&open_events, format!("progress open {reason}"));
+                return Ok(());
+            }
+        };
+        let opts = match progress_options(opts) {
+            Ok(opts) => opts,
+            Err(reason) => {
+                log(&open_events, format!("progress open '{id}' {reason}"));
+                return Ok(());
+            }
+        };
+        let mut seat = open_seat.borrow_mut();
+        match seat.open(id.clone(), opts) {
+            Err(ItemStanding(_)) => {
+                log(
+                    &open_events,
+                    format!("progress '{id}' dropped: that item is already open"),
+                );
+            }
+            Ok(ProgressOpen::Fresh) => {
+                log(&open_events, format!("progress '{id}' opened"));
+                report_progress(&open_events, &seat);
+            }
+            Ok(ProgressOpen::Replaced(prior)) => {
+                log(
+                    &open_events,
+                    format!("progress '{id}' replaced '{}' (one live item)", prior.id),
+                );
+                report_progress(&open_events, &seat);
+            }
+        }
+        Ok(())
+    })?;
+
+    let advance_events = events.clone();
+    let advance_seat = Rc::clone(seat);
+    let advance = lua.create_function(move |_lua, (id, by): (Value, Value)| {
+        let id = match progress_id(&id) {
+            Ok(id) => id,
+            Err(reason) => {
+                log(&advance_events, format!("progress advance {reason}"));
+                return Ok(());
+            }
+        };
+        // `by` defaults to 1; given, it is a positive whole number.
+        let by = if matches!(by, Value::Nil) {
+            1
+        } else {
+            let Some(count) = progress_count(&by) else {
+                log(
+                    &advance_events,
+                    format!("progress advance '{id}' rejected: by must be a positive whole number"),
+                );
+                return Ok(());
+            };
+            count
+        };
+        let mut seat = advance_seat.borrow_mut();
+        match seat.advance(&id, by) {
+            Err(ItemMissing(_)) => {
+                log(
+                    &advance_events,
+                    format!("progress advance '{id}' dropped: no item of that id is open"),
+                );
+            }
+            // An indeterminate item has nothing to advance: quiet,
+            // neither a line nor an event.
+            Ok(None) => {}
+            Ok(Some(_)) => report_progress(&advance_events, &seat),
+        }
+        Ok(())
+    })?;
+
+    let finish_events = events.clone();
+    let finish_seat = Rc::clone(seat);
+    let finish = lua.create_function(move |_lua, id: Value| {
+        let id = match progress_id(&id) {
+            Ok(id) => id,
+            Err(reason) => {
+                log(&finish_events, format!("progress finish {reason}"));
+                return Ok(());
+            }
+        };
+        let mut seat = finish_seat.borrow_mut();
+        match seat.finish(&id) {
+            Err(ItemMissing(_)) => {
+                log(
+                    &finish_events,
+                    format!("progress finish '{id}' dropped: no item of that id is open"),
+                );
+            }
+            Ok(()) => report_progress(&finish_events, &seat),
+        }
+        Ok(())
+    })?;
+
+    let progress = lua.create_table()?;
+    progress.set("open", open)?;
+    progress.set("advance", advance)?;
+    progress.set("finish", finish)?;
+    Ok(progress)
+}
+
+/// One whole-item report to the shell (progress-slot spec): the seat
+/// as it stands, an empty one included.
+fn report_progress(events: &Sender<HostEvent>, seat: &ProgressSeat) {
+    let _ = events.send(HostEvent::Progress {
+        item: seat.item().cloned(),
+    });
+}
+
+/// A progress verb's id argument (progress-slot spec): a UTF-8 string
+/// in the command slug's shape, the rule every script id follows. The
+/// error is the rest of the call's one log line, after
+/// `progress <verb> `.
+fn progress_id(id: &Value) -> Result<String, String> {
+    let Value::String(text) = id else {
+        return Err(format!(
+            "rejected: the id is of type {}, not string",
+            id.type_name()
+        ));
+    };
+    let Ok(text) = text.to_str() else {
+        return Err("rejected: the id is not UTF-8 text".to_owned());
+    };
+    let id: &str = &text;
+    if !valid_command_name(id) {
+        return Err(format!(
+            "'{id}' rejected: ids are lowercase slugs (letters, digits, hyphens) \
+             up to {MAX_COMMAND_NAME_LEN} characters"
+        ));
+    }
+    Ok(id.to_owned())
+}
+
+/// `dropterm.progress.open`'s options (progress-slot spec): the
+/// closed keyset `title`, `total`, `cancellable`, read off the Lua
+/// table itself. The serde bridge is not the reader here: it
+/// flattens a mixed table and nulls a non-finite number where the
+/// port must refuse both. An absent table is every default. The
+/// error is the rest of the call's one log line, after
+/// `progress open '<id>' `.
+fn progress_options(opts: Value) -> Result<ProgressOptions, String> {
+    if matches!(opts, Value::Nil) {
+        return Ok(ProgressOptions::default());
+    }
+    let Value::Table(table) = opts else {
+        return Err(format!(
+            "rejected: the options are a {}, not a table",
+            opts.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: the options would not read: {err}"))?;
+    let mut options = ProgressOptions::default();
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            return Err(format!(
+                "rejected: an option key is of type {}, not string",
+                key.type_name()
+            ));
+        };
+        let Ok(key) = key.to_str() else {
+            return Err("rejected: an option key is not UTF-8 text".to_owned());
+        };
+        let key: &str = &key;
+        match key {
+            "title" => {
+                let Value::String(title) = value else {
+                    return Err(format!(
+                        "rejected: the title is of type {}, not string",
+                        value.type_name()
+                    ));
+                };
+                let Ok(title) = title.to_str() else {
+                    return Err("rejected: the title is not UTF-8 text".to_owned());
+                };
+                if title.is_empty() {
+                    return Err("rejected: the title is empty".to_owned());
+                }
+                options.title = Some(title.to_string());
+            }
+            "total" => {
+                options.total = match value {
+                    Value::Nil => None,
+                    other => Some(progress_count(&other).ok_or_else(|| {
+                        "rejected: total must be a positive whole number".to_owned()
+                    })?),
+                };
+            }
+            "cancellable" => {
+                let Value::Boolean(flag) = value else {
+                    return Err(format!(
+                        "rejected: cancellable is of type {}, not boolean",
+                        value.type_name()
+                    ));
+                };
+                options.cancellable = flag;
+            }
+            other => {
+                return Err(format!(
+                    "rejected: unknown option '{other}' (title, total, cancellable)"
+                ));
+            }
+        }
+    }
+    Ok(options)
+}
+
+/// A Lua value as one of the item's positive whole counters: a Lua
+/// integer, or a float with no fraction (the `10.0` a computed total
+/// may arrive as) that fits `u32`. Anything else is `None`.
+fn progress_count(value: &Value) -> Option<u32> {
+    match value {
+        Value::Integer(count) => u32::try_from(*count).ok().filter(|count| *count > 0),
+        Value::Number(number) => {
+            // The cast truncates nothing by the check it feeds: the
+            // float is admitted only when it reads back as the cast's
+            // own value, which makes it a whole number in range.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "admitted only when it reads back as the cast's own value"
+            )]
+            let count = *number as u32;
+            #[expect(
+                clippy::float_cmp,
+                reason = "exactness is the test: a float passes only as the integer's own value"
+            )]
+            let exact = f64::from(count) == *number;
+            (count > 0 && exact).then_some(count)
+        }
+        _ => None,
+    }
 }
 
 /// A state verb's key argument (plugin-storage spec): a UTF-8 string
@@ -5470,6 +5781,10 @@ mod tests {
                         // each (SE3): a sync report, never a
                         // dispatch answer.
                         | HostEvent::StylesReset
+                        // The same births report the progress seat
+                        // empty (progress-slot spec), beside the
+                        // marker: a report, never a dispatch answer.
+                        | HostEvent::Progress { item: None }
                 ),
                 "a command dispatch has no reply arm: {event:?}"
             );
@@ -8123,6 +8438,348 @@ mod tests {
         assert!(
             !lines.iter().any(|line| line.contains("is not valid JSON")),
             "a value the port admits must never make the file unreadable: {lines:?}"
+        );
+    }
+
+    // --- the progress seat: the port and the birth (progress-slot
+    // spec, PG3) ---
+
+    /// The items the events carry, in arrival order: one per
+    /// `Progress` report, `None` for an emptied seat.
+    fn progress_items(events: &[HostEvent]) -> Vec<Option<ProgressItem>> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Progress { item } => Some(item.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The lines the events carry that speak of the progress seat.
+    fn progress_lines(events: &[HostEvent]) -> Vec<String> {
+        log_lines(events)
+            .into_iter()
+            .filter(|line| line.contains(": progress "))
+            .cloned()
+            .collect()
+    }
+
+    /// `deploy` as the spec's example opens it.
+    fn deploy_item() -> ProgressItem {
+        ProgressItem {
+            id: "deploy".to_owned(),
+            title: "Deploying".to_owned(),
+            total: Some(10),
+            done: 0,
+            cancellable: true,
+        }
+    }
+
+    /// Drain the spawn's own events first, the first birth's empty
+    /// seat report among them, so a test reads its handler's alone.
+    fn settle_birth(host: &LuaHost) {
+        emit(host, "wake");
+        let _ = events_until_quiet(host);
+    }
+
+    #[test]
+    fn the_progress_port_reports_the_whole_item_on_each_verb() {
+        let dir = TempDir::new("progress");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('deploy', function()\n\
+                   d.progress.open('deploy', {{ title = 'Deploying', total = 10, cancellable = true }})\n\
+                   d.progress.advance('deploy', 3)\n\
+                   d.progress.advance('deploy')\n\
+                   d.progress.advance('deploy', 50)\n\
+                   d.progress.finish('deploy')\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        settle_birth(&host);
+        emit(&host, "deploy");
+        let events = events_until_quiet(&host);
+        let item = |done: u32| {
+            Some(ProgressItem {
+                done,
+                ..deploy_item()
+            })
+        };
+        assert_eq!(
+            progress_items(&events),
+            [item(0), item(3), item(4), item(10), None],
+            "each change reports the whole item, an advance by default 1, the \
+             one past the total clamps, finish empties the seat: {events:?}"
+        );
+        // A good open is the one line the calls cost; advance and
+        // finish log nothing.
+        assert_eq!(
+            progress_lines(&events),
+            ["dropterm: plugins: progress 'deploy' opened".to_owned()],
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn each_bad_progress_shape_costs_one_line_and_no_event() {
+        let dir = TempDir::new("progress-bad");
+        script(
+            &dir,
+            "progress-bad.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   d.progress.open(7)\n\
+                   d.progress.open({{}})\n\
+                   d.progress.open('\\xff')\n\
+                   d.progress.open('Deploy')\n\
+                   d.progress.open('opts', 'Deploying')\n\
+                   d.progress.open('key', {{ colour = 'red' }})\n\
+                   d.progress.open('numkey', {{ [1] = 'x' }})\n\
+                   d.progress.open('title', {{ title = '' }})\n\
+                   d.progress.open('title-type', {{ title = 3 }})\n\
+                   d.progress.open('zero', {{ total = 0 }})\n\
+                   d.progress.open('fraction', {{ total = 2.5 }})\n\
+                   d.progress.open('negative', {{ total = -5 }})\n\
+                   d.progress.open('count', {{ total = 'ten' }})\n\
+                   d.progress.open('flag', {{ cancellable = 'yes' }})\n\
+                   d.progress.advance('ghost', 1)\n\
+                   d.progress.advance('ghost')\n\
+                   d.progress.finish('ghost')\n\
+                   d.progress.advance(9, 1)\n\
+                   d.progress.advance(nil, 0)\n\
+                   d.progress.advance(nil, 1.5)\n\
+                   d.progress.open('deploy', {{ total = 4.0 }})\n\
+                   d.progress.open('deploy', {{ total = 9 }})\n\
+                   d.progress.advance('deploy', 0)\n\
+                   d.progress.finish(nil)\n\
+                   d.progress.open('build')\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        settle_birth(&host);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        // Every bad call is one line, in call order, and nothing else
+        // speaks: a float with no fraction passes as a total.
+        let line = |text: &str| format!("dropterm: plugins: progress {text}");
+        let slug = format!(
+            "rejected: ids are lowercase slugs (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters",
+        );
+        let total = "rejected: total must be a positive whole number";
+        let unknown = "dropped: no item of that id is open";
+        let no_id = "rejected: the id is of type";
+        assert_eq!(
+            progress_lines(&events),
+            [
+                line(&format!("open {no_id} integer, not string")),
+                line(&format!("open {no_id} table, not string")),
+                line("open rejected: the id is not UTF-8 text"),
+                line(&format!("open 'Deploy' {slug}")),
+                line("open 'opts' rejected: the options are a string, not a table"),
+                line("open 'key' rejected: unknown option 'colour' (title, total, cancellable)"),
+                line("open 'numkey' rejected: an option key is of type integer, not string"),
+                line("open 'title' rejected: the title is empty"),
+                line("open 'title-type' rejected: the title is of type integer, not string"),
+                line(&format!("open 'zero' {total}")),
+                line(&format!("open 'fraction' {total}")),
+                line(&format!("open 'negative' {total}")),
+                line(&format!("open 'count' {total}")),
+                line("open 'flag' rejected: cancellable is of type string, not boolean"),
+                line(&format!("advance 'ghost' {unknown}")),
+                line(&format!("advance 'ghost' {unknown}")),
+                line(&format!("finish 'ghost' {unknown}")),
+                line(&format!("advance {no_id} integer, not string")),
+                line(&format!("advance {no_id} nil, not string")),
+                line(&format!("advance {no_id} nil, not string")),
+                line("'deploy' opened"),
+                line("'deploy' dropped: that item is already open"),
+                line("advance 'deploy' rejected: by must be a positive whole number"),
+                line(&format!("finish {no_id} nil, not string")),
+                line("'build' replaced 'deploy' (one live item)"),
+            ],
+            "{events:?}"
+        );
+        // An untitled, uncancelled item reads its id.
+        let plain = |id: &str, total: Option<u32>| {
+            Some(ProgressItem {
+                id: id.to_owned(),
+                title: id.to_owned(),
+                total,
+                done: 0,
+                cancellable: false,
+            })
+        };
+        assert_eq!(
+            progress_items(&events),
+            [plain("deploy", Some(4)), plain("build", None)],
+            "only the two good opens move the seat: {events:?}"
+        );
+    }
+
+    #[test]
+    fn advancing_an_indeterminate_item_costs_no_line_and_no_event() {
+        let dir = TempDir::new("progress-indeterminate");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   d.progress.open('deploy')\n\
+                   d.progress.advance('deploy')\n\
+                   d.progress.advance('deploy', 5)\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        settle_birth(&host);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            progress_items(&events),
+            [Some(ProgressItem {
+                title: "deploy".to_owned(),
+                total: None,
+                cancellable: false,
+                ..deploy_item()
+            })],
+            "the open reports; the two advances against no total report nothing: {events:?}"
+        );
+        assert_eq!(
+            progress_lines(&events),
+            ["dropterm: plugins: progress 'deploy' opened".to_owned()],
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn every_generation_birth_reports_the_empty_seat_and_names_a_standing_item_once() {
+        let dir = TempDir::new("progress-birth");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function() d.progress.open('deploy', {{ total = 10 }}) end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // The first birth: the empty seat rides beside the interpreter's
+        // marker, before any script loads, and nothing stood to name.
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let birth = events
+            .iter()
+            .position(|event| matches!(event, HostEvent::StylesReset))
+            .expect("the first birth's marker");
+        assert!(
+            matches!(&events[birth + 1], HostEvent::Progress { item: None }),
+            "the empty seat rides the first birth: {events:?}"
+        );
+        assert!(
+            progress_lines(&events).is_empty(),
+            "nothing stood at the first birth: {events:?}"
+        );
+
+        // An item stands across a dispatch boundary.
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            progress_items(&events),
+            [Some(ProgressItem {
+                title: "deploy".to_owned(),
+                cancellable: false,
+                ..deploy_item()
+            })]
+        );
+
+        // The reload: the next birth's marker leads, the empty seat
+        // rides beside it, and one line names the item that died with
+        // the old interpreter.
+        host.send(HostCommand::Reload);
+        let events = events_until_quiet(&host);
+        let birth = events
+            .iter()
+            .position(|event| matches!(event, HostEvent::StylesReset))
+            .expect("the reload's birth marker");
+        assert_eq!(
+            birth, 0,
+            "the reload's own events lead with the marker: {events:?}"
+        );
+        assert!(
+            matches!(&events[birth + 1], HostEvent::Progress { item: None }),
+            "the empty seat rides the reload's birth: {events:?}"
+        );
+        assert_eq!(
+            progress_lines(&events),
+            [
+                "dropterm: plugins: progress 'deploy' cleared: the interpreter was reloaded"
+                    .to_owned()
+            ],
+            "{events:?}"
+        );
+
+        // The reloaded script's handler opens onto a fresh seat.
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(progress_items(&events).len(), 1, "{events:?}");
+    }
+
+    #[test]
+    fn a_hard_cap_teardown_clears_the_seat_the_same_way() {
+        let dir = TempDir::new("progress-hard-cap");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('runaway', function()\n\
+                   d.progress.open('deploy', {{ total = 10 }})\n\
+                   while true do end\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "runaway");
+        // The phase's last line ends the wait: the quiet-window drain
+        // cannot bridge the silence between the two bounds.
+        let first = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("ran past the hard cap")),
+            LONG_WAIT,
+        );
+        assert!(
+            first
+                .iter()
+                .any(|event| matches!(event, HostEvent::Progress { item: Some(_) })),
+            "the item stood in the dying generation: {first:?}"
+        );
+        let rest = events_until_quiet(&host);
+        assert!(
+            matches!(rest.first(), Some(HostEvent::StylesReset)),
+            "the teardown's birth marker leads: {rest:?}"
+        );
+        assert!(
+            matches!(rest.get(1), Some(HostEvent::Progress { item: None })),
+            "the empty seat rides the teardown's birth: {rest:?}"
+        );
+        let mut events = first;
+        events.extend(rest);
+        assert_eq!(
+            progress_lines(&events),
+            [
+                "dropterm: plugins: progress 'deploy' opened".to_owned(),
+                "dropterm: plugins: progress 'deploy' cleared: the interpreter was reloaded"
+                    .to_owned()
+            ],
+            "{events:?}"
         );
     }
 }

@@ -739,6 +739,11 @@ pub(crate) struct Shell {
     /// the 3 s window passes, a successful paste clears it early
     /// with its row.
     status_paste_refusal: Option<(dropterm::core::status::PasteRefusal, Instant)>,
+    /// The script progress seat's last report (progress-slot spec):
+    /// the item the host says stands, `None` while none does. The
+    /// drain stores it and the band's next refresh lays it; the shell
+    /// never computes progress of its own.
+    script_progress: Option<dropterm::core::status::ProgressItem>,
     /// The band's interaction machine (gn-4): the cursor's
     /// band-local rest — the hover tint's, the tips', and the
     /// reveal's one input — and the laid-row snapshot the last
@@ -1216,6 +1221,7 @@ impl Shell {
             band_font,
             status_copied: None,
             status_paste_refusal: None,
+            script_progress: None,
             status_hover: None,
             status_rows: None,
             status_hover_fingerprint: None,
@@ -6488,6 +6494,13 @@ impl Shell {
                     self.output_channels.clear(&plugin, &name);
                     cx.notify();
                 }
+                // The progress seat's whole report (progress-slot
+                // spec): stored as it came, an empty one included, and
+                // the band's next refresh lays it.
+                dropterm::core::lua_host::HostEvent::Progress { item } => {
+                    self.script_progress = item;
+                    cx.notify();
+                }
                 dropterm::core::lua_host::HostEvent::PanelViewsSync { views } => {
                     self.note_panel_views(views, cx);
                 }
@@ -6644,9 +6657,15 @@ impl Shell {
         let Some(pane) = self.active_pane() else {
             // The script overlay rides even the paneless floor: the
             // segments are the session's, not a pane's
-            // (status-segments spec).
+            // (status-segments spec). The script progress item is the
+            // session's the same way (progress-slot spec), under its
+            // own key.
             self.status = StatusSegments {
                 script: self.status_scripts.render(),
+                script_progress: toggles
+                    .script_progress
+                    .then(|| self.script_progress.clone())
+                    .flatten(),
                 ..StatusSegments::default()
             };
             return;
@@ -6807,7 +6826,9 @@ impl Shell {
             missed_activity,
             attention_red,
             attention_bright_red,
-            script_progress: None,
+            // The host's last progress report (progress-slot spec):
+            // a store, never a gather; the resolver gates it on its key.
+            script_progress: self.script_progress.as_ref(),
         };
         let mut resolved = status::resolve_segments(&inputs, toggles);
         // The script segments' overlay (status-segments spec): the
@@ -12839,6 +12860,117 @@ mod tests {
                 )),
             }],
             "a real reply must land in the band state through the drain and the refresh overlay"
+        );
+    }
+
+    #[gpui::test]
+    fn the_drain_stores_the_script_progress_item_and_the_band_carries_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("progress");
+        std::fs::create_dir_all(dir.0.join("plugins").join("deploy")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("deploy").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('go', function() d.progress.open('deploy', { title = 'Deploying', total = 10 }) end)\n\
+             d.on('stop', function() d.progress.finish('deploy') end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let send = |event: &str, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                shell.update(cx, |shell, _| {
+                    shell
+                        .lua_host
+                        .send(dropterm::core::lua_host::HostCommand::Emit {
+                            event: event.to_owned(),
+                            payload: serde_json::json!({}),
+                        });
+                });
+            });
+        };
+        // Drain until the stored item answers a predicate, or the
+        // deadline passes: the host thread works off its own clock.
+        let settle = |want: fn(Option<&dropterm::core::status::ProgressItem>) -> bool,
+                      cx: &mut gpui::TestAppContext| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let stored = cx.update(|cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.drain_lua_host(cx);
+                        shell.script_progress.clone()
+                    })
+                });
+                if want(stored.as_ref()) || Instant::now() >= deadline {
+                    return stored;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let item = dropterm::core::status::ProgressItem {
+            id: "deploy".to_owned(),
+            title: "Deploying".to_owned(),
+            total: Some(10),
+            done: 0,
+            cancellable: false,
+        };
+
+        // Open: the drain stores the whole item, and the refresh lays
+        // it into the band's state.
+        send("go", cx);
+        assert_eq!(
+            settle(|item| item.is_some_and(|item| item.id == "deploy"), cx),
+            Some(item.clone()),
+            "the drain must store the host's whole item"
+        );
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        let laid = cx.update(|cx| shell.read(cx).status.script_progress.clone());
+        assert_eq!(
+            laid,
+            Some(item.clone()),
+            "the band's inputs must carry the stored item through the refresh"
+        );
+
+        // Key off: the host's item still lands in the shell, and the
+        // band computes nothing for it.
+        send("stop", cx);
+        assert_eq!(
+            settle(|item| item.is_none(), cx),
+            None,
+            "finish empties the seat"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.status_bar_show_script_progress = false;
+            });
+        });
+        send("go", cx);
+        assert_eq!(
+            settle(|item| item.is_some_and(|item| item.id == "deploy"), cx),
+            Some(item.clone()),
+            "key off, the host's item is still tracked"
+        );
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).status.script_progress.clone()),
+            None,
+            "key off, the band's state never carries it"
+        );
+
+        // A reload with the item standing: the birth's empty report
+        // clears the shell's item through the same drain.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        assert_eq!(
+            settle(|item| item.is_none(), cx),
+            None,
+            "a chip never outlives the interpreter that opened it"
         );
     }
 
