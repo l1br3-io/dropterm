@@ -2591,9 +2591,12 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
         Action::Activate { handle } => {
             // The plain strategy's focus-on-show: the platform's
             // activation ask (the xdg-activation token path on
-            // wayland). Whether a compositor honors it from a
-            // D-Bus-forwarded toggle is Task 3's investigation —
-            // this arm makes the ask, loudly.
+            // wayland). Whether the compositor grants focus is its own
+            // policy: GNOME gives a custom-shortcut launch no token to
+            // forward, and mutter focuses a new normal window under its
+            // default `focus-new-windows='smart'`, while `strict`
+            // downgrades this ask to an attention banner. The docs say
+            // the window may need a click; this arm makes the ask.
             let window = shell.read(cx).executor.window_of(handle);
             let _ = window.update(cx, |_, window, _| window.activate_window());
             println!(
