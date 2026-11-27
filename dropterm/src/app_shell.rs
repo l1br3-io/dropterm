@@ -685,6 +685,22 @@ pub(crate) struct Shell {
     /// The drawer's tabs (gpui-tabs Task 1): plain records through
     /// core's model — the strip renders from this list.
     tabs: tab_bar::TabList,
+    /// The summon hotkey's shell-side wiring (macos-hotkey mh-3):
+    /// the registrar the echo path re-registers through, the fired
+    /// events the pump drains into the dispatch funnel, the state
+    /// the drawer's field reads, and the spec the standing chord was
+    /// registered under. `None`/`Inert` until boot arms them — the
+    /// test scaffolds run without a registrar, and Linux compiles
+    /// none of it (the compositor's external binding stays the
+    /// summon path).
+    #[cfg(target_os = "macos")]
+    hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
+    #[cfg(target_os = "macos")]
+    hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
+    #[cfg(target_os = "macos")]
+    hotkey_state: dropterm::core::hotkey::RegistrationState,
+    #[cfg(target_os = "macos")]
+    hotkey_applied: Option<String>,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
     /// (each pane renders into whatever surface the executor maps it
@@ -1340,6 +1356,14 @@ impl Shell {
             machine: SurfaceMachine::default(),
             #[cfg(target_os = "linux")]
             mode,
+            #[cfg(target_os = "macos")]
+            hotkey_registrar: None,
+            #[cfg(target_os = "macos")]
+            hotkey_events: None,
+            #[cfg(target_os = "macos")]
+            hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
+            #[cfg(target_os = "macos")]
+            hotkey_applied: None,
             executor,
             inputs,
             tabs,
@@ -2064,6 +2088,32 @@ impl Shell {
         }
     }
 
+    /// The summon key's fired events (macos-hotkey mh-3), drained
+    /// beside the verbs: every event is one press of the standing
+    /// chord (the manager holds only ours), and each maps onto the
+    /// same dispatch funnel the forwarded verb uses — no parallel
+    /// show/hide path exists to drift. Each press toggles, so a
+    /// fast double-press hides again exactly as the user means it.
+    #[cfg(target_os = "macos")]
+    fn hotkey_fire_tick(
+        &mut self,
+        cx: &mut Context<Self>,
+        actions: &mut Vec<Action>,
+        tab_verbs: &mut Vec<cli::Action>,
+    ) {
+        let Some(events) = &self.hotkey_events else {
+            return;
+        };
+        let mut fired = 0;
+        while events.try_recv().is_ok() {
+            fired += 1;
+        }
+        for _ in 0..fired {
+            println!("dropterm: the summon key fired -> toggle");
+            self.dispatch(cx, cli::Action::Toggle, actions, tab_verbs);
+        }
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
         self.tick_system_mode();
@@ -2108,6 +2158,10 @@ impl Shell {
         while let Ok(action) = self.verbs.try_recv() {
             self.dispatch(cx, action, &mut actions, &mut tab_verbs);
         }
+        // The summon key's fired events (macos-hotkey mh-3), drained
+        // beside the verbs.
+        #[cfg(target_os = "macos")]
+        self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
         // The tray's activations (tray Task T3), drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the
@@ -2432,6 +2486,32 @@ impl Shell {
     /// reload, recompute the decision inputs, and reshape the live
     /// surface if the geometry actually changed (the machine's own
     /// guards defer while a drag is armed or a slide animates).
+    /// The summon key's registration attempt (macos-hotkey mh-3):
+    /// the registrar applies the spec, the pure mapping lands the
+    /// outcome in the drawer's state, and both sides of the verdict
+    /// log loudly. Boot's first registration and every echo-driven
+    /// re-registration ride this one path.
+    #[cfg(target_os = "macos")]
+    fn reregister_hotkey(&mut self, spec: &str) {
+        let Some(registrar) = &self.hotkey_registrar else {
+            return;
+        };
+        let outcome = registrar
+            .lock()
+            .expect("the hotkey registrar never poisons")
+            .apply(spec);
+        self.hotkey_state = dropterm::core::hotkey::registration_state(spec, &outcome);
+        match outcome {
+            Ok(()) => {
+                self.hotkey_applied = Some(spec.to_string());
+                println!("dropterm: summon hotkey registered: {spec}");
+            }
+            Err(reason) => {
+                println!("dropterm: summon hotkey refused ({spec}): {reason}");
+            }
+        }
+    }
+
     fn drain_config_changes(&mut self, actions: &mut Vec<Action>) {
         let mut signaled = false;
         while self.config_changes.try_recv().is_ok() {
@@ -2456,6 +2536,16 @@ impl Shell {
     /// aim the reload at a scratch store, never the real one.
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
+        // The summon key's live re-registration (macos-hotkey mh-3):
+        // an edited `hotkey` unregisters the standing chord and
+        // registers the new one before the echo's other stages run.
+        // A refusal (the key taken, a parse miss) surfaces in the
+        // drawer's field; the CLI verbs keep working regardless.
+        #[cfg(target_os = "macos")]
+        if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
+            let spec = config.hotkey.clone();
+            self.reregister_hotkey(&spec);
+        }
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -10218,6 +10308,22 @@ pub(crate) fn boot(
         );
         let output = primary.usable.size;
         shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
+        // The summon key's boot arm (macos-hotkey mh-3): the registrar
+        // is created here — the run callback's main thread, where the
+        // manager's Carbon handler lands on the application event
+        // target GPUI's NSApp loop services — the fired-key handler
+        // feeds the pump's queue, and the config's chord registers
+        // before the first frame. Refusals surface in the drawer's
+        // field; the verbs keep working regardless.
+        let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
+        crate::hotkey::install_event_handler(hotkey_wake);
+        let registrar = Arc::new(std::sync::Mutex::new(crate::hotkey::HotkeyRegistrar::boot()));
+        shell.update(cx, |shell, _| {
+            shell.hotkey_registrar = Some(Arc::clone(&registrar));
+            shell.hotkey_events = Some(hotkey_events);
+            let spec = shell.config.hotkey.clone();
+            shell.reregister_hotkey(&spec);
+        });
     }
     // Window mode's retained output: display metadata stands in for
     // the measuring pass (spec open question 3's ruling — no
