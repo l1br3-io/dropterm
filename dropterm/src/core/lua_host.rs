@@ -2044,12 +2044,18 @@ fn set_refusal(plugin: &str, key: &str, reason: impl fmt::Display) -> String {
     format!("state set rejected for '{plugin}' ('{key}'): {reason}")
 }
 
-/// The most tables one state value may nest (plugin-storage spec): the
-/// serde bridge's own limit, pinned by `the_bridge_caps_nesting_at_128_tables`.
-/// The walk below checks it first, so a value the bridge would refuse
-/// for its depth costs the same one line — and the walk, which
-/// recurses once per table, never runs deeper than the bridge would.
-const MAX_STATE_DEPTH: usize = 128;
+/// The most tables one state value may nest (plugin-storage spec):
+/// what the state file can hold and still read back. The file wraps
+/// every value in two objects of its own — the store's and the
+/// plugin's — and the JSON reader stops at its 128th nested
+/// container, so a value may nest 125 tables. The bridge would carry
+/// three more; one of those lands on disk and makes the next launch
+/// read the whole file as malformed, every plugin's state with it. So
+/// the walk refuses it first, and the walk itself, which recurses
+/// once per table, stays well inside the host thread's stack. Pinned
+/// by the round trip at the cap:
+/// `a_value_at_the_nesting_cap_round_trips_through_the_file_and_one_deeper_is_refused`.
+const MAX_STATE_DEPTH: usize = 125;
 
 /// Why a Lua value sits outside the state vocabulary
 /// (plugin-storage spec): each is the one line its `set` costs.
@@ -7851,6 +7857,69 @@ mod tests {
         assert!(
             !state_file(&root).exists(),
             "a unit that wrote nothing costs no write: {lines:?}"
+        );
+    }
+
+    /// The nesting cap is what the file can hold: a value at the cap
+    /// round-trips through the disk and a relaunch, and one table
+    /// deeper is refused before it can make the file unreadable.
+    #[test]
+    fn a_value_at_the_nesting_cap_round_trips_through_the_file_and_one_deeper_is_refused() {
+        let root = TempDir::new("state-depth");
+        let plugins = state_plugins(&root);
+        script_in(
+            &plugins,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 local function nested(depth)\n\
+                   local t = 'bottom'\n\
+                   for _ = 1, depth do t = {{t}} end\n\
+                   return t\n\
+                 end\n\
+                 d.command('put', 'Put nested values', function()\n\
+                   d.state.set('at-cap', nested({cap}))\n\
+                   d.state.set('one-deeper', nested({deeper}))\n\
+                 end)\n\
+                 d.command('take', 'Read it back', function()\n\
+                   local value = d.state.get('at-cap')\n\
+                   local depth = 0\n\
+                   while type(value) == 'table' do depth = depth + 1; value = value[1] end\n\
+                   print('the depth', depth, value)\n\
+                   print('one deeper', d.state.get('one-deeper'))\n\
+                 end)",
+                cap = MAX_STATE_DEPTH,
+                deeper = MAX_STATE_DEPTH + 1,
+            ),
+        );
+
+        let host = LuaHost::new(&plugins);
+        run(&host, "put");
+        let mut lines = logs_until_quiet(&host);
+        // Quit, and relaunch over the same plugins dir: the file must
+        // read back whole, the deep value inside it.
+        drop(host);
+        let host = LuaHost::new(&plugins);
+        run(&host, "take");
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            state_refusals(&lines),
+            [format!(
+                "state set rejected for 'toolkit' ('one-deeper'): a value may nest at most {MAX_STATE_DEPTH} tables deep"
+            )],
+            "one table deeper than the cap is refused, at its one line: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            [
+                format!("the depth\t{MAX_STATE_DEPTH}\tbottom"),
+                "one deeper\tnil".to_owned(),
+            ],
+            "the value at the cap comes back from the file as deep as it went in: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("is not valid JSON")),
+            "a value the port admits must never make the file unreadable: {lines:?}"
         );
     }
 }
