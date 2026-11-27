@@ -469,11 +469,13 @@ impl TerminalPane {
             }
             TermEvent::ClipboardStore(kind, text) => {
                 // OSC 52 store: a program copying out (tmux's copy
-                // mode, ssh forwarding) — the copy-while-unfocused
-                // class by nature, so it rides data-control, which
-                // needs neither focus nor serial. The paste cap rides
-                // every clipboard payload (ra-3): a remote pushing
-                // past it is dropped, logged, never served.
+                // mode, ssh forwarding), the copy-while-unfocused
+                // class by nature. The seam picks the road by backend:
+                // data-control on Wayland, which needs neither focus
+                // nor serial; GPUI on X11, which gates nothing. The
+                // paste cap rides every clipboard payload (ra-3): a
+                // remote pushing past it is dropped, logged, never
+                // served.
                 let primary = kind == alacritty_terminal::term::ClipboardType::Selection;
                 if let Some(refusal) = clipboard::classify_read(text.len()) {
                     println!(
@@ -485,7 +487,7 @@ impl TerminalPane {
                         "dropterm: osc52 store {} bytes (primary={primary})",
                         text.len()
                     );
-                    clipboard::write_data_control(text, primary);
+                    clipboard::write(text, primary, false, cx);
                 }
             }
             TermEvent::ClipboardLoad(kind, format) => {
@@ -620,14 +622,14 @@ impl TerminalPane {
     }
 
     /// An OSC 52 load's answer: read the asked selection (the
-    /// regular clipboard synchronously through GPUI, the primary
-    /// selection through one background data-control read), apply
-    /// the engine's format closure, and land the reply in the
-    /// asking PTY — an empty clipboard still answers, formatted,
-    /// never silence (the clipboard-ownership spec's row). An
-    /// over-cap clipboard answers nothing: the reply would feed the
-    /// whole payload into the PTY, and the paste cap rides every
-    /// clipboard payload (ra-3).
+    /// regular clipboard synchronously through GPUI; the primary
+    /// selection through GPUI on this thread on X11, or through one
+    /// background data-control read on Wayland), apply the engine's
+    /// format closure, and land the reply in the asking PTY — an
+    /// empty clipboard still answers, formatted, never silence (the
+    /// clipboard-ownership spec's row). An over-cap clipboard answers
+    /// nothing: the reply would feed the whole payload into the PTY,
+    /// and the paste cap rides every clipboard payload (ra-3).
     fn load_clipboard_reply(
         &mut self,
         primary: bool,
@@ -646,26 +648,43 @@ impl TerminalPane {
             terminal.needs_update = true;
             return;
         }
-        let terminal = Arc::clone(&self.terminal);
+        if clipboard::read_rides_gpui(clipboard::backend(), true) {
+            if self.land_primary_clipboard_reply(clipboard::read_primary(cx), &format) {
+                cx.notify();
+            }
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let data = cx
                 .background_executor()
                 .spawn(async move { clipboard::read_primary_blocking() })
                 .await;
-            let _ = this.update(cx, |_pane, cx| {
-                if clipboard::classify_read(data.as_ref().map_or(0, String::len)).is_some() {
-                    println!("dropterm: osc52 load reply refused — primary over the paste cap");
-                    return;
+            let _ = this.update(cx, |pane, cx| {
+                if pane.land_primary_clipboard_reply(data, &format) {
+                    cx.notify();
                 }
-                let reply = format(&data.unwrap_or_default()).into_bytes();
-                let mut terminal = terminal.lock().expect("engine lock");
-                terminal.input_no_scroll(reply);
-                terminal.needs_update = true;
-                drop(terminal);
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The primary half of an OSC 52 load's answer, on either road:
+    /// the loaded text under the paste cap, formatted, into the asking
+    /// PTY. Answers whether a reply landed; over the cap none does.
+    fn land_primary_clipboard_reply(
+        &self,
+        data: Option<String>,
+        format: &std::sync::Arc<dyn Fn(&str) -> String + Sync + Send>,
+    ) -> bool {
+        if clipboard::classify_read(data.as_ref().map_or(0, String::len)).is_some() {
+            println!("dropterm: osc52 load reply refused — primary over the paste cap");
+            return false;
+        }
+        let reply = format(&data.unwrap_or_default()).into_bytes();
+        let mut terminal = self.terminal.lock().expect("engine lock");
+        terminal.input_no_scroll(reply);
+        terminal.needs_update = true;
+        true
     }
 
     /// The reveal arm for the Wakeup point (suggest-delay spec, the
@@ -941,11 +960,12 @@ impl TerminalPane {
         .detach();
     }
 
-    /// The copy actions' shared body: the selection out of the
-    /// engine, the regular write through GPUI's clipboard (the chord
-    /// just landed in the focused pane, so focus plus input serial
-    /// hold by construction — check 8's ruling), the primary write
-    /// through data-control (no GPUI API).
+    /// The copy actions' shared body: the selection out of the engine,
+    /// one write through the seam, which picks the road by backend.
+    /// The chord just landed in the focused pane, so on Wayland the
+    /// regular write satisfies GPUI's focus-plus-serial gate by
+    /// construction (check 8's ruling), and the primary write takes
+    /// data-control, which needs neither. On X11 both ride GPUI.
     fn copy_selection(&mut self, primary: bool, cx: &mut Context<Self>) {
         let text = {
             let terminal = self.terminal.lock().expect("engine lock");
@@ -1090,11 +1110,12 @@ impl TerminalPane {
         }
     }
 
-    /// The text half of a paste action: the capped read — regular
-    /// through GPUI, primary through one background data-control
-    /// read — then the engine paste, the image road on silence, the
-    /// band's verdict chip on refusal (ra-3: text offers carry the
-    /// paste cap images already had).
+    /// The text half of a paste action: the capped read, then the
+    /// engine paste, the image road on silence, the band's verdict
+    /// chip on refusal (ra-3: text offers carry the paste cap images
+    /// already had). The regular read is GPUI's on either backend.
+    /// The primary read's road is the backend's: GPUI on this thread
+    /// on X11, one background data-control read on Wayland.
     fn paste_text_action(&mut self, primary: bool, cx: &mut Context<Self>) {
         if !primary {
             match clipboard::read_text_capped(cx) {
@@ -1122,46 +1143,50 @@ impl TerminalPane {
             }
             return;
         }
-        // The primary selection has no GPUI API: one data-control
-        // read off the UI thread, then the same engine paste.
+        // The primary read's road is the backend's (the method's doc).
+        if clipboard::read_rides_gpui(clipboard::backend(), true) {
+            println!("dropterm: pane action PastePrimary — GPUI read on this thread");
+            self.paste_primary_text_outcome(clipboard::read_primary_text_capped_gpui(cx), cx);
+            return;
+        }
         println!("dropterm: pane action PastePrimary — data-control read");
-        let terminal = Arc::clone(&self.terminal);
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
                 .spawn(async move { clipboard::read_primary_text_capped() })
                 .await;
-            match read {
-                clipboard::TextRead::Text(text) => {
-                    let _ = this.update(cx, |pane, cx| {
-                        println!(
-                            "dropterm: paste primary — {} bytes through the engine's paste",
-                            text.len()
-                        );
-                        let mut engine = terminal.lock().expect("engine lock");
-                        engine.paste(&text);
-                        engine.needs_update = true;
-                        drop(engine);
-                        if let Some(signals) = &pane.shell_signals {
-                            let _ = signals.send(PaneSignal::TextPasted);
-                        }
-                        cx.notify();
-                    });
-                }
-                clipboard::TextRead::None => {
-                    let _ = this.update(cx, |pane, cx| pane.paste_clipboard_image(true, cx));
-                }
-                clipboard::TextRead::Refused(refusal) => {
-                    println!("dropterm: paste primary text refused — {refusal:?}");
-                    let _ = this.update(cx, |pane, _| {
-                        if let Some(signals) = &pane.shell_signals {
-                            let _ = signals.send(PaneSignal::PasteRefused(refusal));
-                        }
-                    });
-                }
-            }
+            let _ = this.update(cx, |pane, cx| pane.paste_primary_text_outcome(read, cx));
         })
         .detach();
+    }
+
+    /// What a primary paste does with its read, on either road: the
+    /// text through the engine's paste, the image road on silence,
+    /// the band's refusal chip on a refusal.
+    fn paste_primary_text_outcome(&mut self, read: clipboard::TextRead, cx: &mut Context<Self>) {
+        match read {
+            clipboard::TextRead::Text(text) => {
+                println!(
+                    "dropterm: paste primary — {} bytes through the engine's paste",
+                    text.len()
+                );
+                let mut engine = self.terminal.lock().expect("engine lock");
+                engine.paste(&text);
+                engine.needs_update = true;
+                drop(engine);
+                if let Some(signals) = &self.shell_signals {
+                    let _ = signals.send(PaneSignal::TextPasted);
+                }
+                cx.notify();
+            }
+            clipboard::TextRead::None => self.paste_clipboard_image(true, cx),
+            clipboard::TextRead::Refused(refusal) => {
+                println!("dropterm: paste primary text refused — {refusal:?}");
+                if let Some(signals) = &self.shell_signals {
+                    let _ = signals.send(PaneSignal::PasteRefused(refusal));
+                }
+            }
+        }
     }
 
     /// One matched action through the pane — the terminal-view

@@ -159,6 +159,10 @@ fn main() {
     // strategy the executor runs under.
     let surface_mode = startup::surface_mode_or_exit();
     println!("{}", boot_line(surface_mode));
+    // The clipboard seam learns its backend here, once, from the same
+    // verdict and before any pane exists, so no copy or paste can run
+    // under the wrong one.
+    terminal::clipboard::set_backend(terminal::clipboard::Backend::for_verdict(surface_mode));
 
     // The control bus's launch half: on a throwaway connection decide
     // whether this launch is the instance (the ownership itself is
