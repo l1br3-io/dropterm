@@ -1744,7 +1744,7 @@ fn reopening_the_standing_id_is_refused_and_leaves_it_untouched() {
             cancellable: true,
         },
     );
-    assert_eq!(refused, Err(ProgressRefusal::Standing("deploy".to_owned())));
+    assert_eq!(refused, Err(ItemStanding("deploy".to_owned())));
     assert_eq!(
         seat.item(),
         standing.as_ref(),
@@ -1777,7 +1777,7 @@ fn opening_another_id_replaces_the_standing_item_and_reports_it() {
     assert_eq!(seat.item().map(|item| item.id.as_str()), Some("build"));
     assert_eq!(
         seat.advance("deploy", 1),
-        Err(ProgressRefusal::Unknown("deploy".to_owned())),
+        Err(ItemMissing("deploy".to_owned())),
         "the replaced id no longer addresses anything"
     );
 }
@@ -1797,7 +1797,7 @@ fn advancing_an_indeterminate_item_is_a_quiet_no_op() {
 
 #[test]
 fn an_unknown_id_is_refused_by_advance_and_by_finish() {
-    let unknown = ProgressRefusal::Unknown("deploy".to_owned());
+    let unknown = ItemMissing("deploy".to_owned());
     let mut seat = ProgressSeat::default();
     assert_eq!(
         seat.advance("deploy", 1),
