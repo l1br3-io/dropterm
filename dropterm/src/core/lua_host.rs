@@ -3546,9 +3546,12 @@ mod tests {
             "each good call opens one dialog, nothing else on the channel: {events:?}"
         );
         assert_eq!(specs[0].title, "Build finished");
-        assert_eq!(specs[0].buttons.len(), 2);
+        let crate::core::slots::DialogKind::Buttons(buttons) = &specs[0].kind else {
+            panic!("a table with no kind word is the button dialog");
+        };
+        assert_eq!(buttons.len(), 2);
         assert_eq!(
-            specs[0].buttons[0].class,
+            buttons[0].class,
             Some("accent".to_owned()),
             "the accent class parses"
         );
@@ -3599,6 +3602,109 @@ mod tests {
             "the 'label' key",
             "share the id 'a'",
             "the 'title' key",
+        ];
+        for shape in expected {
+            assert_eq!(
+                lines.iter().filter(|line| line.contains(shape)).count(),
+                1,
+                "'{shape}' costs exactly one line: {lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dialog_port_opens_the_input_and_pick_kinds() {
+        use crate::core::slots::{DialogItem, DialogKind, DialogSpec};
+        let dir = TempDir::new("dialog-kinds");
+        script(
+            &dir,
+            "dialog-kinds.lua",
+            &format!(
+                "{PORT}\n\
+                 d.dialog {{ kind = 'input', title = 'New branch', placeholder = 'feature/…', request_id = 'new-branch' }}\n\
+                 d.dialog {{ kind = 'pick', title = 'Deploy where?', items = {{ {{ id = 'staging', label = 'Staging' }}, {{ id = 'prod', label = 'Production', class = 'danger' }} }}, request_id = 'pick-target' }}"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let specs: Vec<DialogSpec> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OpenDialog { spec } => Some(spec.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            specs.len(),
+            2,
+            "each kind opens one dialog, nothing else on the channel: {events:?}"
+        );
+        assert_eq!(specs[0].request_id.as_deref(), Some("new-branch"));
+        assert_eq!(
+            specs[0].kind,
+            DialogKind::Input {
+                placeholder: Some("feature/…".to_owned()),
+                value: None,
+            }
+        );
+        assert_eq!(specs[1].request_id.as_deref(), Some("pick-target"));
+        assert_eq!(
+            specs[1].kind,
+            DialogKind::Pick {
+                items: vec![
+                    DialogItem {
+                        id: "staging".to_owned(),
+                        label: "Staging".to_owned(),
+                        class: None,
+                        style: Vec::new(),
+                    },
+                    DialogItem {
+                        id: "prod".to_owned(),
+                        label: "Production".to_owned(),
+                        class: Some("danger".to_owned()),
+                        style: Vec::new(),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn each_bad_input_or_pick_shape_costs_one_line_and_opens_nothing() {
+        let dir = TempDir::new("dialog-kinds-bad");
+        script(
+            &dir,
+            "dialog-kinds-bad.lua",
+            &format!(
+                "{PORT}\n\
+                 d.dialog {{ kind = 'text', title = 'Not a kind' }}\n\
+                 d.dialog {{ kind = 'input', title = 'Buttons on an input', buttons = {{ {{ id = 'ok', label = 'OK' }} }} }}\n\
+                 d.dialog {{ kind = 'pick', title = 'No items', items = {{}} }}\n\
+                 d.dialog {{ kind = 'pick', title = 'Dup', items = {{ {{ id = 'a', label = 'A' }}, {{ id = 'a', label = 'B' }} }} }}\n\
+                 d.dialog {{ kind = 'input', title = 'Good' }}"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let opened = events
+            .iter()
+            .filter(|event| matches!(event, HostEvent::OpenDialog { .. }))
+            .count();
+        assert_eq!(opened, 1, "only the good shape opens: {events:?}");
+        let lines: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(line.clone()),
+                _ => None,
+            })
+            .collect();
+        let expected = [
+            "is neither 'input' nor 'pick'",
+            "unknown key 'buttons'",
+            "0 items",
+            "share the id 'a'",
         ];
         for shape in expected {
             assert_eq!(

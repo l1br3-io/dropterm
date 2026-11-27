@@ -3558,6 +3558,8 @@ impl Shell {
                         slot: "dialog".to_owned(),
                         element_id: button_id.to_owned(),
                         kind: "press".to_owned(),
+                        request_id: None,
+                        value: None,
                     });
                     shell.close_dialog(cx);
                 });
@@ -3572,6 +3574,8 @@ impl Shell {
                         slot: "dialog".to_owned(),
                         element_id: String::new(),
                         kind: "dismiss".to_owned(),
+                        request_id: None,
+                        value: None,
                     });
                     shell.close_dialog(cx);
                 });
