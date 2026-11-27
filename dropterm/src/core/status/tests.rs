@@ -64,6 +64,7 @@ fn inputs<'a>() -> StatusInputs<'a> {
         missed_activity: false,
         attention_red: None,
         attention_bright_red: None,
+        script_progress: None,
     }
 }
 
@@ -2064,5 +2065,72 @@ fn copy_all_carries_the_chip_s_value_in_row_order() {
         copy_all_text(&segments),
         "+125% Deploying 30% 14:32",
         "the chip's value sits where its seat does, after the zoom's"
+    );
+}
+
+#[test]
+fn the_resolver_copies_the_item_only_under_its_toggle() {
+    let item = ProgressItem {
+        done: 3,
+        ..deploy_item()
+    };
+    let mut standing = inputs();
+    standing.script_progress = Some(&item);
+    let shown = resolve_segments(&standing, toggles());
+    assert_eq!(
+        shown.script_progress,
+        Some(item.clone()),
+        "shown: the whole item"
+    );
+
+    // Key off: hidden and absent are the same None.
+    let mut hidden = toggles();
+    hidden.script_progress = false;
+    let hidden = resolve_segments(&standing, hidden);
+    assert_eq!(hidden.script_progress, None);
+    assert_eq!(resolve_segments(&inputs(), toggles()).script_progress, None);
+}
+
+#[test]
+fn key_off_no_row_lays_and_nothing_of_the_item_is_computed() {
+    let item = ProgressItem {
+        done: 3,
+        ..deploy_item()
+    };
+    let mut standing = inputs();
+    standing.script_progress = Some(&item);
+    let mut hidden = toggles();
+    hidden.script_progress = false;
+    let segments = resolve_segments(&standing, hidden);
+
+    // Every text the band asks to measure: with the key off, the
+    // item's display is never built to be one of them.
+    let measured: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+    let measure = |text: &str| {
+        measured.borrow_mut().push(text.to_owned());
+        script_measure(text)
+    };
+    let vm = band_vm(
+        &segments,
+        2000.0,
+        &measure,
+        None,
+        None,
+        None,
+        &fixture_engine(),
+    );
+    assert!(
+        vm.rows
+            .iter()
+            .all(|row| row.id != SegmentId::ScriptProgress),
+        "no row lays"
+    );
+    assert!(
+        measured
+            .borrow()
+            .iter()
+            .all(|text| !text.contains("Deploying")),
+        "nothing of the item is computed: {:?}",
+        measured.borrow()
     );
 }

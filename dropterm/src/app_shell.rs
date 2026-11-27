@@ -6807,6 +6807,7 @@ impl Shell {
             missed_activity,
             attention_red,
             attention_bright_red,
+            script_progress: None,
         };
         let mut resolved = status::resolve_segments(&inputs, toggles);
         // The script segments' overlay (status-segments spec): the

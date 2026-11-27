@@ -465,6 +465,13 @@ pub struct DropTermConfig {
     /// action chip). An in-memory grid read at view assembly; the
     /// toggle hides the chip outright.
     pub status_bar_show_scrollback: bool,
+    /// The script progress chip (progress-slot spec): a plugin's own
+    /// long job, `◐ Deploying 30%`, shown only while the plugin has
+    /// an item open through `dropterm.progress`. Key off means the
+    /// chip never renders and nothing of the item is computed; the
+    /// host keeps tracking the item, so a later flip-on shows
+    /// whatever still stands.
+    pub status_bar_show_script_progress: bool,
     /// The script segments' ordered-id key (status-segments spec):
     /// `None` (the default) renders every registered script segment
     /// in registration order; `Some(list)` renders exactly the
@@ -733,6 +740,7 @@ impl Default for DropTermConfig {
             status_bar_show_progress: true,
             status_bar_show_program_status: true,
             status_bar_show_scrollback: true,
+            status_bar_show_script_progress: true,
             status_script_segments: None,
             panel_rail_enabled: false,
             tab_bar_border: true,
@@ -771,7 +779,7 @@ impl Default for DropTermConfig {
 /// frontend-side.)
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "thirteen independent visibility switches — one per config key, by design"
+    reason = "fourteen independent visibility switches — one per config key, by design"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusToggles {
@@ -801,6 +809,8 @@ pub struct StatusToggles {
     pub zoom: bool,
     /// The scrolled-back chip.
     pub scrolled: bool,
+    /// The script progress chip.
+    pub script_progress: bool,
     /// The wall clock.
     pub clock: bool,
 }
@@ -822,6 +832,7 @@ impl StatusToggles {
             tab: true,
             zoom: true,
             scrolled: true,
+            script_progress: true,
             clock: true,
         }
     }
@@ -844,6 +855,7 @@ impl DropTermConfig {
             tab: self.status_bar_show_tab,
             zoom: self.status_bar_show_zoom,
             scrolled: self.status_bar_show_scrollback,
+            script_progress: self.status_bar_show_script_progress,
             clock: self.status_bar_show_clock,
         }
     }

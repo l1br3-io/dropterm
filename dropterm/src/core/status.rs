@@ -817,6 +817,11 @@ pub struct StatusInputs<'a> {
     /// The scheme's bright red — [`Self::attention_red`]'s sibling
     /// for dark strips.
     pub attention_bright_red: Option<(f32, f32, f32)>,
+    /// The one open script progress item (progress-slot spec) as the
+    /// host last reported it: the drain's to store, never a gather.
+    /// The resolver copies it under its own key; key off, it is
+    /// never read.
+    pub script_progress: Option<&'a ProgressItem>,
 }
 
 /// Assemble the active tab's segments from the inputs, hidden
@@ -960,7 +965,15 @@ pub fn resolve_segments(inputs: &StatusInputs, toggles: StatusToggles) -> Status
         // stale-keep overlays its live state after (status-segments
         // spec).
         script: Vec::new(),
-        script_progress: None,
+        // The script progress item, verbatim under its own key:
+        // hidden and absent the same indistinguishable None
+        // (progress-slot spec), so the band computes nothing for a
+        // hidden chip.
+        script_progress: toggles
+            .script_progress
+            .then_some(inputs.script_progress)
+            .flatten()
+            .cloned(),
     }
 }
 

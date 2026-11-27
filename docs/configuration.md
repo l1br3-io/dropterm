@@ -80,6 +80,7 @@ A fresh install has no files here at all - each appears the first time something
 | `status_bar_show_progress` | `true` |
 | `status_bar_show_program_status` | `true` |
 | `status_bar_show_scrollback` | `true` |
+| `status_bar_show_script_progress` | `true` |
 | `tab_bar_border` | `true` |
 | `status_bar_border` | `true` |
 | `status_bar_activity_mark` | `true` |
@@ -183,6 +184,7 @@ The strip itself never hides either way - the corner affordances render at any c
 | `status_bar_show_progress` | The running command's own progress (`42%`) beside the exit chip - sourced solely from the shell's OSC 9;4 report (opt-in shell integration; see the status band page): `…` while indeterminate, the value in the scheme's own red on error (`!` if none was ever given), paused plain. State 0, the command's finish, and ~15 s without a refresh each clear it - a dead reporter never leaves its last number lying. Clicking the chip copies the bare percent. | `true` |
 | `status_bar_show_program_status` | The program's own report on the process disc and name - sourced solely from the shell's OSC 7501 report (opt-in shell integration; see the status band page): `blocked` (the program waits on you) and `error` tint the disc's fill in the scheme's own red, any state's progress percent rides the name (`cargo 40%`), and `working`/`done`/`idle` leave the disc alone. The command's finish drops `working`/`blocked`, `done`/`error` persist until replaced or cleared, and a full terminal reset clears everything. Only the root report is consumed - child records and the `app`/`title`/`msg`/`kind` keys are ignored by design. | `true` |
 | `status_bar_show_scrollback` | Lines scrolled back from the bottom (`↑12`) - shown only while the viewport is off-bottom; clicking the chip jumps to the bottom. | `true` |
+| `status_bar_show_script_progress` | A plugin's own long job (`◐ Deploying 30%`) - shown only while a plugin has an item open through `dropterm.progress`; clicking a cancellable chip asks the plugin to stop it, clicking any other chip copies its text. Key off, no chip renders while the plugin keeps its item. | `true` |
 
 All live. A hidden segment is never computed - hiding the branch stops the `.git` reads, hiding the clock stops its tick, hiding the duration stops its 1 s tick while a command runs, hiding the exit status stops its verdict sampling.
 
