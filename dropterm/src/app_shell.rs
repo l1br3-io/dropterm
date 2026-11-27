@@ -406,6 +406,7 @@ pub(crate) fn apply_kit_theme(
 /// degrade, never an error surface. Env-and-filesystem glue around
 /// core's pure model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
+#[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
     let environment = gs::detect_environment(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
@@ -1420,6 +1421,7 @@ impl Shell {
             close_confirm_focused: None,
             rename: None,
             settings: crate::settings::SettingsState {
+                #[cfg(target_os = "linux")]
                 summon: load_summon_snapshot(),
                 ..crate::settings::SettingsState::default()
             },
@@ -3035,6 +3037,7 @@ struct Pumped {
 /// panicked the launch before the first frame. The model decides
 /// (`core::onboarding::landing`): a page owed opens the wizard on it,
 /// nothing owed opens nothing.
+#[cfg(target_os = "linux")]
 pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>) {
     let facts = shell.read(cx).onboarding_facts();
     if dropterm::core::onboarding::landing(&facts).is_some() {
@@ -10252,6 +10255,7 @@ pub(crate) fn boot(
     // Shell::new must stay window-free for the test host. The model
     // decides (`core::onboarding::landing`): the first owed page
     // opens, nothing owed opens nothing.
+    #[cfg(target_os = "linux")]
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The wizard's GNOME Shell extension page (onboarding-extension):
     // the consultation follows the onboarding one, both read the shell
@@ -15056,6 +15060,7 @@ deploy:line('deploy started')";
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[gpui::test]
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
         cx: &mut gpui::TestAppContext,

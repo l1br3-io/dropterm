@@ -137,14 +137,6 @@ log = "0.4"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 
-# The COSMIC custom-shortcuts file's keysym names (global-toggle-
-# guidance spec): the Global row reads `com.system76.CosmicSettings.
-# Shortcuts`'s `custom` map and ron — already a direct dependency
-# above — parses the file; xkbcommon parses the binding keys' keysym
-# names, the same parser cosmic-comp applies. Already rides the lock
-# as a transitive; this is its direct declaration.
-xkbcommon = "0.8"
-
 # The font picker's enumeration (gpui-chrome spec): walks the system
 # font dirs once at startup. Version-matched to the 0.23.0 line
 # cosmic-text already pulls into the lock — with every default
@@ -228,6 +220,16 @@ fuzzy-matcher = "=0.3.7"
 # connection). Version-matched to the 0.31 line gpui-pre carries in
 # the lock.
 wayland-client = "0.31"
+# The COSMIC custom-shortcuts file's keysym names (global-toggle-
+# guidance spec): the Global row reads `com.system76.CosmicSettings.
+# Shortcuts`'s `custom` map; ron — a main-table dependency — parses
+# the file and xkbcommon parses the binding keys' keysym names, the
+# same parser cosmic-comp applies. Linux-gated with its consumer
+# (the summon surface is a Linux-session shape): the crate's keysym
+# path links libxkbcommon, a system library no mac has, so the
+# unconditional declaration failed the binary link there
+# (macos-hotkey's baseline fix).
+xkbcommon = "0.8"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
