@@ -212,6 +212,18 @@ fuzzy-matcher = "=0.3.7"
 # wl-clipboard-rs stays in the main table: main's key-delivery/
 # clipboard work carries it unconditionally, and a target-table copy
 # would duplicate it (mb-1's original move superseded by main).
+# The summon hotkey's binding crate (macos-hotkey mh-2, decision 1's
+# granted dependency): native in-app global hotkeys over the Carbon
+# RegisterEventHotKey path — the permission-free public macOS API, no
+# Accessibility, ever. Mac-target only: Linux's summon story stays
+# the compositor's external binding (the key parses and registers
+# nothing there), and the crate's Linux arm is X11-only anyway. 0.10
+# is the maintained line the 2026-11-20 research's ~0.8 has since
+# moved to; its manager wants the main thread, which GPUI's boot
+# owns (mh-3's shell creates it there).
+[target.'cfg(target_os = "macos")'.dependencies]
+global-hotkey = "0.10"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # The layer-shell startup probe (gpui-scaffold Task 3): one registry
 # roundtrip before any surface exists, on this binary's own
