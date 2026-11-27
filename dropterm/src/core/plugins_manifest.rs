@@ -23,6 +23,8 @@ use serde::Deserialize;
 
 use crate::core::keybinds::{MAX_COMMAND_NAME_LEN, valid_command_name};
 use crate::core::profile::{Profile, command_line_parts};
+use crate::core::settings::{ProfileSavePlan, plan_profile_offer, profile_named};
+use crate::core::theme_files::UserScheme;
 
 /// The script file every plugin dir carries (`plugins/<id>/plugin.lua`).
 pub const SCRIPT_FILE_NAME: &str = "plugin.lua";
@@ -1035,6 +1037,96 @@ pub fn settings_rows(manifests: &[ScannedPlugin], values: &StoreValues) -> Vec<P
             }
         })
         .collect()
+}
+
+/// Where one declared profile stands against the user's profiles
+/// (profile-contrib PR2) — matched by name, the profile's id. Read
+/// off the plan the profile form's planner makes for the declaration
+/// ([`plan_profile_offer`]); no rule of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OfferStatus {
+    /// No profile carries the name.
+    Addable,
+    /// The user's profile of that name equals the declaration.
+    Added,
+    /// The user's profile of that name differs.
+    UpdateAvailable,
+    /// The profile form's planner rejects the declaration against the
+    /// live list; the reason is the form's own copy.
+    Refused(String),
+}
+
+/// One offered profile as the Plugins page lists it (profile-contrib
+/// PR2): which plugin offers it, the declaration, and where it stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileOffer {
+    pub plugin_id: String,
+    /// The plugin's display name: the manifest's `"name"` over the
+    /// dir id.
+    pub display_name: String,
+    pub declared: DeclaredProfile,
+    pub status: OfferStatus,
+}
+
+/// Every profile the scanned plugins offer (profile-contrib PR2): one
+/// row per declared profile, dir order then declaration order, each
+/// read against the user's live profiles — no interpreter, no host
+/// state. Nothing here is a profile of the user's: an offer runs
+/// nothing until it is accepted on the Plugins page.
+pub fn profile_offers(
+    manifests: &[ScannedPlugin],
+    profiles: &[Profile],
+    default: Option<&str>,
+    user_schemes: &[UserScheme],
+) -> Vec<ProfileOffer> {
+    manifests
+        .iter()
+        .flat_map(|plugin| plugin_offers(plugin, profiles, default, user_schemes))
+        .collect()
+}
+
+/// One plugin's declared profiles as offers.
+fn plugin_offers(
+    plugin: &ScannedPlugin,
+    profiles: &[Profile],
+    default: Option<&str>,
+    user_schemes: &[UserScheme],
+) -> Vec<ProfileOffer> {
+    plugin
+        .profiles
+        .iter()
+        .map(|declared| {
+            let same_named = profile_named(profiles, &declared.profile.name);
+            let plan = plan_profile_offer(declared, profiles, default, user_schemes);
+            ProfileOffer {
+                plugin_id: plugin.id.clone(),
+                display_name: plugin
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| plugin.id.clone()),
+                declared: declared.clone(),
+                status: offer_status(&plan, same_named.is_some()),
+            }
+        })
+        .collect()
+}
+
+/// The status a declaration's plan leaves it in.
+fn offer_status(plan: &ProfileSavePlan, same_named: bool) -> OfferStatus {
+    match plan {
+        ProfileSavePlan::Write { .. } if same_named => OfferStatus::UpdateAvailable,
+        // `StaleEdit` needs an edit index past the list. The index
+        // comes from that very list, so no call reaches it; one that
+        // somehow did would show an Add whose click re-plans and
+        // writes nothing.
+        ProfileSavePlan::Write { .. } | ProfileSavePlan::StaleEdit => OfferStatus::Addable,
+        ProfileSavePlan::Unchanged => OfferStatus::Added,
+        ProfileSavePlan::Invalid { errors } => OfferStatus::Refused(
+            errors
+                .first()
+                .map_or_else(String::new, |(_, error)| error.message().to_owned()),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -2547,5 +2639,158 @@ mod tests {
         let scan = scan_of("profile-none", FULL_MANIFEST);
         assert!(scan.logs.is_empty(), "{:?}", scan.logs);
         assert!(scan.plugins[0].profiles.is_empty());
+    }
+
+    // --- the offer rows (profile-contrib PR2) ---
+
+    /// A user's profile as the page reads it: a name and a command.
+    fn user_profile(name: &str, command: &str) -> Profile {
+        Profile {
+            name: name.to_owned(),
+            command: command.to_owned(),
+            cwd: None,
+            color_scheme: None,
+            env: None,
+            font_size: None,
+            scrollback_lines: None,
+            input_mode: None,
+        }
+    }
+
+    /// The offers of one plugins dir built from `(id, manifest)`
+    /// pairs, read against the user's `profiles`.
+    fn offers_of(tag: &str, manifests: &[(&str, &str)], profiles: &[Profile]) -> Vec<ProfileOffer> {
+        let dir = TempDir::new(tag);
+        for (id, manifest) in manifests {
+            let plugin = dir.plugin(id);
+            fs::write(plugin.join(MANIFEST_FILE_NAME), manifest).expect("write manifest");
+        }
+        let scan = scan(&dir.0);
+        profile_offers(&scan.plugins, profiles, None, &[])
+    }
+
+    #[test]
+    fn offers_run_in_dir_order_then_declaration_order() {
+        // One row per declared profile, dir order then declaration
+        // order; a plugin declaring none contributes nothing. Each row
+        // names its plugin by id and by display name (the manifest's
+        // "name" over the dir id) and carries its declaration whole.
+        let offers = offers_of(
+            "offers-order",
+            &[
+                (
+                    "zeta",
+                    r#"{ "name": "Zeta helpers", "profiles": [
+                        { "id": "z1", "name": "z1", "command": "z1" },
+                        { "id": "z2", "name": "z2", "command": "z2" }
+                    ] }"#,
+                ),
+                (
+                    "alpha",
+                    r#"{ "profiles": [ { "id": "a1", "name": "a1", "command": "a1" } ] }"#,
+                ),
+                (
+                    "mid",
+                    r#"{ "commands": [ { "id": "go", "description": "d" } ] }"#,
+                ),
+            ],
+            &[],
+        );
+        let rows: Vec<(&str, &str, &str)> = offers
+            .iter()
+            .map(|offer| {
+                (
+                    offer.plugin_id.as_str(),
+                    offer.display_name.as_str(),
+                    offer.declared.id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("alpha", "alpha", "a1"),
+                ("zeta", "Zeta helpers", "z1"),
+                ("zeta", "Zeta helpers", "z2"),
+            ]
+        );
+        assert_eq!(
+            offers[2].declared,
+            DeclaredProfile {
+                id: "z2".to_owned(),
+                profile: user_profile("z2", "z2"),
+            }
+        );
+        assert!(
+            offers
+                .iter()
+                .all(|offer| offer.status == OfferStatus::Addable)
+        );
+    }
+
+    #[test]
+    fn each_status_arises_by_construction_against_the_users_profiles() {
+        // No profile has the name: Addable. One has it and equals the
+        // declaration: Added. One has it and differs: UpdateAvailable,
+        // never a refusal. The form's planner rejecting the
+        // declaration: Refused, in the form's own copy — the text the
+        // card will show.
+        let offers = offers_of(
+            "offers-statuses",
+            &[(
+                "ops",
+                r#"{ "profiles": [
+                    { "id": "fresh", "name": "fresh", "command": "htop" },
+                    { "id": "same", "name": "same", "command": "htop" },
+                    { "id": "drifted", "name": "drifted", "command": "htop new" },
+                    { "id": "schemed", "name": "schemed", "command": "htop",
+                      "color-scheme": "No such scheme" },
+                    { "id": "big", "name": "big", "command": "htop", "font-size": 40 }
+                ] }"#,
+            )],
+            &[
+                user_profile("same", "htop"),
+                user_profile("drifted", "htop old"),
+            ],
+        );
+        let statuses: Vec<(&str, &OfferStatus)> = offers
+            .iter()
+            .map(|offer| (offer.declared.id.as_str(), &offer.status))
+            .collect();
+        assert_eq!(
+            statuses,
+            vec![
+                ("fresh", &OfferStatus::Addable),
+                ("same", &OfferStatus::Added),
+                ("drifted", &OfferStatus::UpdateAvailable),
+                (
+                    "schemed",
+                    &OfferStatus::Refused("Not one of the built-in schemes".to_owned())
+                ),
+                (
+                    "big",
+                    &OfferStatus::Refused("Font size must be between 6 and 32".to_owned())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refusal_carries_the_first_error_in_form_order() {
+        // A declaration tripping two rules costs the first, where the
+        // form lists its fields: the scheme before the font size.
+        let offers = offers_of(
+            "offers-two-faults",
+            &[(
+                "ops",
+                r#"{ "profiles": [ { "id": "both", "name": "both", "command": "htop",
+                                     "color-scheme": "No such scheme", "font-size": 40 } ] }"#,
+            )],
+            &[],
+        );
+        assert_eq!(
+            offers[0].status,
+            OfferStatus::Refused("Not one of the built-in schemes".to_owned())
+        );
     }
 }

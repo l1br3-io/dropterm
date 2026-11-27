@@ -22,6 +22,7 @@ use crate::core::config::{
     ProfilesSection, TabPosition, TabTitleMode, ThemePreference,
 };
 use crate::core::keybinds;
+use crate::core::plugins_manifest::DeclaredProfile;
 use crate::core::profile::Profile;
 use crate::core::profile::command_line_parts;
 use crate::core::theme_files::UserScheme;
@@ -2244,6 +2245,49 @@ pub fn plan_profile_save(
             }
         }
     }
+}
+
+/// The profile a declared name addresses: the one whose name equals
+/// it once the form's own trim applies — [`plan_profile_save`]
+/// commits `draft.name.trim()`, so this compares the committed name.
+/// Matching stays exact and case-sensitive: `"SSH"` is not `"ssh"`.
+pub fn profile_named(profiles: &[Profile], name: &str) -> Option<usize> {
+    let name = name.trim();
+    profiles.iter().position(|profile| profile.name == name)
+}
+
+/// Plan adding or updating one declared profile (profile-contrib
+/// PR2): the declaration becomes a profile-form draft and crosses
+/// [`plan_profile_save`], so every rule the form knows applies and
+/// none is repeated here. A profile already carrying the name turns
+/// the draft into that row's edit — an in-place replacement, or no
+/// write when the two already agree; otherwise it is a fresh Add.
+pub fn plan_profile_offer(
+    offer: &DeclaredProfile,
+    profiles: &[Profile],
+    default: Option<&str>,
+    user_schemes: &[UserScheme],
+) -> ProfileSavePlan {
+    let declared = &offer.profile;
+    let draft = ProfileDraft {
+        mode: ProfileDraftMode::Add,
+        name: declared.name.clone(),
+        command: declared.command.clone(),
+        cwd: cwd_text(declared),
+        scheme: declared.color_scheme.clone(),
+        font_size: override_text(declared.font_size),
+        scrollback: override_text(declared.scrollback_lines),
+        env_rows: env_rows_from_map(declared.env.as_ref()),
+        errors: Vec::new(),
+    };
+    let draft = match profile_named(profiles, &declared.name) {
+        Some(index) => ProfileDraft {
+            mode: ProfileDraftMode::Edit { index },
+            ..draft
+        },
+        None => draft,
+    };
+    plan_profile_save(&draft, profiles, default, user_schemes)
 }
 
 /// The whole-draft gate: every form rule evaluated at once — the
