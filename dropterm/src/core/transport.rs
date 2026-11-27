@@ -171,11 +171,11 @@ const UNSUPPORTED_DOCS_URL: &str = "https://l1br3-io.github.io/dropterm/known-is
 /// Which surface strategy this session's compositor satisfies (the
 /// dispatch decision the startup probe hands the executor — the
 /// layer-shell guard's verdict, extended from support-or-refuse to a
-/// choice between two bootable surfaces): a registry that roundtripped
-/// either advertises [`LAYER_SHELL_GLOBAL`] or it does not. The
-/// refusal lives in the probe's error channel alone (no Wayland
-/// connection at all), which [`unsupported_startup_error`] still
-/// word-for-word reports.
+/// choice between bootable surfaces): on Wayland, a registry that
+/// roundtripped either advertises [`LAYER_SHELL_GLOBAL`] or it does
+/// not; an X11 session is the third. The refusal lives in the probe's
+/// error channel alone (no Wayland connection at all), which
+/// [`unsupported_startup_error`] still word-for-word reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// The registry advertises [`LAYER_SHELL_GLOBAL`] (COSMIC, sway):
@@ -186,9 +186,27 @@ pub enum Verdict {
     /// xdg-toplevel window — positioned by the compositor, driven by
     /// the verbs.
     PlainWindow,
+    /// An X11 session, one that names no Wayland display and names an
+    /// X display. The window is [`Verdict::PlainWindow`]'s, on GPUI's
+    /// X11 backend, and the executor gives it the same translation.
+    /// It is a verdict of its own because the backend is visible
+    /// outside the executor: the clipboard seam routes on it, since
+    /// X11 has no data-control protocol to ride.
+    X11Window,
 }
 
 impl Verdict {
+    /// Whether this surface is a toplevel in window mode: no slide,
+    /// no measuring pass, and the close hook armed. Both backends'
+    /// window verdicts answer true. Exhaustive on purpose: a fourth
+    /// verdict has to say which side it is on.
+    pub fn is_window_mode(self) -> bool {
+        match self {
+            Verdict::LayerShell => false,
+            Verdict::PlainWindow | Verdict::X11Window => true,
+        }
+    }
+
     /// Whether the session's window manager can ask this surface to
     /// close: a toplevel carries the compositor's close request (the
     /// frame's X button, alt-F4), and the app answers it with a hide;
@@ -198,7 +216,7 @@ impl Verdict {
     pub fn hides_on_window_close(self) -> bool {
         match self {
             Verdict::LayerShell => false,
-            Verdict::PlainWindow => true,
+            Verdict::PlainWindow | Verdict::X11Window => true,
         }
     }
 }
@@ -480,8 +498,21 @@ mod tests {
     fn a_toplevel_hides_on_a_window_close_and_a_layer_surface_has_none() {
         // The close hook's gate: only a toplevel faces the window
         // manager's close request (the frame's X button, alt-F4). A
-        // layer surface is never framed, so it never gets one.
+        // layer surface is never framed, so it never gets one. An X11
+        // window is a toplevel with a server frame, so it gets one
+        // like the Wayland one.
         assert!(Verdict::PlainWindow.hides_on_window_close());
+        assert!(Verdict::X11Window.hides_on_window_close());
         assert!(!Verdict::LayerShell.hides_on_window_close());
+    }
+
+    #[test]
+    fn window_mode_is_both_backends_verdicts_and_never_the_layer_surface() {
+        // The one answer every window-mode branch keys on. Both
+        // backends' toplevel verdicts are window mode; the layer
+        // surface alone is not.
+        assert!(Verdict::PlainWindow.is_window_mode());
+        assert!(Verdict::X11Window.is_window_mode());
+        assert!(!Verdict::LayerShell.is_window_mode());
     }
 }
