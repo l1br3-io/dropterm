@@ -318,12 +318,17 @@ deps:
     set -euo pipefail
 
     # System side: each module is what the build asks pkg-config for,
-    # and each maps to a -dev/-devel package in the lists below. A
-    # missing pkg-config or cc means the whole toolchain package is
-    # needed, not one module.
+    # and each maps to a -dev/-devel package in the lists below. The
+    # two X11 modules differ in the first half only: no build script
+    # asks pkg-config for them. GPUI's X11 backend links the libraries
+    # by name instead (x11rb's `xcb`, the xkbcommon crate's
+    # `xkbcommon-x11`, each a plain #[link]), so the gate looks for the
+    # same -dev/-devel package by the .pc file it ships. A missing
+    # pkg-config or cc means the whole toolchain package is needed,
+    # not one module.
     missing=""
     if command -v pkg-config >/dev/null 2>&1; then
-        for module in xkbcommon wayland-client fontconfig freetype2 expat; do
+        for module in xkbcommon wayland-client fontconfig freetype2 expat xcb xkbcommon-x11; do
             pkg-config --exists "$module" 2>/dev/null || missing="$missing $module"
         done
     else
@@ -347,18 +352,18 @@ deps:
             $sudo apt-get update -qq
             $sudo apt-get install -y build-essential pkg-config \
                 libxkbcommon-dev libwayland-dev libfontconfig-dev \
-                libfreetype-dev libexpat1-dev
+                libfreetype-dev libexpat1-dev libxcb1-dev libxkbcommon-x11-dev
         elif command -v dnf >/dev/null 2>&1; then
             $sudo dnf install -y gcc gcc-c++ make pkgconf-pkg-config \
                 libxkbcommon-devel wayland-devel fontconfig-devel \
-                freetype-devel expat-devel
+                freetype-devel expat-devel libxcb-devel libxkbcommon-x11-devel
         elif command -v pacman >/dev/null 2>&1; then
             $sudo pacman -S --needed --noconfirm base-devel pkgconf \
-                libxkbcommon wayland fontconfig freetype2 expat
+                libxkbcommon wayland fontconfig freetype2 expat libxcb libxkbcommon-x11
         elif command -v zypper >/dev/null 2>&1; then
             $sudo zypper --non-interactive install gcc gcc-c++ make pkg-config \
                 libxkbcommon-devel wayland-devel fontconfig-devel \
-                freetype2-devel libexpat-devel
+                freetype2-devel libexpat-devel libxcb-devel libxkbcommon-x11-devel
         else
             # Not a package-manager gap on non-Linux: DropTerm targets
             # the COSMIC desktop, so name the real reason instead of a

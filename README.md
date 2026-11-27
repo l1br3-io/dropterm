@@ -51,7 +51,7 @@ Nothing to install by hand: the build and install recipes run a prerequisite gat
 The manual equivalent on Pop!_OS / Ubuntu, for reference:
 
 ```sh
-sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libfontconfig-dev libfreetype-dev libexpat1-dev
+sudo apt install build-essential pkg-config libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libexpat1-dev
 ```
 
 ### Build and install
