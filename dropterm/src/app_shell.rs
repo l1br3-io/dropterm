@@ -9424,6 +9424,18 @@ mod tests {
         });
     }
 
+    /// The config the window tests run under. Session persistence is
+    /// off so that no test of this family can write a session file: the
+    /// write path resolves the process-wide `XDG_STATE_HOME` at write
+    /// time, and a shell whose debounced write came due mid-test would
+    /// land in whatever directory that variable names then.
+    fn window_test_config() -> DropTermConfig {
+        DropTermConfig {
+            session_persistence_enabled: false,
+            ..DropTermConfig::default()
+        }
+    }
+
     // --- the plain strategy's close button (gnome-window Task 8) ---
 
     #[gpui::test]
@@ -9438,7 +9450,7 @@ mod tests {
         // all read hidden. The daemon outlives its window: the shell
         // shows again afterwards.
         let ((shell, _verbs, _tray, phase), cx) =
-            shell_with_verb_wire_in_mode(cx, DropTermConfig::default(), Verdict::PlainWindow);
+            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::PlainWindow);
         // No startup verb. As the first pump's own toggle it would arm
         // the debounce the close's hide rides, and it could hide the
         // window by itself; the close request has to be the only input.
@@ -9514,7 +9526,7 @@ mod tests {
         // plain-mode shell registers nothing here, and a close request
         // on the window queues no hide and moves no state.
         let ((shell, _verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, DropTermConfig::default(), Verdict::LayerShell);
+            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::LayerShell);
         // No startup verb: the first pump's own toggle would move the
         // machine whatever the close request does.
         cx.update(|_window, cx| {
@@ -9557,7 +9569,7 @@ mod tests {
         // where the config stays out: a border resize changes no
         // percent and no surface input.
         let ((shell, verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, DropTermConfig::default(), Verdict::PlainWindow);
+            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::PlainWindow);
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 shell.pending_startup = None;
