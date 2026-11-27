@@ -39,6 +39,14 @@ pub const DEFAULT_FONT: &str = "Menlo";
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULT_FONT: &str = "Noto Sans Mono";
 
+/// The default summon hotkey, one string on every OS (macos-hotkey
+/// decision 2, iTerm2's familiar default): the same spec everywhere,
+/// because inertness is the registration shell's property, not the
+/// value's — Linux parses the key and registers nothing. The
+/// parser's truth table (`core::hotkey`) always accepts it, and the
+/// docs gates sample this literal.
+pub const DEFAULT_HOTKEY: &str = "Alt+Space";
+
 /// Which screen edge the drop-down is anchored to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edge {
@@ -209,6 +217,15 @@ pub struct DropTermConfig {
     /// click the terminal to take focus back) instead of holding an
     /// exclusive grab.
     pub hide_on_focus_loss: bool,
+    /// The summon hotkey, a `Modifier+…+Key` string parsed by
+    /// [`crate::core::hotkey::parse_hotkey`] — `"Alt+Space"` by
+    /// default. On macOS the registration shell binds it as the
+    /// native global summon key and live re-registers on an edit;
+    /// on Linux the key parses and is documented as inert (the
+    /// compositor's external binding stays the summon path). An
+    /// unparsable value keeps the last registered chord and the
+    /// drawer's field refuses the edit.
+    pub hotkey: String,
     /// Save the session on change and restore it on launch.
     /// Defaults to `true` — always-on persistence. `false` is
     /// symmetric: saves stop and launch restore is skipped, while the
@@ -568,6 +585,7 @@ impl Default for DropTermConfig {
             opacity: 100,
             scrollback_lines: 10_000,
             hide_on_focus_loss: true,
+            hotkey: DEFAULT_HOTKEY.to_string(),
             session_persistence_enabled: true,
             slide_animation_enabled: false,
             bell_notification_enabled: true,

@@ -43,6 +43,7 @@ pub mod geometry;
 // (macos-hotkey's baseline fix).
 #[cfg(target_os = "linux")]
 pub mod global_shortcut;
+pub mod hotkey;
 pub mod intent;
 pub mod keybinds;
 pub mod lua_host;
