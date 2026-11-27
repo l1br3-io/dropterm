@@ -218,13 +218,6 @@ impl DialogSlot {
         }
     }
 
-    /// The close-time repair capture (the palette's shape): the
-    /// shell's render reads the departed handle to hand the keyboard
-    /// back to the pane.
-    pub(crate) fn container_focus(&self) -> gpui::FocusHandle {
-        self.container_focus.clone()
-    }
-
     /// The input kind's field handle.
     fn field_focus(&self) -> Option<gpui::FocusHandle> {
         self.field.as_ref().map(|field| field.focus.clone())
@@ -298,6 +291,19 @@ impl DialogSlot {
             color: paint_color(palette, input.color.as_ref()),
             _subscriptions: [enter, refocus],
         })
+    }
+
+    /// Every handle the keyboard can rest on while the dialog stands:
+    /// the input kind's field, then the container. The shell captures
+    /// them at open for the close-time repair, which must hand the
+    /// keyboard back from whichever one holds it.
+    pub(crate) fn keyboard_holds(&self) -> Vec<gpui::FocusHandle> {
+        let mut holds = Vec::with_capacity(2);
+        if let Some(focus) = self.field_focus() {
+            holds.push(focus);
+        }
+        holds.push(self.container_focus.clone());
+        holds
     }
 
     /// Whether the keyboard sits on one of the dialog's own handles:
