@@ -2364,3 +2364,250 @@ mod rail_section_tests {
         );
     }
 }
+
+// --- the Side panel page's rows (rail-settings, RT3) ---
+
+/// One row of the Side panel page (rail-settings spec). `address` is
+/// the section's address as the list spells it: a view's id, or
+/// `plugin/name` for a channel. A press carries it back, never a row
+/// index, because the list changes under the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RailSettingRow {
+    pub address: String,
+    /// The rail's own title: the view's title, the channel's name. A
+    /// listed id nothing stands behind has no title and carries its
+    /// own address.
+    pub label: String,
+    /// Listed: the row's toggle is on and the section shows.
+    pub ticked: bool,
+    /// Something stands behind the address; `false` reads "not
+    /// loaded".
+    pub loaded: bool,
+}
+
+/// The Side panel page's rows (rail-settings spec), over the
+/// resolver's lists. With the list set: each distinct listed entry in
+/// list order, ticked, and one nothing stands behind keeps its row as
+/// not loaded; then the standing sections the list leaves out,
+/// unticked, in the rail's own order. Unset: every standing section,
+/// ticked, in today's order.
+///
+/// No list entry is read here. The resolver says which entries stand
+/// and which nothing stands behind, and this lays one row per entry.
+pub fn rail_setting_rows<'a>(
+    list: Option<&[String]>,
+    views: &'a [PanelViewRow],
+    channels: impl Iterator<Item = OutputSection<'a>>,
+) -> Vec<RailSettingRow> {
+    let channels: Vec<OutputSection<'a>> = channels.collect();
+    let order = order_rail_sections(views, channels.iter().copied(), list);
+    let title = |section: &RailSectionRef<'a>| match section {
+        RailSectionRef::View(id) => views
+            .iter()
+            .find(|view| view.id == *id)
+            .map_or_else(|| (*id).to_owned(), |view| view.title.clone()),
+        RailSectionRef::Channel { name, .. } => (*name).to_owned(),
+    };
+    let row = |section: &RailSectionRef<'a>, ticked: bool| RailSettingRow {
+        address: section.address(),
+        label: title(section),
+        ticked,
+        loaded: true,
+    };
+    let Some(list) = list else {
+        return order
+            .sections
+            .iter()
+            .map(|section| row(section, true))
+            .collect();
+    };
+    let mut rows: Vec<RailSettingRow> = Vec::new();
+    for (index, entry) in list.iter().enumerate() {
+        // A repeated entry keeps its first place.
+        if list[..index].contains(entry) {
+            continue;
+        }
+        if order.absent.contains(entry) {
+            rows.push(RailSettingRow {
+                address: entry.clone(),
+                label: entry.clone(),
+                ticked: true,
+                loaded: false,
+            });
+        } else if let Some(section) = order
+            .sections
+            .iter()
+            .find(|section| section.address() == *entry)
+        {
+            rows.push(row(section, true));
+        }
+    }
+    // The unlisted standing sections are the resolver's `hidden`
+    // list: the same sections, in the same order.
+    rows.extend(
+        standing_rail_sections(views, &channels)
+            .filter(|section| !order.sections.contains(section))
+            .map(|section| row(&section, false)),
+    );
+    rows
+}
+
+#[cfg(test)]
+mod rail_setting_tests {
+    use super::*;
+
+    fn view(id: &str, title: &str) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+        }
+    }
+
+    /// A store holding one channel per (plugin, name), opened in
+    /// order.
+    fn channels(seats: &[(&str, &str)]) -> OutputChannels {
+        let mut store = OutputChannels::default();
+        for (plugin, name) in seats {
+            store.open(plugin, name);
+        }
+        store
+    }
+
+    /// The user's list, set.
+    fn list(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|entry| (*entry).to_owned()).collect()
+    }
+
+    /// The rows as (address, label, ticked, loaded).
+    fn shape(rows: &[RailSettingRow]) -> Vec<(&str, &str, bool, bool)> {
+        rows.iter()
+            .map(|row| {
+                (
+                    row.address.as_str(),
+                    row.label.as_str(),
+                    row.ticked,
+                    row.loaded,
+                )
+            })
+            .collect()
+    }
+
+    /// Unset is today: the registry's views in registration order,
+    /// then the channels in creation order, every row ticked and
+    /// loaded.
+    #[test]
+    fn an_unset_list_gives_todays_order_with_every_row_ticked() {
+        let views = [view("tasks", "Tasks"), view("git", "Git")];
+        let store = channels(&[("ops", "build"), ("ops", "test")]);
+        let rows = rail_setting_rows(None, &views, store.sections());
+        assert_eq!(
+            shape(&rows),
+            [
+                ("tasks", "Tasks", true, true),
+                ("git", "Git", true, true),
+                ("ops/build", "build", true, true),
+                ("ops/test", "test", true, true),
+            ]
+        );
+    }
+
+    /// Set means the list: each listed entry in its place, a listed id
+    /// nothing stands behind ticked and not loaded, then the standing
+    /// sections the list leaves out, unticked, in the rail's own
+    /// order.
+    #[test]
+    fn a_set_list_keeps_its_order_with_a_not_loaded_row_in_its_place() {
+        let views = [view("tasks", "Tasks"), view("git", "Git")];
+        let store = channels(&[("ops", "build"), ("ops", "test")]);
+        let list = list(&["ghost/panel", "git", "ops/build"]);
+        let rows = rail_setting_rows(Some(&list), &views, store.sections());
+        assert_eq!(
+            shape(&rows),
+            [
+                ("ghost/panel", "ghost/panel", true, false),
+                ("git", "Git", true, true),
+                ("ops/build", "build", true, true),
+                ("tasks", "Tasks", false, true),
+                ("ops/test", "test", false, true),
+            ]
+        );
+    }
+
+    /// A repeated entry keeps its first place, as one row.
+    #[test]
+    fn a_repeated_entry_is_one_row() {
+        let views = [view("tasks", "Tasks"), view("git", "Git")];
+        let store = OutputChannels::default();
+        let list = list(&["git", "tasks", "git"]);
+        let rows = rail_setting_rows(Some(&list), &views, store.sections());
+        assert_eq!(
+            shape(&rows),
+            [("git", "Git", true, true), ("tasks", "Tasks", true, true)]
+        );
+    }
+
+    /// An empty list hides every standing section: each is an unticked
+    /// row in the rail's own order, so the page can tick it again.
+    #[test]
+    fn an_empty_list_leaves_every_standing_section_unticked() {
+        let views = [view("tasks", "Tasks")];
+        let store = channels(&[("ops", "build")]);
+        let rows = rail_setting_rows(Some(&[]), &views, store.sections());
+        assert_eq!(
+            shape(&rows),
+            [
+                ("tasks", "Tasks", false, true),
+                ("ops/build", "build", false, true),
+            ]
+        );
+    }
+
+    /// A slashed id reads as the resolver reads it: the channel's
+    /// address while that channel stands, otherwise the view's own id.
+    #[test]
+    fn a_view_id_carrying_a_slash_reads_as_the_resolver_reads_it() {
+        let views = [view("ops/build", "Build view")];
+        let list = list(&["ops/build"]);
+
+        // No channel stands behind the address: the entry is the
+        // view's own id.
+        let store = OutputChannels::default();
+        let rows = rail_setting_rows(Some(&list), &views, store.sections());
+        assert_eq!(shape(&rows), [("ops/build", "Build view", true, true)]);
+
+        // The channel stands: the entry names it, and the view is the
+        // unticked row after it.
+        let store = channels(&[("ops", "build")]);
+        let rows = rail_setting_rows(Some(&list), &views, store.sections());
+        assert_eq!(
+            shape(&rows),
+            [
+                ("ops/build", "build", true, true),
+                ("ops/build", "Build view", false, true),
+            ]
+        );
+    }
+
+    /// The unticked rows are the resolver's own `hidden` list, in its
+    /// order: the page decides nothing for itself about what the list
+    /// leaves out.
+    #[test]
+    fn the_unticked_rows_are_the_resolver_s_hidden_list() {
+        let views = [view("tasks", "Tasks"), view("git", "Git")];
+        let store = channels(&[("ops", "build"), ("ops", "test")]);
+        for entries in [
+            list(&[]),
+            list(&["git"]),
+            list(&["ops/test", "ghost", "tasks"]),
+        ] {
+            let order = order_rail_sections(&views, store.sections(), Some(&entries));
+            let rows = rail_setting_rows(Some(&entries), &views, store.sections());
+            let unticked: Vec<&str> = rows
+                .iter()
+                .filter(|row| !row.ticked)
+                .map(|row| row.address.as_str())
+                .collect();
+            assert_eq!(unticked, order.hidden, "the list {entries:?}");
+        }
+    }
+}
