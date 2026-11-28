@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DropTermApp, decodePlacement } from '../app.js';
+import { DropTermApp, decodeServed } from '../app.js';
 import { CONTRACT } from '../contract.js';
 
 const OWNER_A = ':1.42';
@@ -79,10 +79,10 @@ function fakeLog() {
     };
 }
 
-// --- decodePlacement ---
+// --- decodeServed ---
 
 test('both placement words decode, and nothing else is asked for', () => {
-    assert.deepEqual(decodePlacement({ Edge: 'Bottom', HAlign: 'Left' }, []), {
+    assert.deepEqual(decodeServed({ Edge: 'Bottom', HAlign: 'Left' }, []), {
         placement: { edge: 'Bottom', hAlign: 'Left' },
         reread: [],
         unknown: [],
@@ -90,7 +90,7 @@ test('both placement words decode, and nothing else is asked for', () => {
 });
 
 test('one word decodes on its own, beside properties that are not the placement', () => {
-    assert.deepEqual(decodePlacement({ Visible: false, TabCount: 2, Edge: 'Bottom' }, []), {
+    assert.deepEqual(decodeServed({ Visible: false, TabCount: 2, Edge: 'Bottom' }, []), {
         placement: { edge: 'Bottom' },
         reread: [],
         unknown: [],
@@ -98,11 +98,11 @@ test('one word decodes on its own, beside properties that are not the placement'
 });
 
 test('an empty dictionary decodes to nothing', () => {
-    assert.deepEqual(decodePlacement({}, []), { placement: {}, reread: [], unknown: [] });
+    assert.deepEqual(decodeServed({}, []), { placement: {}, reread: [], unknown: [] });
 });
 
 test('an unknown word is left out and named', () => {
-    assert.deepEqual(decodePlacement({ Edge: 'Sideways', HAlign: 'Center' }, []), {
+    assert.deepEqual(decodeServed({ Edge: 'Sideways', HAlign: 'Center' }, []), {
         placement: { hAlign: 'Center' },
         reread: [],
         unknown: ['Edge=Sideways'],
@@ -110,9 +110,40 @@ test('an unknown word is left out and named', () => {
 });
 
 test('an invalidated placement name is a request to read it again, and only those', () => {
-    assert.deepEqual(decodePlacement({ Visible: true }, ['Edge', 'HAlign', 'TabCount']), {
+    assert.deepEqual(decodeServed({ Visible: true }, ['Edge', 'HAlign', 'TabCount']), {
         placement: {},
         reread: ['Edge', 'HAlign'],
+        unknown: [],
+    });
+});
+
+test('the slide toggle decodes as a boolean, beside the placement and on its own', () => {
+    assert.deepEqual(decodeServed({ Edge: 'Top', SlideAnimationEnabled: false }, []), {
+        placement: { edge: 'Top' },
+        slideAnimation: false,
+        reread: [],
+        unknown: [],
+    });
+    assert.deepEqual(decodeServed({ SlideAnimationEnabled: true }, []), {
+        placement: {},
+        slideAnimation: true,
+        reread: [],
+        unknown: [],
+    });
+});
+
+test('a slide toggle that is not a boolean is left out and named', () => {
+    assert.deepEqual(decodeServed({ SlideAnimationEnabled: 'maybe' }, []), {
+        placement: {},
+        reread: [],
+        unknown: ['SlideAnimationEnabled=maybe'],
+    });
+});
+
+test('an invalidated slide toggle is a request to read it again', () => {
+    assert.deepEqual(decodeServed({}, ['SlideAnimationEnabled', 'TabCount']), {
+        placement: {},
+        reread: ['SlideAnimationEnabled'],
         unknown: [],
     });
 });
@@ -146,6 +177,17 @@ test('a change of only wrapped properties that are not the placement still notes
 
     assert.equal(log.lines.length, 1);
     assert.match(log.lines[0][1], /serves no Edge or HAlign/);
+});
+
+test('a change whose slide toggle is still a variant is heard, and nothing is called unknown', () => {
+    const bus = fakeBus();
+    const log = fakeLog();
+    const app = new DropTermApp({ bus, log }, CONTRACT);
+
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: variant(false) }, []);
+
+    assert.equal(app.slideAnimation(), false);
+    assert.deepEqual(log.lines, []);
 });
 
 // --- DropTermApp on the bus ---
@@ -227,6 +269,79 @@ test('the placement is Top and Center until DropTerm says otherwise, and then on
 
     bus.serve(CONTRACT.devAppId, { HAlign: 'Left' }, []);
     assert.deepEqual(app.placement(), { edge: 'Bottom', hAlign: 'Left' });
+});
+
+test('the slide is on until DropTerm says otherwise', () => {
+    const bus = fakeBus();
+    const app = new DropTermApp({ bus, log: fakeLog() }, CONTRACT);
+    assert.equal(app.slideAnimation(), true);
+
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: false }, []);
+    assert.equal(app.slideAnimation(), false);
+
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: true }, []);
+    assert.equal(app.slideAnimation(), true);
+});
+
+test('a slide toggle flip announces the slide alone, and the same value again announces nothing', () => {
+    const bus = fakeBus();
+    const app = new DropTermApp({ bus, log: fakeLog() }, CONTRACT);
+    const heard = [];
+    app.onChange((change) => heard.push(change));
+
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: false }, []);
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: false }, []);
+    bus.serve(CONTRACT.appId, { Visible: false }, []);
+
+    assert.deepEqual(heard, [{ slide: true }]);
+});
+
+test('the three words in one change announce once, carrying each group that changed', () => {
+    const bus = fakeBus();
+    const app = new DropTermApp({ bus, log: fakeLog() }, CONTRACT);
+    const heard = [];
+    app.onChange((change) => heard.push(change));
+
+    bus.serve(CONTRACT.appId, { Edge: 'Bottom', HAlign: 'Left', SlideAnimationEnabled: false }, []);
+
+    assert.deepEqual(heard, [{ placement: true, slide: true }]);
+    assert.deepEqual(app.placement(), { edge: 'Bottom', hAlign: 'Left' });
+    assert.equal(app.slideAnimation(), false);
+});
+
+test('an invalidated slide toggle is read again through the watch that reported it', () => {
+    const bus = fakeBus();
+    const app = new DropTermApp({ bus, log: fakeLog() }, CONTRACT);
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: false }, []);
+
+    bus.serve(CONTRACT.appId, {}, ['SlideAnimationEnabled']);
+
+    assert.deepEqual(bus.watch(CONTRACT.appId).reread, [['SlideAnimationEnabled']]);
+});
+
+test('a DropTerm that serves no slide toggle is read as sliding, and nothing is said about it', () => {
+    const bus = fakeBus();
+    const log = fakeLog();
+    const app = new DropTermApp({ bus, log }, CONTRACT);
+
+    bus.serve(CONTRACT.appId, { Visible: false, TabCount: 1 }, []);
+
+    assert.equal(app.slideAnimation(), true);
+    assert.ok(log.lines.every(([, message]) => !/slide/i.test(message)));
+});
+
+test('a slide toggle that is not a boolean is said once, and the last good value stands', () => {
+    const bus = fakeBus();
+    const log = fakeLog();
+    const app = new DropTermApp({ bus, log }, CONTRACT);
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: false }, []);
+
+    bus.serve(CONTRACT.appId, { SlideAnimationEnabled: 'maybe' }, []);
+
+    assert.equal(app.slideAnimation(), false);
+    assert.equal(log.lines.length, 1);
+    assert.equal(log.lines[0][0], 'warn');
+    assert.match(log.lines[0][1], /SlideAnimationEnabled=maybe.*keeping the slide off/);
 });
 
 test('an unknown word keeps the last good placement and is said once', () => {
