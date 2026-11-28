@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CONTRACT } from '../contract.js';
+import { DURATION_MS, offset, start } from '../slide.js';
 import { isTerminalWindow, WindowManager } from '../window.js';
 
 const PID = 4242;
@@ -65,6 +66,21 @@ function fakeActor() {
     });
 }
 
+/** A stand-in for a stock transition the Shell left on an actor. */
+function fakeTransition(from, to, durationMs = 150) {
+    return {
+        from,
+        to,
+        duration: durationMs,
+        set_from(value) {
+            this.from = value;
+        },
+        set_to(value) {
+            this.to = value;
+        },
+    };
+}
+
 /**
  * A stand-in for the Shell objects the slide runs on: the window
  * manager (which emits the compositor's `map` and `destroy`), the two
@@ -112,6 +128,7 @@ function mutterMaps(window, slide) {
     window.mapped = true;
     window.emit('notify::mapped');
     window.frame = { ...ITS_OWN_PLACEMENT };
+    Object.assign(window.actor, ITS_OWN_PLACEMENT);
     window.hidden = false;
     slide.windowManager.emit('map', window.actor);
     window.emit('shown');
@@ -154,13 +171,17 @@ function fakeWindow({
             window.calls.push(['move_to_monitor', to]);
             monitor = to;
         },
+        // A move or a resize syncs the window's actor at once, as the
+        // compositor does (`meta_compositor_sync_window_geometry`).
         move_frame: (userOp, x, y) => {
             window.calls.push(['move_frame', userOp, x, y]);
             window.frame = { ...window.frame, x, y };
+            Object.assign(actor, { x, y });
         },
         move_resize_frame: (userOp, x, y, width, height) => {
             window.calls.push(['move_resize_frame', userOp, x, y, width, height]);
             window.frame = { x, y, width, height };
+            Object.assign(actor, { x, y, width, height });
         },
         make_above: () => {
             window.calls.push(['make_above']);
@@ -565,10 +586,9 @@ test('the actor is clipped to its monitor at the first frame, in its own coordin
     manager.onWindowCreated(window);
     mutterMaps(window, slide);
     const timeline = slide.timelines[0];
-    // The window stands at the edge by the first frame, as the `shown`
-    // handler placed it.
-    Object.assign(window.actor, { x: 480, y: 27, width: 960, height: 400 });
 
+    // The window stands at the edge by the first frame, as the `shown`
+    // handler placed it and the compositor synced the actor.
     assert.deepEqual(slide.clips, []);
     timeline.frame(0);
     timeline.frame(75);
@@ -679,6 +699,170 @@ test('the slide is said in the log once, with its direction and its edge', () =>
 
     assert.equal(log.lines.length, before + 1);
     assert.match(log.lines.at(-1), /sliding a DropTerm terminal window in \(Bottom\)/);
+});
+
+// --- the hide slide ---
+
+/** GNOME's own close effect, as the Shell leaves it on an actor at `destroy`. */
+function stockDestroyEffect(actor) {
+    actor.transitions.set('opacity', fakeTransition(255, 0));
+    actor.transitions.set('scale-x', fakeTransition(1, 0.8));
+    actor.transitions.set('scale-y', fakeTransition(1, 0.8));
+}
+
+test('at the destroy of a managed window, the Shell effect is flattened and the window slides out to its hidden translation', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+
+    slide.windowManager.emit('destroy', window.actor);
+
+    for (const name of ['opacity', 'scale-x', 'scale-y']) {
+        const stock = window.actor.transitions.get(name);
+        assert.deepEqual([stock.from, stock.to], name === 'opacity' ? [255, 255] : [1, 1], name);
+        assert.equal(stock.duration, DURATION_MS, name);
+    }
+    // The window stands at rest when the slide-out begins.
+    assert.equal(window.actor.translation_y, 0);
+    const out = slide.timelines.at(-1);
+    out.frame(75);
+    assert.equal(window.actor.translation_y, -50);
+    out.frame(150);
+    assert.equal(window.actor.translation_y, -400);
+});
+
+test('the hide slide ends at the hidden translation even if its last frame came early', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+    slide.windowManager.emit('destroy', window.actor);
+    const out = slide.timelines.at(-1);
+
+    out.frame(120);
+    out.done();
+
+    assert.equal(window.actor.translation_y, -400);
+});
+
+test('the hide slide leaves the clip on: the actor is on its way out', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(0);
+    slide.timelines[0].done();
+    assert.deepEqual(slide.clips.at(-1), [window.actor, null]);
+    const clipsAtRest = slide.clips.length;
+    stockDestroyEffect(window.actor);
+
+    slide.windowManager.emit('destroy', window.actor);
+    const out = slide.timelines.at(-1);
+    out.frame(0);
+    out.done();
+
+    assert.deepEqual(slide.clips.slice(clipsAtRest), [
+        [window.actor, { x: -480, y: -27, width: 1920, height: 1080 }],
+    ]);
+});
+
+test('with no stock transition on the actor, the hide slide still plays', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+
+    slide.windowManager.emit('destroy', window.actor);
+    const out = slide.timelines.at(-1);
+    out.frame(150);
+
+    assert.equal(window.actor.translation_y, -400);
+});
+
+test('a hide 40 ms into the show slide turns the window back from exactly where it stood', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(40);
+    stockDestroyEffect(window.actor);
+
+    slide.windowManager.emit('destroy', window.actor);
+
+    const out = slide.timelines.at(-1);
+    assert.equal(slide.timelines[0].stopped, true);
+    // No pop to rest: the slide-out starts at the show slide's pose.
+    assert.equal(window.actor.translation_y, -offset(start('In', 400), 40));
+    out.frame(DURATION_MS);
+    assert.equal(window.actor.translation_y, -400);
+});
+
+test('the toggle off leaves a destroyed window to the GNOME effect', () => {
+    const { manager, window, slide, app } = setup();
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+    stockDestroyEffect(window.actor);
+
+    slide.windowManager.emit('destroy', window.actor);
+
+    assert.equal(slide.timelines.length, 0);
+    assert.deepEqual([window.actor.transitions.get('opacity').to], [0]);
+    assert.equal(window.actor.translation_y, 0);
+});
+
+test('with GNOME animations off, a destroyed actor is not even read', () => {
+    // The Shell completes its effect inside its own handler there, so
+    // the actor is gone before an extension's handler runs.
+    const dead = new Proxy(
+        {},
+        {
+            get(_target, property) {
+                throw new Error(`the destroyed actor was read: ${String(property)}`);
+            },
+            set(_target, property) {
+                throw new Error(`the destroyed actor was written: ${String(property)}`);
+            },
+        },
+    );
+    // The window is not on screen yet, so nothing has had a reason to
+    // touch its actor: what follows is the whole of its life.
+    const { manager, window, slide } = setup(
+        { actor: dead, hidden: true },
+        { slide: { animationsEnabled: false } },
+    );
+    manager.onWindowCreated(window);
+
+    slide.windowManager.emit('map', dead);
+    slide.windowManager.emit('destroy', dead);
+
+    assert.equal(slide.timelines.length, 0);
+});
+
+test('an actor that belongs to no managed window is left alone by a destroy', () => {
+    const { slide } = setup();
+    const other = fakeActor();
+    stockDestroyEffect(other);
+
+    slide.windowManager.emit('destroy', other);
+
+    assert.equal(slide.timelines.length, 0);
+    assert.equal(other.transitions.get('opacity').to, 0);
+    assert.equal(other.translation_y, 0);
+});
+
+test('the hide slide is said in the log once, with its direction and its edge', () => {
+    const { manager, window, slide, log, app } = setup();
+    app.setPlacement({ edge: 'Bottom' });
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    const before = log.lines.length;
+
+    slide.windowManager.emit('destroy', window.actor);
+
+    assert.equal(log.lines.length, before + 1);
+    assert.match(log.lines.at(-1), /sliding a DropTerm terminal window out \(Bottom\)/);
 });
 
 // --- leaving ---
