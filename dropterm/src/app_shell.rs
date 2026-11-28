@@ -19291,7 +19291,7 @@ end)";
 
     // --- the offered profiles on the Plugins page (profile-contrib PR3) ---
 
-    /// The docs' example manifest (SPEC-profile-contrib's Objective):
+    /// The docs' example manifest (docs/plugins.md, "Profiles"):
     /// `Ops helpers` offering `web-prod`.
     const OFFER_MANIFEST: &str = r#"{ "name": "Ops helpers", "profiles": [
         { "id": "web-prod", "name": "web-prod", "command": "ssh web-prod",
