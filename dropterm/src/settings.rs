@@ -51,6 +51,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 use crate::app_shell::Shell;
+use crate::panels::RailSettingRow;
 use crate::pickers::{self, FontPickerHandle, SchemePickerHandle};
 
 // --- the control map's rendering face ---
@@ -1698,31 +1699,143 @@ impl SettingsWindow {
     }
 
     /// The Side panel page (rail-settings spec): the rail's switch in
-    /// one bordered card, the section pages' own group shape. The
-    /// page holds no state; it reads the live config on every frame,
-    /// like every other page.
+    /// one bordered card, and under it the rail's sections, one row
+    /// each. The page holds no state; it reads the shell on every
+    /// frame, like every other page.
     fn side_panel_page(
         &self,
         config: &DropTermConfig,
         window: &mut Window,
         cx: &App,
     ) -> gpui::AnyElement {
+        let rows = self.shell.read(cx).rail_setting_rows();
         v_flex()
             .gap_4()
             .min_w_0()
             .child(
-                v_flex()
-                    .min_w_0()
-                    .border_1()
-                    .rounded_md()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().popover)
-                    .overflow_hidden()
-                    .debug_selector(|| "settings-rail-switch".to_string())
-                    .child(self.control_row(ConfigKey::PanelRailEnabled, config, window, cx)),
+                side_panel_card(cx, "settings-rail-switch").child(self.control_row(
+                    ConfigKey::PanelRailEnabled,
+                    config,
+                    window,
+                    cx,
+                )),
             )
+            .child(rail_sections(&rows, cx))
             .into_any_element()
     }
+}
+
+/// One card of the Side panel page (rail-settings spec): a bordered,
+/// rounded group on the popover surface, the section pages' own card,
+/// carrying `hook` so a pin can find it.
+fn side_panel_card(cx: &App, hook: &'static str) -> gpui::Div {
+    v_flex()
+        .min_w_0()
+        .border_1()
+        .rounded_md()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().popover)
+        .overflow_hidden()
+        .debug_selector(move || hook.to_string())
+}
+
+/// The rail's sections as the Side panel page lists them
+/// (rail-settings spec): a row per section in page order. A listed id
+/// nothing stands behind is marked "not loaded"; a section the list
+/// leaves out is unticked and marked "hidden". With nothing to list,
+/// one muted line and no card.
+fn rail_sections(rows: &[RailSettingRow], cx: &App) -> gpui::AnyElement {
+    if rows.is_empty() {
+        return gpui::div()
+            .min_w_0()
+            .text_size(gpui::px(13.))
+            .text_color(cx.theme().muted_foreground)
+            .debug_selector(|| "settings-rail-empty".to_string())
+            .child(RAIL_EMPTY_LEAD)
+            .into_any_element();
+    }
+    let mut card = side_panel_card(cx, "settings-rail-list");
+    let count = rows.len();
+    for (index, row) in rows.iter().enumerate() {
+        let hook = format!("settings-rail-row-{}", row.address);
+        card = card.child(
+            gpui::div()
+                .min_w_0()
+                .px_4()
+                .py_2()
+                // The hairline between rows: every row but the last
+                // carries a bottom border, the group's own border
+                // closing the tail.
+                .when(index + 1 < count, |cell| {
+                    cell.border_b_1().border_color(cx.theme().border)
+                })
+                .debug_selector(move || hook.clone())
+                .child(rail_row(index, row, cx)),
+        );
+    }
+    v_flex()
+        .gap_3()
+        .min_w_0()
+        .child(
+            gpui::div()
+                .min_w_0()
+                .text_size(gpui::px(15.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(cx.theme().popover_foreground)
+                .child("Sections"),
+        )
+        .child(card)
+        .into_any_element()
+}
+
+/// One row of the rail's section list: the rail's title over its
+/// address and mark in muted text, then the toggle and the move pair.
+/// The element ids carry the row's position, because two sections can
+/// share one address (a view whose id is a channel's address); the
+/// hooks carry the address, which is what a press hands back.
+fn rail_row(index: usize, row: &RailSettingRow, cx: &App) -> impl IntoElement {
+    let address = row.address.as_str();
+    let shows_address = row.label != row.address;
+    let mark = (!row.loaded)
+        .then_some((RAIL_NOT_LOADED_MARK, "not-loaded"))
+        .or_else(|| (!row.ticked).then_some((RAIL_HIDDEN_MARK, "unticked")));
+    let mut text = v_flex().flex_1().min_w_0().gap_0p5().child(
+        gpui::div()
+            .min_w_0()
+            .truncate()
+            .text_size(gpui::px(13.))
+            .child(row.label.clone()),
+    );
+    if shows_address || mark.is_some() {
+        let mut marks = h_flex()
+            .min_w_0()
+            .gap_2()
+            .text_size(gpui::px(12.))
+            .text_color(cx.theme().muted_foreground);
+        if shows_address {
+            marks = marks.child(gpui::div().min_w_0().truncate().child(row.address.clone()));
+        }
+        if let Some((word, kind)) = mark {
+            let hook = format!("settings-rail-{kind}-{address}");
+            marks = marks.child(gpui::div().debug_selector(move || hook.clone()).child(word));
+        }
+        text = text.child(marks);
+    }
+    let up_hook = format!("settings-rail-up-{address}");
+    let down_hook = format!("settings-rail-down-{address}");
+    h_flex()
+        .gap_3()
+        .min_w_0()
+        .child(text)
+        .child(Switch::new(("settings-rail-toggle", index)).checked(row.ticked))
+        .child(
+            small_button(("settings-rail-up", index), "Up", |_, _| {})
+                .debug_selector(move || up_hook.clone()),
+        )
+        .child(
+            small_button(("settings-rail-down", index), "Down", |_, _| {})
+                .debug_selector(move || down_hook.clone()),
+        )
 }
 
 /// The toggle keys' file state — the libcosmic `toggle_state`'s table
@@ -3118,6 +3231,19 @@ const OFFER_TRUST_SENTENCE: &str =
 /// settings row nor a profile.
 const PLUGINS_EMPTY_LEAD: &str = "No plugin declares settings or profiles yet.";
 
+// --- the Side panel page's copy (rail-settings RT3) ---
+
+/// The Side panel page's empty line: nothing stands in the rail, so
+/// there is no row to tick or move.
+const RAIL_EMPTY_LEAD: &str = "No plugin has a side panel section yet.";
+
+/// The mark on a listed id nothing stands behind.
+const RAIL_NOT_LOADED_MARK: &str = "not loaded";
+
+/// The mark on a section the user's list leaves out, which the rail
+/// therefore hides.
+const RAIL_HIDDEN_MARK: &str = "hidden";
+
 // --- the offered profile's card lines (profile-contrib PR3) ---
 
 /// One line an offered profile's card shows under its name
@@ -3389,6 +3515,16 @@ mod tests {
             PLUGINS_EMPTY_LEAD,
             "No plugin declares settings or profiles yet."
         );
+    }
+
+    /// The Side panel page's copy (rail-settings RT3) is part of what
+    /// the owner reviews before the docs freeze it, so the empty line
+    /// and the two marks are pinned as text.
+    #[test]
+    fn the_rail_empty_line_and_its_two_marks_are_the_chunks_copy() {
+        assert_eq!(RAIL_EMPTY_LEAD, "No plugin has a side panel section yet.");
+        assert_eq!(RAIL_NOT_LOADED_MARK, "not loaded");
+        assert_eq!(RAIL_HIDDEN_MARK, "hidden");
     }
 
     /// A profile with a name and a command and nothing else.

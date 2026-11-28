@@ -53,7 +53,7 @@ use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
     DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, LaidItem, LaidRow, OutputChannels, OutputSection,
     OverlayPanel, PanelContainer, PanelFields, PanelRail, PanelSectionVm, RailSectionNotices,
-    RailSectionRef, order_rail_sections,
+    RailSectionRef, RailSettingRow, order_rail_sections, rail_setting_rows,
 };
 use crate::status_bar;
 use crate::tab_bar;
@@ -6454,6 +6454,18 @@ impl Shell {
         self.rail_section_notices.note(&order)
     }
 
+    /// The Side panel page's rows (rail-settings spec): one read of
+    /// the running list, the registry's views, and the open channels.
+    /// Nothing is stored: the page rebuilds the rows on every render
+    /// and every press, so a second copy can never go stale.
+    pub(crate) fn rail_setting_rows(&self) -> Vec<RailSettingRow> {
+        rail_setting_rows(
+            self.config.panel_rail_sections.as_deref(),
+            &self.panel_views,
+            self.output_channels.sections(),
+        )
+    }
+
     /// One channel's open (output-channels spec): the seat is taken
     /// — idempotent, the store's own rule — and the log lines the
     /// open costs come back for the drain to print: the creation
@@ -12244,6 +12256,182 @@ mod tests {
         draw_a_frame(&mut page);
         page.debug_bounds("settings-rail-switch")
             .expect("the rail's switch card painted");
+    }
+
+    /// The Side panel page of a settings window over `shell`, drawn
+    /// once: the rail rows' render pins.
+    fn side_panel_page_over(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        cx.update(|cx| register_settings_close_watcher(cx, shell));
+        cx.update(|cx| {
+            Shell::open_settings_window(
+                shell,
+                dropterm::core::settings::SettingsPage::SidePanel,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|cx| shell.read(cx).settings_window);
+        let mut page =
+            gpui::VisualTestContext::from_window(handle.expect("the settings window"), cx);
+        draw_a_frame(&mut page);
+        page
+    }
+
+    /// The hooks' rows stand top to bottom: each starts at or below
+    /// the end of the one before it.
+    fn assert_stacked_in_order(
+        page: &mut gpui::VisualTestContext,
+        hooks: &[&'static str],
+        because: &str,
+    ) {
+        let mut end = None;
+        for hook in hooks {
+            let bounds = page
+                .debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} rendered nothing: {because}"));
+            if let Some(end) = end {
+                assert!(
+                    bounds.origin.y >= end,
+                    "{hook} stands above the row before it: {because}"
+                );
+            }
+            end = Some(bounds.origin.y + bounds.size.height);
+        }
+    }
+
+    /// The shell's one read for the page (rail-settings RT3): the
+    /// running list, the registry's views, and the open channels. With
+    /// the list unset every standing section is a row in today's
+    /// order, ticked.
+    #[gpui::test]
+    fn the_shell_lists_the_rail_s_sections_for_the_side_panel_page(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows());
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.address.as_str(), row.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("tasks", "Tasks"),
+                ("toolkit/build", "build"),
+                ("toolkit/zz-sentinel", "zz-sentinel"),
+            ],
+            "today's order: the view, then the channels in creation order, the fixture's sentinel last"
+        );
+        assert!(
+            rows.iter().all(|row| row.ticked && row.loaded),
+            "an unset list ticks every standing section"
+        );
+    }
+
+    /// The page's rows with the list unset (rail-settings RT3): one
+    /// row per standing section in page order, each carrying its
+    /// toggle and its Up and Down; nothing unticked, nothing not
+    /// loaded, and no empty line.
+    #[gpui::test]
+    fn the_side_panel_page_lists_the_rail_s_rows_in_page_order(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        let mut page = side_panel_page_over(&shell, cx);
+
+        page.debug_bounds("settings-rail-list")
+            .expect("the list card");
+        assert_stacked_in_order(
+            &mut page,
+            &[
+                "settings-rail-row-tasks",
+                "settings-rail-row-toolkit/build",
+                "settings-rail-row-toolkit/zz-sentinel",
+            ],
+            "today's order, a row per standing section",
+        );
+        for hook in [
+            "settings-rail-up-tasks",
+            "settings-rail-down-tasks",
+            "settings-rail-up-toolkit/build",
+            "settings-rail-down-toolkit/build",
+        ] {
+            page.debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} rendered no button"));
+        }
+        assert_no_hook(
+            &mut page,
+            &[
+                "settings-rail-empty",
+                "settings-rail-unticked-tasks",
+                "settings-rail-not-loaded-toolkit/build",
+            ],
+            "an unset list ticks and loads every row",
+        );
+    }
+
+    /// A set list on the page (rail-settings RT3): the list's order
+    /// with a not-loaded row in its place, then the sections the list
+    /// leaves out, unticked. Each mark stands on its own kind of row
+    /// alone.
+    #[gpui::test]
+    fn a_set_list_marks_its_unticked_and_not_loaded_rows(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["ghost/panel", "toolkit/build"]));
+            });
+        });
+        let mut page = side_panel_page_over(&shell, cx);
+
+        assert_stacked_in_order(
+            &mut page,
+            &[
+                "settings-rail-row-ghost/panel",
+                "settings-rail-row-toolkit/build",
+                "settings-rail-row-tasks",
+                "settings-rail-row-toolkit/zz-sentinel",
+            ],
+            "the list's order, then the unlisted sections in the rail's own order",
+        );
+        for hook in [
+            "settings-rail-not-loaded-ghost/panel",
+            "settings-rail-unticked-tasks",
+            "settings-rail-unticked-toolkit/zz-sentinel",
+        ] {
+            page.debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} rendered nothing"));
+        }
+        assert_no_hook(
+            &mut page,
+            &[
+                "settings-rail-empty",
+                "settings-rail-unticked-ghost/panel",
+                "settings-rail-unticked-toolkit/build",
+                "settings-rail-not-loaded-tasks",
+                "settings-rail-not-loaded-toolkit/build",
+            ],
+            "a mark stands on its own kind of row alone",
+        );
+    }
+
+    /// Nothing to list (rail-settings RT3): the page says so in one
+    /// muted line under the switch, and lays no card.
+    #[gpui::test]
+    fn the_side_panel_page_says_so_when_no_section_stands(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("rail-page-empty");
+        let plugins = dir.0.join("plugins");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        let mut page = side_panel_page_over(&shell, cx);
+
+        page.debug_bounds("settings-rail-switch")
+            .expect("the switch stands, whatever the list holds");
+        page.debug_bounds("settings-rail-empty")
+            .expect("the empty line");
+        assert_no_hook(&mut page, &["settings-rail-list"], "no card without a row");
     }
 
     #[gpui::test]
