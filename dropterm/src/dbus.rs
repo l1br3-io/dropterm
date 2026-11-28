@@ -6,8 +6,9 @@
 //! lifetime — the spike's check-10 coexistence shape, grown onto
 //! core's real contract — while the forwarded verbs a second launch
 //! sends now queue for the render loop's surface machine: the drainer
-//! forwards, the machine decides, and the served state mirrors the
-//! machine's published phase (the truth, never a local guess).
+//! forwards, the machine decides, and the served state mirrors what
+//! the shell publishes (the machine's phase, the fleet's size, and the
+//! config's placement: the truth, never a local guess).
 //!
 //! Coexistence is the design: zbus's tasks ride the tokio runtime this
 //! module builds on its own thread, GPUI's executor runs the render
@@ -52,30 +53,38 @@ fn decode(forwarded: &Forwarded) -> Option<Action> {
 }
 
 /// What the served loop shares with the render loop: the machine
-/// phase and the tab count the shell publishes (the served state's
-/// one truth, mirrored under the same write) and the action queue the
-/// shell drains. The shell boots hidden, so the served state does
-/// too.
+/// phase, the tab count, and the placement the shell publishes (the
+/// served state's one truth, mirrored under the same write) and the
+/// action queue the shell drains. The shell boots hidden, so the
+/// served state does too.
 pub(crate) struct Served {
     pub(crate) phase: Arc<Mutex<SurfacePhase>>,
     /// The fleet's size, written by the shell at every change and
     /// mirrored into the served `TabCount`.
     pub(crate) tabs: Arc<Mutex<u32>>,
+    /// The config's `edge` and `h_align`, written by the shell at
+    /// boot and at every config echo and mirrored into the served
+    /// `Edge` and `HAlign`.
+    pub(crate) placement: Arc<Mutex<dbus_state::Placement>>,
     pub(crate) verbs: Receiver<Action>,
 }
 
 impl Served {
     fn new() -> (Self, Arc<Mutex<dbus_state::State>>, Sender<Action>) {
         let phase = Arc::new(Mutex::new(SurfacePhase::Hidden));
-        let state = Arc::new(Mutex::new(dbus_state::derive(
-            SurfacePhase::Hidden,
-            0, // no tabs until the fleet boots
-        )));
+        // No tabs until the fleet boots.
+        let tabs = Arc::new(Mutex::new(0));
+        let placement = Arc::new(Mutex::new(dbus_state::Placement::default()));
+        // Seeded through the same read the mirror polls with, so the
+        // bus answers, from its first read, what the mirror would
+        // derive for itself.
+        let state = Arc::new(Mutex::new(published(&phase, &tabs, &placement)));
         let (verbs_tx, verbs) = mpsc::channel();
         (
             Self {
                 phase: Arc::clone(&phase),
-                tabs: Arc::new(Mutex::new(0)),
+                tabs,
+                placement,
                 verbs,
             },
             state,
@@ -93,6 +102,7 @@ pub(crate) fn spawn_service() -> Served {
     let (served, state, verbs_tx) = Served::new();
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -101,7 +111,7 @@ pub(crate) fn spawn_service() -> Served {
             Ok(runtime) => runtime,
             Err(err) => return eprintln!("dropterm: tokio rt failed: {err:?}"),
         };
-        runtime.block_on(serve(state, verbs_tx, phase, tabs));
+        runtime.block_on(serve(state, verbs_tx, phase, tabs, placement));
     });
     served
 }
@@ -113,6 +123,37 @@ fn visible_phase(phase: &Mutex<SurfacePhase>) -> SurfacePhase {
     phase.lock().map_or(SurfacePhase::Hidden, |phase| *phase)
 }
 
+/// The snapshot the three published cells derive right now. A
+/// poisoned lock reads as the resting value (hidden, no tabs, the
+/// default placement) rather than taking the bus down.
+fn published(
+    phase: &Mutex<SurfacePhase>,
+    tabs: &Mutex<u32>,
+    placement: &Mutex<dbus_state::Placement>,
+) -> dbus_state::State {
+    dbus_state::derive(
+        visible_phase(phase),
+        tabs.lock().map_or(0, |tabs| *tabs),
+        placement
+            .lock()
+            .map_or(dbus_state::Placement::default(), |placement| *placement),
+    )
+}
+
+/// One poll of the served-state mirror: the snapshot the published
+/// cells derive now, or `None` when it differs in nothing from the
+/// snapshot already mirrored. The mirror emits nothing for `None`, so
+/// a no-op write on the shell's side never reaches the bus.
+fn mirror_step(
+    mirrored: dbus_state::State,
+    phase: &Mutex<SurfacePhase>,
+    tabs: &Mutex<u32>,
+    placement: &Mutex<dbus_state::Placement>,
+) -> Option<dbus_state::State> {
+    let snapshot = published(phase, tabs, placement);
+    (!dbus_state::changed(mirrored, snapshot).is_empty()).then_some(snapshot)
+}
+
 /// The serve loop: both interfaces at the one object path, the name
 /// taken without queueing, then the forwarded-verb drain — every step
 /// the libcosmic app's control-bus subscription runs, on this
@@ -122,6 +163,7 @@ async fn serve(
     verbs: Sender<Action>,
     phase: Arc<Mutex<SurfacePhase>>,
     tabs: Arc<Mutex<u32>>,
+    placement: Arc<Mutex<dbus_state::Placement>>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
     let builder = match zbus::connection::Builder::session()
@@ -187,14 +229,15 @@ async fn serve(
         "dropterm: dbus service up: {} (unique {unique}, name_has_owner={owned})",
         dbus_state::BUS_NAME
     );
-    // The served state mirrors the machine's published phase and the
-    // fleet's published size: the action queue carries the decisions
-    // to the render loop, and this poller carries the answers back —
-    // `Visible` flips when the machine's phase actually flipped,
-    // `TabCount` when the fleet's size actually changed, never on a
-    // local guess. It rides its own task on this runtime, beside the
-    // drainer below.
-    tokio::spawn(mirror(conn, state, phase, tabs));
+    // The served state mirrors what the shell publishes (the machine's
+    // phase, the fleet's size, and the config's placement): the action
+    // queue carries the decisions to the render loop, and this poller
+    // carries the answers back — `Visible` flips when the machine's
+    // phase actually flipped, `TabCount` when the fleet's size
+    // actually changed, `Edge` and `HAlign` when the config's
+    // placement actually changed, never on a local guess. It rides its
+    // own task on this runtime, beside the drainer below.
+    tokio::spawn(mirror(conn, state, phase, tabs, placement));
     while let Some(forwarded) = rx.recv().await {
         let Some(action) = decode(&forwarded) else {
             eprintln!("dropterm: forwarded Open ignored: {forwarded:?}");
@@ -209,33 +252,31 @@ async fn serve(
 }
 
 /// The served-state mirror's poll loop (py-5 grew it the `TabCount`
-/// half): the shell's published phase and fleet size derive the
-/// served snapshot, a real flip writes it and emits the flipped
-/// property's changed signal — never a local guess.
+/// half; gnome-extension Task 3 the placement half): the shell's
+/// published cells derive the served snapshot, a real flip writes it
+/// and emits the flipped property's changed signal — never a local
+/// guess. One poll's decision is [`mirror_step`], pure so it is
+/// tested with no bus.
 async fn mirror(
     conn: zbus::Connection,
     state: Arc<Mutex<dbus_state::State>>,
     phase: Arc<Mutex<SurfacePhase>>,
     tabs: Arc<Mutex<u32>>,
+    placement: Arc<Mutex<dbus_state::Placement>>,
 ) {
-    // The first snapshot mirrors whatever phase the shell has
-    // published — hidden at boot — before any comparison runs.
-    let mut mirrored = dbus_state::derive(visible_phase(&phase), 0);
+    // The first snapshot is the served state itself: the mirror starts
+    // out agreeing with what the bus already answers, whatever the
+    // published cells hold by now, so the first real change is the
+    // first emission.
+    let mut mirrored = *state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     loop {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        // Scoped: the guard never crosses an await (the future must
-        // stay Send).
-        let tab_count = {
-            let guard = tabs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard
-        };
-        let snapshot = dbus_state::derive(visible_phase(&phase), tab_count);
-        let diff = dbus_state::changed(mirrored, snapshot);
-        if !diff.visible && !diff.tab_count {
+        let Some(snapshot) = mirror_step(mirrored, &phase, &tabs, &placement) else {
             continue;
-        }
+        };
+        let diff = dbus_state::changed(mirrored, snapshot);
         *state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
@@ -244,6 +285,13 @@ async fn mirror(
             println!(
                 "dropterm: surface phase mirrored -> visible={}",
                 snapshot.visible
+            );
+        }
+        if diff.edge || diff.h_align {
+            println!(
+                "dropterm: placement mirrored -> edge={} h_align={}",
+                snapshot.placement.edge_word(),
+                snapshot.placement.h_align_word()
             );
         }
         // The changed-helper emissions mirror the app's
@@ -270,6 +318,22 @@ async fn mirror(
                         eprintln!("dropterm: TabCount change emit failed: {err}");
                     });
             }
+            if diff.edge {
+                let _ = iface
+                    .edge_changed(iface_ref.signal_emitter())
+                    .await
+                    .inspect_err(|err| {
+                        eprintln!("dropterm: Edge change emit failed: {err}");
+                    });
+            }
+            if diff.h_align {
+                let _ = iface
+                    .h_align_changed(iface_ref.signal_emitter())
+                    .await
+                    .inspect_err(|err| {
+                        eprintln!("dropterm: HAlign change emit failed: {err}");
+                    });
+            }
         }
     }
 }
@@ -277,7 +341,8 @@ async fn mirror(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dropterm::core::dbus_state::Forwarded;
+    use dropterm::core::config::{Edge, HAlign};
+    use dropterm::core::dbus_state::{Forwarded, Placement};
 
     #[test]
     fn the_bare_summon_forwards_as_toggle() {
@@ -373,5 +438,97 @@ mod tests {
     fn open_stays_ignored() {
         // `Open` is served for contract completeness and ignored.
         assert_eq!(decode(&Forwarded::Open { uris: vec![] }), None);
+    }
+
+    // --- the served-state mirror's poll (gnome-extension Task 3) ---
+
+    /// The three published cells, at their resting values: hidden, no
+    /// tabs, the default placement.
+    struct RestingCells {
+        phase: Arc<Mutex<SurfacePhase>>,
+        tabs: Arc<Mutex<u32>>,
+        placement: Arc<Mutex<Placement>>,
+    }
+
+    fn resting_cells() -> RestingCells {
+        RestingCells {
+            phase: Arc::new(Mutex::new(SurfacePhase::Hidden)),
+            tabs: Arc::new(Mutex::new(0)),
+            placement: Arc::new(Mutex::new(Placement::default())),
+        }
+    }
+
+    #[test]
+    fn a_poll_that_changes_nothing_mirrors_nothing() {
+        let RestingCells {
+            phase,
+            tabs,
+            placement,
+        } = resting_cells();
+        let mirrored = published(&phase, &tabs, &placement);
+
+        assert_eq!(mirror_step(mirrored, &phase, &tabs, &placement), None);
+    }
+
+    #[test]
+    fn a_republished_placement_mirrors_nothing() {
+        // A no-op edit on the shell's side writes the placement it
+        // already held: nothing may reach the bus for it.
+        let RestingCells {
+            phase,
+            tabs,
+            placement,
+        } = resting_cells();
+        let held = Placement {
+            edge: Edge::Bottom,
+            h_align: HAlign::Left,
+        };
+        *placement.lock().expect("placement lock") = held;
+        let mirrored = published(&phase, &tabs, &placement);
+        *placement.lock().expect("placement lock") = held;
+
+        assert_eq!(mirror_step(mirrored, &phase, &tabs, &placement), None);
+    }
+
+    #[test]
+    fn a_placement_edit_is_mirrored_as_the_placement_properties_alone() {
+        let RestingCells {
+            phase,
+            tabs,
+            placement,
+        } = resting_cells();
+        let mirrored = published(&phase, &tabs, &placement);
+        let moved = Placement {
+            edge: Edge::Bottom,
+            h_align: HAlign::Left,
+        };
+        *placement.lock().expect("placement lock") = moved;
+
+        let snapshot = mirror_step(mirrored, &phase, &tabs, &placement).expect("a changed poll");
+        let diff = dbus_state::changed(mirrored, snapshot);
+
+        assert_eq!(snapshot.placement, moved);
+        assert!(diff.edge);
+        assert!(diff.h_align);
+        assert!(!diff.visible);
+        assert!(!diff.tab_count);
+    }
+
+    #[test]
+    fn a_phase_flip_leaves_the_placement_properties_out_of_the_change() {
+        let RestingCells {
+            phase,
+            tabs,
+            placement,
+        } = resting_cells();
+        let mirrored = published(&phase, &tabs, &placement);
+        *phase.lock().expect("phase lock") = SurfacePhase::Shown;
+
+        let snapshot = mirror_step(mirrored, &phase, &tabs, &placement).expect("a changed poll");
+        let diff = dbus_state::changed(mirrored, snapshot);
+
+        assert!(diff.visible);
+        assert!(!diff.edge);
+        assert!(!diff.h_align);
     }
 }

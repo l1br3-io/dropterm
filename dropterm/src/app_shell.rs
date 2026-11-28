@@ -27,7 +27,7 @@ use gpui::{
 use dropterm::core::config::DropTermConfig;
 use dropterm::core::config::Edge;
 use dropterm::core::config::TabTitleMode;
-use dropterm::core::dbus_state::SurfacePhase;
+use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
@@ -401,6 +401,12 @@ pub(crate) struct Shell {
     focus_lost: bool,
     /// The machine phase this shell publishes for the dbus mirror.
     phase: Arc<Mutex<SurfacePhase>>,
+    /// The placement this shell publishes for the same mirror's `Edge`
+    /// and `HAlign`. `None` until [`Shell::serve_placement`] hands the
+    /// cell over: the constructor's list is at clippy's ceiling, so
+    /// `boot` supplies the cell after construction, and a shell never
+    /// handed one publishes nothing.
+    served_placement: Option<Arc<Mutex<Placement>>>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
     /// by path — the drawer's own state shape.
@@ -1062,6 +1068,7 @@ impl Shell {
             last_active: None,
             focus_lost: false,
             phase,
+            served_placement: None,
             images_panel,
             rail,
             panel_views: Vec::new(),
@@ -1226,6 +1233,25 @@ impl Shell {
         let phase = phase_of(&self.machine.state);
         if let Ok(mut published) = self.phase.lock() {
             *published = phase;
+        }
+    }
+
+    /// Hands the shell the cell the dbus mirror reads `Edge` and
+    /// `HAlign` from, and publishes the placement the shell holds now.
+    fn serve_placement(&mut self, placement: &Arc<Mutex<Placement>>) {
+        self.served_placement = Some(Arc::clone(placement));
+        self.publish_placement();
+    }
+
+    /// Publishes the config's placement for the served-state mirror,
+    /// as [`Self::publish_phase`] does the phase: the mirror emits
+    /// each property's `PropertiesChanged` only on a real change.
+    fn publish_placement(&self) {
+        let placement = Placement::from_config(&self.config);
+        if let Some(published) = &self.served_placement
+            && let Ok(mut published) = published.lock()
+        {
+            *published = placement;
         }
     }
 
@@ -1745,6 +1771,9 @@ impl Shell {
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
         self.config.clone_from(config);
+        // The served placement follows the config the shell now
+        // holds, so `Edge` and `HAlign` reach the bus with the echo.
+        self.publish_placement();
         self.settings.config_epoch += 1;
         // gpui-parity Task 1: the config echo reloads the
         // completions table on a background thread — an edited
@@ -7716,13 +7745,14 @@ fn boot_tab_fleet(
 #[expect(
     clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "one line and one param over; re-bucketing is its own refactor"
+    reason = "one line and two params over; re-bucketing is its own refactor"
 )]
 pub(crate) fn boot(
     cx: &mut App,
     exit_after: Option<Duration>,
     phase: &Arc<Mutex<SurfacePhase>>,
     tab_count: &Arc<Mutex<u32>>,
+    placement: &Arc<Mutex<Placement>>,
     verbs: Receiver<cli::Action>,
     startup: cli::Action,
     surface_mode: Verdict,
@@ -7904,6 +7934,11 @@ pub(crate) fn boot(
             manifest_wake,
         )
     });
+    // The served placement's cell is handed over here and not through
+    // `Shell::new`: the constructor's list is at clippy's ceiling, and
+    // no test scaffold needs the cell. The hand-over publishes the
+    // placement the shell booted with.
+    shell.update(cx, |shell, _| shell.serve_placement(placement));
     // Window mode's retained output: display metadata stands in for
     // the measuring pass (spec open question 3's ruling — no
     // measuring surface exists for a toplevel, and the layer path's
@@ -9762,6 +9797,51 @@ mod tests {
         // armed slide to a surface that can slide, so their `false`
         // is the window-mode patch and not an echo that did nothing.
         assert!(slide_after_a_config_echo(cx, Verdict::LayerShell));
+    }
+
+    // --- the served placement (gnome-extension Task 3) ---
+
+    /// What the served-state mirror's placement cell holds after each
+    /// of the shell's two publish points: the hand-over of the cell,
+    /// and a config echo that moves the placement.
+    #[gpui::test]
+    fn a_shell_publishes_its_placement_at_the_hand_over_and_at_every_config_echo(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::PlainWindow);
+        let served = Arc::new(Mutex::new(Placement {
+            edge: Edge::Bottom,
+            h_align: dropterm::core::config::HAlign::Right,
+        }));
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| shell.serve_placement(&served));
+        });
+
+        // The hand-over publishes the placement the shell booted with,
+        // over whatever the cell held before.
+        assert_eq!(
+            *served.lock().expect("served placement lock"),
+            Placement::default()
+        );
+
+        let moved = DropTermConfig {
+            edge: Edge::Bottom,
+            h_align: dropterm::core::config::HAlign::Left,
+            ..window_test_config()
+        };
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_echo(&moved, &mut actions);
+            });
+        });
+
+        // The echo publishes the config it just applied.
+        assert_eq!(
+            *served.lock().expect("served placement lock"),
+            Placement::from_config(&moved)
+        );
     }
 
     /// What [`boot_seed`] observed on one shell.
