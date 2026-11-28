@@ -294,6 +294,12 @@ async fn mirror(
                 snapshot.placement.h_align_word()
             );
         }
+        if diff.slide_animation {
+            println!(
+                "dropterm: slide mirrored -> slide_animation={}",
+                snapshot.placement.slide_animation
+            );
+        }
         // The changed-helper emissions mirror the app's
         // sync_dbus_state: only a real flip emits.
         if let Ok(iface_ref) = conn
@@ -332,6 +338,14 @@ async fn mirror(
                     .await
                     .inspect_err(|err| {
                         eprintln!("dropterm: HAlign change emit failed: {err}");
+                    });
+            }
+            if diff.slide_animation {
+                let _ = iface
+                    .slide_animation_enabled_changed(iface_ref.signal_emitter())
+                    .await
+                    .inspect_err(|err| {
+                        eprintln!("dropterm: SlideAnimationEnabled change emit failed: {err}");
                     });
             }
         }
@@ -482,6 +496,7 @@ mod tests {
         let held = Placement {
             edge: Edge::Bottom,
             h_align: HAlign::Left,
+            slide_animation: false,
         };
         *placement.lock().expect("placement lock") = held;
         let mirrored = published(&phase, &tabs, &placement);
@@ -501,6 +516,7 @@ mod tests {
         let moved = Placement {
             edge: Edge::Bottom,
             h_align: HAlign::Left,
+            slide_animation: true,
         };
         *placement.lock().expect("placement lock") = moved;
 
@@ -510,6 +526,32 @@ mod tests {
         assert_eq!(snapshot.placement, moved);
         assert!(diff.edge);
         assert!(diff.h_align);
+        assert!(!diff.slide_animation);
+        assert!(!diff.visible);
+        assert!(!diff.tab_count);
+    }
+
+    #[test]
+    fn a_slide_toggle_edit_is_mirrored_as_the_slide_property_alone() {
+        let RestingCells {
+            phase,
+            tabs,
+            placement,
+        } = resting_cells();
+        let mirrored = published(&phase, &tabs, &placement);
+        let off = Placement {
+            slide_animation: false,
+            ..Placement::default()
+        };
+        *placement.lock().expect("placement lock") = off;
+
+        let snapshot = mirror_step(mirrored, &phase, &tabs, &placement).expect("a changed poll");
+        let diff = dbus_state::changed(mirrored, snapshot);
+
+        assert_eq!(snapshot.placement, off);
+        assert!(diff.slide_animation);
+        assert!(!diff.edge);
+        assert!(!diff.h_align);
         assert!(!diff.visible);
         assert!(!diff.tab_count);
     }
