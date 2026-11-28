@@ -33,6 +33,10 @@ pub const SCRIPT_FILE_NAME: &str = "plugin.lua";
 /// absence is today's eager behavior plus a nudge line.
 pub const MANIFEST_FILE_NAME: &str = "plugin.json";
 
+/// The tab strip's band id (panel-bands spec): the shell's own, so a
+/// manifest band may not take it.
+pub const SHELL_BAND_ID: &str = "tab-strip";
+
 /// The settings store's file name, under the config dir — the same
 /// dir `plugins/` lives in. User config: the settings window is its
 /// only writer, scripts never touch it.
@@ -173,6 +177,28 @@ pub struct ScannedPlugin {
     /// The manifest's `profiles` (profile-contrib PR1): what the
     /// plugin offers the user, in declaration order.
     pub profiles: Vec<DeclaredProfile>,
+    /// The manifest's `bands` (panel-bands spec): the bands the plugin
+    /// declares, in declaration order. Two plugins declaring one band
+    /// id is the band set's merge, never the scan's.
+    pub bands: Vec<DeclaredBand>,
+}
+
+/// One band a manifest declares (panel-bands spec): the slug that
+/// names it, and the column edge it docks to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclaredBand {
+    pub id: String,
+    pub edge: DeclaredEdge,
+}
+
+/// The edge a manifest's band declares: one of the drawer column's
+/// two, or `free`, the edge opposite the drawer's anchor, resolved
+/// when the band set lays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclaredEdge {
+    Top,
+    Bottom,
+    Free,
 }
 
 /// One profile a manifest offers the user (profile-contrib PR1): the
@@ -202,6 +228,7 @@ struct ManifestData {
     settings: Vec<DeclaredSetting>,
     styles: Vec<crate::core::style_engine::Rule>,
     profiles: Vec<DeclaredProfile>,
+    bands: Vec<DeclaredBand>,
     activation: Activation,
 }
 
@@ -273,6 +300,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                     settings: Vec::new(),
                     styles: Vec::new(),
                     profiles: Vec::new(),
+                    bands: Vec::new(),
                 });
                 continue;
             }
@@ -296,6 +324,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                 settings: data.settings,
                 styles: data.styles,
                 profiles: data.profiles,
+                bands: data.bands,
             });
         }
     }
@@ -317,6 +346,11 @@ struct RawManifest {
     settings: Vec<RawSetting>,
     #[serde(default)]
     profiles: Vec<RawProfile>,
+    /// Raw on purpose: a `bands` that is not an array costs one line
+    /// and the plugin's other keys stand, where a typed list would
+    /// fail the manifest's whole parse.
+    #[serde(default)]
+    bands: serde_json::Value,
     #[serde(default)]
     styles: Vec<RawStyleRule>,
     #[serde(default)]
@@ -350,6 +384,20 @@ struct RawProfile {
     font_size: serde_json::Value,
     #[serde(default)]
     scrollback_lines: serde_json::Value,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, serde_json::Value>,
+}
+
+/// One `bands` entry's serde shape (panel-bands spec), the
+/// [`RawProfile`] rule: every field arrives as raw JSON, so a
+/// wrong-typed field is a fault of its own row and its line can name
+/// the key. [`build_band`] reads each type by hand.
+#[derive(Deserialize)]
+struct RawBand {
+    #[serde(default)]
+    id: serde_json::Value,
+    #[serde(default)]
+    edge: serde_json::Value,
     #[serde(flatten)]
     unknown: BTreeMap<String, serde_json::Value>,
 }
@@ -521,6 +569,9 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
     let (profiles, profile_logs) = declared_profiles(id, raw.profiles);
     logs.extend(profile_logs);
 
+    let (bands, band_logs) = declared_bands(id, raw.bands);
+    logs.extend(band_logs);
+
     // The manifest's styles (style-engine SE3): each rule object
     // parses by the engine's shared rule parse — a rule object
     // outside the vocabulary, an empty selector or declarations, or
@@ -571,6 +622,7 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
             settings,
             styles,
             profiles,
+            bands,
             activation,
         }),
         logs,
@@ -612,6 +664,100 @@ fn declared_profiles(
         profiles.push(declared);
     }
     (profiles, logs)
+}
+
+/// The `bands` key's scan (panel-bands spec): one row in, one
+/// declared band out, or one line, the first fault the row carries. A
+/// duplicate id keeps the first row that stood. The edge's `free` is
+/// kept as declared: which edge it is depends on the anchor, and is
+/// the band set's to resolve.
+fn declared_bands(
+    plugin_id: &str,
+    raw_bands: serde_json::Value,
+) -> (Vec<DeclaredBand>, Vec<String>) {
+    let rows = match raw_bands {
+        serde_json::Value::Null => Vec::new(),
+        serde_json::Value::Array(rows) => rows,
+        _ => {
+            return (
+                Vec::new(),
+                vec![format!(
+                    "{plugin_id}: ignoring the 'bands' key: it is not an array"
+                )],
+            );
+        }
+    };
+    let mut logs = Vec::new();
+    let mut bands: Vec<DeclaredBand> = Vec::new();
+    for raw in rows {
+        let Ok(raw) = serde_json::from_value::<RawBand>(raw) else {
+            logs.push(format!(
+                "{plugin_id}: a declared band is not an object; skipping the band"
+            ));
+            continue;
+        };
+        for key in raw.unknown.keys() {
+            logs.push(format!("{plugin_id}: ignoring unknown band key '{key}'"));
+        }
+        let declared = match build_band(plugin_id, raw) {
+            Ok(declared) => declared,
+            Err(line) => {
+                logs.push(line);
+                continue;
+            }
+        };
+        if bands.iter().any(|kept| kept.id == declared.id) {
+            logs.push(format!(
+                "{plugin_id}: band '{}' declared twice; keeping the first",
+                declared.id
+            ));
+            continue;
+        }
+        bands.push(declared);
+    }
+    (bands, logs)
+}
+
+/// One declared band from its raw row; `Err` is the row's whole log
+/// line. The checks run in the order a reader meets the keys and the
+/// first fault returns, so a row carrying several costs one line.
+fn build_band(plugin_id: &str, raw: RawBand) -> Result<DeclaredBand, String> {
+    let id = match raw.id {
+        serde_json::Value::String(id) => id,
+        serde_json::Value::Null => {
+            return Err(format!(
+                "{plugin_id}: a declared band is missing its 'id'; skipping the band"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{plugin_id}: a declared band has an 'id' that is not a string; \
+                 skipping the band"
+            ));
+        }
+    };
+    let line = |body: String| format!("{plugin_id}: band '{id}' {body}; skipping the band");
+    if !valid_command_name(&id) {
+        return Err(line(format!(
+            "has an id that would not register: names are lowercase slugs \
+             (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
+        )));
+    }
+    if id == SHELL_BAND_ID {
+        return Err(line("is the shell's own id".to_owned()));
+    }
+    let bad_edge = || line("has an 'edge' that is not 'top', 'bottom', or 'free'".to_owned());
+    let edge = match raw.edge {
+        serde_json::Value::Null => DeclaredEdge::Free,
+        serde_json::Value::String(word) => match word.as_str() {
+            "top" => DeclaredEdge::Top,
+            "bottom" => DeclaredEdge::Bottom,
+            "free" => DeclaredEdge::Free,
+            _ => return Err(bad_edge()),
+        },
+        _ => return Err(bad_edge()),
+    };
+    Ok(DeclaredBand { id, edge })
 }
 
 /// One declared profile from its raw row; `Err` is the row's whole log
@@ -2100,6 +2246,7 @@ mod tests {
             commands: Vec::new(),
             styles: Vec::new(),
             profiles: Vec::new(),
+            bands: Vec::new(),
             settings: vec![DeclaredSetting {
                 key: key.to_owned(),
                 label: format!("{key} label"),
@@ -2862,6 +3009,7 @@ mod tests {
                     profile: user_profile(name, command),
                 })
                 .collect(),
+            bands: Vec::new(),
         }
     }
 
@@ -3226,6 +3374,172 @@ mod tests {
                 scan.logs
             );
         }
+    }
+
+    // --- declared bands: the `bands` key and its scan (panel-bands, PB2) ---
+
+    /// The one declared band a scan holds — for the pins whose
+    /// manifest declares exactly one row.
+    fn the_one_band(scan: &PluginScan) -> &DeclaredBand {
+        assert_eq!(scan.plugins.len(), 1, "{:?}", scan.plugins);
+        assert_eq!(
+            scan.plugins[0].bands.len(),
+            1,
+            "{:?}",
+            scan.plugins[0].bands
+        );
+        &scan.plugins[0].bands[0]
+    }
+
+    #[test]
+    fn a_declared_band_scans_with_its_edge_and_an_absent_edge_is_free() {
+        // The three ways a manifest leaves the edge unset — an absent
+        // key, an explicit `null`, the `free` word — all read `free`.
+        let scan = scan_of(
+            "bands-good",
+            r#"{ "bands": [
+                { "id": "build", "edge": "top" },
+                { "id": "logs", "edge": "bottom" },
+                { "id": "chips" },
+                { "id": "misc", "edge": null },
+                { "id": "side", "edge": "free" }
+            ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert_eq!(
+            scan.plugins[0].bands,
+            vec![
+                DeclaredBand {
+                    id: "build".to_owned(),
+                    edge: DeclaredEdge::Top,
+                },
+                DeclaredBand {
+                    id: "logs".to_owned(),
+                    edge: DeclaredEdge::Bottom,
+                },
+                DeclaredBand {
+                    id: "chips".to_owned(),
+                    edge: DeclaredEdge::Free,
+                },
+                DeclaredBand {
+                    id: "misc".to_owned(),
+                    edge: DeclaredEdge::Free,
+                },
+                DeclaredBand {
+                    id: "side".to_owned(),
+                    edge: DeclaredEdge::Free,
+                },
+            ],
+            "in declaration order"
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_the_bands_key_declares_none() {
+        let scan = scan_of("bands-absent", r#"{ "name": "No bands" }"#);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert!(scan.plugins[0].bands.is_empty());
+    }
+
+    #[test]
+    fn each_bad_band_row_costs_one_line_in_row_order() {
+        // One row per fault. A row refused for its own fault never
+        // reserves its id, so the `build` after the bad edge stands,
+        // and the one after that is the duplicate.
+        let scan = scan_of(
+            "bands-faults",
+            r#"{ "bands": [
+                { "edge": "top" },
+                { "id": 7, "edge": "top" },
+                { "id": "Web Prod", "edge": "top" },
+                { "id": "", "edge": "top" },
+                { "id": "build", "edge": "left" },
+                { "id": "build", "edge": 3 },
+                { "id": "build", "edge": "top" },
+                { "id": "build", "edge": "top" }
+            ] }"#,
+        );
+        assert_eq!(the_one_band(&scan).edge, DeclaredEdge::Top);
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: a declared band is missing its 'id'; skipping the band".to_owned(),
+                "p: a declared band has an 'id' that is not a string; skipping the band".to_owned(),
+                "p: band 'Web Prod' has an id that would not register: names are \
+                 lowercase slugs (letters, digits, hyphens) up to 64 characters; \
+                 skipping the band"
+                    .to_owned(),
+                "p: band '' has an id that would not register: names are lowercase \
+                 slugs (letters, digits, hyphens) up to 64 characters; skipping the band"
+                    .to_owned(),
+                "p: band 'build' has an 'edge' that is not 'top', 'bottom', or 'free'; \
+                 skipping the band"
+                    .to_owned(),
+                "p: band 'build' has an 'edge' that is not 'top', 'bottom', or 'free'; \
+                 skipping the band"
+                    .to_owned(),
+                "p: band 'build' declared twice; keeping the first".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_manifest_band_named_tab_strip_is_refused_and_its_siblings_stand() {
+        // `tab-strip` is the shell's own band: a manifest may not
+        // declare it, and the refusal is the row's alone.
+        let scan = scan_of(
+            "bands-tab-strip",
+            r#"{ "bands": [ { "id": "tab-strip", "edge": "top" }, { "id": "build" } ] }"#,
+        );
+        assert_eq!(the_one_band(&scan).id, "build");
+        assert_eq!(
+            scan.logs,
+            vec!["p: band 'tab-strip' is the shell's own id; skipping the band".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_bands_key_that_is_not_an_array_costs_one_line_and_the_plugin_stands() {
+        for bad in [
+            r#"{ "bands": { "id": "build" } }"#,
+            r#"{ "bands": "build" }"#,
+        ] {
+            let scan = scan_of("bands-not-array", bad);
+            assert_eq!(scan.plugins.len(), 1, "for {bad}: {:?}", scan.plugins);
+            assert!(scan.plugins[0].bands.is_empty(), "for {bad}");
+            assert_eq!(
+                scan.logs,
+                vec!["p: ignoring the 'bands' key: it is not an array".to_owned()],
+                "for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_band_row_that_is_not_an_object_costs_its_row() {
+        let scan = scan_of(
+            "bands-not-object",
+            r#"{ "bands": [ "build", { "id": "logs" } ] }"#,
+        );
+        assert_eq!(the_one_band(&scan).id, "logs");
+        assert_eq!(
+            scan.logs,
+            vec!["p: a declared band is not an object; skipping the band".to_owned()]
+        );
+    }
+
+    #[test]
+    fn an_unknown_band_key_logs_once_and_the_row_stands() {
+        // The manifest's rule: an unknown key is logged and ignored.
+        let scan = scan_of(
+            "bands-unknown-key",
+            r#"{ "bands": [ { "id": "build", "edge": "top", "colour": "red" } ] }"#,
+        );
+        assert_eq!(the_one_band(&scan).edge, DeclaredEdge::Top);
+        assert_eq!(
+            scan.logs,
+            vec!["p: ignoring unknown band key 'colour'".to_owned()]
+        );
     }
 
     #[test]
