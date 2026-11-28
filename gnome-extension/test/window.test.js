@@ -35,32 +35,50 @@ function emitter(methods) {
     };
 }
 
-/** A plain-object stand-in for a `Meta.Window` that records every call. */
+/** Where the compositor's own rule puts a window the first time: the middle of the work area. */
+const ITS_OWN_PLACEMENT = { x: 480, y: 353, width: 960, height: 400 };
+
+/**
+ * A plain-object stand-in for a `Meta.Window` that records every call
+ * and, like the compositor, keeps the position it was last moved to.
+ *
+ * `hidden` is false unless said: a window the Shell is already
+ * showing, as when the extension is switched on over a shown terminal,
+ * or a match that arrives late. A window just created is hidden until
+ * the compositor shows it (`mutterShows`).
+ */
 function fakeWindow({
     wmClass,
     pid,
     title,
     monitor = 0,
     rect = RECT,
-    mapped = false,
+    hidden = false,
     above = false,
 }) {
     const window = emitter({
         calls: [],
-        mapped,
+        hidden,
         above,
+        frame: rect,
         get_wm_class: () => wmClass,
         get_pid: () => pid,
         get_title: () => title,
         get_monitor: () => monitor,
-        get_frame_rect: () => rect,
+        get_frame_rect: () => window.frame,
+        is_hidden: () => window.hidden,
         move_to_monitor: (to) => {
             window.calls.push(['move_to_monitor', to]);
             monitor = to;
         },
-        move_frame: (userOp, x, y) => window.calls.push(['move_frame', userOp, x, y]),
-        move_resize_frame: (userOp, x, y, width, height) =>
-            window.calls.push(['move_resize_frame', userOp, x, y, width, height]),
+        move_frame: (userOp, x, y) => {
+            window.calls.push(['move_frame', userOp, x, y]);
+            window.frame = { ...window.frame, x, y };
+        },
+        move_resize_frame: (userOp, x, y, width, height) => {
+            window.calls.push(['move_resize_frame', userOp, x, y, width, height]);
+            window.frame = { x, y, width, height };
+        },
         make_above: () => {
             window.calls.push(['make_above']);
             window.above = true;
@@ -138,6 +156,21 @@ function setup(windowOptions = {}, { windows = [], pids } = {}) {
 
 /** How many times a window was told to move. */
 const moves = (window) => window.calls.filter(([call]) => call === 'move_frame').length;
+
+/**
+ * The first show of a window, in the compositor's order (mutter 48.7,
+ * `src/core/window.c`): `implement_showing` maps the window, which
+ * emits `notify::mapped`, and then calls `meta_window_show`, which
+ * places a window it has not placed yet, replacing whatever position
+ * the window had, and emits `shown` at its end.
+ */
+function mutterShows(window) {
+    window.mapped = true;
+    window.emit('notify::mapped');
+    window.frame = { ...ITS_OWN_PLACEMENT };
+    window.hidden = false;
+    window.emit('shown');
+}
 
 // --- the match rule ---
 
@@ -302,28 +335,47 @@ test('at enable, every window that exists is checked', () => {
 
 // --- the placement applied again ---
 
-test('the placement is applied again when the window maps, and nothing else is', () => {
+test('a window shown again, after the Shell hid it, is placed again', () => {
     const { manager, window } = setup();
     manager.onWindowCreated(window);
+    const before = window.calls.length;
 
-    window.mapped = true;
-    window.emit('notify::mapped');
+    // Minimized, or left behind on another workspace. The compositor
+    // clears `hidden` before it emits `shown`. Raised already, so not
+    // raised again; `stick` is a no-op in the compositor the second time.
+    window.hidden = true;
+    window.hidden = false;
+    window.emit('shown');
 
-    assert.deepEqual(window.calls.slice(1), [
-        ['make_above'],
-        ['stick'],
-        ['move_frame', true, 480, 27],
-    ]);
+    assert.deepEqual(window.calls.slice(before), [['move_frame', true, 480, 27], ['stick']]);
 });
 
-test('a window that unmaps is not placed', () => {
-    const { manager, window } = setup();
+// --- a window not on screen yet ---
+
+test('the first show lands at the edge, though the compositor places the window itself first', () => {
+    // A window as `window-created` shows it: hidden, and without a size.
+    const { manager, window } = setup({ hidden: true, rect: { x: 0, y: 0, width: 0, height: 0 } });
+    manager.onWindowCreated(window);
+    assert.deepEqual(window.calls, []);
+
+    mutterShows(window);
+
+    assert.deepEqual(window.frame, { x: 480, y: 27, width: 960, height: 400 });
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['make_above'], ['stick']]);
+});
+
+test('a window that is not on screen is left alone, by everything, until the compositor shows it', () => {
+    const { manager, window, display, layoutManager, app } = setup({ hidden: true });
     manager.onWindowCreated(window);
 
-    window.mapped = false;
-    window.emit('notify::mapped');
+    app.setPlacement({ edge: 'Bottom', hAlign: 'Center' });
+    display.emit('workareas-changed');
+    layoutManager.emit('monitors-changed');
+    assert.deepEqual(window.calls, []);
 
-    assert.equal(moves(window), 1);
+    mutterShows(window);
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 680], ['make_above'], ['stick']]);
+    assert.deepEqual(window.frame, { x: 480, y: 680, width: 960, height: 400 });
 });
 
 test('the placement is applied again when the edge or the alignment changes', () => {

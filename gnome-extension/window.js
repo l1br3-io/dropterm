@@ -32,12 +32,25 @@ export function isTerminalWindow(window, pids, contract) {
  * The matcher and the controller of each managed window.
  *
  * A managed window is placed at an edge of the primary monitor's work
- * area, kept above other windows, and shown on every workspace. The
- * placement is applied when the window is matched, and again only on
- * the events that can move the target: the window mapping, a change of
- * `Edge` or `HAlign`, and a change of the work areas or the monitors.
- * Nothing here runs on a timer, so a border resize by the user stands
- * until one of those events.
+ * area, kept above other windows, and shown on every workspace. A
+ * window that is on screen is given that shape the moment it matches.
+ * A window that is not on screen yet is left alone until the compositor
+ * has shown it: the compositor places a window by its own rule the
+ * first time it shows it, and that placement replaces whatever
+ * position the window had (mutter 48.7, `src/core/window.c`:
+ * `meta_window_show` calls `meta_window_force_placement` for a window
+ * it has not placed, and `place_window_if_needed` in
+ * `src/core/constraints.c` discards the position it was handed). So
+ * the extension gives such a window its shape on `shown`, which the
+ * compositor emits at the end of that show, after its own placement.
+ * `notify::mapped` comes too early for that: the compositor emits it
+ * before `meta_window_show` runs, so a move made there is the one the
+ * placement replaces.
+ *
+ * After that, the placement is applied again only on the events that
+ * can move the target: a change of `Edge` or `HAlign`, and a change of
+ * the work areas or the monitors. Nothing here runs on a timer, so a
+ * border resize by the user stands until one of those events.
  *
  * The Shell's objects (`global.display`, `Main.layoutManager`, and the
  * windows) are injected. `extension.js` is the only file that hands the
@@ -108,21 +121,9 @@ export class WindowManager {
             return;
         }
         entry.managed = true;
-        entry.signalIds.push(
-            window.connect('notify::mapped', () => {
-                if (window.mapped) {
-                    this.#place(window);
-                }
-            }),
-        );
+        entry.signalIds.push(window.connect('shown', () => this.#shape(window)));
         this.#log.info('dropterm extension: managing a DropTerm terminal window');
-        this.#place(window);
-        // `make_above` raises the window, and so does `unmake_above`, so
-        // the flag is read before either is called (ddterm's wm.js).
-        if (!window.above) {
-            window.make_above();
-        }
-        window.stick();
+        this.#shape(window);
     }
 
     /** The `window-created` handler. */
@@ -194,7 +195,34 @@ export class WindowManager {
         }
     }
 
+    /**
+     * Gives a window the drop-down's shape: placed, raised, and stuck.
+     * A window the Shell is not showing is left alone altogether; the
+     * `shown` handler gives it the whole shape right after the
+     * compositor has shown it, which is also when ddterm raises and
+     * sticks its window (`wm.js`).
+     */
+    #shape(window) {
+        if (window.is_hidden()) {
+            return;
+        }
+        this.#place(window);
+        // `make_above` raises the window, and so does `unmake_above`, so
+        // the flag is read before either is called (ddterm's wm.js).
+        if (!window.above) {
+            window.make_above();
+        }
+        window.stick();
+    }
+
     #place(window) {
+        // Never a window the Shell is not showing. The compositor places
+        // it by its own rule when it next shows it, and `shown` applies
+        // this placement right after that; a move made now is the one
+        // that placement replaces.
+        if (window.is_hidden()) {
+            return;
+        }
         const primary = this.#display.get_primary_monitor();
         const workArea = this.#layoutManager.getWorkAreaForMonitor(primary);
         // No work area means the monitors are being reconfigured; the
