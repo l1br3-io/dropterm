@@ -60,8 +60,9 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | bin | `cli.rs` | The clap verbs — surface and tab alike — the forward-word encoder, the first-launch degradation, and the reconstruction parse the dbus decode rides (one truth for launch, forward, and receive) |
 | bin | `startup.rs` | The startup dispatch: which display server the session names, read from `WAYLAND_DISPLAY` and then `DISPLAY` the way GPUI reads them. A Wayland session gets the registry probe on this binary's own wayland-client connection and core's verdict (the layer shell, or the experimental window mode a compositor without the protocol gets). An X11 session gets no probe and boots window mode outright. Two sessions refuse and exit: one naming no display server, one whose Wayland display the probe cannot reach |
 | bin | `app_shell.rs` | The shell entity: the tick (verb drain, session save, title/attention/status syncs), the spawn funnel, the tab-verb application, the close gate, the window composition — the composition root |
-| bin | `dbus.rs` | The control bus beside the render loop: V1 + activation on a held zbus connection, the action decode, the served-state mirror (`Visible`, `TabCount`) |
+| bin | `dbus.rs` | The control bus beside the render loop: V1 + activation on a held zbus connection, the action decode, the served-state mirror (`Visible`, `TabCount`, `Edge`, `HAlign`) |
 | bin | `executor.rs` | The GPUI surface executor: translates each intent into the layer-shell window sequence (measure, two-surface show, the 80 ms cadence reshape), or, where the session has no layer-shell to offer (a Wayland compositor without the protocol, or an X11 session), into the window-mode sequence (one normal window, opened per show and destroyed per hide, its size remembered for the run; experimental) |
+| bin | `extension_ask.rs` | The one-time ask about the GNOME Shell extension: its window (the About window's shape, one question, two buttons) and a view that reports the answer and does nothing else; the shell writes `gnome_extension_asked` and makes the call that switches the extension on |
 | bin | `terminal/view.rs` | The terminal pane: the render entity over the engine's grid (per-row shaping, damage discipline, the two-pass image paint), `boot_pane` and `PaneRequest` (the one spawn construction path) |
 | bin | `terminal/` | The pane's halves: `input.rs` (key/mouse translation), `grid.rs` (the projection), `selection.rs`, `images.rs` (the render-image cache), `clipboard.rs` (the clipboard seam, by backend: on Wayland GPUI's clipboard + the data-control focus-free half; on X11 GPUI's clipboard for every text road, read on the UI thread), `host.rs` (the `TextHost` impl), `suggest.rs` (the view-model over core's completions model) |
 | bin | `tab_bar.rs` | The tab strip: view-only records over core's model, drag reorder, inline rename, the per-tab menu (the Switch Profile section included), the `+` and its dropdown |
@@ -74,7 +75,8 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | bin | `theme_gen.rs` | The carried C4 generator: Alacritty scheme → Kit ThemeConfig (the spike's file, verbatim-plus-compile) |
 | bin | `terminal_walk.rs`, `kit_check.rs` | The walk harnesses (evidence machinery, `DROPTERM_CHECK`-armed) |
 | core | `config.rs` + `config/` | The on-disk config (`DropTermConfig`) and the plain-RON section store with its watcher contract |
-| core | `dbus_state.rs` | The served contract at the owned bus name: the read-only `Visible`/`TabCount` V1 interface and the `org.freedesktop.DBus` activation members a second launch forwards through |
+| core | `dbus_state.rs` | The served contract at the owned bus name: the read-only `Visible`/`TabCount`/`Edge`/`HAlign` V1 interface and the `org.freedesktop.DBus` activation members a second launch forwards through |
+| core | `shell_extension.rs` | The ask's pure decision table (the three cheap facts first, then what the Shell said), the `org.gnome.Shell.Extensions` client over the session bus, and the extension's uuid and version, embedded from its `metadata.json` |
 | core | `transport.rs` | The startup transport halves: the bus-name ownership decision, `forward_to_running` (parameterized over the frontend's own verb serialization), `forward_outcome`, the platform-data dictionary |
 | core | `intent.rs` | The toolkit-neutral surface intent vocabulary (`SurfaceIntent`, `SurfaceHandle`) and the executor trait |
 | core | `surface_lifecycle.rs` | The headless `SurfaceMachine`, its guards, the toggle funnel (`ToggleIntent`), `shown_keyboard_mode` |
@@ -91,6 +93,7 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | core | `terminal/` | The engine adapted from cosmic-term: `engine.rs` (PTY + `alacritty_terminal` grid behind the `TextHost` seam, the image store, the paste cache), `suggest/` (the autosuggestion model and walker), `host.rs` (the `TextHost` trait - shaping without a toolkit) |
 | core | `theme_glue.rs` | The pure theme decisions: `window_bg_color`, `effective_colors`, `effective_is_dark`, `theme_override` |
 | core | `theme_source.rs` | The 12-scheme registry with per-scheme license provenance |
+| extension | `gnome-extension/` | The GNOME Shell extension itself, a separate program the tarball carries: `extension.js` (the entry, the only file that imports a Shell resource), the engine-agnostic `app.js`, `window.js`, and `geometry.js`, and `contract.js`, the words it and the binary both pin; `just ext-check` is its gate |
 
 `main.rs` and the lib's `lib.rs` also carry the pedantic-lint table `just clippy` enforces - `standing:` owner-approved exceptions and `transient:` worklist entries that self-clean as their lint class is cleared.
 

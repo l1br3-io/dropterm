@@ -77,7 +77,7 @@ busctl --user get-property io.github.l1br3_io.dropterm /io/github/l1br3_io/dropt
 
 The plan's ruling, stated exactly: **the V1 D-Bus contract is *the* API; D-Bus is its Linux binding.** For an integrator that means the members documented here - their names, signatures, and the semantics above - are the stable surface: a newer DropTerm keeps answering an older caller across an upgrade, which is the same rule the second launch itself obeys. The served surface is pinned by wire tests (`just check`), so a member cannot change shape quietly. Nothing beyond that is promised: no versioning scheme, no pre-announced members.
 
-The contract grows only by addition. `Edge` and `HAlign` joined `V1` that way: no existing member changed its name, its signature, or its meaning, so a consumer written against the original two properties needs nothing. The duty falls on the newer consumer instead: a program that reads `Edge` or `HAlign` must take their absence from an older DropTerm as `Top` and `Center`, the configuration's defaults.
+The contract grows only by addition. `Edge` and `HAlign` joined `V1` that way: no existing member changed its name, its signature, or its meaning, so a consumer written against the original two properties needs nothing. The duty falls on the newer consumer instead: a program that reads `Edge` or `HAlign` must take their absence from an older DropTerm as `Top` and `Center`, the configuration's defaults. The extension does.
 
 ## Writing a consumer
 

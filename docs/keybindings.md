@@ -59,10 +59,10 @@ The key that summons DropTerm is bound outside the app, in the desktop's own sho
 |---|---|---|
 | COSMIC | Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts, or the Keybindings tab's **Global** group (**Configure for me**) | the drop-down |
 | sway, Hyprland, KDE Plasma | the window manager's or desktop's own settings (see the README) | the drop-down |
-| GNOME | Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut | a normal window (experimental) |
+| GNOME | Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut | a normal window (experimental), which the bundled Shell extension shapes like a drop-down (experimental) |
 | Xfce | Settings → Keyboard → Application Shortcuts → Add | a normal window (experimental) |
 
-On GNOME the bind is yours to make by hand: DropTerm reads a bound shortcut only on COSMIC, so the **Global** group lists none there and the first-run guide opens at every start until it is dismissed. GNOME has no layer-shell, so the key summons a normal window instead of a drop-down ([Known issues](known-issues.md)). The GNOME recipe has not yet been walked by hand.
+On GNOME the bind is yours to make by hand: DropTerm reads a bound shortcut only on COSMIC, so the **Global** group lists none there and the first-run guide opens at every start until it is dismissed. GNOME has no layer-shell, so the key summons a normal window instead of a drop-down ([Known issues](known-issues.md)). With the GNOME Shell extension that ships in the tarball switched on (experimental), the key summons the same window, shaped like a drop-down: the extension changes the window's shape, not the bind. The GNOME recipe has not yet been walked by hand.
 
 Xfce is the same story on X11: the bind is made by hand, the **Global** group lists nothing, the first-run guide opens at every start, and the key summons the experimental window mode instead of a drop-down. Type `dropterm` as the command, click OK, then press the key. The tab and dialog names here are Xfce's own, from [its keyboard documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard); this recipe has not been walked by hand.
 

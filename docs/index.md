@@ -17,6 +17,8 @@ It runs on COSMIC and on other Wayland desktops that offer the layer-shell
 protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11
 sessions, DropTerm starts in an experimental window mode: the same shortcut
 summons a normal window, without the drop-down's anchoring and always-on-top.
+On GNOME, the GNOME Shell extension bundled with the tarball (experimental)
+gives that window both back.
 macOS and Windows are planned
 ([the portability plan](research/portability-plan.md)). It follows the
 desktop's theme preference, ships twelve built-in color schemes, and honors
