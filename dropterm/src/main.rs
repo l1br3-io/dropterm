@@ -619,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn extension_contract_carries_exactly_the_six_words() {
+    fn extension_contract_carries_exactly_the_seven_words() {
         let contract = extension_contract();
         let mut keys: Vec<&str> = contract.keys().map(String::as_str).collect();
         keys.sort_unstable();
@@ -631,9 +631,24 @@ mod tests {
                 "devObjectPath",
                 "interface",
                 "objectPath",
+                "slideDurationMs",
                 "terminalTitle",
             ]
         );
+    }
+
+    #[test]
+    fn extension_contract_pins_the_slide_duration_to_the_app() {
+        // The extension slides the window by the number the app's own
+        // slide model runs on, so the two desktops move alike. The
+        // contract carries it as a string, the one shape its parser
+        // reads.
+        let contract = extension_contract();
+        let duration: u64 = contract["slideDurationMs"]
+            .parse()
+            .expect("slideDurationMs is a whole number");
+
+        assert_eq!(duration, dropterm::core::slide::SLIDE_DURATION_MS);
     }
 
     #[test]

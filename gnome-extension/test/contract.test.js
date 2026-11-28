@@ -2,15 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CONTRACT } from '../contract.js';
 
-test('the contract carries exactly the six words both sides pin', () => {
+test('the contract carries exactly the seven words both sides pin', () => {
     assert.deepEqual(Object.keys(CONTRACT).sort(), [
         'appId',
         'devAppId',
         'devObjectPath',
         'interface',
         'objectPath',
+        'slideDurationMs',
         'terminalTitle',
     ]);
+});
+
+test('the contract carries the slide duration as a whole number of milliseconds', () => {
+    assert.equal(Number(CONTRACT.slideDurationMs), 150);
+    assert.ok(Number.isInteger(Number(CONTRACT.slideDurationMs)));
 });
 
 test('the contract names the release identity: its bus name and its object path', () => {
