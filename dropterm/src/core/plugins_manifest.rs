@@ -2282,8 +2282,8 @@ mod tests {
     // --- declared profiles: the `profiles` key and its scan
     // (profile-contrib PR1) ---
 
-    /// The spec's example manifest, verbatim (SPEC-profile-contrib's
-    /// Objective): one plugin offering one profile.
+    /// The docs' example manifest, verbatim (docs/plugins.md,
+    /// "Profiles"): one plugin offering one profile.
     const PROFILES_EXAMPLE: &str = r#"{
   "name": "Ops helpers",
   "profiles": [
