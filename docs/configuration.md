@@ -243,10 +243,12 @@ and name stands.
 
 `panel_rail_enabled` stands above the list: with the rail off, the
 list changes nothing in the composition, though the two log lines
-are still said. A change to either key applies live, on the config
-echo's next view pass. Both keys are config-file-only until the
-Settings window gains their rows, and no script writes either one:
-they are the user's.
+are still said. Both keys are edited on the Side panel page of the
+[Settings window](settings.md#side-panel-page), and the gate also
+flips from the palette's `Toggle the side panel` row; a press in
+either lands at once. A hand edit to either key applies live, on the
+config echo's next view pass. No script writes either one: they are
+the user's.
 
 ## Close confirmation
 

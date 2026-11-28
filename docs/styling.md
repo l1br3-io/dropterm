@@ -69,7 +69,7 @@ placement ride classes.
 |---|---|
 | The status band | `band`, `band.left`, `band.right` |
 | The tab strip | `tabstrip`; `tab` per tab, `tab.active` for the focused one |
-| The settings window | `settings`; `settings-page` per page root, classed per page - the words `appearance`, `window`, `tabs`, `status-bar`, `dropdown`, `terminal`, `advanced`, `profiles`, `keybindings`, `plugins` (one rule per page, e.g. `settings-page.appearance`) |
+| The settings window | `settings`; `settings-page` per page root, classed per page - the words `appearance`, `window`, `tabs`, `status-bar`, `side-panel`, `dropdown`, `terminal`, `auto-complete`, `advanced`, `profiles`, `keybindings`, `plugins` (one rule per page, e.g. `settings-page.appearance`) |
 | The modal surface | `dialog`; `dialog-button` per button; `dialog-input` for the input kind's text field (`color` only - the field paints its own background); `dialog-item` per pick row, `#id` its item id, `dialog-item.selected` for the highlighted one |
 | The right rail | `panel`; `panel-view` per docked view; `panel-input` per view field (`color` only, for the typed text - the field paints its own background and hint); `output-channel` per output channel, `#id` its name; `output-line` per channel line |
 | Typed content | `span` (band, dialog body, tab-title spans), `row` (panel rows) |
