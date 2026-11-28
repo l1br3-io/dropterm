@@ -148,12 +148,13 @@ dev-data-dir := env('XDG_DATA_HOME', home_directory() / '.local' / 'share')
 dev-desktop := dev-data-dir / 'applications' / (appid + '.Dev.desktop')
 
 # `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test` +
-# the docs link gate, all across the workspace. Union features are
-# fine here: nothing renders in tests or lints. Release/install
-# recipes stay per-package. clippy and test also run each package
-# once with `--features dev-identity`: cfg'd-out identity code
-# otherwise never compiles and breaks invisibly.
-check: fmt-check clippy test docs-check
+# the docs link gate, all across the workspace, then the GNOME Shell
+# extension's own gate (`ext-check`, the one gate that needs Node).
+# Union features are fine here: nothing renders in tests or lints.
+# Release/install recipes stay per-package. clippy and test also run
+# each package once with `--features dev-identity`: cfg'd-out identity
+# code otherwise never compiles and breaks invisibly.
+check: fmt-check clippy test docs-check ext-check
 
 fmt:
     cargo fmt --all
@@ -168,6 +169,67 @@ clippy *args:
 test *args:
     {{just_executable()}} quietly 'cargo test --workspace --locked {{args}}'
     {{just_executable()}} quietly 'cargo test -p {{name}} --locked --features dev-identity {{args}}'
+
+# ── The GNOME Shell extension's gate ──
+#
+# `ext-check` is lint, format, and import order through the one pinned
+# dev tool, then the extension's node tests; `ext-test` is the tests
+# alone. Node 22 or later must be on PATH. These are the only recipes
+# that need it, so the requirement lives here and not in `deps`, which
+# gates building and installing the binary and needs no Node: a machine
+# without it builds and installs as before. A missing or older Node
+# fails with one line and installs nothing.
+#
+# The dev tool is installed from its committed lockfile, scripts
+# blocked, only when its binary is absent: the one network step, once
+# per machine. CI runs the same line in its own step.
+[private]
+ext-deps:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(node --version 2>/dev/null || true)"
+    major="${version#v}"
+    major="${major%%.*}"
+    case "$major" in ''|*[!0-9]*) major=none ;; esac
+    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
+        echo "ext: the extension gate needs node 22 or later on PATH (found: $major); it installs no Node" >&2
+        exit 1
+    fi
+    if [ ! -x gnome-extension/node_modules/.bin/biome ]; then
+        {{just_executable()}} quietly 'cd gnome-extension && npm ci --ignore-scripts --no-audit --no-fund'
+    fi
+
+# Runs node's built-in runner over gnome-extension/test/, silently,
+# and fails a run in which zero tests executed: `node --test` exits 0
+# on a directory that holds no test file, so a moved or emptied test/
+# would pass the gate without testing anything. The TAP reporter makes
+# the counts plain lines when the output is piped.
+[private]
+ext-run-tests:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    status=0
+    (cd gnome-extension && node --test --test-reporter=tap) >"$out" 2>&1 || status=$?
+    count() { sed -n "s/^# $1 \([0-9]\+\)\$/\1/p" "$out" | head -n1; }
+    tests="$(count tests)"
+    if [ "$status" -ne 0 ] || [ "$(count fail)" != 0 ] || [ -z "$tests" ] || [ "$tests" -lt 1 ]; then
+        cat "$out"
+        if [ -z "$tests" ] || [ "$tests" -lt 1 ]; then
+            echo "ext-test: ${tests:-0} tests ran under gnome-extension/test/; the gate refuses an empty run" >&2
+        fi
+        exit 1
+    fi
+
+# The extension's tests alone.
+ext-test: ext-deps
+    {{just_executable()}} ext-run-tests
+
+# The extension's whole gate: `biome check .`, then the tests.
+ext-check: ext-deps
+    {{just_executable()}} quietly 'cd gnome-extension && node_modules/.bin/biome check .'
+    {{just_executable()}} ext-run-tests
 
 # The incident probe as a recipe (ram-leak rl-1): the real-rc
 # toggle churn test is ignore-gated because its growth path must
