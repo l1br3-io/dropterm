@@ -697,6 +697,12 @@ mod tests {
             route(Verb::Action("activate_tab_3"), &[], 5),
             Some(Route::ShellVerb(TermAction::ActivateTab(3)))
         );
+        // The side panel's toggle (rail-settings RT5) lands in the
+        // keyboard's own handoff, like the band's.
+        assert_eq!(
+            route(Verb::Action("toggle_panel_rail"), &[], 0),
+            Some(Route::ShellVerb(TermAction::TogglePanelRail))
+        );
     }
 
     #[test]

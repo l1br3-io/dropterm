@@ -196,6 +196,11 @@ const BINDING_ROWS: &[BindingRow] = &[
         defaults: &[(CS, "O")] },
     BindingRow { id: "toggle_status_bar", label: "Toggle the status bar", group: "Other",
         defaults: &[(CS, "B")] },
+    // The side panel's toggle (rail-settings spec) ships unbound, like
+    // copy_primary: a default chord was declined, so the row reads
+    // None until the user binds one.
+    BindingRow { id: "toggle_panel_rail", label: "Toggle the side panel", group: "Other",
+        defaults: &[] },
 ];
 
 /// The human form of one chord — `Ctrl + Shift + C` — over the
@@ -497,6 +502,32 @@ mod registry_tests {
         assert_eq!(
             effective_binding_display("command_palette", &std::collections::BTreeMap::default()),
             "Ctrl + Shift + P"
+        );
+    }
+
+    /// The side panel's toggle (rail-settings RT5) ships unbound, the
+    /// `copy_primary` shape: a default chord was declined, so the row
+    /// reads `None` until the user binds one, and a custom chord is its
+    /// effective binding.
+    #[test]
+    fn the_side_panel_toggle_row_ships_unbound_and_takes_a_custom_chord() {
+        let row = binding_rows()
+            .iter()
+            .find(|row| row.id == "toggle_panel_rail")
+            .expect("the registry carries the side panel's toggle");
+        assert_eq!(row.label, "Toggle the side panel");
+        assert_eq!(row.group, "Other");
+        assert!(row.defaults.is_empty());
+        let empty = std::collections::BTreeMap::default();
+        assert_eq!(effective_binding("toggle_panel_rail", &empty), None);
+        let map = custom(&[(
+            "toggle_panel_rail",
+            &[ModifierName::Ctrl, ModifierName::Alt],
+            "R",
+        )]);
+        assert_eq!(
+            effective_binding("toggle_panel_rail", &map),
+            Some("Ctrl + Alt + R".to_string())
         );
     }
 
