@@ -528,6 +528,10 @@ pub(crate) struct Shell {
     /// declare, merged with what `panels.ron` remembers. The shell
     /// owns the transitions.
     bands: BandSet,
+    /// The status mirror (panel-bands): every status fact as
+    /// `status_ctx` shapes it, gathered each tick whatever the old
+    /// band's keys hide, and handed to the panel ask.
+    status_mirror: serde_json::Value,
     /// The live panel views' sync rows (panel-slot): the registry's
     /// truth, the rail's titled sections' input.
     panel_views: Vec<dropterm::core::lua_host::PanelViewRow>,
@@ -1222,6 +1226,7 @@ impl Shell {
             images_panel,
             rail,
             bands,
+            status_mirror: serde_json::Value::Null,
             panel_views: Vec::new(),
             panel_fields: PanelFields::default(),
             panel_inputs: std::collections::BTreeMap::new(),
@@ -1675,14 +1680,21 @@ impl Shell {
 
     /// The rail's one cadence (panel-slot): the requery decision
     /// fires the ask at the tick's App-level point, the send itself
-    /// the shell's (never blocking).
+    /// the shell's (never blocking). The decision reads whether the
+    /// drop-down is shown (a measuring surface is not shown) and the
+    /// status mirror (panel-bands rulings 20 and 28).
     fn panel_ask_tick(&mut self) {
         let now = std::time::Instant::now();
-        if let Some(token) = self.panel_rail.requery_due(now) {
+        let shown = matches!(self.machine.state, SurfaceState::Shown(_));
+        if let Some(token) = self
+            .panel_rail
+            .requery_due(now, shown, Some(&self.status_mirror))
+        {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::PanelAsk {
                     token,
                     views: self.panel_rail.due_views(),
+                    mirror: self.status_mirror.clone(),
                 });
         }
     }
@@ -6328,6 +6340,10 @@ impl Shell {
     fn clear_activity_on_show(&mut self, cx: &mut Context<Self>) {
         let hidden = matches!(self.machine.state, SurfaceState::Hidden);
         if self.was_hidden && !hidden {
+            // The show arms one panel ask (panel-bands ruling 20): the
+            // ask pauses while the drop-down is hidden, so the bands
+            // paint as they stand at each summon.
+            self.panel_rail.note_shown();
             // The show side of the band's hide/show close (gn-4):
             // whatever the hide path missed — a keyboard-driven
             // surface toggle that never drained a pane signal —
@@ -6931,29 +6947,22 @@ impl Shell {
             cx.notify();
         }
         let toggles = self.config.status_toggles();
-        // The clock's gate: band and segment keys both hold — the
-        // stored text recomputes each tick and flips exactly at the
+        // The clock recomputes each tick and flips exactly at the
         // minute boundary (a pure format of now, never a timer of
-        // this shell's own; the tick is the wake).
-        let clock = if status::clock_due(
-            self.config.status_bar_enabled,
-            self.config.status_bar_show_clock,
-        ) {
-            let text = status::clock_text(&jiff::Zoned::now());
-            if self.status_clock.as_deref() != Some(text.as_str()) {
-                // The minute-boundary row (gn-1's walk evidence): the
-                // text flips only at a boundary, so each logged flip
-                // names the tick the band keeps time on.
-                println!(
-                    "dropterm: status clock flipped to {text} at +{}ms",
-                    self.boot.elapsed().as_millis()
-                );
-            }
-            Some(text)
-        } else {
-            None
-        };
-        self.status_clock = clock;
+        // this shell's own; the tick is the wake). Always gathered:
+        // a band view's ctx carries it, and the old band's clock key
+        // gates only its own seat.
+        let text = status::clock_text(&jiff::Zoned::now());
+        if self.status_clock.as_deref() != Some(text.as_str()) {
+            // The minute-boundary row (gn-1's walk evidence): the
+            // text flips only at a boundary, so each logged flip
+            // names the tick the band keeps time on.
+            println!(
+                "dropterm: status clock flipped to {text} at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+        }
+        self.status_clock = Some(text);
         // The ordered-id key shapes the render (status-segments
         // spec, task SG3): cheap when unchanged, so every refresh
         // may carry it — the config echo needs no extra path.
@@ -6987,18 +6996,18 @@ impl Shell {
                     .flatten(),
                 ..StatusSegments::default()
             };
+            // No pane, no facts: the mirror a band view reads empties.
+            self.status_mirror = serde_json::Value::Null;
             return;
         };
         // Every engine read the inputs need, under one guard — then
         // the two filesystem reads outside it (the reference's own
         // split: the comm read and the `.git` walk are the band's
         // lone syscalls, refreshed at event points, never per
-        // frame). The OSC-fed seats ride the same guard (gn-2): the
-        // standing report the engine holds, the timer's verdicts,
-        // the missed-activity latch, and the scheme's red pair —
-        // each in-memory read gathered under its own key's gate,
-        // key off meaning never gathered (the resolver's
-        // hidden/absent indistinguishability).
+        // frame). Every read is ungated (panel-bands): the mirror a
+        // band view's ctx carries needs every fact whatever the old
+        // band's keys hide, and those keys gate their own seats at
+        // the resolve.
         let engine = pane.read(cx).terminal.clone();
         let (
             foreground,
@@ -7044,36 +7053,24 @@ impl Shell {
                 // outranks: the branch rule reads the fact even when
                 // the path key hides the seat.
                 engine.reported_cwd(),
-                toggles.exit.then(|| engine.command_exit()).flatten(),
+                engine.command_exit(),
                 engine.command_live(),
                 frozen_duration,
-                toggles
-                    .progress
-                    .then(|| engine.reported_progress())
-                    .flatten(),
-                toggles
-                    .program_status
-                    .then(|| engine.program_status())
-                    .flatten(),
-                status::activity_mark_due(
-                    self.config.status_bar_enabled,
-                    self.config.status_bar_activity_mark,
-                ) && engine.missed_activity(),
+                engine.reported_progress(),
+                engine.program_status(),
+                engine.missed_activity(),
                 colors[alacritty_terminal::vte::ansi::NamedColor::Red as usize].map(scheme_red),
                 colors[alacritty_terminal::vte::ansi::NamedColor::BrightRed as usize]
                     .map(scheme_red),
             )
         };
         // The ssh stand-in (status-remote spec): the cmdline read
-        // waits for the band, the path seat, and an ssh foreground —
-        // the engine re-verifies the comm before the read itself.
-        let ssh_destination = status::ssh_read_due(
-            self.config.status_bar_enabled,
-            self.config.status_bar_show_path,
-            foreground.as_deref() == Some("ssh"),
-        )
-        .then(|| engine.lock().expect("engine lock").ssh_destination())
-        .flatten();
+        // waits for an ssh foreground, and the engine re-verifies the
+        // comm before the read itself. Always gathered: the mirror
+        // carries it, and the old band's path key gates its seat.
+        let ssh_destination = (foreground.as_deref() == Some("ssh"))
+            .then(|| engine.lock().expect("engine lock").ssh_destination())
+            .flatten();
         // The narration name for the frozen pairing (command-lifecycle
         // OQ-1): the last comm sampled running on this tab, kept
         // per-tab so a switch can never pair one tab's name with
@@ -7085,19 +7082,21 @@ impl Shell {
             .tabs
             .active_id()
             .and_then(|id| self.tabs.running_comm(id));
-        // Hidden means never gathered: the `.git` walk stops at the
-        // gate, before the filesystem.
-        let branch = (self.config.status_bar_enabled && self.config.status_bar_show_branch)
-            .then(|| status::git_branch(cwd.as_deref()))
-            .flatten();
+        // Always gathered, the `.git` walk included: the mirror
+        // carries the branch, and the old band's branch key gates its
+        // seat at the resolve.
+        let branch = status::git_branch(cwd.as_deref());
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let shell = self.config.resolved_shell();
         let frozen =
             frozen_duration.map(|duration| (frozen_name.clone().unwrap_or_default(), duration));
-        let inputs = StatusInputs {
+        // The inputs, built twice a tick: once with every fact for
+        // the mirror, once with the activity mark as its own key
+        // says, for the old band.
+        let inputs = |missed_activity: bool| StatusInputs {
             home: home.as_deref(),
             cwd: cwd.as_deref(),
-            reported_cwd,
+            reported_cwd: reported_cwd.clone(),
             hostname: self.hostname.as_deref(),
             shell: &shell,
             // The profile seat (py-5): the active tab's id resolved
@@ -7149,7 +7148,18 @@ impl Shell {
             // a store, never a gather; the resolver gates it on its key.
             script_progress: self.script_progress.as_ref(),
         };
-        let mut resolved = status::resolve_segments(&inputs, toggles);
+        // The mirror (panel-bands): every fact, ungated, as a band
+        // view's ctx carries it.
+        self.status_mirror = dropterm::core::lua_host::status_ctx(&inputs(missed_activity));
+        // The old band keeps the activity mark's own key: the mark is
+        // the one segment no toggle gates, so the resolver reads it
+        // off when the key is off.
+        let mark_on = status::activity_mark_due(
+            self.config.status_bar_enabled,
+            self.config.status_bar_activity_mark,
+        );
+        let band_inputs = inputs(mark_on && missed_activity);
+        let mut resolved = status::resolve_segments(&band_inputs, toggles);
         // The script segments' overlay (status-segments spec): the
         // slots render over every resolve — the stale-keep store
         // outlives each tick's fresh resolution, and an empty
@@ -7182,7 +7192,7 @@ impl Shell {
         // and returns). The empty registry gates the ctx build
         // itself: no registry, no payload, no dispatch.
         if !self.status_scripts.registry().is_empty() {
-            let ctx = dropterm::core::lua_host::status_ctx(&inputs);
+            let ctx = dropterm::core::lua_host::status_ctx(&band_inputs);
             if let Some(token) = self.status_scripts.requery_due(&ctx, Instant::now()) {
                 self.lua_host
                     .send(dropterm::core::lua_host::HostCommand::QuerySegments { token, ctx });
@@ -14155,11 +14165,9 @@ deploy:line('deploy started')";
             "d.panel_view('inband', { container = 'build', title = 'In band' }, function()",
             "  return { rows = { { text = 'in the band' } } }",
             "end)",
-            "d.output('",
-            OUTPUT_SENTINEL,
-            "')",
         ]
-        .concat();
+        .join("\n")
+            + &format!("\nd.output('{OUTPUT_SENTINEL}')");
         std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
         let shell =
             shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
@@ -14239,6 +14247,185 @@ deploy:line('deploy started')";
                     "the gap line names the rail view left out, and the band's view never"
                 );
             });
+        });
+    }
+
+    // --- the ask's two inputs in the shell (panel-bands, PB5) ---
+
+    /// A Shell over one plugin that declares the band `chips`, seats
+    /// in it a view answering the mirror's `scrolled_back`, counts
+    /// the asks in a rail view, and opens a channel on each `wake`;
+    /// drained to the registry's report, the first ask the test's.
+    fn shell_over_a_mirror_view(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let dir = ScratchDir::new("mirror-view");
+        let plugin = dir.0.join("plugins").join("toolkit");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
+        )
+        .expect("the manifest");
+        let script = [
+            "local d = require('dropterm')",
+            "local asks = 0",
+            "d.panel_view('chips', { container = 'chips', title = 'Chips' }, function(ctx)",
+            "  return { rows = { { text = 'scrolled ' .. tostring(ctx.scrolled_back) } } }",
+            "end)",
+            "d.panel_view('rail', { container = 'right-rail', title = 'Rail' }, function()",
+            "  asks = asks + 1",
+            "  return { rows = { { text = 'ask ' .. asks } } }",
+            "end)",
+            "d.on('wake', function(p) d.output('woke-' .. tostring(p.n)) end)",
+        ]
+        .join("\n")
+            + &format!("\nd.output('{OUTPUT_SENTINEL}')");
+        std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
+        let shell =
+            shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 2),
+            "the registry's report lands: two views"
+        );
+        shell
+    }
+
+    /// The drop-down shown, the way the tick finds a real show: the
+    /// machine reads Shown and the show detector runs, which arms one
+    /// ask (panel-bands).
+    fn show_the_surface(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.machine.state =
+                    SurfaceState::Shown(dropterm::core::intent::SurfaceHandle::next());
+                shell.clear_activity_on_show(cx);
+            });
+        });
+    }
+
+    /// A view's last text row, as `last_text_row` reads the `search`
+    /// view's.
+    fn view_text(shell: &Shell, view: &str) -> Option<String> {
+        let laid = shell
+            .panel_rail
+            .sections_laid(&dropterm::core::style_engine::StyleSet::default());
+        let section = laid.iter().find(|section| section.id == view)?;
+        Some(laid_text_row(section.rows.last()?).runs[0].text.clone())
+    }
+
+    /// The ask carries the mirror the shell holds (panel-bands): a
+    /// band view's answer reads it, a rail view's does not, and a
+    /// refresh with no pane empties it.
+    #[gpui::test]
+    fn the_ask_carries_the_mirror_the_shell_holds(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_mirror_view(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.status_mirror = serde_json::json!({ "scrolled_back": 7 });
+                shell.panel_ask_tick();
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_rail.has_content("chips") && shell.panel_rail.has_content("rail")
+            }),
+            "both views answer the ask"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                view_text(shell, "chips").as_deref(),
+                Some("scrolled 7"),
+                "the band view reads the mirror"
+            );
+            assert_eq!(view_text(shell, "rail").as_deref(), Some("ask 1"));
+        });
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).status_mirror,
+                serde_json::Value::Null,
+                "no pane, no facts: the mirror empties"
+            );
+        });
+    }
+
+    /// While the drop-down is hidden a pull asks nothing, and the
+    /// hidden-to-shown turn arms one ask, which spends (panel-bands
+    /// ruling 20).
+    #[gpui::test]
+    fn hidden_a_pull_asks_nothing_and_the_show_arms_one_ask(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_mirror_view(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                view_text(shell, "rail").as_deref() == Some("ask 1")
+            }),
+            "the boot ask lands"
+        );
+
+        // Hidden: the pull in front of the wake sends no ask, so the
+        // serial host serves the wake with the counter unmoved.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.panel_rail.note_dirty();
+                shell.panel_ask_tick();
+            });
+        });
+        wake_the_host(&shell, cx, 1);
+        assert!(
+            drain_until(cx, &shell, |shell| channel_stands(
+                shell, "toolkit", "woke-1"
+            )),
+            "the wake behind the pull is served"
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                view_text(shell.read(cx), "rail").as_deref(),
+                Some("ask 1"),
+                "hidden, the pull asked nothing"
+            );
+        });
+
+        // The show: one ask, and then no second.
+        show_the_surface(&shell, cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                view_text(shell, "rail").as_deref() == Some("ask 2")
+            }),
+            "the show's ask lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        wake_the_host(&shell, cx, 2);
+        assert!(
+            drain_until(cx, &shell, |shell| channel_stands(
+                shell, "toolkit", "woke-2"
+            )),
+            "the wake behind the spent ask is served"
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                view_text(shell.read(cx), "rail").as_deref(),
+                Some("ask 2"),
+                "the show armed one ask, and it spent"
+            );
         });
     }
 
@@ -17904,7 +18091,7 @@ end)";
                 shell.panel_rail.note_dirty();
                 let token = shell
                     .panel_rail
-                    .requery_due(Instant::now())
+                    .requery_due(Instant::now(), true, None)
                     .expect("a dirty rail asks");
                 shell.panel_rail.apply_reply(
                     token,
@@ -17973,7 +18160,9 @@ end)";
         });
 
         // An applied reply carrying the same `value` and `set`: the
-        // ask counter row says it landed.
+        // ask counter row says it landed. The surface is shown first,
+        // as a re-ask needs it (panel-bands ruling 20).
+        show_the_surface(&shell, cx);
         for ask in 2..=3 {
             cx.update(|cx| {
                 shell.update(cx, |shell, _| {
@@ -19029,7 +19218,9 @@ end)";
             "the listed view paints while it has content"
         );
         // The second ask rides the status-refresh pull, so no real
-        // interval has to pass.
+        // interval has to pass; the surface is shown first, as a
+        // re-ask needs it (panel-bands ruling 20).
+        show_the_surface(&shell, cx);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 shell.panel_rail.note_dirty();
