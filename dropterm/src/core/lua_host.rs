@@ -6522,8 +6522,12 @@ mod tests {
                             &values[0].content,
                             Some(crate::core::slots::PanelContent::Rows { rows })
                                 if rows.len() == 1
-                                    && rows[0].spans.len() == 1
-                                    && rows[0].spans[0].text == "panel:pv"
+                                    && matches!(
+                                        &rows[0],
+                                        crate::core::slots::PanelItem::Row(row)
+                                            if row.spans.len() == 1
+                                                && row.spans[0].text == "panel:pv"
+                                    )
                         )
             )
         });

@@ -796,6 +796,39 @@ pub struct PanelRow {
     pub style: Vec<Declaration>,
 }
 
+/// One field of a panel view's answer (panel-controls spec): a
+/// single-line text input, addressed by its id inside its view. A
+/// field is no press target; its events carry `field` as the
+/// `element_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PanelField {
+    /// The field's id: non-empty, unique inside its view.
+    pub field: String,
+    /// The hint painted while the field is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// The text the script puts in the field. The host applies it only
+    /// when `set` differs from the last value it applied, so an answer
+    /// repeating a constant `value` never wipes what the user typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The counter `value` travels with: a changed `set` applies
+    /// `value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<u64>,
+}
+
+/// One entry of a view's `rows` list: a text row (the button), or a
+/// field. Untagged on the wire like [`PanelContent`]. The two are
+/// told apart at the parse by the `field` key, never by serde: a row
+/// table carrying it takes its own closed keyset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PanelItem {
+    Row(PanelRow),
+    Field(PanelField),
+}
+
 /// One panel view's answer (panel-slot spec): the additive successor
 /// to [`SlotContent`] (the evolution rule) — flat content stays the
 /// slot's shapes; panels add rows. Untagged: a bare string or spans
@@ -805,7 +838,7 @@ pub struct PanelRow {
 #[serde(untagged)]
 pub enum PanelContent {
     Slot(SlotContent),
-    Rows { rows: Vec<PanelRow> },
+    Rows { rows: Vec<PanelItem> },
 }
 
 /// One panel answer's failure, typed — the script's bug, one log
@@ -821,6 +854,14 @@ pub enum PanelError {
     /// Two rows shared the script-named id — presses would be
     /// ambiguous.
     DuplicateRowId(u32),
+    /// A field row's id was the empty string.
+    EmptyFieldId,
+    /// Two fields of one view shared an id — their events would be
+    /// ambiguous.
+    DuplicateFieldId(String),
+    /// A field row carried `value` without `set`, or `set` without
+    /// `value`: the two travel together.
+    LoneFieldKey(&'static str),
     /// A row span failed the slot contract's own rules.
     Body(SlotError),
 }
@@ -831,6 +872,12 @@ impl std::fmt::Display for PanelError {
             PanelError::UnknownKey(key) => write!(f, "unknown key '{key}'"),
             PanelError::WrongType(key) => write!(f, "the '{key}' key has the wrong type"),
             PanelError::DuplicateRowId(id) => write!(f, "two rows share the id {id}"),
+            PanelError::EmptyFieldId => write!(f, "a field's id is empty"),
+            PanelError::DuplicateFieldId(id) => write!(f, "two fields share the id '{id}'"),
+            PanelError::LoneFieldKey(key) => write!(
+                f,
+                "a field's '{key}' key stands alone: 'value' and 'set' travel together"
+            ),
             PanelError::Body(error) => write!(f, "a row: {error}"),
         }
     }
@@ -839,8 +886,9 @@ impl std::fmt::Display for PanelError {
 /// Parse one panel answer from its serde form (panel-slot, PS1):
 /// the slot's own shapes pass through; a rows table parses each row
 /// in both its forms — the spec example's span-keys row (one span)
-/// and the spans-array row. The removed styling keys' drops land in
-/// `drops` (the caller logs).
+/// and the spans-array row — and a row carrying `field` as a field
+/// row (panel-controls), under its own keyset. The removed styling
+/// keys' drops land in `drops` (the caller logs).
 pub fn parse_panel_content(
     value: &serde_json::Value,
     drops: &mut Vec<String>,
@@ -866,8 +914,18 @@ pub fn parse_panel_content(
     let rows = rows.as_array().ok_or(PanelError::WrongType("rows"))?;
     let mut parsed = Vec::with_capacity(rows.len());
     let mut seen = std::collections::HashSet::new();
+    let mut seen_fields = std::collections::HashSet::new();
     for row in rows {
         let map = row.as_object().ok_or(PanelError::WrongType("row"))?;
+        if map.contains_key("field") {
+            // A field row: its own keyset, its own refusals.
+            let field = parse_field(map)?;
+            if !seen_fields.insert(field.field.clone()) {
+                return Err(PanelError::DuplicateFieldId(field.field));
+            }
+            parsed.push(PanelItem::Field(field));
+            continue;
+        }
         for key in map.keys() {
             if REMOVED_STYLING_KEYS.contains(&key.as_str()) {
                 drops.push(format!(
@@ -930,14 +988,65 @@ pub fn parse_panel_content(
             drops.extend(parsed.drops);
             style = parsed.declarations;
         }
-        parsed.push(PanelRow {
+        parsed.push(PanelItem::Row(PanelRow {
             spans,
             id,
             class,
             style,
-        });
+        }));
     }
     Ok(PanelContent::Rows { rows: parsed })
+}
+
+/// A field row's closed keyset (panel-controls spec): the text row's
+/// keys are not a field's, and the reverse.
+const FIELD_KEYS: [&str; 4] = ["field", "placeholder", "value", "set"];
+
+/// Parse one field row (panel-controls spec): `field` a non-empty
+/// string, `placeholder` and `value` strings when they stand, `set` a
+/// non-negative whole number, and `value` and `set` standing together
+/// or not at all. Each refusal is typed, so the caller's one line
+/// names the script's bug and the whole answer is rejected.
+fn parse_field(map: &serde_json::Map<String, serde_json::Value>) -> Result<PanelField, PanelError> {
+    for key in map.keys() {
+        if !FIELD_KEYS.contains(&key.as_str()) {
+            return Err(PanelError::UnknownKey(key.clone()));
+        }
+    }
+    let field = map
+        .get("field")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(PanelError::WrongType("field"))?
+        .to_owned();
+    if field.is_empty() {
+        return Err(PanelError::EmptyFieldId);
+    }
+    let string_key = |key: &'static str| match map.get(key) {
+        Some(raw) => raw
+            .as_str()
+            .map(|text| Some(text.to_owned()))
+            .ok_or(PanelError::WrongType(key)),
+        None => Ok(None),
+    };
+    let placeholder = string_key("placeholder")?;
+    let value = string_key("value")?;
+    let set = match map.get("set") {
+        Some(raw) => Some(raw.as_u64().ok_or(PanelError::WrongType("set"))?),
+        None => None,
+    };
+    if value.is_some() != set.is_some() {
+        return Err(PanelError::LoneFieldKey(if value.is_some() {
+            "value"
+        } else {
+            "set"
+        }));
+    }
+    Ok(PanelField {
+        field,
+        placeholder,
+        value,
+        set,
+    })
 }
 
 /// One interactive slot's report, riding [`SLOT_EVENT`] over the bus:
@@ -2140,6 +2249,15 @@ end)";
 
     // --- the panel vocabulary (panel-slot, PS1) ---
 
+    /// The text row an entry holds: every entry of these pins'
+    /// answers is one.
+    fn text_row(item: &PanelItem) -> &PanelRow {
+        match item {
+            PanelItem::Row(row) => row,
+            PanelItem::Field(_) => panic!("the entry is a text row"),
+        }
+    }
+
     #[test]
     fn a_rows_answer_parses_both_row_forms() {
         // The spec example's form: span keys directly on the row.
@@ -2160,6 +2278,7 @@ end)";
         let PanelContent::Rows { rows } = content else {
             panic!("a rows table parses as Rows");
         };
+        let rows: Vec<_> = rows.iter().map(text_row).collect();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].spans.len(), 1);
         assert_eq!(rows[0].spans[0].text, "ship the spec review");
@@ -2192,6 +2311,7 @@ end)";
         let PanelContent::Rows { rows } = content else {
             panic!("rows");
         };
+        let rows: Vec<_> = rows.iter().map(text_row).collect();
         assert_eq!(rows[0].id, Some(7));
         assert_eq!(rows[0].class, Some("task done".to_owned()));
         assert_eq!(rows[0].spans.len(), 2);
@@ -2215,6 +2335,7 @@ end)";
         let PanelContent::Rows { rows } = content else {
             panic!("rows");
         };
+        let rows: Vec<_> = rows.iter().map(text_row).collect();
         assert_eq!(
             rows[0].style,
             vec![Declaration::Weight(
@@ -2304,6 +2425,151 @@ end)";
             &json!({
                 "kind": "panel",
                 "rows": [{ "id": 2, "text": "row" }],
+            }),
+            &mut Vec::new(),
+        )
+        .expect("parses");
+        let back: PanelContent =
+            serde_json::from_slice(&serde_json::to_vec(&content).expect("serializes"))
+                .expect("round-trips");
+        assert_eq!(back, content);
+    }
+
+    // --- the field row (panel-controls, CTL1) ---
+
+    #[test]
+    fn a_field_row_parses_with_all_four_keys() {
+        let mut drops = Vec::new();
+        let content = parse_panel_content(
+            &json!({
+                "rows": [{ "field": "q", "placeholder": "Filter…", "value": "cha", "set": 3 }],
+            }),
+            &mut drops,
+        )
+        .expect("a field row parses");
+        assert!(drops.is_empty(), "a field row costs no line: {drops:?}");
+        let PanelContent::Rows { rows } = content else {
+            panic!("a rows table parses as Rows");
+        };
+        assert_eq!(
+            rows,
+            [PanelItem::Field(PanelField {
+                field: "q".to_owned(),
+                placeholder: Some("Filter…".to_owned()),
+                value: Some("cha".to_owned()),
+                set: Some(3),
+            })]
+        );
+    }
+
+    #[test]
+    fn a_field_between_text_rows_keeps_the_order() {
+        // The hint and the two travelling keys may stand or drop out:
+        // a bare `{ field = 'id' }` is a field.
+        let content = parse_panel_content(
+            &json!({
+                "rows": [
+                    { "text": "above" },
+                    { "field": "q", "placeholder": "Filter…" },
+                    { "id": 4, "text": "below" },
+                    { "field": "go" },
+                ],
+            }),
+            &mut Vec::new(),
+        )
+        .expect("parses");
+        let PanelContent::Rows { rows } = content else {
+            panic!("a rows table parses as Rows");
+        };
+        let entries: Vec<String> = rows
+            .iter()
+            .map(|item| match item {
+                PanelItem::Row(row) => format!("row {:?}", row.id),
+                PanelItem::Field(field) => format!("field {}", field.field),
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            ["row None", "field q", "row Some(4)", "field go"],
+            "each entry lays where the answer had it"
+        );
+        let [PanelItem::Row(above), PanelItem::Field(q), ..] = rows.as_slice() else {
+            panic!("the first two entries are a text row and a field");
+        };
+        assert_eq!(above.spans[0].text, "above", "a text row is unchanged");
+        assert_eq!(q.placeholder.as_deref(), Some("Filter…"));
+        assert_eq!(
+            (q.value.as_deref(), q.set),
+            (None, None),
+            "the optional keys stand alone"
+        );
+    }
+
+    #[test]
+    fn every_field_bad_shape_yields_its_typed_error() {
+        let error = |row: serde_json::Value| {
+            parse_panel_content(&json!({ "rows": [row] }), &mut Vec::new())
+                .expect_err("a bad field row rejects the whole answer")
+        };
+        // `field` itself: a string, and not empty.
+        assert_eq!(error(json!({ "field": 3 })), PanelError::WrongType("field"));
+        assert_eq!(error(json!({ "field": "" })), PanelError::EmptyFieldId);
+        // The two optional strings.
+        assert_eq!(
+            error(json!({ "field": "q", "placeholder": 3 })),
+            PanelError::WrongType("placeholder")
+        );
+        assert_eq!(
+            error(json!({ "field": "q", "value": 3, "set": 1 })),
+            PanelError::WrongType("value")
+        );
+        // `set`: a non-negative whole number, nothing else.
+        for bad in [json!(-1), json!(1.5), json!("1"), json!(true)] {
+            assert_eq!(
+                error(json!({ "field": "q", "value": "", "set": bad })),
+                PanelError::WrongType("set"),
+                "for set = {bad}"
+            );
+        }
+        // A key of the other kind is unknown, and the removed styling
+        // keys' leniency is a text row's: they were never a field's.
+        assert_eq!(
+            error(json!({ "field": "q", "text": "x" })),
+            PanelError::UnknownKey("text".to_owned())
+        );
+        assert_eq!(
+            error(json!({ "field": "q", "color": "green" })),
+            PanelError::UnknownKey("color".to_owned())
+        );
+        // `value` and `set` travel together.
+        assert_eq!(
+            error(json!({ "field": "q", "value": "x" })),
+            PanelError::LoneFieldKey("value")
+        );
+        assert_eq!(
+            error(json!({ "field": "q", "set": 1 })),
+            PanelError::LoneFieldKey("set")
+        );
+        // Two fields of one view sharing an id.
+        assert_eq!(
+            parse_panel_content(
+                &json!({ "rows": [{ "field": "q" }, { "text": "x" }, { "field": "q" }] }),
+                &mut Vec::new(),
+            )
+            .expect_err("two fields share an id"),
+            PanelError::DuplicateFieldId("q".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_rows_answer_carrying_a_field_round_trips_through_serde() {
+        let content = parse_panel_content(
+            &json!({
+                "rows": [
+                    { "field": "q", "placeholder": "Filter…" },
+                    { "id": 2, "text": "row" },
+                    { "field": "go", "value": "7", "set": 2 },
+                ],
             }),
             &mut Vec::new(),
         )
