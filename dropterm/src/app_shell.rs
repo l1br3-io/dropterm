@@ -9979,6 +9979,7 @@ mod tests {
         let served = Arc::new(Mutex::new(Placement {
             edge: Edge::Bottom,
             h_align: dropterm::core::config::HAlign::Right,
+            slide_animation: false,
         }));
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| shell.serve_placement(&served));
@@ -9994,6 +9995,7 @@ mod tests {
         let moved = DropTermConfig {
             edge: Edge::Bottom,
             h_align: dropterm::core::config::HAlign::Left,
+            slide_animation_enabled: false,
             ..window_test_config()
         };
         cx.update(|_window, cx| {
