@@ -44,16 +44,16 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Root as KitRoot;
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use notify::Watcher as _;
 
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
-    DEFAULT_RAIL_WIDTH, LaidItem, LaidRow, OutputChannels, OutputSection, OverlayPanel,
-    PanelContainer, PanelRail, PanelSectionVm, RailSectionNotices, RailSectionRef,
-    order_rail_sections,
+    DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, LaidItem, LaidRow, OutputChannels, OutputSection,
+    OverlayPanel, PanelContainer, PanelFields, PanelRail, PanelSectionVm, RailSectionNotices,
+    RailSectionRef, order_rail_sections,
 };
 use crate::status_bar;
 use crate::tab_bar;
@@ -202,6 +202,15 @@ fn phase_of(state: &SurfaceState) -> SurfacePhase {
 /// the edit.
 struct RenameEdit {
     tab: TabId,
+    state: Entity<InputState>,
+    _events: gpui::Subscription,
+}
+
+/// One rail field's Kit input for the current window (panel-controls
+/// spec): its state and the subscription that keeps the field ledger's
+/// text current. The subscription is held, never read: it dies with
+/// the input.
+struct PanelInput {
     state: Entity<InputState>,
     _events: gpui::Subscription,
 }
@@ -510,6 +519,15 @@ pub(crate) struct Shell {
     /// The rail's two gap lines' memo (rail-sections spec): the gaps
     /// last said, and whether the registry has reported at all.
     rail_section_notices: RailSectionNotices,
+    /// The rail's field ledger (panel-controls spec): per field the
+    /// typed text and the last `set` applied. Pure state; the pass at
+    /// the head of `Shell::render` plans over it.
+    panel_fields: PanelFields,
+    /// The fields' Kit inputs, one per field and per window
+    /// (panel-controls spec). The Kit binds an input's focus and blur
+    /// listeners to the window that built it, so `reset_show_watch`
+    /// parks them and the next frame rebuilds them from the ledger.
+    panel_inputs: std::collections::BTreeMap<FieldKey, PanelInput>,
     images_thumbs: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
     /// The fleet's size, published for the dbus mirror's `TabCount`
     /// (py-5): written at every fleet change, mirrored by the served
@@ -1173,6 +1191,8 @@ impl Shell {
             images_panel,
             rail,
             panel_views: Vec::new(),
+            panel_fields: PanelFields::default(),
+            panel_inputs: std::collections::BTreeMap::new(),
             panel_rail,
             output_channels: OutputChannels::default(),
             rail_section_notices: RailSectionNotices::default(),
@@ -1632,6 +1652,65 @@ impl Shell {
                     token,
                     views: self.panel_rail.due_views(),
                 });
+        }
+    }
+
+    /// The rail's field pass (panel-controls spec), at the head of
+    /// `Shell::render` where a window exists: the ledger plans over
+    /// the rail's content and the inputs follow, the dialog mount's
+    /// own shape (entities built here, no other shell state touched).
+    /// A built input is seeded with the plan's text and hinted; an
+    /// applied one takes the script's text through `set_value`, which
+    /// emits no change, so a script's set never reads as the user's
+    /// typing; a dropped one takes its text with it. A dropped input
+    /// owes no keyboard repair: its handle dies with it, and the
+    /// toolkit blurs a window whose focused handle dropped.
+    fn mount_panel_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = self.panel_rail.fields();
+        let plan = self
+            .panel_fields
+            .plan(&fields, |key| self.panel_inputs.contains_key(key));
+        if plan == FieldPlan::default() {
+            return;
+        }
+        self.panel_fields.apply(&plan);
+        self.panel_inputs.retain(|key, _| !plan.drop.contains(key));
+        for change in &plan.build {
+            let state = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).default_value(change.text.clone());
+                if let Some(placeholder) = &change.placeholder {
+                    state = state.placeholder(placeholder.clone());
+                }
+                state
+            });
+            let key = change.key.clone();
+            let events = cx.subscribe(&state, move |shell, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = state.read(cx).value().to_string();
+                    shell.panel_fields.note_typed(&key, text);
+                }
+            });
+            self.panel_inputs.insert(
+                change.key.clone(),
+                PanelInput {
+                    state,
+                    _events: events,
+                },
+            );
+        }
+        for change in &plan.apply {
+            if let Some(input) = self.panel_inputs.get(&change.key) {
+                input.state.update(cx, |state, cx| {
+                    state.set_value(change.text.clone(), window, cx);
+                });
+            }
+        }
+        for (key, placeholder) in &plan.hint {
+            if let Some(input) = self.panel_inputs.get(key) {
+                input.state.update(cx, |state, cx| {
+                    state.set_placeholder(placeholder.clone().unwrap_or_default(), window, cx);
+                });
+            }
         }
     }
 
@@ -2829,6 +2908,11 @@ fn reset_show_watch(cx: &mut App, shell: &Entity<Shell>) {
         // The dialog dies with the surface too: a dialog open at hide
         // is gone at the next show (the palette's own rule).
         shell.dialog = None;
+        // The rail's inputs die with the window that built them
+        // (panel-controls): the Kit binds their focus and blur
+        // listeners to it. The ledger keeps the text, and the next
+        // show's first frame builds the new window its own.
+        shell.panel_inputs.clear();
     });
 }
 
@@ -7242,6 +7326,14 @@ impl Shell {
             id: None,
             inline: &[],
         });
+        // Every field is the same `panel-input` node
+        // (panel-controls): resolved once for them all.
+        let input_style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+            element: "panel-input",
+            classes: &[],
+            id: None,
+            inline: &[],
+        });
         let sections = self.panel_rail.sections_laid(&engine);
         let order = order_rail_sections(
             &self.panel_views,
@@ -7346,14 +7438,30 @@ impl Shell {
                     }))
                 };
                 // A field is one `panel-input` node (panel-controls):
-                // its own frame, under the field's selector, and no
-                // press target, since a field is no button.
+                // the Kit's input in a frame of its own, under the
+                // field's selector, with no press target since a field
+                // is no button. A resolved `color` rides the frame the
+                // `dialog-input` way: the typed text inherits it, and
+                // the background stays the Kit field's own.
                 let paint_field = |field: &dropterm::core::slots::PanelField| {
                     let name = format!("panel-input-{view_id}-{}", field.field);
-                    gpui::div()
-                        .debug_selector(move || name)
-                        .w_full()
-                        .into_any_element()
+                    let mut frame = gpui::div().debug_selector(move || name).w_full();
+                    if let Some(color) = paint(input_style.color.as_ref()) {
+                        frame = frame.text_color(color);
+                    }
+                    let key = FieldKey {
+                        view: view_id.clone(),
+                        field: field.field.clone(),
+                    };
+                    match self.panel_inputs.get(&key) {
+                        Some(input) => frame
+                            .child(Input::new(&input.state).w_full())
+                            .into_any_element(),
+                        // The pass at the render's head builds every
+                        // input before the paint; a caller that paints
+                        // without it still gets the bare frame.
+                        None => frame.into_any_element(),
+                    }
                 };
                 let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
                     section.rows.iter().map(|item| match item {
@@ -7602,6 +7710,9 @@ impl Shell {
 impl gpui::Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mount_pending_dialog(window, cx);
+        // The rail's fields follow the content before any paint reads
+        // them: a field this frame's answer gained is built here.
+        self.mount_panel_fields(window, cx);
         self.frames += 1;
         let b = window.bounds();
         if self.last_bounds.as_ref() != Some(&b) {
@@ -16069,13 +16180,16 @@ end)";
     }
 
     impl gpui::Render for RailProbe {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let column = div()
                 .size_full()
                 .debug_selector(|| "probe-column".to_string());
-            let rail_column = self
-                .shell
-                .update(cx, |shell, cx| shell.rail_column(column, cx));
+            let rail_column = self.shell.update(cx, |shell, cx| {
+                // The shell's own head step (panel-controls): the
+                // fields follow the content before the rail paints.
+                shell.mount_panel_fields(window, cx);
+                shell.rail_column(column, cx)
+            });
             div()
                 .size_full()
                 .debug_selector(|| "probe-root".to_string())
@@ -16370,6 +16484,329 @@ end)";
             second.origin.y >= first.origin.y + first.size.height,
             "the fields lay in row order: {second:?} after {first:?}"
         );
+    }
+
+    // --- the field's store (panel-controls, CTL2) ---
+
+    /// The same view with its field carrying a constant `value` and
+    /// `set`, and a text row counting the asks: the row's text says
+    /// when a reply landed, which an unchanged field cannot.
+    const ASKING_VIEW: &str = "asks = (asks or 0) + 1\n\
+         local query, set = '', 0\n\
+         return { rows = {\n\
+           { field = 'q', placeholder = 'Filter…', value = query, set = set },\n\
+           { text = 'ask ' .. asks },\n\
+         } }";
+
+    /// The fixtures' one field.
+    fn field_key() -> FieldKey {
+        FieldKey {
+            view: "search".to_owned(),
+            field: "q".to_owned(),
+        }
+    }
+
+    /// The field's text as its input holds it; `None` when no input
+    /// stands.
+    fn field_text(shell: &Shell, cx: &gpui::App, key: &FieldKey) -> Option<String> {
+        shell
+            .panel_inputs
+            .get(key)
+            .map(|input| input.state.read(cx).value().to_string())
+    }
+
+    /// The last text row the `search` view paints: the ask counter,
+    /// or `bravo`.
+    fn last_text_row(shell: &Shell) -> Option<String> {
+        let laid = shell
+            .panel_rail
+            .sections_laid(&dropterm::core::style_engine::StyleSet::default());
+        let section = laid.iter().find(|section| section.id == "search")?;
+        let text = laid_text_row(section.rows.last()?).runs[0].text.clone();
+        Some(text)
+    }
+
+    /// The shell's rail, gated on and painted once.
+    fn rail_on(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> gpui::VisualTestContext {
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        draw_rail_probe(shell, cx)
+    }
+
+    /// Click the field's frame: the pointer gives it the keyboard by
+    /// the toolkit's own rule.
+    fn click_the_field(visual: &mut gpui::VisualTestContext) {
+        let frame = visual
+            .debug_bounds("panel-input-search-q")
+            .expect("the field painted");
+        visual.simulate_click(
+            gpui::point(
+                frame.origin.x + frame.size.width / 2.,
+                frame.origin.y + frame.size.height / 2.,
+            ),
+            gpui::Modifiers::default(),
+        );
+        visual.run_until_parked();
+    }
+
+    /// Whether the field's input holds the keyboard.
+    fn field_holds(
+        visual: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+        key: &FieldKey,
+    ) -> bool {
+        visual.update(|window, cx| {
+            shell
+                .read(cx)
+                .panel_inputs
+                .get(key)
+                .is_some_and(|input| input.state.read(cx).focus_handle(cx).is_focused(window))
+        })
+    }
+
+    /// Apply a reply for the `search` view by hand: the call the
+    /// drain makes after a fresh ask.
+    fn apply_view_reply(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        rows: Vec<dropterm::core::slots::PanelItem>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.panel_rail.note_dirty();
+                let token = shell
+                    .panel_rail
+                    .requery_due(Instant::now())
+                    .expect("a dirty rail asks");
+                shell.panel_rail.apply_reply(
+                    token,
+                    false,
+                    vec![dropterm::core::lua_host::PanelAnswerRow {
+                        id: "search".to_owned(),
+                        content: Some(dropterm::core::slots::PanelContent::Rows { rows }),
+                    }],
+                );
+            });
+        });
+    }
+
+    /// A field row: `q`, hinted, with `value` and `set` together or
+    /// neither.
+    fn seeded_field(value: Option<&str>, set: Option<u64>) -> dropterm::core::slots::PanelItem {
+        dropterm::core::slots::PanelItem::Field(dropterm::core::slots::PanelField {
+            field: "q".to_owned(),
+            placeholder: Some("Filter…".to_owned()),
+            value: value.map(str::to_owned),
+            set,
+        })
+    }
+
+    /// The field takes the Kit's input, seeded and hinted, and typed
+    /// text stands across an applied reply carrying the same `value`
+    /// and `set` (panel-controls).
+    #[gpui::test]
+    fn typed_text_stands_across_an_applied_reply_carrying_the_same_value_and_set(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, ASKING_VIEW);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        let frame = visual
+            .debug_bounds("panel-input-search-q")
+            .expect("the field painted");
+        assert!(
+            frame.size.height > px(0.),
+            "the Kit input gives the frame its height: {frame:?}"
+        );
+        let (value, placeholder) = cx.update(|cx| {
+            let state = &shell.read(cx).panel_inputs[&key].state;
+            (
+                state.read(cx).value().to_string(),
+                state.read(cx).presentation().placeholder().to_string(),
+            )
+        });
+        assert_eq!(value, "", "the input is seeded from the script's value");
+        assert_eq!(placeholder, "Filter…", "and hinted");
+
+        click_the_field(&mut visual);
+        assert!(
+            field_holds(&mut visual, &shell, &key),
+            "the click gives the field the keyboard"
+        );
+        visual.simulate_input("bra");
+        visual.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &key).as_deref(),
+                Some("bra"),
+                "the input holds the typed text"
+            );
+        });
+
+        // An applied reply carrying the same `value` and `set`: the
+        // ask counter row says it landed.
+        for ask in 2..=3 {
+            cx.update(|cx| {
+                shell.update(cx, |shell, _| {
+                    shell.panel_rail.note_dirty();
+                    shell.panel_ask_tick();
+                });
+            });
+            assert!(
+                drain_until(&mut visual, &shell, |shell| last_text_row(shell).as_deref()
+                    == Some(format!("ask {ask}").as_str())),
+                "reply {ask} landed; the last row reads {:?}",
+                cx.update(|cx| last_text_row(shell.read(cx)))
+            );
+            draw_a_frame(&mut visual);
+            assert_eq!(
+                cx.update(|cx| field_text(shell.read(cx), cx, &key)),
+                Some("bra".to_owned()),
+                "the typed text stands across applied reply {ask}"
+            );
+        }
+    }
+
+    /// A reply with a changed `set` replaces the text and the ledger
+    /// takes the script's; the same `set` again leaves what was typed
+    /// since (panel-controls).
+    #[gpui::test]
+    fn a_reply_with_a_changed_set_replaces_the_text_and_the_same_set_again_leaves_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        click_the_field(&mut visual);
+        visual.simulate_input("bra");
+        visual.run_until_parked();
+
+        apply_view_reply(&shell, cx, vec![seeded_field(Some("cha"), Some(1))]);
+        draw_a_frame(&mut visual);
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &key),
+                Some("cha".to_owned()),
+                "a changed set replaces the text"
+            );
+        });
+
+        visual.simulate_input("r");
+        visual.run_until_parked();
+        apply_view_reply(&shell, cx, vec![seeded_field(Some("cha"), Some(1))]);
+        draw_a_frame(&mut visual);
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &key),
+                Some("char".to_owned()),
+                "the same set again leaves what was typed since"
+            );
+        });
+    }
+
+    /// A dropped field leaves the store, and one that held the
+    /// keyboard no longer holds it (panel-controls). No code hands the
+    /// keyboard on here: the input's handle dies with the input, and
+    /// the toolkit blurs the window itself (gpui-pre 0.3.12,
+    /// `Window::focused` reads a dropped handle as no holder). The pin
+    /// holds the outcome, so a repair added here would have to earn it.
+    #[gpui::test]
+    fn a_dropped_field_leaves_the_store_and_no_longer_holds_the_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        click_the_field(&mut visual);
+        assert!(
+            field_holds(&mut visual, &shell, &key),
+            "the field holds the keyboard before the drop"
+        );
+
+        // The script's answer no longer carries the field.
+        apply_view_reply(
+            &shell,
+            cx,
+            vec![dropterm::core::slots::PanelItem::Row(
+                dropterm::core::slots::PanelRow {
+                    spans: vec![dropterm::core::slots::Span {
+                        text: "alpha".to_owned(),
+                        class: None,
+                        id: None,
+                        style: Vec::new(),
+                    }],
+                    id: None,
+                    class: None,
+                    style: Vec::new(),
+                },
+            )],
+        );
+        draw_a_frame(&mut visual);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(!shell.panel_inputs.contains_key(&key), "the input is gone");
+        });
+        // The ledger forgot the field too: answering with it again is
+        // a first sight, seeded from the script, not the typed text.
+        apply_view_reply(&shell, cx, vec![seeded_field(None, None)]);
+        draw_a_frame(&mut visual);
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &key),
+                Some(String::new()),
+                "the field is back empty: its typed text died with the entry"
+            );
+        });
+        assert!(
+            visual.update(|window, cx| window.focused(cx).is_none()),
+            "no handle holds the keyboard: the dropped field's blurred"
+        );
+    }
+
+    /// The show's reset parks the inputs; the next frame builds the
+    /// window its own, from the text the ledger kept (panel-controls).
+    #[gpui::test]
+    fn a_parked_field_rebuilds_with_its_text(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        click_the_field(&mut visual);
+        visual.simulate_input("bra");
+        visual.run_until_parked();
+        let before = cx.update(|cx| {
+            shell.read(cx).panel_inputs[&key]
+                .state
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert_eq!(before, "bra");
+        let before = cx.update(|cx| shell.read(cx).panel_inputs[&key].state.entity_id());
+
+        cx.update(|cx| reset_show_watch(cx, &shell));
+        cx.update(|cx| {
+            assert!(
+                shell.read(cx).panel_inputs.is_empty(),
+                "the show's reset parks the inputs"
+            );
+        });
+        draw_a_frame(&mut visual);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let after = shell.panel_inputs[&key].state.entity_id();
+            assert_ne!(
+                before, after,
+                "the next frame builds the window its own input"
+            );
+            assert_eq!(
+                shell.panel_inputs[&key].state.read(cx).value().to_string(),
+                "bra",
+                "from the text the ledger kept"
+            );
+        });
     }
 
     // --- the rail's section list (rail-sections, RS2) ---
