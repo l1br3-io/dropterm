@@ -653,6 +653,12 @@ pub struct DropTermConfig {
     /// at cold startup while no summon binding exists, and a bound
     /// key retires it regardless of this flag.
     pub onboarding_dismissed: bool,
+    /// Whether `DropTerm` already asked about its GNOME Shell extension
+    /// (gnome-extension F9). Either button of the one-time ask sets
+    /// it, so the question is asked once per identity and never again.
+    /// It owns only the question: whether the extension is on is the
+    /// Shell's to say. Defaults to `false`.
+    pub gnome_extension_asked: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
     /// injected with `DropTerm`'s own emitters (argv/env only, never an
@@ -738,6 +744,7 @@ impl Default for DropTermConfig {
             autosuggestions_completions_extended: true,
             images_enabled: true,
             onboarding_dismissed: false,
+            gnome_extension_asked: false,
             shell_integration: true,
         }
     }
