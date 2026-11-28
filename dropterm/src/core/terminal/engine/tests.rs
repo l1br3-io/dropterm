@@ -1609,6 +1609,38 @@ fn autosuggest_accept_with_nothing_showing_writes_nothing() {
 // respawn reset by construction), and the timestamps always run —
 // the autosuggest toggle gates nothing here.
 
+/// The live pins' frozen-duration floor. The witness is a 50 ms poll
+/// over a real `/bin/sh`: the start edge lands after the fork and the
+/// finish after the exit, so the measured window is the sleep's own
+/// 0.3 s plus the finish's observation latency minus the start's. The
+/// 50 ms cadence can shave ~50 ms per edge, and the full suite's own
+/// parallelism can slip the witnessed start well past that (2026-11-08:
+/// two reds at default parallelism, green in isolation and at
+/// `--test-threads=2` — the suite's own concurrency is the load).
+/// 100 ms floors the run's signal (never 0, never garbage) while
+/// tolerating that slip; 5 s caps it, and the wall time since Enter
+/// bounds it above. A higher floor re-flakes the same way: the second
+/// live pin's 200 ms went red under that same load (2026-11-27).
+const LIVE_DURATION_FLOOR: Duration = Duration::from_millis(100);
+
+/// Assert a live-frozen duration lands in the harness's bounded window
+/// (see [`LIVE_DURATION_FLOOR`]): the floor, the 5 s cap, and the wall
+/// clock since Enter as the upper truth.
+fn assert_bounded_live_duration(duration: Duration, since_enter: Instant, pin: &str) {
+    assert!(
+        duration >= LIVE_DURATION_FLOOR,
+        "{pin}: the frozen duration {duration:?} slipped under the {LIVE_DURATION_FLOOR:?} floor"
+    );
+    assert!(
+        duration < Duration::from_secs(5),
+        "{pin}: the frozen duration {duration:?} ran past the 5 s cap"
+    );
+    assert!(
+        duration <= since_enter.elapsed() + Duration::from_secs(1),
+        "{pin}: the frozen duration {duration:?} outran the wall clock since Enter"
+    );
+}
+
 #[test]
 fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
     let mut terminal = autosuggest_terminal();
@@ -1641,24 +1673,10 @@ fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
         "the finish freezes the duration",
     );
 
-    // Bounded window (in-run ruling, recorded in the chunk): the
-    // witnessed start lands after the fork and the finish after the
-    // exit, so the measured window is the sleep's own 0.3 s plus
-    // the finish's observation latency minus the start's — the 50 ms
-    // poll cadence can shave ~50 ms per edge, and the full suite's
-    // own parallelism can slip the witnessed start well past that
-    // (2026-11-08: two reds at default parallelism, green in
-    // isolation and at --test-threads=2 — the suite's own
-    // concurrency is the load). 100 ms floors the run's signal
-    // (never 0, never garbage) while tolerating that slip; 5 s caps
-    // it; the wall time since Enter bounds it above.
+    // Bounded window: the floor and cap live in
+    // [`LIVE_DURATION_FLOOR`]/[`assert_bounded_live_duration`].
     let duration = terminal.command_frozen().expect("the frozen duration");
-    assert!(
-        duration >= std::time::Duration::from_millis(100),
-        "the frozen duration {duration:?} slipped under the 100 ms floor"
-    );
-    assert!(duration < std::time::Duration::from_secs(5));
-    assert!(duration <= started.elapsed() + std::time::Duration::from_secs(1));
+    assert_bounded_live_duration(duration, started, "the first live pin");
 
     // The latch drains exactly once; the frozen display keeps
     // serving until the next start.
