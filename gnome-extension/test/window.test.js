@@ -11,7 +11,7 @@ const RECT = { x: 100, y: 500, width: 960, height: 400 };
 function emitter(methods) {
     const handlers = new Map();
     let nextId = 1;
-    return {
+    const self = {
         ...methods,
         connect(signal, callback) {
             const id = nextId++;
@@ -21,11 +21,11 @@ function emitter(methods) {
         disconnect(id) {
             handlers.delete(id);
         },
-        /** Runs the handlers of one signal, as the Shell would. */
+        /** Runs the handlers of one signal, as GLib does: the emitter first, then the arguments. */
         emit(signal, ...args) {
             for (const { signal: on, callback } of [...handlers.values()]) {
                 if (on === signal) {
-                    callback(...args);
+                    callback(self, ...args);
                 }
             }
         },
@@ -33,10 +33,89 @@ function emitter(methods) {
             return handlers.size;
         },
     };
+    return self;
 }
 
 /** Where the compositor's own rule puts a window the first time: the middle of the work area. */
 const ITS_OWN_PLACEMENT = { x: 480, y: 353, width: 960, height: 400 };
+
+/** The primary monitor, in stage coordinates: the work area plus the top bar. */
+const MONITOR = { x: 0, y: 0, width: 1920, height: 1080 };
+
+/**
+ * A plain-object stand-in for the window's `Meta.WindowActor`: the
+ * properties the slide writes, and the stock transitions the hide
+ * flattens (none until a test puts them there).
+ */
+function fakeActor() {
+    return emitter({
+        scale_x: 1,
+        scale_y: 1,
+        opacity: 255,
+        translation_x: 0,
+        translation_y: 0,
+        x: 0,
+        y: 0,
+        width: 960,
+        height: 400,
+        transitions: new Map(),
+        get_transition(name) {
+            return this.transitions.get(name) ?? null;
+        },
+    });
+}
+
+/**
+ * A stand-in for the Shell objects the slide runs on: the window
+ * manager (which emits the compositor's `map` and `destroy`), the two
+ * settings, and the timeline and clip appliers the entry file builds.
+ * Every timeline and every clip is recorded, so a test can drive the
+ * frames by hand and read what was written.
+ */
+function fakeSlideShell({
+    animationsEnabled = true,
+    overviewVisible = false,
+    monitor = MONITOR,
+} = {}) {
+    const windowManager = emitter({});
+    const state = { animationsEnabled, overviewVisible, monitor };
+    const timelines = [];
+    const clips = [];
+    const skipped = [];
+    return {
+        windowManager,
+        timelines,
+        clips,
+        skipped,
+        animationsEnabled: () => state.animationsEnabled,
+        overviewVisible: () => state.overviewVisible,
+        skipEffect: (actor) => skipped.push(actor),
+        monitorRect: () => state.monitor,
+        set(what) {
+            Object.assign(state, what);
+        },
+        play(actor, durationMs, { frame, done }) {
+            const timeline = { actor, durationMs, frame, done, stopped: false };
+            timelines.push(timeline);
+            return {
+                stop: () => {
+                    timeline.stopped = true;
+                },
+            };
+        },
+        clip: (actor, rect) => clips.push([actor, rect]),
+    };
+}
+
+/** The compositor shows a window the first time, through to its map effect. */
+function mutterMaps(window, slide) {
+    window.mapped = true;
+    window.emit('notify::mapped');
+    window.frame = { ...ITS_OWN_PLACEMENT };
+    window.hidden = false;
+    slide.windowManager.emit('map', window.actor);
+    window.emit('shown');
+}
 
 /**
  * A plain-object stand-in for a `Meta.Window` that records every call
@@ -55,12 +134,16 @@ function fakeWindow({
     rect = RECT,
     hidden = false,
     above = false,
+    actor = fakeActor(),
 }) {
     const window = emitter({
         calls: [],
         hidden,
         above,
         frame: rect,
+        mapped: false,
+        actor,
+        get_compositor_private: () => actor,
         get_wm_class: () => wmClass,
         get_pid: () => pid,
         get_title: () => title,
@@ -103,14 +186,21 @@ function terminalWindow(options = {}) {
     });
 }
 
-function fakeApp({ pids = [PID] } = {}) {
+function fakeApp({ pids = [PID], slideAnimation = true } = {}) {
     const listeners = new Set();
     let placement = { edge: 'Top', hAlign: 'Center' };
+    let sliding = slideAnimation;
     let owned = [...pids];
     return {
         contract: CONTRACT,
         pids: () => new Set(owned),
         placement: () => placement,
+        slideAnimation: () => sliding,
+        /** DropTerm served the slide toggle. */
+        setSlideAnimation(value) {
+            sliding = value;
+            for (const callback of listeners) callback({ slide: true });
+        },
         onChange(callback) {
             listeners.add(callback);
             return () => listeners.delete(callback);
@@ -139,9 +229,10 @@ function fakeLog() {
 
 /**
  * A manager over one terminal window. `windows` lists other windows
- * beside it; `pids` replaces the pids behind DropTerm's bus names.
+ * beside it; `pids` replaces the pids behind DropTerm's bus names;
+ * `slide` is `fakeSlideShell`'s argument.
  */
-function setup(windowOptions = {}, { windows = [], pids } = {}) {
+function setup(windowOptions = {}, { windows = [], pids, slide: slideOptions } = {}) {
     const window = terminalWindow(windowOptions);
     const display = emitter({
         list_all_windows: () => [...windows, window],
@@ -150,8 +241,9 @@ function setup(windowOptions = {}, { windows = [], pids } = {}) {
     const layoutManager = emitter({ getWorkAreaForMonitor: () => WORK_AREA });
     const app = fakeApp({ pids });
     const log = fakeLog();
-    const manager = new WindowManager({ display, layoutManager }, app, log);
-    return { manager, window, display, layoutManager, app, log };
+    const slide = fakeSlideShell(slideOptions);
+    const manager = new WindowManager({ display, layoutManager, slide }, app, log);
+    return { manager, window, display, layoutManager, app, log, slide };
 }
 
 /** How many times a window was told to move. */
@@ -430,6 +522,165 @@ test('while the monitors are being reconfigured there is no work area, and nothi
     assert.equal(window.calls.length, before);
 });
 
+// --- the show slide ---
+
+test('a managed window is put at rest and translated out when the compositor maps it', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+
+    mutterMaps(window, slide);
+
+    // Before any frame: GNOME's own start pose (a tiny scale, no
+    // opacity) is replaced by the resting one, and the window stands a
+    // full height above the edge.
+    assert.equal(window.actor.scale_x, 1);
+    assert.equal(window.actor.scale_y, 1);
+    assert.equal(window.actor.opacity, 255);
+    assert.equal(window.actor.translation_x, 0);
+    assert.equal(window.actor.translation_y, -400);
+    assert.equal(slide.timelines.length, 1);
+    assert.equal(slide.timelines[0].actor, window.actor);
+    assert.equal(slide.timelines[0].durationMs, 150);
+});
+
+test('the frames carry the curve: hidden, an eighth of the way at the midpoint, then at rest', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    const timeline = slide.timelines[0];
+
+    timeline.frame(0);
+    assert.equal(window.actor.translation_y, -400);
+    timeline.frame(75);
+    assert.equal(window.actor.translation_y, -50);
+    timeline.frame(150);
+    assert.equal(window.actor.translation_y, 0);
+
+    timeline.done();
+    assert.equal(window.actor.translation_y, 0);
+});
+
+test('the actor is clipped to its monitor at the first frame, in its own coordinates, and unclipped at rest', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    const timeline = slide.timelines[0];
+    // The window stands at the edge by the first frame, as the `shown`
+    // handler placed it.
+    Object.assign(window.actor, { x: 480, y: 27, width: 960, height: 400 });
+
+    assert.deepEqual(slide.clips, []);
+    timeline.frame(0);
+    timeline.frame(75);
+    assert.deepEqual(slide.clips, [[window.actor, { x: -480, y: -27, width: 1920, height: 1080 }]]);
+
+    timeline.done();
+    assert.deepEqual(slide.clips.at(-1), [window.actor, null]);
+});
+
+test('with no monitor rect there is no clip, and the slide still plays', () => {
+    const { manager, window, slide } = setup({}, { slide: { monitor: null } });
+    manager.onWindowCreated(window);
+
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(75);
+
+    assert.equal(window.actor.translation_y, -50);
+    assert.deepEqual(slide.clips, []);
+});
+
+test('the Bottom edge slides the window up from the bottom', () => {
+    const { manager, window, slide, app } = setup();
+    app.setPlacement({ edge: 'Bottom', hAlign: 'Center' });
+    manager.onWindowCreated(window);
+
+    mutterMaps(window, slide);
+
+    assert.equal(window.actor.translation_y, 400);
+    slide.timelines[0].frame(75);
+    assert.equal(window.actor.translation_y, 50);
+});
+
+test('the slide does not play when DropTerm serves the toggle off', () => {
+    const { manager, window, slide, app } = setup();
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+    Object.assign(window.actor, { scale_x: 0.01, scale_y: 0.05, opacity: 0 });
+
+    mutterMaps(window, slide);
+
+    assert.equal(slide.timelines.length, 0);
+    assert.equal(window.actor.translation_y, 0);
+});
+
+test('the slide does not play when GNOME has its animations off', () => {
+    const { manager, window, slide } = setup({}, { slide: { animationsEnabled: false } });
+    manager.onWindowCreated(window);
+    Object.assign(window.actor, { scale_x: 0.01, scale_y: 0.05, opacity: 0 });
+
+    mutterMaps(window, slide);
+
+    assert.equal(slide.timelines.length, 0);
+    // The actor still carries GNOME's own start pose: untouched.
+    assert.equal(window.actor.scale_x, 0.01);
+    assert.equal(window.actor.opacity, 0);
+});
+
+test('the slide does not play while the overview is showing', () => {
+    const { manager, window, slide } = setup({}, { slide: { overviewVisible: true } });
+    manager.onWindowCreated(window);
+
+    mutterMaps(window, slide);
+
+    assert.equal(slide.timelines.length, 0);
+});
+
+test('an actor that belongs to no managed window is left alone by a map', () => {
+    const { slide } = setup();
+    const other = fakeActor();
+    Object.assign(other, { scale_x: 0.01, scale_y: 0.05, opacity: 0 });
+
+    slide.windowManager.emit('map', other);
+
+    assert.equal(slide.timelines.length, 0);
+    assert.equal(other.translation_y, 0);
+    assert.equal(other.scale_x, 0.01);
+});
+
+test('the map of a window that is not managed yet touches nothing', () => {
+    const { manager, window, slide } = setup({ hidden: true, title: null });
+    manager.onWindowCreated(window);
+
+    window.mapped = true;
+    window.emit('notify::mapped');
+    slide.windowManager.emit('map', window.actor);
+
+    assert.equal(slide.timelines.length, 0);
+});
+
+test('a second map while the slide runs stops the first timeline before the second starts', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    slide.windowManager.emit('map', window.actor);
+    slide.windowManager.emit('map', window.actor);
+
+    assert.equal(slide.timelines.length, 2);
+    assert.equal(slide.timelines[0].stopped, true);
+    assert.equal(slide.timelines[1].stopped, false);
+});
+
+test('the slide is said in the log once, with its direction and its edge', () => {
+    const { manager, window, slide, log, app } = setup();
+    app.setPlacement({ edge: 'Bottom' });
+    manager.onWindowCreated(window);
+    const before = log.lines.length;
+
+    mutterMaps(window, slide);
+
+    assert.equal(log.lines.length, before + 1);
+    assert.match(log.lines.at(-1), /sliding a DropTerm terminal window in \(Bottom\)/);
+});
+
 // --- leaving ---
 
 test('an unmanaged window is forgotten with no call, and is never placed again', () => {
@@ -453,7 +704,11 @@ test('destroy restores every managed window: unraised only if raised, and unstuc
         get_primary_monitor: () => 0,
     });
     const layoutManager = emitter({ getWorkAreaForMonitor: () => WORK_AREA });
-    const manager = new WindowManager({ display, layoutManager }, fakeApp(), fakeLog());
+    const manager = new WindowManager(
+        { display, layoutManager, slide: fakeSlideShell() },
+        fakeApp(),
+        fakeLog(),
+    );
     manager.checkAll();
     plain.above = false;
 
