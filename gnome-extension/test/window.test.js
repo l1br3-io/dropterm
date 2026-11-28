@@ -865,6 +865,150 @@ test('the hide slide is said in the log once, with its direction and its edge', 
     assert.match(log.lines.at(-1), /sliding a DropTerm terminal window out \(Bottom\)/);
 });
 
+// --- off means instant ---
+
+test('with the toggle off, the map of a managed window skips the GNOME effect', () => {
+    const { manager, window, slide, app } = setup();
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+
+    mutterMaps(window, slide);
+
+    assert.deepEqual(slide.skipped, [window.actor]);
+    assert.equal(slide.timelines.length, 0);
+});
+
+test('with the toggle off, a window about to be unmanaged skips the GNOME effect', () => {
+    const { manager, window, slide, app } = setup();
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+
+    window.emit('unmanaging');
+
+    assert.deepEqual(slide.skipped, [window.actor]);
+});
+
+test('with the toggle on, no effect is skipped: the slide replaces it instead', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+
+    window.emit('unmanaging');
+
+    assert.deepEqual(slide.skipped, []);
+});
+
+test('a notify that says the window stopped being mapped skips nothing', () => {
+    const { manager, window, slide, app } = setup();
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+
+    window.mapped = false;
+    window.emit('notify::mapped');
+
+    assert.deepEqual(slide.skipped, []);
+});
+
+test('the two skip moments are listened to once a window is managed, and no longer', () => {
+    const { manager, window, slide, app } = setup();
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+    // Three listeners every listened-to window has (the title, the
+    // class, `unmanaged`), and the match adds three of its own.
+    assert.equal(window.handlerCount(), 6);
+
+    window.emit('unmanaged');
+    window.emit('unmanaging');
+    window.emit('notify::mapped');
+
+    assert.equal(window.handlerCount(), 0);
+    assert.deepEqual(slide.skipped, []);
+});
+
+// --- the life cycle ---
+
+test('disable during a show slide stops it and leaves the window at rest, with no clip', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(40);
+
+    manager.destroy();
+
+    assert.equal(slide.timelines[0].stopped, true);
+    assert.equal(window.actor.translation_y, 0);
+    assert.deepEqual(slide.clips.at(-1), [window.actor, null]);
+    assert.equal(slide.windowManager.handlerCount(), 0);
+
+    slide.windowManager.emit('map', window.actor);
+    slide.windowManager.emit('destroy', window.actor);
+    assert.equal(slide.timelines.length, 1);
+});
+
+test('disable during a hide slide stops it and leaves the actor as it stands', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    slide.windowManager.emit('destroy', window.actor);
+    const out = slide.timelines.at(-1);
+    out.frame(75);
+    const pose = window.actor.translation_y;
+    const clips = slide.clips.length;
+
+    manager.destroy();
+
+    assert.equal(out.stopped, true);
+    assert.equal(window.actor.translation_y, pose);
+    assert.equal(slide.clips.length, clips);
+});
+
+test('a window unmanaged during a show slide has its slide stopped and its actor untouched', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(40);
+    const pose = window.actor.translation_y;
+    const clips = slide.clips.length;
+
+    window.emit('unmanaged');
+
+    assert.equal(slide.timelines[0].stopped, true);
+    assert.equal(window.actor.translation_y, pose);
+    assert.equal(slide.clips.length, clips);
+});
+
+test('the actor own destroy stops a live slide, and nothing the timeline says afterwards reaches it', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(40);
+    const pose = window.actor.translation_y;
+    const clips = slide.clips.length;
+
+    window.actor.emit('destroy');
+    // A late frame and a late completion, as a stopped timeline might still owe.
+    slide.timelines[0].frame(120);
+    slide.timelines[0].done();
+
+    assert.equal(slide.timelines[0].stopped, true);
+    assert.equal(window.actor.translation_y, pose);
+    assert.equal(slide.clips.length, clips);
+    assert.equal(window.actor.handlerCount(), 0);
+});
+
+test('a finished slide forgets the actor own destroy, and stopping again is harmless', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+
+    assert.equal(window.actor.handlerCount(), 0);
+
+    manager.destroy();
+    assert.equal(slide.timelines[0].stopped, true);
+});
+
 // --- leaving ---
 
 test('an unmanaged window is forgotten with no call, and is never placed again', () => {

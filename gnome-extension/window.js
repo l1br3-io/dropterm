@@ -66,6 +66,10 @@ export function isTerminalWindow(window, pids, contract) {
  * window itself never moves or resizes: only its image is translated,
  * and clipped to its monitor while it travels.
  *
+ * With the slide toggle off the window gets none of the GNOME effect
+ * either: the toggle means instant, as it does where the app draws the
+ * slide itself.
+ *
  * The Shell's objects (`global.display`, `Main.layoutManager`, the
  * windows, and the slide's own collaborators) are injected.
  * `extension.js` is the only file that hands the real ones in, so node
@@ -159,6 +163,14 @@ export class WindowManager {
         // `destroy` signals hand over, and what the slide moves.
         entry.actor = window.get_compositor_private();
         entry.signalIds.push(window.connect('shown', () => this.#shape(window)));
+        entry.signalIds.push(
+            window.connect('notify::mapped', () => {
+                if (window.mapped) {
+                    this.#skipIfOff(entry);
+                }
+            }),
+            window.connect('unmanaging', () => this.#skipIfOff(entry)),
+        );
         this.#log.info('dropterm extension: managing a DropTerm terminal window');
         this.#shape(window);
     }
@@ -169,9 +181,12 @@ export class WindowManager {
     }
 
     /**
-     * Restores every managed window to an ordinary one and disconnects
-     * every signal. Called at disable. Nothing calls a window at
-     * `unmanaged`: by then the window is gone.
+     * Restores every managed window to an ordinary one, stops every
+     * live slide, and disconnects every signal. Called at disable. A
+     * window still shown must not stay translated behind a disabled
+     * extension, so a show slide in progress leaves it at rest.
+     * Nothing calls a window at `unmanaged`: by then the window is
+     * gone.
      */
     destroy() {
         this.#unsubscribe();
@@ -180,6 +195,7 @@ export class WindowManager {
         }
         this.#shellHandlers = [];
         for (const [window, entry] of this.#tracked) {
+            this.#stopSlide(entry, true);
             if (entry.managed) {
                 this.#restore(window);
             }
@@ -211,6 +227,7 @@ export class WindowManager {
         if (!entry) {
             return;
         }
+        this.#stopSlide(entry);
         for (const signalId of entry.signalIds) {
             window.disconnect(signalId);
         }
@@ -249,6 +266,19 @@ export class WindowManager {
             animationsEnabled: this.#slide.animationsEnabled(),
             overviewVisible: this.#slide.overviewVisible(),
         });
+    }
+
+    /**
+     * Asks the Shell to play none of its effect for a managed window
+     * whose toggle is off. The ask is taken at the two moments that
+     * precede the effects, the window mapping and its unmanaging. With
+     * the toggle on nothing is skipped: the slide replaces the effect.
+     */
+    #skipIfOff(entry) {
+        if (this.#app.slideAnimation()) {
+            return;
+        }
+        this.#slide.skipEffect(entry.actor);
     }
 
     /**
@@ -293,10 +323,13 @@ export class WindowManager {
             actor.translation_x = 0;
         }
         actor.translation_y = translation(edge, offset(slide, 0));
-        const live = { slide, elapsed: 0, stopped: false, handle: null };
+        const live = { slide, elapsed: 0, stopped: false, handle: null, onDestroy: 0 };
         let clipped = false;
-        const handle = this.#slide.play(actor, DURATION_MS, {
+        live.handle = this.#slide.play(actor, DURATION_MS, {
             frame: (elapsedMs) => {
+                if (live.stopped) {
+                    return;
+                }
                 live.elapsed = elapsedMs;
                 if (!clipped) {
                     clipped = true;
@@ -305,19 +338,21 @@ export class WindowManager {
                 actor.translation_y = translation(edge, offset(slide, elapsedMs));
             },
             done: () => {
-                live.stopped = true;
+                if (live.stopped) {
+                    return;
+                }
+                this.#stopSlide(entry);
                 // The endpoint is written here too: the last frame can
                 // arrive a few milliseconds short of the duration.
                 actor.translation_y = translation(edge, offset(slide, DURATION_MS));
                 if (showing) {
                     this.#slide.clip(actor, null);
                 }
-                if (entry.slide === live) {
-                    entry.slide = null;
-                }
             },
         });
-        live.handle = handle;
+        // The Shell destroys the actor once its effect completes, or
+        // when an effect is skipped: the slide must not outlive it.
+        live.onDestroy = actor.connect('destroy', () => this.#stopSlide(entry));
         return live;
     }
 
@@ -381,16 +416,24 @@ export class WindowManager {
         });
     }
 
-    /** Stops a managed window's live slide, if it has one; a finished one is only forgotten. */
-    #stopSlide(entry) {
+    /**
+     * Stops a managed window's live slide, if it has one, and forgets
+     * it. The actor is left as it stands, unless `rest` is set and a
+     * show slide was cut short: the window is then still shown, and
+     * would stay translated beyond its edge.
+     */
+    #stopSlide(entry, rest = false) {
         const live = entry.slide;
         if (!live) {
             return;
         }
         entry.slide = null;
-        if (!live.stopped) {
-            live.stopped = true;
-            live.handle.stop();
+        live.stopped = true;
+        live.handle.stop();
+        entry.actor.disconnect(live.onDestroy);
+        if (rest && live.slide.direction === 'In') {
+            entry.actor.translation_y = 0;
+            this.#slide.clip(entry.actor, null);
         }
     }
 
