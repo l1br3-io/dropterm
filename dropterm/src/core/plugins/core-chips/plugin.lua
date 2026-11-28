@@ -105,6 +105,15 @@ d.panel_view('scrolled', { container = 'chips', title = 'Scrolled' }, function(c
   } }
 end)
 
+-- The clock chip.
+d.panel_view('clock', { container = 'chips', title = 'Clock' }, function(ctx)
+  if not ctx.clock then return nil end
+  return { rows = {
+    { chip = 'clock', text = '◷ ' .. ctx.clock, copy = ctx.clock,
+      tip = 'Click to copy' },
+  } }
+end)
+
 -- The activity chip: the mark that output landed while the terminal
 -- was hidden, in the attention class. It clears when the user touches
 -- the terminal.
@@ -113,14 +122,5 @@ d.panel_view('activity', { container = 'chips', title = 'Activity' }, function(c
   return { rows = {
     { chip = 'activity', text = '●', class = 'attention',
       tip = 'Output landed while the terminal was hidden' },
-  } }
-end)
-
--- The clock chip.
-d.panel_view('clock', { container = 'chips', title = 'Clock' }, function(ctx)
-  if not ctx.clock then return nil end
-  return { rows = {
-    { chip = 'clock', text = '◷ ' .. ctx.clock, copy = ctx.clock,
-      tip = 'Click to copy' },
   } }
 end)

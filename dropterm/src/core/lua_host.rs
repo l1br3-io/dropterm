@@ -5543,8 +5543,8 @@ end)"
             seated("branch", "Branch", "chips"),
             seated("command", "Command", "chips"),
             seated("scrolled", "Scrolled", "chips"),
-            seated("activity", "Activity", "chips"),
             seated("clock", "Clock", "chips"),
+            seated("activity", "Activity", "chips"),
         ]
         .to_vec()
     }
@@ -5594,12 +5594,17 @@ end)"
             ),
         );
         let events = woken(&booted_host(&dir));
+        // A replacement takes the seat at the end of the registration
+        // order, today's rule: the old slot is emptied and the new
+        // entry pushed. So the user's clock lays last in the band,
+        // not where the core's did.
         let mut rows = core_views();
-        rows[6] = seated("clock", "Mine", RIGHT_RAIL);
+        rows.remove(5);
+        rows.push(seated("clock", "Mine", RIGHT_RAIL));
         assert_eq!(
             the_rows(&events),
             Some(rows),
-            "the user's clock, in the core's slot"
+            "the user's clock holds the core's seat, at the end"
         );
         assert!(
             the_lines(&events).contains(
