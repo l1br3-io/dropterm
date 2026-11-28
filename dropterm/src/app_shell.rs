@@ -52,7 +52,7 @@ use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
     DEFAULT_RAIL_WIDTH, OutputChannels, OutputSection, OverlayPanel, PanelContainer, PanelRail,
-    PanelSectionVm, RailSectionRef, order_rail_sections,
+    PanelSectionVm, RailSectionNotices, RailSectionRef, order_rail_sections,
 };
 use crate::status_bar;
 use crate::tab_bar;
@@ -506,6 +506,9 @@ pub(crate) struct Shell {
     /// seat per (plugin, name) — the rail's second tenant, its
     /// content surviving every interpreter reload.
     output_channels: OutputChannels,
+    /// The rail's two gap lines' memo (rail-sections spec): the gaps
+    /// last said, and whether the registry has reported at all.
+    rail_section_notices: RailSectionNotices,
     images_thumbs: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
     /// The fleet's size, published for the dbus mirror's `TabCount`
     /// (py-5): written at every fleet change, mirrored by the served
@@ -1171,6 +1174,7 @@ impl Shell {
             panel_views: Vec::new(),
             panel_rail,
             output_channels: OutputChannels::default(),
+            rail_section_notices: RailSectionNotices::default(),
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -6204,6 +6208,10 @@ impl Shell {
         views: Vec<dropterm::core::lua_host::PanelViewRow>,
         cx: &mut Context<Self>,
     ) {
+        // The rail's gap lines wait for this report (rail-sections
+        // spec). It latches before the early return, so a first
+        // report of no views counts.
+        self.rail_section_notices.note_registry_report();
         if views == self.panel_views {
             return;
         }
@@ -6216,6 +6224,22 @@ impl Shell {
         self.panel_rail.note_views(views);
         self.close_dialog(cx);
         cx.notify();
+    }
+
+    /// The rail's two gap lines (rail-sections spec): the resolver
+    /// over the live state, handed to the memo, which returns a line
+    /// when its list changed and is not empty. The tick loop calls it
+    /// once per tick and prints what comes back, whatever the gate
+    /// says, since a gap is the user's to see with the rail off too.
+    /// Because the evaluation is per tick, any write to the list is
+    /// seen at the next tick, through the config echo or not.
+    fn note_rail_sections(&mut self) -> Vec<String> {
+        let order = order_rail_sections(
+            &self.panel_views,
+            self.output_channels.sections(),
+            self.config.panel_rail_sections.as_deref(),
+        );
+        self.rail_section_notices.note(&order)
     }
 
     /// One channel's open (output-channels spec): the seat is taken
@@ -8710,6 +8734,14 @@ pub(crate) fn boot(
                 // and segments) lands on the same apply point — the
                 // render reads the stored state only.
                 shell.update(cx, Shell::refresh_status_band);
+                // rail-sections: the rail's two gap lines, said when
+                // their lists change. Once per tick, so a burst of
+                // changes costs one line.
+                shell.update(cx, |shell, _| {
+                    for line in shell.note_rail_sections() {
+                        println!("{line}");
+                    }
+                });
                 // gn-2: a show transition spends the missed-activity
                 // news (the latches clear; the halo goes dark).
                 shell.update(cx, Shell::clear_activity_on_show);
@@ -16534,6 +16566,214 @@ end)";
                 ["toolkit/zz-sentinel"],
                 "the unlisted channel alone is hidden"
             );
+        });
+    }
+
+    // --- the rail's two gap lines (rail-sections, RS3) ---
+
+    /// The latch (rail-sections spec): before the registry's first
+    /// report lands nothing is said, whatever the list names, because
+    /// the tick loop starts before the plugin host has loaded. Once
+    /// the registry has reported, the same set says its lines.
+    #[gpui::test]
+    fn a_set_list_says_nothing_until_the_registry_reports(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+                 return { rows = { { text = 'ship the review' } } }\n\
+                 end)\n\
+                 local build = d.output('build')\n\
+                 build:line('compile started')\n\
+                 d.output('zz-sentinel')",
+            )],
+            cx,
+        );
+        // Nothing has been drained, so the registry's report cannot
+        // have reached the shell.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(section_list(&["toolkit/build", "ghost"]));
+                assert!(
+                    shell.panel_views.is_empty(),
+                    "the registry has not reported"
+                );
+                assert!(
+                    shell.note_rail_sections().is_empty(),
+                    "no line before the registry's first report"
+                );
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the channel's events land once the load ran"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "tasks")
+            }),
+            "the registry's report lands"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    [
+                        "dropterm: plugins: rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"toolkit/zz-sentinel\"]",
+                    ],
+                    "the report latched, and the gaps are news"
+                );
+            });
+        });
+    }
+
+    /// A listed id nothing stands behind costs one line, and a
+    /// standing section the list leaves out costs one line beside it
+    /// (rail-sections spec): both on the first evaluation, in that
+    /// order, and neither again.
+    #[gpui::test]
+    fn a_listed_id_nothing_stands_behind_costs_one_line_and_no_second(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["toolkit/build", "ghost"]));
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    [
+                        "dropterm: plugins: rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"toolkit/zz-sentinel\"]",
+                    ],
+                    "the not standing line, then the not listed line"
+                );
+                assert!(
+                    shell.note_rail_sections().is_empty(),
+                    "the next evaluation is quiet"
+                );
+            });
+        });
+    }
+
+    /// The hidden set follows the live state (rail-sections spec): a
+    /// channel opening unlisted says the longer list once, and a sweep
+    /// that empties the set says nothing but stores it, so the next
+    /// unlisted opening is news again.
+    #[gpui::test]
+    fn a_channel_opening_unlisted_is_named_once_and_a_sweep_updates_the_set(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(section_list(&["tasks"]));
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    ["dropterm: plugins: rail sections standing but not listed: [\"toolkit/build\", \"toolkit/zz-sentinel\"]"],
+                    "the two unlisted channels, in creation order"
+                );
+                assert_eq!(
+                    shell.open_output_channel("toolkit", "deploy"),
+                    vec!["dropterm: plugins: output channel 'deploy' opened by 'toolkit'".to_owned()],
+                    "the opening says its own line"
+                );
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    ["dropterm: plugins: rail sections standing but not listed: [\"toolkit/build\", \"toolkit/zz-sentinel\", \"toolkit/deploy\"]"],
+                    "the longer list is said once"
+                );
+                assert!(shell.note_rail_sections().is_empty());
+                // Every plugin left the scan (the sweep pin's shape):
+                // the channels go, and the hidden set with them.
+                shell.plugin_manifests.clear();
+                assert_eq!(
+                    shell.sweep_output_channels().as_deref(),
+                    Some("dropterm: plugins: 3 output channels swept: their plugins left the scan"),
+                );
+                assert!(
+                    shell.note_rail_sections().is_empty(),
+                    "a gap that empties is stored, never said"
+                );
+                assert_eq!(
+                    shell.open_output_channel("toolkit", "deploy"),
+                    vec!["dropterm: plugins: output channel 'deploy' opened by 'toolkit'".to_owned()],
+                );
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    ["dropterm: plugins: rail sections standing but not listed: [\"toolkit/deploy\"]"],
+                    "the emptied set was stored: the one channel back is news again"
+                );
+            });
+        });
+    }
+
+    /// A list that arrives through the config echo lands in the running
+    /// config and says its lines once (rail-sections spec): the first
+    /// evaluation after the reload says them, and the same reload again
+    /// says nothing.
+    #[gpui::test]
+    fn a_reloaded_list_lands_and_says_its_lines_once(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(
+                    shell.config.panel_rail_sections.is_none(),
+                    "the list is unset"
+                );
+                assert!(shell.note_rail_sections().is_empty(), "and quiet");
+            });
+        });
+        let store = ScratchDir::new("rail-sections-reload");
+        let config = DropTermConfig {
+            panel_rail_enabled: true,
+            panel_rail_sections: Some(section_list(&["toolkit/build", "ghost"])),
+            ..DropTermConfig::default()
+        };
+        dropterm::core::config::store::save_atomic(&store.0.join("config.ron"), &config)
+            .expect("the editor saves the list");
+
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.apply_config_reload(&store.0, &mut Vec::new());
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.config.panel_rail_sections.as_deref(),
+                    Some(section_list(&["toolkit/build", "ghost"]).as_slice()),
+                    "the list lands in the running config"
+                );
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    [
+                        "dropterm: plugins: rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"toolkit/zz-sentinel\"]",
+                    ],
+                    "said once, on the evaluation after the reload"
+                );
+                assert!(shell.note_rail_sections().is_empty(), "and not again");
+            });
+        });
+
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.apply_config_reload(&store.0, &mut Vec::new());
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(
+                    shell.note_rail_sections().is_empty(),
+                    "the same reload says nothing"
+                );
+            });
         });
     }
 
