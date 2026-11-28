@@ -11,21 +11,21 @@ Four ways in:
 - press `Ctrl+Shift+I` while the terminal has keyboard focus,
 - pick "Settings…" in the terminal's context menu,
 - click the gear button at the right end of the tab strip,
-- pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)).
+- pick a `Settings: …` row in the command palette (twelve, one per page, [command palette](command-palette.md)).
 
 Every trigger opens exactly one window at the requested page (Appearance when none is named) and hides the drop-down in both `hide_on_focus_loss` modes - unless `settings_coexist` is on, which skips the hide. A trigger while the window is open switches the page and asks for focus instead of opening a second window. Summoning the terminal while the window is open - the summon key, the tray toggle, any forwarded verb - closes the window first and queues no return: the show that closed it is the show. With `settings_coexist` on the summon closes nothing: both windows stand together.
 
 ## The sidebar
 
-The window's left column lists eleven pages under three headers, the open page marked:
+The window's left column lists twelve pages under three headers, the open page marked:
 
 | Header | Pages |
 |---|---|
-| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (tab bar position, tab titles, the minimum tab count, new-tab placement and directory, close confirmation, session persistence), Status bar (the master toggle plus one row per segment, [configuration](configuration.md#status-bar)), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
+| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (tab bar position, tab titles, the minimum tab count, new-tab placement and directory, close confirmation, session persistence), Status bar (the master toggle plus one row per segment, [configuration](configuration.md#status-bar)), Side panel (the side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
 | **Profiles & keys** | Profiles (the profile manager - its own section below), Keybindings (the shortcut editor - its own section below). |
 | **Plugins** | Plugins (the plugin manager - its own section below). |
 
-Every exposed control appears exactly once across the eleven pages - none lost, none duplicated. A section page renders its title over one bordered group of its rows; nothing folds away.
+Every exposed control appears exactly once across the twelve pages - none lost, none duplicated. A section page renders its title over one bordered group of its rows; nothing folds away.
 
 Clicking a page swaps the content pane and writes nothing - navigation, never a write path. An in-flight draft elsewhere survives the turn (start typing in a field, flip pages, flip back - the text is still there); the one exception is leaving Profiles, which clears its draft and any armed delete, so a reopened Profiles page starts from the config.
 
@@ -126,6 +126,18 @@ declares now, on the click only. Nothing records where a profile came
 from, so rename one you want to keep before accepting an update over
 it. A plugin with offers and no settings rows still gets a card.
 
+## Side panel page
+
+The page is your say over the side panel: the rail that stands at the drawer's right edge and shows [panel views and output channels](plugins.md#panel-views). It holds a switch and one list.
+
+**Show the side panel** stands or removes the rail. The rail is off until you switch it on, and nothing appears uninvited: a plugin's sections wait until you do.
+
+Under it, **Sections** lists the rail's sections in the order the rail shows them, across every plugin. Each row is the section's title over its address (a panel view's view id, an output channel's `plugin-id/name`), with a toggle and **Up** and **Down**. The list has one rule: the rail shows exactly the ticked rows, top to bottom. An unticked section is hidden from the rail, keeps its seat and its content, and stays on the page as an unticked row marked *hidden* - tick it again and it returns to the rail, at the end of the list. **Up** and **Down** move a ticked row one slot; they are disabled on an unticked row and at the two ends, where a press would change nothing.
+
+A listed id nothing stands behind - a plugin not installed, or a lazy one not loaded yet - is a ticked row marked *not loaded*; untick it to drop the entry from the list. With no section standing, the page says so and lists nothing.
+
+The list is written whole, as [`panel_rail_sections`](configuration.md#panel-rail). Nothing is written before the first press, and that press writes every standing section with its one change. A press lands on the running config at once, so two quick presses cannot leave the page behind the file; the rail itself is seen on return, since the drop-down is hidden while the window is open. The same switch is a palette row, **Toggle the side panel**, which ships without a chord and can be bound on the [Keybindings page](#keybindings-page) or in `keybindings.ron` under `toggle_panel_rail`. Both keys are yours alone: no script writes either one.
+
 ## While the window is open
 
 The drop-down is hidden, so the terminal takes no input; the window's own inputs type normally. Escape peels one layer at a time: an open picker popover (scheme or font) closes first, then an open profile draft cancels, then a non-empty sidebar search clears (the window standing, [search](#search)), and only with neither a draft nor a query does Escape close the window and bring the drop-down back. The title bar's ✕ closes it too, as does the summon chord (`Ctrl+Shift+I`) pressed inside the window. A user close - ✕, Escape, the chord - drops the window's drafts and per-open page state (the reopen-fresh rule, the search state with them) and returns the terminal.
@@ -142,6 +154,8 @@ Each control states next to it when its edit applies. With the terminal hidden w
 | `status_bar_show_*` segments | live - the hidden segment vanishes from the next render and its inputs stop being gathered |
 | `tab_bar_border`, `status_bar_border` | live - the bar's hairline appears or vanishes on the next render, nothing resizes |
 | `tab_title_mode` | live - every un-renamed tab re-titles immediately |
+| `panel_rail_enabled` | live - the rail stands or leaves on the next frame; a press in the window or the palette lands at once |
+| `panel_rail_sections` | live - the rail lays its sections in the new order on the next frame; a press in the window lands at once |
 | `font_name`, `font_size`, `opacity`, `color_scheme_dark`, `color_scheme_light`, `theme_preference` | live, applied to the running tabs at once. `font_size` and the scheme pair apply to every tab whose profile does not override that field |
 | `respect_panel` | live - a shown drop-down re-places itself in place (one recreate with the shape standing, the anchor-edit path); a hidden one picks the value up at its next show. In window mode the switch is disabled and pinned on: the setting has no effect there ([known issues](known-issues.md)) |
 | `layer`, `keyboard_mode` | next show - a shown surface is never recreated for these |
