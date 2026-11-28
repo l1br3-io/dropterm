@@ -7064,6 +7064,238 @@ mod tests {
             "the lazy load ran, and the submit reached the owner"
         );
     }
+    // --- the panel-controls walk fixture (the chunk's Checkpoint CTL-C) ---
+
+    /// The walk fixture's manifest, as its two files are handed to
+    /// the owner.
+    const WALK_MANIFEST: &str =
+        "{\n  \"name\": \"Fields walk\",\n  \"activation\": [\"on_startup\"]\n}\n";
+
+    /// The walk fixture's script, as it is handed to the owner.
+    const WALK_SCRIPT: &str = r"local d = require('dropterm')
+
+local items = { 'alpha', 'bravo', 'charlie', 'delta' }
+local query, set = '', 0
+
+d.panel_view('search', { container = 'right-rail', title = 'Search' },
+  function()
+    local rows = {
+      { field = 'q', placeholder = 'Filter…', value = query, set = set },
+      { field = 'go', placeholder = 'Jump to a number' },
+    }
+    for i, item in ipairs(items) do
+      if item:sub(1, #query) == query then
+        rows[#rows + 1] = { text = item, id = i }
+      end
+    end
+    return { rows = rows }
+  end)
+
+d.on('slot-event', function(p)
+  if p.slot ~= 'search' then return end
+  if p.kind == 'input:change' and p.element_id == 'q' then
+    query = p.value
+    print('change', p.value)
+    d.emit('status-refresh')
+  elseif p.kind == 'input:submit' then
+    print('submit', p.element_id, p.value)
+  elseif p.kind == 'press' then
+    print('pick', items[tonumber(p.element_id)])
+  end
+end)
+";
+
+    /// What the walk fixture's view answered to ask `token`, one
+    /// line per entry: `field <id> value=<v> set=<s>` or
+    /// `row <text> id=<n>`.
+    fn walk_rows(host: &LuaHost, token: u64) -> Vec<String> {
+        use crate::core::slots::{PanelContent, PanelItem};
+        let answer = events_until(
+            host,
+            |event| matches!(event, HostEvent::PanelAnswer { token: asked, .. } if *asked == token),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::PanelAnswer { values, .. }) = answer.last() else {
+            panic!("ask {token} answers: {answer:?}");
+        };
+        let Some(content) = &values[0].content else {
+            panic!("the view answers: {values:?}");
+        };
+        let PanelContent::Rows { rows } = content else {
+            panic!("a rows answer: {content:?}");
+        };
+        rows.iter()
+            .map(|item| match item {
+                PanelItem::Field(field) => format!(
+                    "field {} value={:?} set={:?}",
+                    field.field, field.value, field.set
+                ),
+                PanelItem::Row(row) => format!("row {} id={:?}", row.spans[0].text, row.id),
+            })
+            .collect()
+    }
+
+    /// What the fixture printed, in order: the lines starting with
+    /// `prefix`, the host's prefix stripped.
+    fn walk_prints<'a>(lines: impl IntoIterator<Item = &'a str>, prefix: &str) -> Vec<&'a str> {
+        lines
+            .into_iter()
+            .filter(|line| line.starts_with(prefix))
+            .collect()
+    }
+
+    /// Log lines without the host's prefix.
+    fn bare_lines<'a>(lines: impl IntoIterator<Item = &'a String>) -> Vec<&'a str> {
+        lines.into_iter().map(|line| bare(line)).collect()
+    }
+
+    /// Write the walk fixture under `fields-walk`, `script` being the
+    /// script or its CTL-w3 edit.
+    fn write_walk_fixture(dir: &TempDir, script: &str) {
+        let plugin = dir.join("fields-walk");
+        fs::create_dir_all(&plugin).expect("the plugin dir");
+        fs::write(plugin.join("plugin.json"), WALK_MANIFEST).expect("the manifest writes");
+        fs::write(plugin.join("plugin.lua"), script).expect("the script writes");
+    }
+
+    /// The walk fixture, driven as the shell drives it: what
+    /// docs/testing.md's rows CTL-w1 and CTL-w3 expect of the script
+    /// side, and the row press that must stay bus-wide.
+    #[test]
+    fn the_walk_fixture_filters_submits_and_still_presses() {
+        let dir = TempDir::new("fields-walk");
+        write_walk_fixture(&dir, WALK_SCRIPT);
+        // A neighbor on the bus: the row press must reach it too.
+        script(
+            &dir,
+            "quiet.lua",
+            &format!("{PORT}\n{}", saw_handler("quiet")),
+        );
+        let host = field_host(&dir);
+        let ask = |host: &LuaHost, token: u64| {
+            host.send(HostCommand::PanelAsk {
+                token,
+                views: vec!["search".to_owned()],
+            });
+        };
+
+        // CTL-w1: the first ask answers two field rows and the four
+        // item rows.
+        ask(&host, 1);
+        assert_eq!(
+            walk_rows(&host, 1),
+            [
+                "field q value=Some(\"\") set=Some(0)".to_owned(),
+                "field go value=None set=None".to_owned(),
+                "row alpha id=Some(1)".to_owned(),
+                "row bravo id=Some(2)".to_owned(),
+                "row charlie id=Some(3)".to_owned(),
+                "row delta id=Some(4)".to_owned(),
+            ],
+        );
+
+        // CTL-w1: a change reaches the owner once and pulls a refresh;
+        // the next ask answers bravo alone, with its id.
+        host.panel_input("search", "q", "br", false);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::SegmentsDirty),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            walk_prints(bare_lines(log_lines(&events)), "change\t"),
+            ["change\tbr"],
+            "once, and the refresh follows: {events:?}"
+        );
+        ask(&host, 2);
+        assert_eq!(
+            walk_rows(&host, 2),
+            [
+                "field q value=Some(\"br\") set=Some(0)".to_owned(),
+                "field go value=None set=None".to_owned(),
+                "row bravo id=Some(2)".to_owned(),
+            ],
+        );
+
+        // CTL-w1: a submit carries the field's text; the second field
+        // submits on its own.
+        host.panel_input("search", "q", "bra", true);
+        host.panel_input("search", "go", "7", true);
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            walk_prints(bare_lines(&lines), "submit\t"),
+            ["submit\tq\tbra", "submit\tgo\t7"],
+            "{lines:?}"
+        );
+
+        // Rows stay the buttons: a row press still crosses the bus to
+        // every plugin.
+        host.send(HostCommand::Emit {
+            event: slots::SLOT_EVENT.to_owned(),
+            payload: serde_json::json!({
+                "surface": "panel", "slot": "search", "element_id": "2", "kind": "press",
+            }),
+        });
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            walk_prints(bare_lines(&lines), "pick\t"),
+            ["pick\tbravo"],
+            "{lines:?}"
+        );
+        assert_eq!(
+            saw(&lines, "quiet"),
+            ["element_id kind slot surface\tpress\t2\tsearch\tpanel\tnil"],
+            "the neighbor hears the press too"
+        );
+
+        // CTL-w3: the edit its row names, `local query, set = 'cha',
+        // 1`, saved: the reloaded script answers the set text under a
+        // changed set, and charlie alone.
+        let edited =
+            WALK_SCRIPT.replacen("local query, set = '', 0", "local query, set = 'cha', 1", 1);
+        assert_ne!(edited, WALK_SCRIPT, "the row's edit lands in the fixture");
+        write_walk_fixture(&dir, &edited);
+        host.send(HostCommand::Reload);
+        let _ = events_until(
+            &host,
+            |event| matches!(event, HostEvent::PanelViewsSync { .. }),
+            LONG_WAIT,
+        );
+        ask(&host, 3);
+        assert_eq!(
+            walk_rows(&host, 3),
+            [
+                "field q value=Some(\"cha\") set=Some(1)".to_owned(),
+                "field go value=None set=None".to_owned(),
+                "row charlie id=Some(3)".to_owned(),
+            ],
+        );
+
+        // CTL-w3: typing `r` reaches the owner, which keeps `char` as
+        // the query: charlie still lists, under the same set.
+        host.panel_input("search", "q", "char", false);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::SegmentsDirty),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            walk_prints(bare_lines(log_lines(&events)), "change\t"),
+            ["change\tchar"],
+            "{events:?}"
+        );
+        ask(&host, 4);
+        assert_eq!(
+            walk_rows(&host, 4),
+            [
+                "field q value=Some(\"char\") set=Some(1)".to_owned(),
+                "field go value=None set=None".to_owned(),
+                "row charlie id=Some(3)".to_owned(),
+            ],
+            "the handler keeps the typed text as the query, and the set stands"
+        );
+    }
+
     // --- output channels (output-channels spec, OC1) ---
 
     /// The channel opens the events carry, in arrival order: the

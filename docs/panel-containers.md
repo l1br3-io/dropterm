@@ -15,8 +15,9 @@ dock into - never a plugin surface themselves. Two kinds:
   them; set, exactly the listed sections stand, in list order. Off,
   nothing in the composition changes; on, the rail stands beside the
   drawer's column at its remembered width (280 px; nothing resizes it
-  until a tenant needs to). The rail is display + click only - the
-  terminal keeps the keyboard.
+  until a tenant needs to). The rail is display + click only, except
+  its text fields - the terminal keeps the keyboard, and a field holds
+  it while it has focus ([panel fields](plugins.md#panel-fields)).
 - **Overlay panels** (the images panel's genus): shell chrome behind
   the same container model (`src/panels.rs`), no plugin surface.
 

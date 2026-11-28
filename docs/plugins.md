@@ -622,7 +622,8 @@ rail switched off, or the section list hiding the view - hands the
 keyboard back and keeps its text.
 
 One style word restyles every field: `panel-input`
-([styling](styling.md)), its `color` for the typed text.
+([styling](styling.md)), its `color` for the typed text (the hint
+keeps the theme's color).
 
 ### Status segments and tab titles
 
