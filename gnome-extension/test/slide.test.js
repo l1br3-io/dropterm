@@ -137,6 +137,15 @@ test('the duration is the number the contract carries', () => {
     assert.equal(DURATION_MS, 150);
 });
 
+test('the duration stays within the GNOME map effect, which resets the translation where it ends', () => {
+    // GNOME 48 completes its own map effect after 150 ms and there sets
+    // the actor's translation back to rest (windowManager.js,
+    // SHOW_WINDOW_ANIMATION_TIME and _mapWindowDone). A longer slide
+    // would be cut there, so the app's duration cannot grow past it
+    // without this extension changing too.
+    assert.ok(DURATION_MS <= 150, `the slide runs ${DURATION_MS} ms`);
+});
+
 // --- shouldSlide ---
 
 test('the slide plays only when the toggle, the animations setting, and the overview all say yes', () => {
