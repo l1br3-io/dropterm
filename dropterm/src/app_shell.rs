@@ -208,8 +208,8 @@ struct RenameEdit {
 
 /// One rail field's Kit input for the current window (panel-controls
 /// spec): its state and the subscription that keeps the field ledger's
-/// text current. The subscription is held, never read: it dies with
-/// the input.
+/// text current and carries each change and each Enter to the host.
+/// The subscription is held, never read: it dies with the input.
 struct PanelInput {
     state: Entity<InputState>,
     _events: gpui::Subscription,
@@ -1659,10 +1659,12 @@ impl Shell {
     /// `Shell::render` where a window exists: the ledger plans over
     /// the rail's content and the inputs follow, the dialog mount's
     /// own shape (entities built here, no other shell state touched).
-    /// A built input is seeded with the plan's text and hinted; an
-    /// applied one takes the script's text through `set_value`, which
-    /// emits no change, so a script's set never reads as the user's
-    /// typing; a dropped one takes its text with it. A dropped input
+    /// A built input is seeded with the plan's text and hinted, and
+    /// its subscription sends each change and each Enter to the host;
+    /// an applied one takes the script's text through `set_value`,
+    /// which emits no change, so a script's set never reaches the
+    /// owner as the user's typing; a dropped one takes its text with
+    /// it. A dropped input
     /// owes no keyboard repair: its handle dies with it, and the
     /// toolkit blurs a window whose focused handle dropped.
     fn mount_panel_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1685,9 +1687,26 @@ impl Shell {
             });
             let key = change.key.clone();
             let events = cx.subscribe(&state, move |shell, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let text = state.read(cx).value().to_string();
-                    shell.panel_fields.note_typed(&key, text);
+                match event {
+                    // A change keeps the ledger current and reaches
+                    // the owner as `input:change`; the host coalesces
+                    // a burst into the newest text.
+                    InputEvent::Change => {
+                        let text = state.read(cx).value().to_string();
+                        shell.panel_fields.note_typed(&key, text.clone());
+                        shell
+                            .lua_host
+                            .panel_input(&key.view, &key.field, text, false);
+                    }
+                    // Enter reaches the owner as `input:submit` with
+                    // the whole text, and moves no focus.
+                    InputEvent::PressEnter { .. } => {
+                        let text = state.read(cx).value().to_string();
+                        shell
+                            .lua_host
+                            .panel_input(&key.view, &key.field, text, true);
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
                 }
             });
             self.panel_inputs.insert(
@@ -16548,6 +16567,23 @@ end)";
         visual.run_until_parked();
     }
 
+    /// Press Enter as the Wayland backend delivers it: the named
+    /// key with no `key_char`, since a control character never carries
+    /// one (gpui-pre-linux, `keystroke_from_xkb`). `simulate_keystrokes`
+    /// would parse one, and the window feeds a `key_char` to the
+    /// focused input once the key propagates: a newline the single-line
+    /// field normalizes away and still reports as a change.
+    fn press_enter(visual: &mut gpui::VisualTestContext) {
+        let mut keystroke = gpui::Keystroke::parse("enter").expect("'enter' parses");
+        keystroke.key_char = None;
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        visual.run_until_parked();
+    }
+
     /// Whether the field's input holds the keyboard.
     fn field_holds(
         visual: &mut gpui::VisualTestContext,
@@ -16809,6 +16845,238 @@ end)";
         });
     }
 
+    // --- the field's events through the shell (panel-controls, CTL3) ---
+
+    /// The neighbor every field pin watches: a plugin with no view,
+    /// opening one channel per `slot-event` kind it hears.
+    const NEIGHBOR: &str = "d.on('slot-event', function(p)\n\
+         if p.kind == 'press' then d.output('neighbor-saw-press')\n\
+         elseif p.kind == 'input:change' or p.kind == 'input:submit' then d.output('neighbor-saw-input') end\n\
+         end)";
+
+    /// A Shell over the `owner` plugin (the `search` view with its
+    /// field and a text row, the slot-event echo, a `ping` command
+    /// opening a channel, and the sentinel) and `others`, drained
+    /// until the view's answer lands.
+    fn shell_over_field_owner(
+        cx: &mut gpui::TestAppContext,
+        others: &[(&str, &str)],
+    ) -> Entity<Shell> {
+        let owner = format!(
+            "d.panel_view('search', {{ container = 'right-rail', title = 'Search' }}, function()\n\
+             return {{ rows = {{ {{ field = 'q', placeholder = 'Filter…' }}, {{ text = 'alpha' }} }} }}\n\
+             end)\n\
+             d.command('ping', 'Ping', function() d.output('pinged') end)\n\
+             {SLOT_ECHO}\n\
+             d.output('{OUTPUT_SENTINEL}')"
+        );
+        let mut plugins: Vec<(&str, &str)> = others.to_vec();
+        plugins.push(("owner", owner.as_str()));
+        let (shell, _plugins) = shell_over_output_plugins(&plugins, cx);
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panel_views
+                .iter()
+                .any(|view| view.id == "search")),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "search")
+            }),
+            "the view's answer lands"
+        );
+        shell
+    }
+
+    /// Drain until an echo's title that is not among `seen` stands as
+    /// the shell's pending dialog, then take it, so the next echo is
+    /// told apart. `None` at the deadline.
+    fn next_echo(
+        visual: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+        seen: &[String],
+    ) -> Option<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let fresh = visual.update(|_window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    let title = shell.pending_dialog.as_ref().map(|spec| spec.title.clone());
+                    if title.as_ref().is_some_and(|title| !seen.contains(title)) {
+                        shell.pending_dialog = None;
+                        title
+                    } else {
+                        None
+                    }
+                })
+            });
+            if fresh.is_some() || Instant::now() >= deadline {
+                return fresh;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Whether the shell's host drained a channel named `name` open.
+    fn channel_stands(shell: &Shell, plugin: &str, name: &str) -> bool {
+        output_seats(shell)
+            .iter()
+            .any(|(owner, channel)| owner == plugin && channel == name)
+    }
+
+    /// Send the owner's `ping` command: a sentinel for the serial
+    /// host, served after everything sent before it.
+    fn ping(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand {
+                        name: "ping".to_owned(),
+                        tab: 1,
+                    });
+            });
+        });
+    }
+
+    /// Typing and Enter over a real host reach the owner alone
+    /// (panel-controls): one `input:change` echo per keystroke with
+    /// exactly five keys, then one `input:submit`, and no echo beyond
+    /// those; the neighbor hears none of them and does hear a row
+    /// press of the same view.
+    #[gpui::test]
+    fn typing_and_enter_reach_the_owner_alone_and_a_row_press_stays_on_the_bus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_field_owner(cx, &[("neighbor", NEIGHBOR)]);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        click_the_field(&mut visual);
+        assert!(
+            field_holds(&mut visual, &shell, &key),
+            "the click gives the field the keyboard"
+        );
+
+        let mut seen = Vec::new();
+        for (input, expected) in [
+            (
+                "a",
+                "element_id kind slot surface value | input:change | q | - | a",
+            ),
+            (
+                "b",
+                "element_id kind slot surface value | input:change | q | - | ab",
+            ),
+            (
+                "enter",
+                "element_id kind slot surface value | input:submit | q | - | ab",
+            ),
+        ] {
+            if input == "enter" {
+                press_enter(&mut visual);
+            } else {
+                visual.simulate_input(input);
+                visual.run_until_parked();
+            }
+            let echo = next_echo(&mut visual, &shell, &seen)
+                .unwrap_or_else(|| panic!("the echo of {input:?} lands"));
+            assert_eq!(echo, expected, "after {input:?}");
+            seen.push(echo);
+        }
+        assert!(
+            field_holds(&mut visual, &shell, &key),
+            "Enter moves no focus: the field keeps the keyboard"
+        );
+
+        // Exactly those three: the serial host serves a command sent
+        // now after anything the typing queued, and then no echo
+        // stands.
+        ping(&shell, cx);
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell, "owner", "pinged"
+            )),
+            "the command behind the typing was served"
+        );
+        cx.update(|cx| {
+            assert!(
+                shell.read(cx).pending_dialog.is_none(),
+                "no echo beyond the three"
+            );
+        });
+
+        // The neighbor proof: a row press of the same view is bus-wide,
+        // and once the neighbor's channel for it stands, anything it
+        // would have opened for the field's events stands too.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_row_pressed("search", "1")));
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell,
+                "neighbor",
+                "neighbor-saw-press"
+            )),
+            "the neighbor hears the row press"
+        );
+        cx.update(|cx| {
+            assert!(
+                !channel_stands(shell.read(cx), "neighbor", "neighbor-saw-input"),
+                "the neighbor never heard the field: {:?}",
+                output_seats(shell.read(cx))
+            );
+        });
+    }
+
+    /// A script's set replaces the text and emits no `input:change`
+    /// (panel-controls): once a command sent after the set is served,
+    /// no echo stands.
+    #[gpui::test]
+    fn a_scripts_set_replaces_the_text_and_emits_no_input_change(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_field_owner(cx, &[]);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        click_the_field(&mut visual);
+        visual.simulate_input("x");
+        visual.run_until_parked();
+        let first = next_echo(&mut visual, &shell, &[]).expect("the keystroke's echo lands");
+        assert_eq!(
+            first,
+            "element_id kind slot surface value | input:change | q | - | x"
+        );
+
+        apply_view_reply(&shell, cx, vec![seeded_field(Some("cha"), Some(1))]);
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            cx.update(|cx| field_text(shell.read(cx), cx, &key)),
+            Some("cha".to_owned()),
+            "the set replaced the text"
+        );
+
+        ping(&shell, cx);
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell, "owner", "pinged"
+            )),
+            "the command behind the set was served"
+        );
+        cx.update(|cx| {
+            assert!(
+                shell.read(cx).pending_dialog.is_none(),
+                "the set emitted no input:change: no echo stands"
+            );
+        });
+    }
     // --- the rail's section list (rail-sections, RS2) ---
 
     /// The user's section list, set.
