@@ -46,7 +46,7 @@ On desktops that host StatusNotifierItem - the COSMIC panel, KDE, XFCE, waybar -
 Hiding destroys the layer surface and the next show builds a fresh one - deliberately, to sidestep a cosmic-comp bug other layer-shell clients hit when a surface is updated after its role is destroyed. You are seeing the designed path, not a glitch ([Known issues](known-issues.md)).
 
 **How do I keep it from covering my panel or dock?**
-It does by default: `respect_panel` ships as `true`, so the drop-down places itself inside the compositor's usable area on its configured layer. With an autohide panel expect a few pixels of reserved handle strip. To cover the panel instead, write `respect_panel: false` ([configuration](configuration.md#layer-focus-and-panels)).
+It does by default: `respect_panel` ships as `true`, so the drop-down places itself inside the compositor's usable area on its configured layer. With an autohide panel expect a few pixels of reserved handle strip. To cover the panel instead, write `respect_panel: false` ([configuration](configuration.md#layer-focus-and-panels)). In window mode (GNOME, X11) the answer is fixed: the GNOME extension always places the terminal inside the work area, below the top bar, the switch is disabled and pinned on, and on X11 the desktop places the window ([known issues](known-issues.md)).
 
 ## Tabs and suggestions
 
