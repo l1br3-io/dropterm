@@ -6,7 +6,7 @@ use crate::core::theme_source::scheme_names;
 fn section_keys() -> Vec<ConfigKey> {
     // Across the pages, not the sections directly: the pin the
     // settings window carries is every exposed key exactly once
-    // across the nine pages.
+    // across the twelve pages.
     SettingsPage::ALL
         .iter()
         .filter_map(|page| page_section(*page))
@@ -66,10 +66,10 @@ fn the_pages_partition_every_section_exactly_once() {
 
 #[test]
 fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
-    // The sidebar's headers: the eight section pages in page
-    // order under Terminal, the two manager pages under
-    // "Profiles & keys", then the plugin-declared rows' page under
-    // "Plugins". The flattened list is ALL — the page
+    // The sidebar's headers: the eight section pages and the Side
+    // panel page in page order under Terminal, the two manager pages
+    // under "Profiles & keys", then the plugin-declared rows' page
+    // under "Plugins". The flattened list is ALL — the page
     // order the palette's Settings rows follow.
     assert_eq!(
         NAV_GROUPS,
@@ -81,6 +81,7 @@ fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
                     SettingsPage::Window,
                     SettingsPage::Tabs,
                     SettingsPage::StatusBar,
+                    SettingsPage::SidePanel,
                     SettingsPage::Dropdown,
                     SettingsPage::Terminal,
                     SettingsPage::AutoComplete,
@@ -122,11 +123,28 @@ fn page_titles_are_the_strip_labels() {
     assert_eq!(page_title(SettingsPage::Window), "Window");
     assert_eq!(page_title(SettingsPage::Tabs), "Tabs");
     assert_eq!(page_title(SettingsPage::StatusBar), "Status bar");
+    assert_eq!(page_title(SettingsPage::SidePanel), "Side panel");
     assert_eq!(page_title(SettingsPage::Dropdown), "Dropdown");
     assert_eq!(page_title(SettingsPage::Terminal), "Terminal");
     assert_eq!(page_title(SettingsPage::Advanced), "Advanced");
     assert_eq!(page_title(SettingsPage::Profiles), "Profiles");
     assert_eq!(page_title(SettingsPage::Keybindings), "Keybindings");
+}
+
+/// The Side panel page (rail-settings spec) carries a switch and a
+/// list that are no section card's keys: it hosts no `Section`, and
+/// no `Section` lists its key, so its arrival leaves the section
+/// partition (the exactly-once pins below) untouched.
+#[test]
+fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
+    assert_eq!(page_section(SettingsPage::SidePanel), None);
+    assert!(
+        !Section::ALL
+            .iter()
+            .flat_map(|section| section.keys())
+            .any(|key| *key == ConfigKey::PanelRailEnabled),
+        "the rail's gate sits outside the section map, like `onboarding_dismissed`"
+    );
 }
 
 // --- the close's terminal effect (settings-window SW2) ---
@@ -343,6 +361,7 @@ fn key_names_match_the_config_file_fields() {
             ConfigKey::OnboardingAutocompleteSettled,
             "onboarding_autocomplete_settled",
         ),
+        (ConfigKey::PanelRailEnabled, "panel_rail_enabled"),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -610,6 +629,9 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // `Hold` intent): the exclusive grab downgrades before the
         // next focus loss, not at it.
         ConfigKey::HideOnFocusLoss,
+        // The rail's gate (rail-settings spec): the rail stands or
+        // leaves on the next frame.
+        ConfigKey::PanelRailEnabled,
     ] {
         assert_eq!(apply_timing(key), ApplyTiming::Live, "{key:?}");
     }
@@ -1188,6 +1210,30 @@ fn close_confirmation_joins_the_tabs_card() {
             .expect("a toggle key always plans a write")
             .key(),
         ConfigKey::CloseConfirmationEnabled
+    );
+}
+
+/// The Side panel page's switch (rail-settings spec). `toggle_write`
+/// falls through to `None` for a key it does not name, so its arm is
+/// pinned: a switch without it would write nothing, whatever the
+/// user pressed.
+#[test]
+fn the_rail_gate_s_switch_plans_its_write_under_its_own_spelling() {
+    assert_eq!(ConfigKey::PanelRailEnabled.key_name(), "panel_rail_enabled");
+    assert_eq!(ConfigKey::PanelRailEnabled.label(), "Show the side panel");
+    assert_eq!(
+        toggle_write(ConfigKey::PanelRailEnabled, true),
+        Some(PlannedWrite::PanelRailEnabled(true))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::PanelRailEnabled, false),
+        Some(PlannedWrite::PanelRailEnabled(false))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::PanelRailEnabled, true)
+            .expect("a toggle key always plans a write")
+            .key(),
+        ConfigKey::PanelRailEnabled
     );
 }
 
@@ -3097,6 +3143,23 @@ fn a_planned_write_into_a_missing_store_starts_from_the_live_config() {
     let loaded = DropTermConfig::load_from(&dir.0);
     assert_eq!(loaded.opacity, 80);
     assert_eq!(loaded.height_percent, 70);
+}
+
+/// The rail gate's write lands under its own field and keeps the rest
+/// of the section file as the file had it (rail-settings spec): one
+/// switch press must never read as a reset of anything else.
+#[test]
+fn a_rail_gate_write_persists_its_key_and_keeps_the_rest() {
+    let dir = TempDir::new("rail-gate-write");
+    std::fs::write(dir.join("config.ron"), "(height_percent: 70)").expect("seed section");
+
+    PlannedWrite::PanelRailEnabled(true)
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the rail gate");
+
+    let loaded = DropTermConfig::load_from(&dir.0);
+    assert!(loaded.panel_rail_enabled, "the gate lands");
+    assert_eq!(loaded.height_percent, 70, "the file's own value is kept");
 }
 
 #[test]

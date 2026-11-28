@@ -11983,11 +11983,12 @@ mod tests {
 
     /// The nav's page hooks (settings-window SW5): lowercase,
     /// hyphenated — the static forms the debug-bounds lookups take.
-    const NAV_PAGE_HOOKS: [&str; 9] = [
+    const NAV_PAGE_HOOKS: [&str; 10] = [
         "settings-nav-appearance",
         "settings-nav-window",
         "settings-nav-tabs",
         "settings-nav-status-bar",
+        "settings-nav-side-panel",
         "settings-nav-dropdown",
         "settings-nav-terminal",
         "settings-nav-advanced",
@@ -12041,6 +12042,31 @@ mod tests {
             row.contains(&active.center()),
             "the active mark sits on the open page's row"
         );
+    }
+
+    /// The Side panel page's first card (rail-settings spec): the
+    /// rail's switch, painted in the window at its own page. The page
+    /// is a plain body like the Plugins page, so the proof the
+    /// headless tests can take is the card's bounds in the frame.
+    #[gpui::test]
+    fn the_side_panel_page_paints_the_rail_switch(cx: &mut gpui::TestAppContext) {
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_window, cx| {
+            Shell::open_settings_window(
+                &shell,
+                dropterm::core::settings::SettingsPage::SidePanel,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let mut page =
+            gpui::VisualTestContext::from_window(handle.expect("the settings window"), cx);
+        draw_a_frame(&mut page);
+        page.debug_bounds("settings-rail-switch")
+            .expect("the rail's switch card painted");
     }
 
     #[gpui::test]

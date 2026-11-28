@@ -349,12 +349,17 @@ pub enum ConfigKey {
     /// programmatically from the page's two answers — **Turn on
     /// suggestions** or **Skip** — never a Settings row.
     OnboardingAutocompleteSettled,
+    /// The side panel's gate (rail-settings spec): the Side panel
+    /// page's switch writes it, and the rail stands or leaves on the
+    /// config echo's next view pass.
+    PanelRailEnabled,
 }
 
 /// A settings page: one sidebar entry and the rows its content
-/// pane shows. The seven section pages each host exactly one
-/// [`Section`] ([`page_section`]); Profiles and Keybindings host
-/// none (their pages are the manager and the editor).
+/// pane shows. The eight section pages each host exactly one
+/// [`Section`] ([`page_section`]); Profiles, Keybindings, Plugins, and
+/// Side panel host none (their pages are the manager, the editor, the
+/// plugin-declared rows, and the rail's switch and list).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     /// How the terminal looks: the Appearance section.
@@ -383,10 +388,14 @@ pub enum SettingsPage {
     /// the section partition; the rows come from the manifest scan,
     /// not from any config key (plugin-manifest PM5).
     Plugins,
+    /// The side panel's switch and its section list — no sections, so
+    /// it never perturbs the section partition (rail-settings spec).
+    SidePanel,
 }
 
-/// The [`Section`] a page hosts: exactly one for the seven section
-/// pages, none for Profiles and Keybindings. Every [`Section`] is
+/// The [`Section`] a page hosts: exactly one for the eight section
+/// pages, none for Profiles, Keybindings, Plugins, and Side panel.
+/// Every [`Section`] is
 /// exactly one page's — the exposed-key exactly-once pin is
 /// re-expressed over this partition, so regrouping can never drop
 /// or duplicate a card.
@@ -400,11 +409,14 @@ pub const fn page_section(page: SettingsPage) -> Option<Section> {
         SettingsPage::Terminal => Some(Section::Terminal),
         SettingsPage::AutoComplete => Some(Section::AutoComplete),
         SettingsPage::Advanced => Some(Section::Advanced),
-        SettingsPage::Profiles | SettingsPage::Keybindings | SettingsPage::Plugins => None,
+        SettingsPage::Profiles
+        | SettingsPage::Keybindings
+        | SettingsPage::Plugins
+        | SettingsPage::SidePanel => None,
     }
 }
 
-/// The sidebar's two headers and their pages, in page order — the
+/// The sidebar's three headers and their pages, in page order — the
 /// nav's single source, so no row can exist without a page to
 /// serve it. The palette's Settings rows follow the same order.
 pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
@@ -415,6 +427,7 @@ pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
             SettingsPage::Window,
             SettingsPage::Tabs,
             SettingsPage::StatusBar,
+            SettingsPage::SidePanel,
             SettingsPage::Dropdown,
             SettingsPage::Terminal,
             SettingsPage::AutoComplete,
@@ -454,6 +467,7 @@ pub const fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Profiles => "Profiles",
         SettingsPage::Keybindings => "Keybindings",
         SettingsPage::Plugins => "Plugins",
+        SettingsPage::SidePanel => "Side panel",
     }
 }
 
@@ -461,11 +475,12 @@ impl SettingsPage {
     /// Every page, in page order — the nav's rows come from this
     /// list and nothing else, and the palette's Settings rows
     /// follow it too.
-    pub const ALL: [SettingsPage; 11] = [
+    pub const ALL: [SettingsPage; 12] = [
         SettingsPage::Appearance,
         SettingsPage::Window,
         SettingsPage::Tabs,
         SettingsPage::StatusBar,
+        SettingsPage::SidePanel,
         SettingsPage::Dropdown,
         SettingsPage::Terminal,
         SettingsPage::AutoComplete,
@@ -710,6 +725,7 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
+            ConfigKey::PanelRailEnabled => "panel_rail_enabled",
         }
     }
 }
@@ -842,6 +858,9 @@ pub enum PlannedWrite {
     /// Not a Settings row (it is written programmatically), so it
     /// sits outside the section map like the flags before it.
     OnboardingAutocompleteSettled(bool),
+    /// The side panel's gate write (rail-settings spec): the rail
+    /// stands or leaves on the config echo's next view pass.
+    PanelRailEnabled(bool),
 }
 
 impl PlannedWrite {
@@ -923,6 +942,7 @@ impl PlannedWrite {
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
                 ConfigKey::OnboardingAutocompleteSettled
             }
+            PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
         }
     }
 
@@ -1082,6 +1102,7 @@ impl PlannedWrite {
             PlannedWrite::OnboardingAutocompleteSettled(value) => {
                 section.onboarding_autocomplete_settled = *value;
             }
+            PlannedWrite::PanelRailEnabled(value) => section.panel_rail_enabled = *value,
         }
         store::save_atomic(&path, &section)
     }
@@ -1363,6 +1384,9 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // standing); a hidden surface picks the zone up at its next
         // show — live either way.
         | ConfigKey::RespectPanel
+        // The side panel's gate (rail-settings spec): the rail stands
+        // or leaves on the next frame.
+        | ConfigKey::PanelRailEnabled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -2903,6 +2927,7 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::OnboardingAutocompleteSettled => {
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
+        ConfigKey::PanelRailEnabled => Some(PlannedWrite::PanelRailEnabled(checked)),
         ConfigKey::StatusBarShowProcess => Some(PlannedWrite::StatusBarShowProcess(checked)),
         ConfigKey::StatusBarShowPath => Some(PlannedWrite::StatusBarShowPath(checked)),
         ConfigKey::StatusBarShowBranch => Some(PlannedWrite::StatusBarShowBranch(checked)),
@@ -3000,6 +3025,7 @@ impl ConfigKey {
             ConfigKey::TabBarBorder => "Show the tab bar border",
             ConfigKey::StatusBarBorder => "Show the status band border",
             ConfigKey::StatusBarActivityMark => "Show the missed-activity halo",
+            ConfigKey::PanelRailEnabled => "Show the side panel",
         }
     }
 }

@@ -333,6 +333,7 @@ fn page_word(page: dropterm::core::settings::SettingsPage) -> &'static str {
         SettingsPage::Keybindings => "keybindings",
         SettingsPage::Advanced => "advanced",
         SettingsPage::Plugins => "plugins",
+        SettingsPage::SidePanel => "side-panel",
     }
 }
 
@@ -1555,6 +1556,9 @@ impl SettingsWindow {
             SettingsPage::Plugins => {
                 content = content.child(self.plugins_page(window, cx));
             }
+            SettingsPage::SidePanel => {
+                content = content.child(self.side_panel_page(&config, window, cx));
+            }
             _ => {
                 if let Some(section) = page_section(page) {
                     content = content
@@ -1692,6 +1696,33 @@ impl SettingsWindow {
             )
             .into_any_element()
     }
+
+    /// The Side panel page (rail-settings spec): the rail's switch in
+    /// one bordered card, the section pages' own group shape. The
+    /// page holds no state; it reads the live config on every frame,
+    /// like every other page.
+    fn side_panel_page(
+        &self,
+        config: &DropTermConfig,
+        window: &mut Window,
+        cx: &App,
+    ) -> gpui::AnyElement {
+        v_flex()
+            .gap_4()
+            .min_w_0()
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .overflow_hidden()
+                    .debug_selector(|| "settings-rail-switch".to_string())
+                    .child(self.control_row(ConfigKey::PanelRailEnabled, config, window, cx)),
+            )
+            .into_any_element()
+    }
 }
 
 /// The toggle keys' file state — the libcosmic `toggle_state`'s table
@@ -1699,6 +1730,7 @@ impl SettingsWindow {
 fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
     match key {
         ConfigKey::HideOnFocusLoss => config.hide_on_focus_loss,
+        ConfigKey::PanelRailEnabled => config.panel_rail_enabled,
         ConfigKey::SettingsCoexist => config.settings_coexist,
         ConfigKey::SessionPersistenceEnabled => config.session_persistence_enabled,
         ConfigKey::SlideAnimationEnabled => config.slide_animation_enabled,
@@ -3255,6 +3287,31 @@ mod tests {
         assert!(pinned_note(ConfigKey::SlideAnimationEnabled).is_some());
         assert!(pinned_note(ConfigKey::RespectPanel).is_some());
         assert_eq!(pinned_note(ConfigKey::HideOnFocusLoss), None);
+    }
+
+    /// The gate a switch reads (rail-settings spec). `toggle_state`
+    /// falls through to `false` for a key it does not name, so its
+    /// arm is pinned: a switch for an unnamed key would read off
+    /// forever, whatever the file said.
+    #[test]
+    fn toggle_state_reads_the_rail_gate_both_ways() {
+        let on = DropTermConfig {
+            panel_rail_enabled: true,
+            ..DropTermConfig::default()
+        };
+        assert!(toggle_state(ConfigKey::PanelRailEnabled, &on));
+        assert!(!toggle_state(
+            ConfigKey::PanelRailEnabled,
+            &DropTermConfig::default()
+        ));
+    }
+
+    /// The Side panel page's class word (rail-settings spec), the
+    /// `page_slug` rule's spelling: the addressable tree's
+    /// `settings-page.side-panel`, the word `docs/styling.md` names.
+    #[test]
+    fn the_side_panel_page_s_class_word_is_side_panel() {
+        assert_eq!(page_word(SettingsPage::SidePanel), "side-panel");
     }
 
     // --- the offered profile's card lines (profile-contrib PR3) ---
