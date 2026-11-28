@@ -338,6 +338,10 @@ pub enum ConfigKey {
     /// guidance spec) — written programmatically from the prompt's
     /// checkbox, never a drawer control row.
     OnboardingDismissed,
+    /// The GNOME Shell extension ask's retire flag (gnome-extension
+    /// F9): written programmatically from the ask's two buttons, never
+    /// a Settings row.
+    GnomeExtensionAsked,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -536,6 +540,7 @@ impl ConfigKey {
             ConfigKey::StatusBarBorder => "status_bar_border",
             ConfigKey::StatusBarActivityMark => "status_bar_activity_mark",
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
+            ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
         }
     }
 }
@@ -655,6 +660,11 @@ pub enum PlannedWrite {
     /// Not a drawer control row (it is written programmatically),
     /// so it sits outside the section map like `output`.
     OnboardingDismissed(bool),
+    /// The GNOME Shell extension ask's retire write (gnome-extension
+    /// F9): either of the ask's two buttons sets it. Not a Settings
+    /// row (it is written programmatically), so it sits outside the
+    /// section map like the flag before it.
+    GnomeExtensionAsked(bool),
 }
 
 impl PlannedWrite {
@@ -732,6 +742,7 @@ impl PlannedWrite {
             PlannedWrite::StatusBarBorder(_) => ConfigKey::StatusBarBorder,
             PlannedWrite::StatusBarActivityMark(_) => ConfigKey::StatusBarActivityMark,
             PlannedWrite::OnboardingDismissed(_) => ConfigKey::OnboardingDismissed,
+            PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
         }
     }
 
@@ -884,6 +895,9 @@ impl PlannedWrite {
             }
             PlannedWrite::OnboardingDismissed(value) => {
                 section.onboarding_dismissed = *value;
+            }
+            PlannedWrite::GnomeExtensionAsked(value) => {
+                section.gnome_extension_asked = *value;
             }
         }
         store::save_atomic(&path, &section)
@@ -1145,6 +1159,10 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // (global-toggle-guidance spec): the prompt's tick persists
         // at once; the decision re-reads it at the next cold boot.
         | ConfigKey::OnboardingDismissed
+        // The extension ask's retire flag rides the same live pass
+        // (gnome-extension F9): the ask's answer persists at once, and
+        // the next cold boot reads it.
+        | ConfigKey::GnomeExtensionAsked
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
         // withheld suggestion at the next update, a raised one
@@ -2649,6 +2667,7 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::StatusBarBorder => Some(PlannedWrite::StatusBarBorder(checked)),
         ConfigKey::StatusBarActivityMark => Some(PlannedWrite::StatusBarActivityMark(checked)),
         ConfigKey::OnboardingDismissed => Some(PlannedWrite::OnboardingDismissed(checked)),
+        ConfigKey::GnomeExtensionAsked => Some(PlannedWrite::GnomeExtensionAsked(checked)),
         ConfigKey::StatusBarShowProcess => Some(PlannedWrite::StatusBarShowProcess(checked)),
         ConfigKey::StatusBarShowPath => Some(PlannedWrite::StatusBarShowPath(checked)),
         ConfigKey::StatusBarShowBranch => Some(PlannedWrite::StatusBarShowBranch(checked)),
@@ -2683,6 +2702,7 @@ impl ConfigKey {
         match self {
             ConfigKey::HeightPercent => "Height",
             ConfigKey::OnboardingDismissed => "Don't ask again",
+            ConfigKey::GnomeExtensionAsked => "Don't ask about the GNOME Shell extension",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",

@@ -1054,6 +1054,21 @@ fn missing_tab_bar_border_key_loads_as_true() {
 }
 
 #[test]
+fn missing_gnome_extension_asked_key_loads_as_false() {
+    // A settings section from a version before the GNOME Shell
+    // extension ask (gnome-extension F9): no `gnome_extension_asked`
+    // key. The section's `#[serde(default)]` backfills `false`, so an
+    // older config is asked, once, exactly as a fresh one is.
+    let dir = TempDir::new("missing-gnome-extension-asked");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.gnome_extension_asked);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
 fn missing_status_bar_border_key_loads_as_true() {
     // The band's twin of the strip's missing-key pin: a pre-border
     // settings section gains the band's hairline through the same
