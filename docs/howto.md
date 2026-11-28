@@ -10,7 +10,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 
 - **Drop from the bottom edge instead of the top** - write `edge` (`Top`/`Bottom`); geometry applies live ([configuration](configuration.md#geometry)).
 - **Take less than the full width, or center it** - `width_percent` (30-100) plus `h_align` (`Left`/`Center`/`Right`); drag the grab bar (the drag handle at the surface's edge) to set the height and it is remembered ([configuration](configuration.md#geometry)).
-- **Keep the panel and dock visible** - `respect_panel` is `true` by default and the drop-down sits inside the compositor's usable area; write `respect_panel: false` to cover them ([configuration](configuration.md#layer-focus-and-panels)).
+- **Keep the panel and dock visible** - `respect_panel` is `true` by default and the drop-down sits inside the compositor's usable area; write `respect_panel: false` to cover them ([configuration](configuration.md#layer-focus-and-panels)). In window mode (GNOME, X11) the setting is disabled and pinned on: the GNOME extension always places the terminal below the top bar, and on X11 the desktop places the window ([known issues](known-issues.md)).
 - **Sit above fullscreen windows - or below them** - `layer` picks `Overlay` (above) or `Top` (below, friendlier to input methods) ([configuration](configuration.md#layer-focus-and-panels)).
 
 ## Tabs, profiles, and directories

@@ -1295,6 +1295,16 @@ impl Shell {
         self.publish_placement();
     }
 
+    /// Whether this session runs in window mode: a plain toplevel the
+    /// desktop places (GNOME with the Shell extension, or X11), the
+    /// verdict [`Self::plain_mode_inputs`] patches and
+    /// [`Self::publish_placement`] pins on. The Settings window reads
+    /// it to disable the two toggles window mode pins (owner ruling,
+    /// 2026-11-29).
+    pub(crate) fn is_window_mode(&self) -> bool {
+        self.mode.is_window_mode()
+    }
+
     /// The three facts a cold boot already holds about the ask, as
     /// `(verdict, asked, guide retired)`.
     fn shell_extension_facts(&self) -> (Verdict, bool, bool) {
@@ -1369,7 +1379,17 @@ impl Shell {
     /// as [`Self::publish_phase`] does the phase: the mirror emits
     /// each property's `PropertiesChanged` only on a real change.
     fn publish_placement(&self) {
-        let placement = Placement::from_config(&self.config);
+        let mut placement = Placement::from_config(&self.config);
+        // Window mode's served pin (owner ruling, 2026-11-29): the
+        // GNOME walk saw no animation, so the slide is not supported
+        // there and the toggle reads off whatever the configuration
+        // asks — as the app's own slide does in
+        // [`Self::plain_mode_inputs`]. The extension answers a false
+        // toggle with an instant show or hide, GNOME's own effect
+        // skipped with it.
+        if self.mode.is_window_mode() {
+            placement.slide_animation = false;
+        }
         if let Some(published) = &self.served_placement
             && let Ok(mut published) = published.lock()
         {
@@ -9986,10 +10006,15 @@ mod tests {
         });
 
         // The hand-over publishes the placement the shell booted with,
-        // over whatever the cell held before.
+        // over whatever the cell held before — the slide pinned off by
+        // the window-mode shell (owner ruling, 2026-11-29), the
+        // configuration's toggle on among the defaults.
         assert_eq!(
             *served.lock().expect("served placement lock"),
-            Placement::default()
+            Placement {
+                slide_animation: false,
+                ..Placement::default()
+            }
         );
 
         let moved = DropTermConfig {
@@ -10010,6 +10035,36 @@ mod tests {
             *served.lock().expect("served placement lock"),
             Placement::from_config(&moved)
         );
+    }
+
+    /// The served pin is the window mode's, not the property's: a
+    /// layer-shell shell serves the configuration's toggle as it
+    /// stands, and both window verdicts serve `false` even when the
+    /// configuration asks for the slide (owner ruling, 2026-11-29).
+    #[gpui::test]
+    fn a_window_mode_shell_serves_the_slide_off_and_a_layer_shell_shell_serves_the_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (mode, expected) in [
+            (Verdict::LayerShell, true),
+            (Verdict::PlainWindow, false),
+            (Verdict::X11Window, false),
+        ] {
+            let ((shell, _verbs, _tray, _phase), cx) =
+                shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+            let served = Arc::new(Mutex::new(Placement::default()));
+            cx.update(|_window, cx| {
+                shell.update(cx, |shell, _| shell.serve_placement(&served));
+            });
+            assert_eq!(
+                served
+                    .lock()
+                    .expect("served placement lock")
+                    .slide_animation,
+                expected,
+                "{mode:?}: the served slide toggle"
+            );
+        }
     }
 
     /// What [`boot_seed`] observed on one shell.
