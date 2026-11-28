@@ -222,7 +222,7 @@ mod tests {
 // --- the rail's ask/drain state (panel-slot, PS2) ---
 
 use dropterm::core::lua_host::{PanelAnswerRow, PanelViewRow};
-use dropterm::core::slots::{PanelContent, PanelItem};
+use dropterm::core::slots::{PanelContent, PanelField, PanelItem};
 use std::collections::HashMap;
 
 /// One laid section of the rail's view (panel-slot): the view's id,
@@ -367,6 +367,31 @@ impl PanelRail {
             request_id: None,
             value: None,
         })
+    }
+
+    /// Every field the rail's content carries (panel-controls spec):
+    /// view by view in registration order, row by row in answer order.
+    /// A view with no content carries none, so a nil answer and a
+    /// vanished view both empty a view's fields here; an omitted view
+    /// and a stale reply leave them standing. Nothing here reads the
+    /// gate or the section list: a hidden view keeps its fields.
+    pub fn fields(&self) -> Vec<FieldRef<'_>> {
+        self.views
+            .iter()
+            .filter_map(|view| {
+                let PanelContent::Rows { rows } = self.sections.get(&view.id)? else {
+                    return None;
+                };
+                Some(rows.iter().filter_map(|item| match item {
+                    PanelItem::Field(field) => Some(FieldRef {
+                        view: view.id.as_str(),
+                        field,
+                    }),
+                    PanelItem::Row(_) => None,
+                }))
+            })
+            .flatten()
+            .collect()
     }
 
     /// The laid sections, in registration order: only views standing
@@ -754,6 +779,595 @@ mod rail_tests {
         );
         assert_eq!(alpha.runs[0].text, "alpha");
         assert_eq!(bravo.runs[0].text, "bravo");
+    }
+}
+
+// --- the rail's fields (panel-controls, CTL2) ---
+
+use std::collections::BTreeMap;
+
+/// One field's address (panel-controls spec): the view's id plus the
+/// field's own id inside it. Never a rail: the store is keyed the same
+/// whichever rail paints the view.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FieldKey {
+    pub view: String,
+    pub field: String,
+}
+
+/// What the field ledger keeps for one field: the text it holds, the
+/// last `set` the host applied, and the hint it last showed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FieldText {
+    pub text: String,
+    /// The `set` that last put text in the field; `None` until a
+    /// script's `value` first applied.
+    pub applied_set: Option<u64>,
+    /// The hint the input last showed.
+    pub placeholder: Option<String>,
+}
+
+/// One field as the rail's content carries it ([`PanelRail::fields`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldRef<'a> {
+    pub view: &'a str,
+    pub field: &'a PanelField,
+}
+
+/// One field the render-head pass builds or re-seeds: the text the
+/// input takes, the `set` that text stands for, and the hint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldChange {
+    pub key: FieldKey,
+    pub text: String,
+    pub set: Option<u64>,
+    pub placeholder: Option<String>,
+}
+
+/// The render-head pass's plan (panel-controls spec), pure over the
+/// rail's content and the ledger.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FieldPlan {
+    /// Fields to build an input for: a first sight, seeded from the
+    /// script's `value`, or a parked one, seeded from the ledger.
+    pub build: Vec<FieldChange>,
+    /// Fields whose `set` changed since the ledger last applied one:
+    /// the script's text replaces what the input holds.
+    pub apply: Vec<FieldChange>,
+    /// Fields whose hint changed.
+    pub hint: Vec<(FieldKey, Option<String>)>,
+    /// Ledger entries the content no longer carries.
+    pub drop: Vec<FieldKey>,
+}
+
+/// The field ledger (panel-controls spec): per field the typed text,
+/// the last `set` the host applied, and the hint it last showed. Pure
+/// state beside
+/// [`PanelRail`], under the same law: the shell owns the transitions
+/// and the Kit inputs, this pins the decisions headless.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PanelFields {
+    entries: BTreeMap<FieldKey, FieldText>,
+}
+
+impl PanelFields {
+    /// Plan the render-head pass over the rail's content. `standing`
+    /// says whether an input already stands for a key.
+    ///
+    /// A field with no entry builds: its seed is the script's `value`,
+    /// and the `set` it rides is the one applied. A field with an
+    /// entry applies only when its `set` is given and differs from
+    /// the last one applied, so an answer repeating a constant `set`
+    /// never replaces the typed text. A parked field (no input stands)
+    /// builds again from the ledger's text, or from the script's value
+    /// when its `set` changed while it was away. A changed hint is its
+    /// own entry, whatever `set` did. An entry the content no longer
+    /// carries is dropped.
+    pub fn plan(
+        &self,
+        content: &[FieldRef<'_>],
+        standing: impl Fn(&FieldKey) -> bool,
+    ) -> FieldPlan {
+        let mut plan = FieldPlan::default();
+        let mut carried = std::collections::HashSet::new();
+        for FieldRef { view, field } in content {
+            let key = FieldKey {
+                view: (*view).to_owned(),
+                field: field.field.clone(),
+            };
+            carried.insert(key.clone());
+            let script_text = || FieldChange {
+                key: key.clone(),
+                text: field.value.clone().unwrap_or_default(),
+                set: field.set,
+                placeholder: field.placeholder.clone(),
+            };
+            let Some(entry) = self.entries.get(&key) else {
+                plan.build.push(script_text());
+                continue;
+            };
+            let set_changed = field.set.is_some() && field.set != entry.applied_set;
+            if !standing(&key) {
+                plan.build.push(if set_changed {
+                    script_text()
+                } else {
+                    FieldChange {
+                        key: key.clone(),
+                        text: entry.text.clone(),
+                        set: entry.applied_set,
+                        placeholder: field.placeholder.clone(),
+                    }
+                });
+                continue;
+            }
+            if field.placeholder != entry.placeholder {
+                plan.hint.push((key.clone(), field.placeholder.clone()));
+            }
+            if set_changed {
+                plan.apply.push(script_text());
+            }
+        }
+        plan.drop = self
+            .entries
+            .keys()
+            .filter(|key| !carried.contains(*key))
+            .cloned()
+            .collect();
+        plan
+    }
+
+    /// Take a plan: a built or applied field's text, `set`, and hint
+    /// are the ledger's from here on, and a dropped field is
+    /// forgotten, its text with it.
+    pub fn apply(&mut self, plan: &FieldPlan) {
+        for change in plan.build.iter().chain(&plan.apply) {
+            self.entries.insert(
+                change.key.clone(),
+                FieldText {
+                    text: change.text.clone(),
+                    applied_set: change.set,
+                    placeholder: change.placeholder.clone(),
+                },
+            );
+        }
+        for (key, placeholder) in &plan.hint {
+            if let Some(entry) = self.entries.get_mut(key) {
+                entry.placeholder.clone_from(placeholder);
+            }
+        }
+        for key in &plan.drop {
+            self.entries.remove(key);
+        }
+    }
+
+    /// Note what the user typed into one field.
+    pub fn note_typed(&mut self, key: &FieldKey, text: String) {
+        self.entries.entry(key.clone()).or_default().text = text;
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+    use dropterm::core::slots::PanelContent;
+
+    fn view(id: &str) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+        }
+    }
+
+    fn key(view: &str, field: &str) -> FieldKey {
+        FieldKey {
+            view: view.to_owned(),
+            field: field.to_owned(),
+        }
+    }
+
+    /// A field row: its id, the script's `value` and `set` together
+    /// or neither, and no hint.
+    fn field(id: &str, value: Option<&str>, set: Option<u64>) -> PanelItem {
+        PanelItem::Field(PanelField {
+            field: id.to_owned(),
+            placeholder: None,
+            value: value.map(str::to_owned),
+            set,
+        })
+    }
+
+    /// One ask-and-reply round over a rail holding the given views:
+    /// the dirty pull's ask, then the reply landing fresh.
+    fn reply(rail: &mut PanelRail, views: &[&str], rows: Vec<PanelAnswerRow>) {
+        rail.note_views(views.iter().map(|id| view(id)).collect());
+        rail.note_dirty();
+        let token = rail
+            .requery_due(std::time::Instant::now())
+            .expect("a dirty rail asks");
+        rail.apply_reply(token, false, rows);
+    }
+
+    /// The answer that `view`'s rows are `rows`.
+    fn rows_of(view: &str, rows: Vec<PanelItem>) -> PanelAnswerRow {
+        PanelAnswerRow {
+            id: view.to_owned(),
+            content: Some(PanelContent::Rows { rows }),
+        }
+    }
+
+    fn change(view: &str, field: &str, text: &str, set: Option<u64>) -> FieldChange {
+        FieldChange {
+            key: key(view, field),
+            text: text.to_owned(),
+            set,
+            placeholder: None,
+        }
+    }
+
+    /// A first sight builds from the script's `value`, and from then
+    /// on a constant `set` never applies again: the typed text stands
+    /// across any number of replies.
+    #[test]
+    fn the_typed_text_stands_across_replies_carrying_a_constant_set() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        let first = vec![rows_of("search", vec![field("q", Some(""), Some(0))])];
+        reply(&mut rail, &["search"], first.clone());
+        let plan = ledger.plan(&rail.fields(), |_| false);
+        assert_eq!(
+            plan,
+            FieldPlan {
+                build: vec![change("search", "q", "", Some(0))],
+                ..FieldPlan::default()
+            },
+            "a first sight builds from the script's value, its set riding the seed"
+        );
+        ledger.apply(&plan);
+        ledger.note_typed(&key("search", "q"), "bra".to_owned());
+        for _ in 0..3 {
+            reply(&mut rail, &["search"], first.clone());
+            let plan = ledger.plan(&rail.fields(), |_| true);
+            assert_eq!(
+                plan,
+                FieldPlan::default(),
+                "a constant set never applies again"
+            );
+        }
+        // The typed text is what the ledger keeps: a parked input
+        // rebuilds from it.
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| false).build,
+            [change("search", "q", "bra", Some(0))],
+            "the typed text stands"
+        );
+    }
+
+    /// A changed `set` applies: the plan names the script's text and
+    /// the ledger takes it; the same answer again is quiet.
+    #[test]
+    fn a_changed_set_applies_and_the_ledger_takes_the_scripts_text() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![field("q", Some(""), Some(0))])],
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        ledger.note_typed(&key("search", "q"), "bra".to_owned());
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![field("q", Some("cha"), Some(1))])],
+        );
+        let plan = ledger.plan(&rail.fields(), |_| true);
+        assert_eq!(
+            plan,
+            FieldPlan {
+                apply: vec![change("search", "q", "cha", Some(1))],
+                ..FieldPlan::default()
+            },
+            "a changed set applies the script's value"
+        );
+        ledger.apply(&plan);
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| false).build,
+            [change("search", "q", "cha", Some(1))],
+            "the ledger takes the script's text"
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true),
+            FieldPlan::default(),
+            "the same set again is quiet"
+        );
+    }
+
+    /// A nil answer or a vanished view drops the field: the plan
+    /// names the key in `drop`, and the ledger forgets its text.
+    #[test]
+    fn a_nil_answer_or_a_vanished_view_drops_the_field() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        let built = vec![rows_of("search", vec![field("q", None, None)])];
+        reply(&mut rail, &["search"], built.clone());
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        reply(
+            &mut rail,
+            &["search"],
+            vec![PanelAnswerRow {
+                id: "search".to_owned(),
+                content: None,
+            }],
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true),
+            FieldPlan {
+                drop: vec![key("search", "q")],
+                ..FieldPlan::default()
+            },
+            "a nil answer drops the field"
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| true));
+        assert_eq!(
+            ledger.plan(&[], |_| true),
+            FieldPlan::default(),
+            "the ledger forgot the field: nothing is left to drop"
+        );
+
+        reply(&mut rail, &["search"], built);
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| false).build,
+            [change("search", "q", "", None)],
+            "the field is back as a first sight, seeded from the script"
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        rail.note_views(Vec::new());
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true).drop,
+            [key("search", "q")],
+            "a vanished view drops its fields"
+        );
+    }
+
+    /// An omitted view and a stale reply keep the field: neither
+    /// changes the rail's content, so the plan is quiet.
+    #[test]
+    fn an_omitted_view_and_a_stale_reply_keep_the_field() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        reply(
+            &mut rail,
+            &["search", "notes"],
+            vec![
+                rows_of("search", vec![field("q", None, None)]),
+                rows_of("notes", vec![field("z", None, None)]),
+            ],
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        // The next reply omits `search`: its content keeps.
+        reply(
+            &mut rail,
+            &["search", "notes"],
+            vec![rows_of("notes", vec![field("z", None, None)])],
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true),
+            FieldPlan::default(),
+            "an omitted view keeps its field"
+        );
+        // A stale reply is dropped whole, whatever it says.
+        rail.note_dirty();
+        let token = rail
+            .requery_due(std::time::Instant::now())
+            .expect("a dirty rail asks");
+        rail.apply_reply(
+            token,
+            true,
+            vec![PanelAnswerRow {
+                id: "search".to_owned(),
+                content: None,
+            }],
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true),
+            FieldPlan::default(),
+            "a stale reply keeps the field"
+        );
+        // The plan's teeth, shown in the same breath: a fresh nil
+        // answer does drop the field.
+        reply(
+            &mut rail,
+            &["search", "notes"],
+            vec![
+                PanelAnswerRow {
+                    id: "search".to_owned(),
+                    content: None,
+                },
+                rows_of("notes", vec![field("z", None, None)]),
+            ],
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true).drop,
+            [key("search", "q")],
+            "so the quiet above was the omission and the staleness, not a plan that names nothing"
+        );
+    }
+
+    /// The plan names exactly the keys the content names: a field the
+    /// content gains is built, one it lost is dropped, and a standing
+    /// one with an unchanged `set` is left alone. The content lists
+    /// views in registration order and a view's fields in row order.
+    #[test]
+    fn the_plan_names_exactly_the_keys_the_content_names() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        reply(
+            &mut rail,
+            &["notes", "search"],
+            vec![
+                rows_of("notes", vec![field("z", None, None)]),
+                rows_of(
+                    "search",
+                    vec![field("old", None, None), field("q", None, None)],
+                ),
+            ],
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        reply(
+            &mut rail,
+            &["notes", "search"],
+            vec![
+                rows_of("notes", vec![field("z", None, None)]),
+                rows_of(
+                    "search",
+                    vec![
+                        field("go", None, None),
+                        field("q", None, None),
+                        PanelItem::Row(dropterm::core::slots::PanelRow {
+                            spans: Vec::new(),
+                            id: None,
+                            class: None,
+                            style: Vec::new(),
+                        }),
+                    ],
+                ),
+            ],
+        );
+        let order: Vec<(&str, &str)> = rail
+            .fields()
+            .iter()
+            .map(|entry| (entry.view, entry.field.field.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [("notes", "z"), ("search", "go"), ("search", "q")],
+            "views in registration order, a view's fields in row order"
+        );
+        let plan = ledger.plan(&rail.fields(), |_| true);
+        assert_eq!(
+            plan,
+            FieldPlan {
+                build: vec![change("search", "go", "", None)],
+                drop: vec![key("search", "old")],
+                ..FieldPlan::default()
+            },
+            "exactly the keys the content names: one gained, one lost, the rest left alone"
+        );
+    }
+
+    /// A parked input rebuilds from the text the ledger kept, its
+    /// `set` unchanged; parked with a changed `set`, it rebuilds from
+    /// the script's value.
+    #[test]
+    fn a_parked_field_rebuilds_from_the_ledgers_text() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![field("q", Some(""), Some(0))])],
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        ledger.note_typed(&key("search", "q"), "bra".to_owned());
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| false),
+            FieldPlan {
+                build: vec![change("search", "q", "bra", Some(0))],
+                ..FieldPlan::default()
+            },
+            "a parked input rebuilds from the ledger's text"
+        );
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![field("q", Some("cha"), Some(1))])],
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| false),
+            FieldPlan {
+                build: vec![change("search", "q", "cha", Some(1))],
+                ..FieldPlan::default()
+            },
+            "parked with a changed set, the script's value seeds it"
+        );
+    }
+
+    /// A changed `set` and a changed hint in one answer are both in
+    /// the plan: the set's apply does not swallow the hint.
+    #[test]
+    fn a_changed_set_and_a_changed_hint_ride_one_answer() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![field("q", Some(""), Some(0))])],
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of(
+                "search",
+                vec![PanelItem::Field(PanelField {
+                    field: "q".to_owned(),
+                    placeholder: Some("Filter…".to_owned()),
+                    value: Some("cha".to_owned()),
+                    set: Some(1),
+                })],
+            )],
+        );
+        let mut expected = FieldPlan {
+            apply: vec![FieldChange {
+                placeholder: Some("Filter…".to_owned()),
+                ..change("search", "q", "cha", Some(1))
+            }],
+            ..FieldPlan::default()
+        };
+        expected
+            .hint
+            .push((key("search", "q"), Some("Filter…".to_owned())));
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true),
+            expected,
+            "the set applies and the hint follows"
+        );
+    }
+
+    /// A changed hint is in the plan once, and the ledger remembers
+    /// it: the same hint again is quiet.
+    #[test]
+    fn a_changed_hint_is_in_the_plan_once() {
+        let mut rail = PanelRail::default();
+        let mut ledger = PanelFields::default();
+        let hinted = PanelItem::Field(PanelField {
+            field: "q".to_owned(),
+            placeholder: Some("Filter…".to_owned()),
+            value: None,
+            set: None,
+        });
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![field("q", None, None)])],
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| false));
+        reply(
+            &mut rail,
+            &["search"],
+            vec![rows_of("search", vec![hinted.clone()])],
+        );
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true).hint,
+            [(key("search", "q"), Some("Filter…".to_owned()))],
+            "a changed hint is in the plan"
+        );
+        ledger.apply(&ledger.plan(&rail.fields(), |_| true));
+        assert_eq!(
+            ledger.plan(&rail.fields(), |_| true),
+            FieldPlan::default(),
+            "the same hint again is quiet"
+        );
     }
 }
 
