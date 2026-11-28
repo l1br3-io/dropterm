@@ -1,5 +1,8 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Graphene from 'gi://Graphene';
+import St from 'gi://St';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -168,15 +171,75 @@ function sessionBus(log) {
 }
 
 /**
+ * The Shell as the slide needs it: `WindowManager`'s third argument,
+ * built here because this is the one file that may name a Shell type.
+ * Every member goes through public API. The compositor tells the Shell
+ * what it maps and destroys through `global.window_manager`; the
+ * timeline is one `Clutter.Timeline` on the actor, its `new-frame`
+ * handing the elapsed milliseconds; the clip is the actor's own
+ * `clip-rect`, in the actor's coordinates. Nothing is connected until
+ * `play` is called, which happens only for a window that slides.
+ */
+function slideShell() {
+    return {
+        windowManager: global.window_manager,
+
+        animationsEnabled: () => St.Settings.get().enable_animations,
+
+        overviewVisible: () => Main.overview.visible,
+
+        skipEffect: (actor) => Main.wm.skipNextEffect(actor),
+
+        monitorRect: (window) => {
+            const monitor = Main.layoutManager.monitors[window.get_monitor()];
+            return (
+                monitor && {
+                    x: monitor.x,
+                    y: monitor.y,
+                    width: monitor.width,
+                    height: monitor.height,
+                }
+            );
+        },
+
+        play: (actor, durationMs, { frame, done }) => {
+            const timeline = new Clutter.Timeline({ duration: durationMs, actor });
+            const frameId = timeline.connect('new-frame', (_timeline, elapsedMs) =>
+                frame(elapsedMs),
+            );
+            const doneId = timeline.connect('completed', () => done());
+            timeline.start();
+            return {
+                stop: () => {
+                    timeline.disconnect(frameId);
+                    timeline.disconnect(doneId);
+                    timeline.stop();
+                },
+            };
+        },
+
+        clip: (actor, rect) => {
+            actor.clip_rect =
+                rect &&
+                new Graphene.Rect({
+                    origin: new Graphene.Point({ x: rect.x, y: rect.y }),
+                    size: new Graphene.Size({ width: rect.width, height: rect.height }),
+                });
+        },
+    };
+}
+
+/**
  * DropTerm's GNOME Shell companion: the extension's entry, and the
  * only file that imports a Shell resource. Everything it does lives in
- * `app.js` and `window.js`, which name no Shell type and are tested
- * under node.
+ * `app.js`, `window.js`, and `slide.js`, which name no Shell type and
+ * are tested under node.
  *
  * Nothing is created and no signal is connected before `enable()`, and
  * `disable()` undoes all of it, as the Shell's review guidelines hold
  * extensions to. The extension never starts, owns, or stops the
- * DropTerm process: it only places a window that is already there.
+ * DropTerm process: it only places and slides a window that is already
+ * there.
  */
 export default class DropTermExtension extends Extension {
     #log = null;
@@ -188,7 +251,11 @@ export default class DropTermExtension extends Extension {
         this.#log = this.getLogger();
         this.#app = new DropTermApp({ bus: sessionBus(this.#log), log: this.#log }, CONTRACT);
         this.#windows = new WindowManager(
-            { display: global.display, layoutManager: Main.layoutManager },
+            {
+                display: global.display,
+                layoutManager: Main.layoutManager,
+                slide: slideShell(),
+            },
             this.#app,
             this.#log,
         );

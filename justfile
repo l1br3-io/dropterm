@@ -137,7 +137,7 @@ completions-extended-dst := completions-extended-dir / 'completions-extended.tom
 # tarball carries beside the binary. Its uuid is the name of the
 # directory the Shell looks for it in, so it is spelled here once and
 # every path below derives from it; a pin in `main.rs` holds it to the
-# extension's own metadata. The six runtime files are staged and
+# extension's own metadata. The seven runtime files are staged and
 # nothing else is: no test, no dev tool, no package manifest.
 ext-uuid := 'dropterm@l1br3-io.github.io'
 ext-dir := 'gnome-extension'
@@ -614,7 +614,7 @@ stop-stale-release:
 # the build prerequisites first (see deps) — a no-op once they exist.
 # Ends by stopping any instance still on the replaced binary, so what
 # runs after an install is always the installed code. The GNOME Shell
-# extension's six files land under the uuid's directory, where the
+# extension's seven files land under the uuid's directory, where the
 # Shell reads them once per session: a login after the install, or an
 # upgrade, is what makes it seen (README, Installing).
 install: deps
@@ -626,6 +626,7 @@ install: deps
     install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
     install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
     install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
+    install -Dm0644 {{ext-dir}}/slide.js {{ext-dst}}/slide.js
     install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
     install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
     install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
@@ -700,8 +701,8 @@ vm-put file dest vm=vm-name user=vm-user:
 # leaving it at /root/dropterm-vm.tar.gz. Nothing the guest runs changes
 # until `just vm-install`, which can then re-run the install half
 # without rebuilding. Install and update are the same install: the
-# tarball always overwrites the eleven files `install` stages (the
-# binary's own five and the GNOME Shell extension's six).
+# tarball always overwrites the twelve files `install` stages (the
+# binary's own five and the GNOME Shell extension's seven).
 vm-push vm=vm-name user=vm-user:
     #!/usr/bin/env sh
     set -eu
