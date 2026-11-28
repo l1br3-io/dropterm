@@ -659,6 +659,40 @@ mod tests {
     }
 
     #[test]
+    fn extension_contract_justfile_names_the_uuid_once() {
+        // The install path derives from one variable, and nothing else
+        // in the justfile spells the uuid. A second spelling could
+        // drift from the first, and the Shell loads an extension only
+        // from a directory named exactly as `metadata.json` says.
+        let path = format!("{}/../justfile", env!("CARGO_MANIFEST_DIR"));
+        let justfile = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let assigned: Vec<&str> = justfile
+            .lines()
+            .map(str::trim_start)
+            .filter_map(|line| line.strip_prefix("ext-uuid := '"))
+            .collect();
+        assert_eq!(assigned.len(), 1, "the justfile assigns `ext-uuid` once");
+        let uuid = assigned[0]
+            .strip_suffix('\'')
+            .expect("the uuid's closing quote");
+
+        let metadata = extension_metadata();
+        assert_eq!(
+            uuid,
+            metadata["uuid"].as_str().expect("uuid is a string"),
+            "the justfile's uuid and metadata.json's have drifted apart"
+        );
+        let elsewhere = justfile
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("ext-uuid :=") && line.contains(uuid))
+            .count();
+        assert_eq!(
+            elsewhere, 0,
+            "the uuid is spelled nowhere else in the justfile"
+        );
+    }
+
+    #[test]
     fn extension_contract_pins_the_interface_and_the_terminal_title() {
         let contract = extension_contract();
 

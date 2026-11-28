@@ -133,6 +133,16 @@ completions-extended-src := 'data' / 'completions-extended.toml'
 completions-extended-dir := clean(rootdir / prefix) / 'share' / appid
 completions-extended-dst := completions-extended-dir / 'completions-extended.toml'
 
+# The GNOME Shell extension (gnome-extension F1, F10): a companion the
+# tarball carries beside the binary. Its uuid is the name of the
+# directory the Shell looks for it in, so it is spelled here once and
+# every path below derives from it; a pin in `main.rs` holds it to the
+# extension's own metadata. The six runtime files are staged and
+# nothing else is: no test, no dev tool, no package manifest.
+ext-uuid := 'dropterm@l1br3-io.github.io'
+ext-dir := 'gnome-extension'
+ext-dst := clean(rootdir / prefix) / 'share' / 'gnome-shell' / 'extensions' / ext-uuid
+
 # Where the dev identity's desktop file lands.
 dev-data-dir := env('XDG_DATA_HOME', home_directory() / '.local' / 'share')
 
@@ -603,20 +613,31 @@ stop-stale-release:
 # Installs files (build both artifacts first: just build-all). Checks
 # the build prerequisites first (see deps) — a no-op once they exist.
 # Ends by stopping any instance still on the replaced binary, so what
-# runs after an install is always the installed code.
+# runs after an install is always the installed code. The GNOME Shell
+# extension's six files land under the uuid's directory, where the
+# Shell reads them once per session: a login after the install, or an
+# upgrade, is what makes it seen (README, Installing).
 install: deps
     install -Dm0755 {{bin-src}} {{bin-dst}}
     install -Dm0644 {{desktop-src}} {{desktop-dst}}
     install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
     install -Dm0644 {{icon-src}} {{icon-dst}}
     install -Dm0644 {{completions-extended-src}} {{completions-extended-dst}}
+    install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
+    install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
+    install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
+    install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
+    install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
+    install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
     @{{just_executable()}} stop-stale-release
 
 # Uninstalls installed files (and stops any instance left running
-# the removed binary)
+# the removed binary): the binary's own files, then the GNOME Shell
+# extension's directory, and nothing else under the Shell's.
 uninstall:
     rm -f {{bin-dst}} {{desktop-dst}} {{metainfo-dst}} {{icon-dst}}
     rm -rf {{completions-extended-dir}}
+    rm -rf {{ext-dst}}
     @{{just_executable()}} stop-stale-release
 
 # ── COSMIC validation VM ──
@@ -679,7 +700,8 @@ vm-put file dest vm=vm-name user=vm-user:
 # leaving it at /root/dropterm-vm.tar.gz. Nothing the guest runs changes
 # until `just vm-install`, which can then re-run the install half
 # without rebuilding. Install and update are the same install: the
-# tarball always overwrites the five files `install` stages.
+# tarball always overwrites the eleven files `install` stages (the
+# binary's own five and the GNOME Shell extension's six).
 vm-push vm=vm-name user=vm-user:
     #!/usr/bin/env sh
     set -eu
@@ -756,7 +778,7 @@ release version:
     # Only release files may be in flight — anything else would ride
     # into the release commit silently. Untracked files are fine;
     # they are never added.
-    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/releases\.md|docs/testing\.md|res/[^/]+\.metainfo\.xml)$' || true)
+    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/releases\.md|docs/testing\.md|res/[^/]+\.metainfo\.xml|gnome-extension/metadata\.json)$' || true)
     [ -z "$bad" ] || {
         echo "release: unrelated changes in the tree — commit or stash them first:" >&2
         echo "$bad" | sed 's/^/  /' >&2
@@ -801,6 +823,15 @@ release version:
         echo "release: dropterm/Cargo.toml's package version no longer reads $old — bump it by hand" >&2
         exit 1
     }
+    # The GNOME Shell extension reports the crate's version to the Shell
+    # (gnome-extension F1), so the two are bumped together: a pin holds
+    # `version-name` to `Cargo.toml`, and an extension left on an older
+    # version would have every DropTerm log the stale line forever.
+    sed -i "s/\"version-name\": \"$old\"/\"version-name\": \"$ver\"/" gnome-extension/metadata.json
+    grep -q "\"version-name\": \"$ver\"" gnome-extension/metadata.json || {
+        echo "release: gnome-extension/metadata.json's version-name no longer reads $old — bump it by hand" >&2
+        exit 1
+    }
     cargo update -w
     cargo metadata --locked --format-version 1 >/dev/null
 
@@ -813,7 +844,7 @@ release version:
     fi
 
     git add dropterm/Cargo.toml Cargo.lock README.md ROADMAP.md \
-        docs/releases.md docs/testing.md {{metainfo-src}}
+        docs/releases.md docs/testing.md {{metainfo-src}} gnome-extension/metadata.json
     git commit -m "chore: release hygiene for v$ver — versions, release notes, install URLs"
     git tag -a "v$ver" -m "Release $ver"
 
