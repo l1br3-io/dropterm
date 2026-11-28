@@ -1054,8 +1054,9 @@ fn parse_field(map: &serde_json::Map<String, serde_json::Value>) -> Result<Panel
 /// interaction. The payload's four keys are closed — a handler
 /// receives exactly these and nothing else (the headless proof is
 /// this module's event-path test). A dialog's answer adds up to two
-/// optional keys and carries neither on any other event (the second
-/// event-path test).
+/// optional keys. No other event carries `request_id`; a panel
+/// field's `input:change` and `input:submit` carry `value` (the
+/// second event-path test).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotEvent {
     /// The slot surface that produced the event (`"status"`,
@@ -1072,8 +1073,9 @@ pub struct SlotEvent {
     /// emits; absent when the script gave none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// What the user typed, riding `input:submit` only; absent on
-    /// every other kind.
+    /// What the user typed: it rides `input:submit`, on the dialog
+    /// and on a panel field, and a panel field's `input:change`;
+    /// absent on every other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
 }

@@ -209,6 +209,20 @@ pub enum HostCommand {
         /// The whole store's values, keyed by plugin id.
         values: StoreValues,
     },
+    /// One rail field's event (panel-controls spec), delivered to the
+    /// view's owning plugin alone. A change sends a wake with
+    /// `submit: None`, its newest text waiting in the shared slot;
+    /// Enter sends `submit: Some(text)`, its own text riding the
+    /// command. The host reads the owner off the view's registry
+    /// entry, as the ask does.
+    PanelInput {
+        /// The view the field paints in.
+        view: String,
+        /// The field's own id, the event's `element_id`.
+        field: String,
+        /// An Enter's text; `None` for a change's wake.
+        submit: Option<String>,
+    },
 }
 
 /// The startup budget the `on_startup_finished` ruling measures
@@ -394,6 +408,22 @@ pub enum HostEvent {
 /// for the first `send` to hand them to the host thread.
 type DormantChannels = Option<(Receiver<HostCommand>, Sender<HostEvent>)>;
 
+/// The rail fields' newest-text slots (panel-controls spec): per
+/// (view, field) the text of the change whose wake stands queued, and
+/// no entry when none does. The UI thread writes a slot before it
+/// sends the wake and replaces its text while the wake stands; the
+/// host thread takes the slot when it serves the wake. So one change
+/// per field is ever queued, and each dispatch reads the newest text
+/// at its start. Plain data: a poisoned lock is recovered here, never
+/// carried into the UI thread.
+type InputSlots = std::collections::HashMap<(String, String), String>;
+
+fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, InputSlots> {
+    slots
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The Lua host handle. Construction is free — channels, nothing
 /// else — and the first [`LuaHost::send`] materializes the thread:
 /// no command, no thread, no scan, no log (the lazy pin, spec
@@ -413,6 +443,10 @@ pub struct LuaHost {
     /// The host's outbound stream, drained without blocking by
     /// [`LuaHost::try_event`] on the shell's tick (task L4).
     events: Receiver<HostEvent>,
+    /// The rail fields' newest-text slots (panel-controls spec), the
+    /// one state the UI thread and the host thread share beyond the
+    /// two channels.
+    panel_inputs: Arc<Mutex<InputSlots>>,
 }
 
 impl LuaHost {
@@ -427,6 +461,47 @@ impl LuaHost {
             dormant: Arc::new(Mutex::new(Some((command_rx, event_tx)))),
             commands: Mutex::new(commands),
             events,
+            panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
+        }
+    }
+
+    /// Offer one rail field's text to the host (panel-controls spec).
+    /// A change keeps its newest text in the field's slot and wakes
+    /// the host only when no change of that field stands queued, so a
+    /// burst behind a slow handler is one pending change; an Enter
+    /// always sends, its text riding the command. Fire-and-forget
+    /// like [`Self::send`], which it rides: the first call spawns the
+    /// host.
+    pub fn panel_input(&self, view: &str, field: &str, text: impl Into<String>, enter: bool) {
+        let text = text.into();
+        let key = (view.to_owned(), field.to_owned());
+        if enter {
+            self.send(HostCommand::PanelInput {
+                view: view.to_owned(),
+                field: field.to_owned(),
+                submit: Some(text),
+            });
+            return;
+        }
+        let wake = {
+            let mut slots = lock_slots(&self.panel_inputs);
+            match slots.entry(key) {
+                std::collections::hash_map::Entry::Occupied(slot) => {
+                    slot.into_mut().clone_from(&text);
+                    false
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(text);
+                    true
+                }
+            }
+        };
+        if wake {
+            self.send(HostCommand::PanelInput {
+                view: view.to_owned(),
+                field: field.to_owned(),
+                submit: None,
+            });
         }
     }
 
@@ -478,7 +553,7 @@ impl LuaHost {
     /// command pays the interpreter. Taking the dormant halves under
     /// the lock makes the first caller the only spawner.
     fn spawn_if_dormant(&self) {
-        spawn_from_gate(&self.dormant, &self.plugins_dir);
+        spawn_from_gate(&self.dormant, &self.plugins_dir, &self.panel_inputs);
     }
 
     /// The pane-side inlet (event-hooks spec): the command half
@@ -495,6 +570,7 @@ impl LuaHost {
                 .expect("the lua host gate is only contended briefly")
                 .clone(),
             plugins_dir: self.plugins_dir.clone(),
+            panel_inputs: Arc::clone(&self.panel_inputs),
         }
     }
 
@@ -521,6 +597,7 @@ impl LuaHost {
             .clone();
         let dormant = Arc::clone(&self.dormant);
         let plugins_dir = self.plugins_dir.clone();
+        let panel_inputs = Arc::clone(&self.panel_inputs);
         let mut watcher =
             match notify::recommended_watcher(move |event: Result<notify::Event, notify::Error>| {
                 // Only content-changing events reload. notify's inotify
@@ -541,7 +618,7 @@ impl LuaHost {
                     Err(_) => false, // a watcher error is not a change; the next real event reloads
                 };
                 if changes_content {
-                    spawn_from_gate(&dormant, &plugins_dir);
+                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs);
                     let _ = commands.send(HostCommand::Reload);
                     let _ = shell_wake.send(());
                 }
@@ -572,7 +649,11 @@ impl LuaHost {
 /// shared spawner for the first [`LuaHost::send`] and the watcher's
 /// wake (both are first work items, spec assumption 4). A no-op once
 /// spawned: the gate is spent.
-fn spawn_from_gate(dormant: &Arc<Mutex<DormantChannels>>, plugins_dir: &Path) {
+fn spawn_from_gate(
+    dormant: &Arc<Mutex<DormantChannels>>,
+    plugins_dir: &Path,
+    panel_inputs: &Arc<Mutex<InputSlots>>,
+) {
     let Some((commands, events)) = dormant
         .lock()
         .expect("the lua host gate is only contended briefly")
@@ -581,9 +662,10 @@ fn spawn_from_gate(dormant: &Arc<Mutex<DormantChannels>>, plugins_dir: &Path) {
         return;
     };
     let plugins_dir = plugins_dir.to_owned();
+    let panel_inputs = Arc::clone(panel_inputs);
     let spawned = thread::Builder::new()
         .name("dropterm-lua-host".to_owned())
-        .spawn(move || host_thread(&plugins_dir, &commands, &events));
+        .spawn(move || host_thread(&plugins_dir, &commands, &events, &panel_inputs));
     if let Err(err) = spawned {
         println!("dropterm: plugins: host thread failed to spawn: {err}");
     }
@@ -606,6 +688,8 @@ pub struct LuaHostHandle {
     commands: Sender<HostCommand>,
     /// The dir the first send's scan reads.
     plugins_dir: PathBuf,
+    /// The rail fields' newest-text slots, for the spawning wake.
+    panel_inputs: Arc<Mutex<InputSlots>>,
 }
 
 impl LuaHostHandle {
@@ -614,7 +698,7 @@ impl LuaHostHandle {
     /// channel's first command. The send is the work item; the caller
     /// never waits on an answer.
     pub fn emit(&self, event: &str, payload: serde_json::Value) {
-        spawn_from_gate(&self.dormant, &self.plugins_dir);
+        spawn_from_gate(&self.dormant, &self.plugins_dir, &self.panel_inputs);
         let alive = self
             .commands
             .send(HostCommand::Emit {
@@ -877,7 +961,12 @@ fn pull_command(commands: &Receiver<HostCommand>, deferred: bool) -> Pulled {
 /// command, never a free-spinning reload loop. Returns when the
 /// handle drops (the command channel dies) and drops the interpreter
 /// on the way out.
-fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Sender<HostEvent>) {
+fn host_thread(
+    plugins_dir: &Path,
+    commands: &Receiver<HostCommand>,
+    events: &Sender<HostEvent>,
+    panel_inputs: &Arc<Mutex<InputSlots>>,
+) {
     let frame = Rc::new(TimeoutFrame::new());
     let mut first_generation = true;
     // Set by a `Reload` on a live generation: the next generation
@@ -1057,6 +1146,7 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
                                 &frame,
                                 &generation.settings,
                                 &generation.manifests,
+                                Audience::Bus,
                             );
                         }
                         Err(err) => log(
@@ -1162,6 +1252,85 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
                         deferred_activation = true;
                     }
                 }
+                HostCommand::PanelInput {
+                    view,
+                    field,
+                    submit,
+                } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // A change's wake takes its slot first, whatever
+                    // follows: the next change of the field must find
+                    // the slot free to queue its own wake.
+                    let (kind, text) = if let Some(text) = submit {
+                        ("input:submit", text)
+                    } else {
+                        let text = lock_slots(panel_inputs).remove(&(view.clone(), field.clone()));
+                        let Some(text) = text else {
+                            log(
+                                events,
+                                format!("panel input on '{view}' had no change queued"),
+                            );
+                            continue;
+                        };
+                        ("input:change", text)
+                    };
+                    // The registry is the truth about who answers: the
+                    // view's owner, read as the ask reads it.
+                    let owner = generation
+                        .panel_views
+                        .get::<Table>(view.clone())
+                        .ok()
+                        .and_then(|entry| entry.get::<Option<String>>("owner").ok().flatten());
+                    let Some(owner) = owner else {
+                        log(
+                            events,
+                            format!(
+                                "panel input on view '{view}' reached nobody: the view is not registered"
+                            ),
+                        );
+                        continue;
+                    };
+                    // The contract's SlotEvent, five keys. No ctx tab
+                    // is ever set on this dispatch, so a handler's
+                    // send_text keeps its standing drop.
+                    let payload = slots::SlotEvent {
+                        surface: "panel".to_owned(),
+                        slot: view.clone(),
+                        element_id: field.clone(),
+                        kind: kind.to_owned(),
+                        request_id: None,
+                        value: Some(text),
+                    };
+                    let Ok(value) = generation.lua.to_value(&payload) else {
+                        log(
+                            events,
+                            format!("a panel input on '{view}' would not convert"),
+                        );
+                        continue;
+                    };
+                    frame.begin(true, format_args!("a handler for '{}'", slots::SLOT_EVENT));
+                    let audience = BTreeSet::from([owner]);
+                    dispatch(
+                        &generation.lua,
+                        events,
+                        &generation.registry,
+                        slots::SLOT_EVENT,
+                        &value,
+                        &frame,
+                        &generation.settings,
+                        &generation.manifests,
+                        Audience::Plugins(&audience),
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::Reload => {
                     // One edit lands as a burst of events (a
                     // truncate-write is two Modifys on inotify): fold
@@ -1186,12 +1355,14 @@ fn host_thread(plugins_dir: &Path, commands: &Receiver<HostCommand>, events: &Se
                                 held = Some(query);
                                 break;
                             }
-                            // A command press or a startup mark riding
-                            // a reload burst is held the same way —
-                            // served on the reloaded generation, whose
-                            // registry is the truth about who answers.
+                            // A command press, a rail field's event,
+                            // or a startup mark riding a reload burst is
+                            // held the same way — served on the reloaded
+                            // generation, whose registry is the truth
+                            // about who answers.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
+                                | HostCommand::PanelInput { .. }
                                 | HostCommand::StartupMark { .. }
                                 | HostCommand::SettingsSync { .. }),
                             ) => {
@@ -1543,6 +1714,7 @@ fn install_port(
             &emit_frame,
             &emit_settings,
             &emit_manifests,
+            Audience::Bus,
         );
         Ok(())
     })?;
@@ -2488,10 +2660,24 @@ fn state_value_json(lua: &Lua, value: &Value) -> Result<serde_json::Value, Strin
 /// the raise is the hard cap's abort, which the hook already logged
 /// and which unwinds every nested dispatch: a scripted `emit` inside a
 /// handler shares the enclosing dispatch's frame, so the bounds
-/// measure the whole command's work, nested emits included.
+/// measure the whole command's work, nested emits included. The
+/// audience narrows who runs; it never reorders them.
+/// Who one dispatch reaches (panel-controls spec). The bus-wide
+/// callers pass [`Audience::Bus`]; a rail field's event passes the
+/// view's owner, so it reaches that plugin's handlers alone. An entry
+/// with no owner (a handler registered from inside a handler) is in
+/// no plugin list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Audience<'a> {
+    /// Every handler registered for the event.
+    Bus,
+    /// Only the handlers whose entry carries one of these plugins.
+    Plugins(&'a BTreeSet<String>),
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "one argument per dispatch input: the payload, the frame, and the ctx carry's two sources"
+    reason = "one argument per dispatch input: the payload, the frame, the ctx carry's two sources, and the audience"
 )]
 fn dispatch(
     lua: &Lua,
@@ -2502,6 +2688,7 @@ fn dispatch(
     frame: &TimeoutFrame,
     settings: &SharedSettings,
     manifests: &SharedManifests,
+    audience: Audience<'_>,
 ) {
     let handlers: Option<Table> = match registry.get(event) {
         Ok(handlers) => handlers,
@@ -2526,6 +2713,13 @@ fn dispatch(
             continue;
         };
         let owner = entry.get::<Option<String>>("owner").ok().flatten();
+        if let Audience::Plugins(plugins) = audience
+            && !owner
+                .as_deref()
+                .is_some_and(|owner| plugins.contains(owner))
+        {
+            continue;
+        }
         let settings_json = settings_object(owner.as_deref(), settings, manifests, events);
         let Ok(settings_value) = lua.to_value(&serde_json::json!({ "settings": settings_json }))
         else {
@@ -6537,6 +6731,339 @@ mod tests {
         );
     }
 
+    // --- the panel field events (panel-controls, CTL3) ---
+
+    /// A log line without the host's `dropterm: plugins: ` prefix.
+    fn bare(line: &str) -> &str {
+        line.strip_prefix("dropterm: plugins: ").unwrap_or(line)
+    }
+
+    /// A plugin registering the `search` view with one field, `q`,
+    /// followed by `extra`.
+    fn field_view(dir: &TempDir, id: &str, extra: &str) {
+        script(
+            dir,
+            &format!("{id}.lua"),
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('search', {{ container = 'right-rail', title = 'Search' }}, function()\n\
+                 return {{ rows = {{ {{ field = 'q', placeholder = 'Filter…' }} }} }}\n\
+                 end)\n\
+                 {extra}"
+            ),
+        );
+    }
+
+    /// A `slot-event` handler printing one line per event under
+    /// `tag`: the payload's sorted keys, then the kind, the element,
+    /// the slot, the surface, and the value.
+    fn saw_handler(tag: &str) -> String {
+        format!(
+            "d.on('slot-event', function(p)\n\
+             local keys = {{}}\n\
+             for key in pairs(p) do keys[#keys + 1] = key end\n\
+             table.sort(keys)\n\
+             print('{tag}', table.concat(keys, ' '), p.kind, p.element_id, p.slot, p.surface, p.value)\n\
+             end)"
+        )
+    }
+
+    /// The lines one `saw_handler` printed, without the tag.
+    fn saw<'a>(lines: &'a [String], tag: &str) -> Vec<&'a str> {
+        let tag = format!("{tag}\t");
+        lines
+            .iter()
+            .filter_map(|line| bare(line).strip_prefix(tag.as_str()))
+            .collect()
+    }
+
+    /// The host over the `owner` plugin, loaded and quiet.
+    fn field_host(dir: &TempDir) -> LuaHost {
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        host
+    }
+
+    #[test]
+    fn a_panel_answer_carries_a_field_row_whole() {
+        use crate::core::slots::{PanelContent, PanelField, PanelItem};
+        let dir = TempDir::new("panel-field-ask");
+        field_view(&dir, "owner", "");
+        let host = field_host(&dir);
+        host.send(HostCommand::PanelAsk {
+            token: 1,
+            views: vec!["search".to_owned()],
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::PanelAnswer { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::PanelAnswer { values, stale, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}");
+        };
+        assert!(!stale);
+        assert_eq!(values.len(), 1, "one view asked, one answered");
+        assert_eq!(values[0].id, "search");
+        assert_eq!(
+            values[0].content,
+            Some(PanelContent::Rows {
+                rows: vec![PanelItem::Field(PanelField {
+                    field: "q".to_owned(),
+                    placeholder: Some("Filter…".to_owned()),
+                    value: None,
+                    set: None,
+                })]
+            }),
+            "the field row crosses whole"
+        );
+    }
+
+    #[test]
+    fn a_panel_input_change_reaches_the_owner_with_exactly_five_keys() {
+        let dir = TempDir::new("panel-input-keys");
+        field_view(&dir, "owner", &saw_handler("owner"));
+        let host = field_host(&dir);
+        host.panel_input("search", "q", "bra", false);
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            saw(&lines, "owner"),
+            ["element_id kind slot surface value\tinput:change\tq\tsearch\tpanel\tbra"],
+            "a change carries five keys: no request_id, and the text as value: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_panel_input_reaches_the_view_owner_alone_and_a_row_press_stays_on_the_bus() {
+        let dir = TempDir::new("panel-input-owner");
+        field_view(&dir, "owner", &saw_handler("owner"));
+        script(
+            &dir,
+            "quiet.lua",
+            &format!("{}\n{}", PORT, saw_handler("quiet")),
+        );
+        let host = field_host(&dir);
+
+        host.panel_input("search", "q", "bra", false);
+        host.panel_input("search", "q", "bra", true);
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            saw(&lines, "owner"),
+            [
+                "element_id kind slot surface value\tinput:change\tq\tsearch\tpanel\tbra",
+                "element_id kind slot surface value\tinput:submit\tq\tsearch\tpanel\tbra",
+            ],
+            "the owner hears the change and the submit"
+        );
+        assert!(
+            saw(&lines, "quiet").is_empty(),
+            "the neighbor hears neither: {lines:?}"
+        );
+
+        // A row press of the same view is bus-wide: the shell's emit,
+        // and both plugins' handlers run.
+        host.send(HostCommand::Emit {
+            event: slots::SLOT_EVENT.to_owned(),
+            payload: serde_json::json!({
+                "surface": "panel", "slot": "search", "element_id": "1", "kind": "press",
+            }),
+        });
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            saw(&lines, "owner"),
+            ["element_id kind slot surface\tpress\t1\tsearch\tpanel\tnil"],
+            "the owner hears the press"
+        );
+        assert_eq!(
+            saw(&lines, "quiet"),
+            ["element_id kind slot surface\tpress\t1\tsearch\tpanel\tnil"],
+            "and so does the neighbor"
+        );
+    }
+
+    #[test]
+    fn send_text_in_a_panel_input_handler_drops_with_its_line() {
+        let dir = TempDir::new("panel-input-send-text");
+        field_view(
+            &dir,
+            "owner",
+            "d.on('slot-event', function(p)\n\
+             if p.kind == 'input:change' or p.kind == 'input:submit' then d.send_text('typed by a plugin') end\n\
+             end)",
+        );
+        let host = field_host(&dir);
+        host.panel_input("search", "q", "ab", false);
+        host.panel_input("search", "q", "ab", true);
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, HostEvent::SendText { .. }))
+                .count(),
+            0,
+            "nothing reaches a pane: {events:?}"
+        );
+        let drops = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(bare(line)),
+                _ => None,
+            })
+            .filter(|line| *line == "send_text dropped: no ctx tab on this dispatch")
+            .count();
+        assert_eq!(
+            drops, 2,
+            "each field dispatch drops its send_text with the standing line: {events:?}"
+        );
+    }
+
+    #[test]
+    fn two_panel_submits_are_two_events_each_with_its_own_text() {
+        let dir = TempDir::new("panel-input-submits");
+        field_view(&dir, "owner", &saw_handler("owner"));
+        let host = field_host(&dir);
+        host.panel_input("search", "q", "ab", true);
+        host.panel_input("search", "q", "cd", true);
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            saw(&lines, "owner"),
+            [
+                "element_id kind slot surface value\tinput:submit\tq\tsearch\tpanel\tab",
+                "element_id kind slot surface value\tinput:submit\tq\tsearch\tpanel\tcd",
+            ],
+            "two Enters are two submits, never coalesced, each with its own text"
+        );
+    }
+
+    /// A handler held busy (a wall-clock sleep in a C call, well
+    /// under the hard cap) while five changes arrive: it sees the
+    /// first text once and the newest once, never the three between;
+    /// a submit sent meanwhile carries its own text.
+    #[test]
+    fn a_burst_of_changes_behind_a_busy_handler_delivers_the_newest_once() {
+        let dir = TempDir::new("panel-input-burst");
+        field_view(
+            &dir,
+            "owner",
+            "local changes = 0\n\
+             d.on('slot-event', function(p)\n\
+             if p.kind == 'input:submit' then print('submit ' .. p.value) return end\n\
+             if p.kind ~= 'input:change' then return end\n\
+             changes = changes + 1\n\
+             print('change ' .. p.value)\n\
+             if changes == 1 then io.popen('sleep 0.3'):close() end\n\
+             end)",
+        );
+        let host = field_host(&dir);
+        host.panel_input("search", "q", "one", false);
+        let mut lines = logs_until(&host, |line| bare(line) == "change one", LONG_WAIT);
+        assert!(
+            lines.iter().any(|line| bare(line) == "change one"),
+            "the first change's handler began: {lines:?}"
+        );
+        for text in ["two", "three", "four"] {
+            host.panel_input("search", "q", text, false);
+        }
+        host.panel_input("search", "q", "submitted", true);
+        host.panel_input("search", "q", "five", false);
+        // The quiet window (200 ms) is shorter than the handler's
+        // sleep, so the drain waits for the burst's last delivery
+        // first: the submit queued behind the pending change.
+        lines.extend(logs_until(
+            &host,
+            |line| bare(line) == "submit submitted",
+            LONG_WAIT,
+        ));
+        lines.extend(logs_until_quiet(&host));
+        let delivered: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| bare(line).strip_prefix("change "))
+            .collect();
+        assert_eq!(
+            delivered,
+            ["one", "five"],
+            "the first once and the newest once, never the three between: {lines:?}"
+        );
+        let submits: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| bare(line).strip_prefix("submit "))
+            .collect();
+        assert_eq!(
+            submits,
+            ["submitted"],
+            "the submit carries its own text, not the change queued around it"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|line| bare(line).contains("had no change queued")),
+            "one wake per field stood queued, so no wake found the slot empty: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_panel_input_on_a_gone_view_costs_one_line() {
+        let dir = TempDir::new("panel-input-gone");
+        field_view(&dir, "owner", &saw_handler("owner"));
+        let host = field_host(&dir);
+        host.panel_input("gone", "q", "x", true);
+        host.panel_input("gone", "q", "y", false);
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            lines,
+            [
+                "dropterm: plugins: panel input on view 'gone' reached nobody: the view is not registered".to_owned(),
+                "dropterm: plugins: panel input on view 'gone' reached nobody: the view is not registered".to_owned(),
+            ],
+            "one line each, and no handler runs"
+        );
+    }
+
+    #[test]
+    fn a_panel_input_in_a_reload_burst_is_served_on_the_reloaded_generation() {
+        let dir = TempDir::new("panel-input-reload");
+        field_view(
+            &dir,
+            "owner",
+            "d.on('slot-event', function() print('generation one') end)",
+        );
+        let host = field_host(&dir);
+        field_view(
+            &dir,
+            "owner",
+            "d.on('slot-event', function() print('generation two') end)",
+        );
+        host.send(HostCommand::Reload);
+        host.panel_input("search", "q", "x", true);
+        let mut lines = logs_until(&host, |line| bare(line) == "generation two", LONG_WAIT);
+        lines.extend(logs_until_quiet(&host));
+        let generations: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| bare(line).strip_prefix("generation "))
+            .collect();
+        assert_eq!(
+            generations,
+            ["two"],
+            "held across the reload, served once on the reloaded generation: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_panel_input_as_the_first_command_spawns_the_host() {
+        let dir = TempDir::new("panel-input-first");
+        field_view(&dir, "owner", &saw_handler("owner"));
+        let host = LuaHost::new(&dir.0);
+        assert!(!host.spawned(), "nothing spawned before a command");
+        host.panel_input("search", "q", "x", true);
+        assert!(host.spawned(), "the first command materialized the host");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            saw(&lines, "owner"),
+            ["element_id kind slot surface value\tinput:submit\tq\tsearch\tpanel\tx"],
+            "the lazy load ran, and the submit reached the owner"
+        );
+    }
     // --- output channels (output-channels spec, OC1) ---
 
     /// The channel opens the events carry, in arrival order: the
