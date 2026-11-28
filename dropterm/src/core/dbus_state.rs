@@ -536,12 +536,16 @@ mod tests {
     }
 
     #[test]
-    fn the_default_placement_slides() {
-        // The derived `Default` would read `false` for a `bool`. This
-        // one is the seed of the served state, so it has to be the
-        // configuration's default, or every boot would mirror one
-        // spurious flip of `SlideAnimationEnabled`.
-        assert!(Placement::default().slide_animation);
+    fn the_default_placement_matches_the_configurations_slide() {
+        // The default is hand-written, not derived, and it reads the
+        // configuration's default (`033d0d2` ships the slide off): this
+        // seed of the served state has to agree with what a published
+        // config would write, or every boot would mirror one spurious
+        // flip of `SlideAnimationEnabled`.
+        assert_eq!(
+            Placement::default().slide_animation,
+            DropTermConfig::default().slide_animation_enabled
+        );
     }
 
     #[test]
@@ -571,11 +575,13 @@ mod tests {
             tab_count: 2,
             placement: Placement::default(),
         };
+        // The default ships off (`033d0d2`), so the flip runs toward
+        // the slide.
         let flip = changed(
             old,
             State {
                 placement: Placement {
-                    slide_animation: false,
+                    slide_animation: true,
                     ..old.placement
                 },
                 ..old
@@ -844,7 +850,7 @@ mod tests {
                 assert_eq!(proxy.tab_count().await, Ok(1));
                 assert_eq!(proxy.edge().await, Ok("Top".to_string()));
                 assert_eq!(proxy.h_align().await, Ok("Center".to_string()));
-                assert_eq!(proxy.slide_animation_enabled().await, Ok(true));
+                assert_eq!(proxy.slide_animation_enabled().await, Ok(false));
 
                 // Signals are taken from the connection's raw message
                 // stream, consumed from a spawned task: a p2p peer
@@ -890,10 +896,12 @@ mod tests {
                     let mut state = state.lock().expect("state lock");
                     state.visible = true;
                     state.tab_count = 2;
+                    // The default ships off (`033d0d2`), so the flip
+                    // runs toward the slide.
                     state.placement = Placement {
                         edge: Edge::Bottom,
                         h_align: HAlign::Left,
-                        slide_animation: false,
+                        slide_animation: true,
                     };
                 }
 
@@ -968,7 +976,7 @@ mod tests {
                             }
                             "SlideAnimationEnabled" => {
                                 saw_slide = true;
-                                assert!(!bool::try_from(value).expect("bool value"));
+                                assert!(bool::try_from(value).expect("bool value"));
                             }
                             other => panic!("unexpected property {other} changed"),
                         }
@@ -981,7 +989,7 @@ mod tests {
                 assert_eq!(proxy.tab_count().await, Ok(2));
                 assert_eq!(proxy.edge().await, Ok("Bottom".to_string()));
                 assert_eq!(proxy.h_align().await, Ok("Left".to_string()));
-                assert_eq!(proxy.slide_animation_enabled().await, Ok(false));
+                assert_eq!(proxy.slide_animation_enabled().await, Ok(true));
             })
             .await
             .expect("wire test timed out");

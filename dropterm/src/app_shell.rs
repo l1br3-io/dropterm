@@ -9920,16 +9920,27 @@ mod tests {
     // One scaffold per test: each helper below stands one shell up,
     // so a test that needs both verdicts is a pair of thin twins.
 
+    /// The section's test config with the slide armed explicitly: the
+    /// slide ships off by default (main's `033d0d2`), and these tests
+    /// ask what the constructor's patch and an echo do to an armed
+    /// toggle, so the arming is spelled out rather than inherited.
+    fn sliding_test_config() -> DropTermConfig {
+        DropTermConfig {
+            slide_animation_enabled: true,
+            ..window_test_config()
+        }
+    }
+
     /// Whether a shell built under `mode` starts with the slide
     /// armed. The test config arms it, so the answer is what the
     /// constructor's patch decided.
     fn fresh_shell_slides(cx: &mut gpui::TestAppContext, mode: Verdict) -> bool {
         assert!(
-            SurfaceInputs::from_config(&window_test_config()).slide_animation_enabled,
+            SurfaceInputs::from_config(&sliding_test_config()).slide_animation_enabled,
             "the test config arms the slide, so a disarmed shell is the patch's doing"
         );
         let ((shell, _verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+            shell_with_verb_wire_in_mode(cx, sliding_test_config(), mode);
         cx.update(|_window, cx| shell.read(cx).inputs.slide_animation_enabled)
     }
 
@@ -9957,11 +9968,11 @@ mod tests {
     /// second time there.
     fn slide_after_a_config_echo(cx: &mut gpui::TestAppContext, mode: Verdict) -> bool {
         let ((shell, _verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+            shell_with_verb_wire_in_mode(cx, sliding_test_config(), mode);
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 let mut actions = Vec::new();
-                shell.apply_config_echo(&window_test_config(), &mut actions);
+                shell.apply_config_echo(&sliding_test_config(), &mut actions);
                 shell.inputs.slide_animation_enabled
             })
         })
@@ -9995,7 +10006,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let ((shell, _verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::PlainWindow);
+            shell_with_verb_wire_in_mode(cx, sliding_test_config(), Verdict::PlainWindow);
         let served = Arc::new(Mutex::new(Placement {
             edge: Edge::Bottom,
             h_align: dropterm::core::config::HAlign::Right,
@@ -10008,7 +10019,8 @@ mod tests {
         // The hand-over publishes the placement the shell booted with,
         // over whatever the cell held before — the slide pinned off by
         // the window-mode shell (owner ruling, 2026-11-29), the
-        // configuration's toggle on among the defaults.
+        // configuration opting in explicitly (the slide ships off by
+        // default, `033d0d2`).
         assert_eq!(
             *served.lock().expect("served placement lock"),
             Placement {
@@ -10041,17 +10053,24 @@ mod tests {
     /// layer-shell shell serves the configuration's toggle as it
     /// stands, and both window verdicts serve `false` even when the
     /// configuration asks for the slide (owner ruling, 2026-11-29).
+    /// The configuration opts in explicitly — the slide ships off by
+    /// default (`033d0d2`), and the point is the config's choice
+    /// served through.
     #[gpui::test]
     fn a_window_mode_shell_serves_the_slide_off_and_a_layer_shell_shell_serves_the_config(
         cx: &mut gpui::TestAppContext,
     ) {
+        let config = DropTermConfig {
+            slide_animation_enabled: true,
+            ..window_test_config()
+        };
         for (mode, expected) in [
             (Verdict::LayerShell, true),
             (Verdict::PlainWindow, false),
             (Verdict::X11Window, false),
         ] {
             let ((shell, _verbs, _tray, _phase), cx) =
-                shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+                shell_with_verb_wire_in_mode(cx, config.clone(), mode);
             let served = Arc::new(Mutex::new(Placement::default()));
             cx.update(|_window, cx| {
                 shell.update(cx, |shell, _| shell.serve_placement(&served));
