@@ -39,3 +39,10 @@ test('version-name is a version the Shell accepts', () => {
     assert.match(metadata['version-name'], /^(?!^[. ]+$)[a-zA-Z0-9 .]{1,16}$/);
     assert.match(metadata['version-name'], /^\d+\.\d+\.\d+$/);
 });
+
+test('the description says what the extension does: places the terminal, and slides it', () => {
+    // The Extensions app shows this sentence to the person deciding
+    // whether to switch the extension on.
+    assert.match(metadata.description, /edge of the screen/);
+    assert.match(metadata.description, /slides it in and out/);
+});
