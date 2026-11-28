@@ -17,6 +17,7 @@
 //! nothing.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -112,6 +113,31 @@ pub enum Decision {
 /// equals [`version_name`]; `None` when it reported none. A mismatch
 /// means the Shell still holds an earlier copy, which only a login
 /// replaces, so nothing is asked or set until then.
+/// What the three facts a boot already holds settle, before the Shell
+/// is consulted: `Some(decision)` when they end the matter with no
+/// look, `None` when the answer depends on what the Shell says.
+/// [`ask_decision`] starts here, so a boot these settle never starts
+/// the look's thread.
+pub const fn settled_without_the_shell(
+    mode: Verdict,
+    asked: bool,
+    guide_retired: bool,
+) -> Option<Decision> {
+    match (mode, asked, guide_retired) {
+        (Verdict::X11Window, _, _) => {
+            Some(Decision::Skip("an X11 session runs no GNOME Shell to ask"))
+        }
+        (Verdict::LayerShell, _, _) => {
+            Some(Decision::Skip("a layer-shell desktop needs no extension"))
+        }
+        (Verdict::PlainWindow, true, _) => Some(Decision::Skip("the question was asked before")),
+        (Verdict::PlainWindow, false, false) => Some(Decision::Skip(
+            "the first-run guide is still in use; the question waits",
+        )),
+        (Verdict::PlainWindow, false, true) => None,
+    }
+}
+
 pub const fn ask_decision(
     mode: Verdict,
     asked: bool,
@@ -119,35 +145,28 @@ pub const fn ask_decision(
     seen: Seen,
     version_matches: Option<bool>,
 ) -> Decision {
-    match (mode, asked, guide_retired) {
-        (Verdict::X11Window, _, _) => Decision::Skip("an X11 session runs no GNOME Shell to ask"),
-        (Verdict::LayerShell, _, _) => Decision::Skip("a layer-shell desktop needs no extension"),
-        (Verdict::PlainWindow, true, _) => Decision::Skip("the question was asked before"),
-        (Verdict::PlainWindow, false, false) => {
-            Decision::Skip("the first-run guide is still in use; the question waits")
-        }
-        (Verdict::PlainWindow, false, true) => match seen {
-            Seen::Absent => Decision::Skip("no GNOME Shell answered; nothing to ask"),
-            Seen::Unscanned => Decision::Skip(
-                "the Shell has not scanned the extension yet; log out and back in after the install",
+    if let Some(settled) = settled_without_the_shell(mode, asked, guide_retired) {
+        return settled;
+    }
+    match seen {
+        Seen::Absent => Decision::Skip("no GNOME Shell answered; nothing to ask"),
+        Seen::Unscanned => Decision::Skip(
+            "the Shell has not scanned the extension yet; log out and back in after the install",
+        ),
+        Seen::Unreadable => Decision::Skip("the Shell's answer could not be read; nothing to ask"),
+        Seen::State(ACTIVE) => match version_matches {
+            Some(false) => Decision::Retire(
+                "the extension is already on, from an earlier copy than this build ships; log out and back in",
             ),
-            Seen::Unreadable => {
-                Decision::Skip("the Shell's answer could not be read; nothing to ask")
-            }
-            Seen::State(ACTIVE) => match version_matches {
-                Some(false) => Decision::Retire(
-                    "the extension is already on, from an earlier copy than this build ships; log out and back in",
-                ),
-                Some(true) | None => Decision::Retire("the extension is already on"),
-            },
-            Seen::State(INACTIVE) => match version_matches {
-                Some(false) => Decision::Skip(
-                    "the Shell scanned an earlier copy of the extension than this build ships; log out and back in",
-                ),
-                Some(true) | None => Decision::Ask,
-            },
-            Seen::State(state) => Decision::Skip(other_state_line(state)),
+            Some(true) | None => Decision::Retire("the extension is already on"),
         },
+        Seen::State(INACTIVE) => match version_matches {
+            Some(false) => Decision::Skip(
+                "the Shell scanned an earlier copy of the extension than this build ships; log out and back in",
+            ),
+            Some(true) | None => Decision::Ask,
+        },
+        Seen::State(state) => Decision::Skip(other_state_line(state)),
     }
 }
 
@@ -270,15 +289,15 @@ pub enum Switched {
     Unanswered(String),
 }
 
-/// Switches the extension on, the call `gnome-extensions enable`
-/// makes. The call is bounded by [`CALL_DEADLINE`] and every outcome
-/// is a value, so the thread it runs on has nothing to unwrap.
-pub async fn enable() -> Switched {
+/// Switches the extension `uuid` names on, the call `gnome-extensions
+/// enable` makes. The call is bounded by [`CALL_DEADLINE`] and every
+/// outcome is a value, so the thread it runs on has nothing to unwrap.
+pub async fn enable(uuid: &str) -> Switched {
     let call = async {
         let connection = zbus::Connection::session().await?;
         ShellExtensionsProxy::new(&connection)
             .await?
-            .enable_extension(uuid())
+            .enable_extension(uuid)
             .await
     };
     match tokio::time::timeout(CALL_DEADLINE, call).await {
@@ -290,6 +309,27 @@ pub async fn enable() -> Switched {
             CALL_DEADLINE.as_secs()
         )),
     }
+}
+
+/// [`look`] for a thread of its own: a current-thread runtime, blocked
+/// on until the look answers (the system-mode watch's shape).
+pub fn look_blocking() -> (Seen, Option<bool>) {
+    block_on(look()).unwrap_or((Seen::Absent, None))
+}
+
+/// [`enable`] for a thread of its own, on the same shape.
+pub fn enable_blocking(uuid: &str) -> Switched {
+    block_on(enable(uuid)).unwrap_or_else(Switched::Unanswered)
+}
+
+/// Runs `call` to its end on a runtime built for this one call. A
+/// runtime that cannot be built is one more way of not being answered.
+fn block_on<T>(call: impl Future<Output = T>) -> Result<T, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let runtime = runtime.map_err(|err| format!("no runtime for the call: {err}"))?;
+    Ok(runtime.block_on(call))
 }
 
 #[cfg(test)]
@@ -485,6 +525,57 @@ mod tests {
 
     fn asks(decision: Decision) -> bool {
         decision == Decision::Ask
+    }
+
+    #[test]
+    fn the_cheap_facts_settle_every_boot_but_an_unasked_plain_window_with_the_guide_retired() {
+        for mode in [Verdict::X11Window, Verdict::LayerShell] {
+            for asked in [false, true] {
+                for guide_retired in [false, true] {
+                    let settled = settled_without_the_shell(mode, asked, guide_retired);
+                    assert!(
+                        matches!(settled, Some(Decision::Skip(_))),
+                        "{mode:?}, asked={asked}, guide={guide_retired}: {settled:?}"
+                    );
+                }
+            }
+        }
+        for (asked, guide_retired) in [(true, false), (true, true), (false, false)] {
+            let settled = settled_without_the_shell(Verdict::PlainWindow, asked, guide_retired);
+            assert!(
+                matches!(settled, Some(Decision::Skip(_))),
+                "asked={asked}, guide={guide_retired}: {settled:?}"
+            );
+        }
+        assert_eq!(
+            settled_without_the_shell(Verdict::PlainWindow, false, true),
+            None
+        );
+    }
+
+    #[test]
+    fn a_settled_boot_decides_the_same_whatever_the_shell_would_have_said() {
+        // The whole point of consulting the cheap facts first: their
+        // decision is the table's, with no look at the Shell.
+        for mode in [
+            Verdict::PlainWindow,
+            Verdict::X11Window,
+            Verdict::LayerShell,
+        ] {
+            for asked in [false, true] {
+                for guide_retired in [false, true] {
+                    if let Some(settled) = settled_without_the_shell(mode, asked, guide_retired) {
+                        for seen in every_seen() {
+                            assert_eq!(
+                                ask_decision(mode, asked, guide_retired, seen, None),
+                                settled,
+                                "{mode:?}, asked={asked}, guide={guide_retired}, {seen:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

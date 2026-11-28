@@ -29,6 +29,7 @@ use dropterm::core::config::Edge;
 use dropterm::core::config::TabTitleMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
+use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
 use dropterm::core::status::{self, BandVm, StatusInputs, StatusSegments, Strip};
@@ -349,6 +350,43 @@ pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     }
 }
 
+/// The one-time ask's two calls out of the process, as closures so the
+/// test platform can stand in for the GNOME Shell (gnome-extension F9).
+/// A fresh shell holds the real ones.
+#[derive(Clone)]
+pub(crate) struct ShellExtensionSeams {
+    /// Asks the GNOME Shell about the extension. It blocks until the
+    /// Shell answers or the deadline passes, so it runs on a thread of
+    /// its own and never on the render loop.
+    pub look: Arc<dyn Fn() -> (shell_extension::Seen, Option<bool>) + Send + Sync>,
+    /// Switches the extension on, by uuid. It answers at once: the real
+    /// one makes its call on a thread of its own and logs what the
+    /// Shell said.
+    pub switch_on: Arc<dyn Fn(&'static str) + Send + Sync>,
+}
+
+impl Default for ShellExtensionSeams {
+    fn default() -> Self {
+        Self {
+            look: Arc::new(shell_extension::look_blocking),
+            switch_on: Arc::new(|uuid| {
+                std::thread::spawn(move || match shell_extension::enable_blocking(uuid) {
+                    shell_extension::Switched::On => {
+                        println!("dropterm: shell extension switched on ({uuid})");
+                    }
+                    shell_extension::Switched::Refused => eprintln!(
+                        "dropterm: the Shell did not switch the extension on: it does not know \
+                         {uuid} yet, which a login after the install changes"
+                    ),
+                    shell_extension::Switched::Unanswered(why) => eprintln!(
+                        "dropterm: could not ask the Shell to switch the extension on: {why}"
+                    ),
+                });
+            }),
+        }
+    }
+}
+
 /// The shell view: the shaped window's root. Owns the decision layer,
 /// the executor, and the live terminal pane (gpui-terminal Task 4:
 /// the pane replaced the scaffold's stand-in band — the drawer's
@@ -407,6 +445,17 @@ pub(crate) struct Shell {
     /// `boot` supplies the cell after construction, and a shell never
     /// handed one publishes nothing.
     served_placement: Option<Arc<Mutex<Placement>>>,
+    /// Where settings writes land. `None` is the real store; a test
+    /// names a directory of its own, so no test can touch a person's
+    /// config file.
+    settings_dir: Option<std::path::PathBuf>,
+    /// The one-time ask's two calls out of the process (gnome-extension
+    /// F9).
+    extension_ask: ShellExtensionSeams,
+    /// The ask's decisions, as the look's thread hands them over. The
+    /// tick drains them, so nothing the thread decides runs on that
+    /// thread.
+    extension_ask_decisions: Receiver<shell_extension::Decision>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
     /// by path — the drawer's own state shape.
@@ -1069,6 +1118,9 @@ impl Shell {
             focus_lost: false,
             phase,
             served_placement: None,
+            settings_dir: None,
+            extension_ask: ShellExtensionSeams::default(),
+            extension_ask_decisions: std::sync::mpsc::channel().1,
             images_panel,
             rail,
             panel_views: Vec::new(),
@@ -1241,6 +1293,76 @@ impl Shell {
     fn serve_placement(&mut self, placement: &Arc<Mutex<Placement>>) {
         self.served_placement = Some(Arc::clone(placement));
         self.publish_placement();
+    }
+
+    /// The three facts a cold boot already holds about the ask, as
+    /// `(verdict, asked, guide retired)`.
+    fn shell_extension_facts(&self) -> (Verdict, bool, bool) {
+        (
+            self.mode,
+            self.config.gnome_extension_asked,
+            self.config.onboarding_dismissed,
+        )
+    }
+
+    /// Arms the one-time ask (gnome-extension F9) and answers with the
+    /// whole body of the look's thread, when the boot needs one.
+    fn shell_extension_look_to_run(&mut self) -> Option<impl FnOnce() + Send + use<>> {
+        let (mode, asked, guide_retired) = self.shell_extension_facts();
+        if let Some(decided) =
+            shell_extension::settled_without_the_shell(mode, asked, guide_retired)
+        {
+            println!(
+                "dropterm: shell extension ask settled without the Shell: {}",
+                shell_extension_line(decided)
+            );
+            return None;
+        }
+        let (answered, decisions) = std::sync::mpsc::channel();
+        self.extension_ask_decisions = decisions;
+        let look = Arc::clone(&self.extension_ask.look);
+        Some(move || {
+            let (seen, version_matches) = look();
+            let decided =
+                shell_extension::ask_decision(mode, asked, guide_retired, seen, version_matches);
+            let _ = answered.send(decided);
+        })
+    }
+
+    /// One answer of the ask, as the shell acts on it.
+    pub(crate) fn answered_shell_extension_ask(&mut self, answer: crate::extension_ask::Answer) {
+        self.retire_shell_extension_ask();
+        if answer == crate::extension_ask::Answer::TurnOn {
+            (self.extension_ask.switch_on)(shell_extension::uuid());
+        }
+    }
+
+    /// Applies what the look's thread decided about the ask
+    /// (gnome-extension F9): the thread only decides, and the decision
+    /// is applied here, where a settings write and a queued window open
+    /// both have the context they need.
+    fn drain_extension_ask_decisions(&mut self, actions: &mut Vec<Action>) {
+        let decisions: Vec<_> = self.extension_ask_decisions.try_iter().collect();
+        for decision in decisions {
+            println!(
+                "dropterm: shell extension ask: {}",
+                shell_extension_line(decision)
+            );
+            match decision {
+                shell_extension::Decision::Ask => actions.push(Action::AskShellExtension),
+                shell_extension::Decision::Retire(_) => self.retire_shell_extension_ask(),
+                shell_extension::Decision::Skip(_) => {}
+            }
+        }
+    }
+
+    /// Retires the question by writing the key.
+    fn retire_shell_extension_ask(&mut self) {
+        // The shell's own copy flips at once, so nothing in this run
+        // consults the Shell about the question a second time; the
+        // file echo later confirms it from disk.
+        self.config.gnome_extension_asked = true;
+        self.write_settings(&dropterm::core::settings::PlannedWrite::GnomeExtensionAsked(true));
     }
 
     /// Publishes the config's placement for the served-state mirror,
@@ -1450,6 +1572,7 @@ impl Shell {
                 actions.push(Action::OpenAbout);
             }
         }
+        self.drain_extension_ask_decisions(&mut actions);
         // The window manager's close request (the plain strategy's X
         // button): the window's close hook queues it at whatever moment
         // it arrives, and it dispatches here so it rides the same
@@ -2356,6 +2479,27 @@ pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>)
     }
 }
 
+/// The cold-boot consultation about the GNOME Shell extension
+/// (gnome-extension F9). The three cheap facts are read off the shell
+/// first: a boot they settle ends here, with no thread and no window.
+/// Otherwise the look at the Shell runs on a thread of its own, in the
+/// `system_mode` watch's shape, and boot does not wait on it: the
+/// thread hands its decision to the tick, which applies it.
+pub(crate) fn maybe_ask_shell_extension_at_boot(cx: &mut App, shell: &Entity<Shell>) {
+    if let Some(look) = shell.update(cx, |shell, _| shell.shell_extension_look_to_run()) {
+        std::thread::spawn(look);
+    }
+}
+
+/// A decision about the ask in one line: the table's own words for a
+/// retire or a skip, and one of this module's for the ask itself.
+fn shell_extension_line(decision: shell_extension::Decision) -> &'static str {
+    match decision {
+        shell_extension::Decision::Ask => "the extension is off; asking",
+        shell_extension::Decision::Retire(line) | shell_extension::Decision::Skip(line) => line,
+    }
+}
+
 /// The Settings window's close watcher (settings-window SW3): the
 /// App's single-subscriber `on_window_closed` slot, so any later
 /// window-close need must go through this dispatcher. The reset runs
@@ -2717,6 +2861,19 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
                 println!(
                     "dropterm: settings window superseded by the show at +{}ms",
+                    shell.read(cx).boot.elapsed().as_millis()
+                );
+            }
+        }
+        Action::AskShellExtension => {
+            // The one-time ask about the GNOME Shell extension
+            // (gnome-extension F9), opened here like every window. A
+            // failed open logs and the daemon runs on; its buttons
+            // write the key and make the call, and the view reports
+            // and does nothing else.
+            if crate::extension_ask::open(cx, shell.clone()).is_some() {
+                println!(
+                    "dropterm: shell extension ask opened at +{}ms",
                     shell.read(cx).boot.elapsed().as_millis()
                 );
             }
@@ -4764,7 +4921,11 @@ impl Shell {
             key.key_name(),
             self.boot.elapsed().as_millis()
         );
-        if let Err(err) = write.persist(&dropterm::core::config::store::store_dir(), &self.config) {
+        let dir = self
+            .settings_dir
+            .clone()
+            .unwrap_or_else(dropterm::core::config::store::store_dir);
+        if let Err(err) = write.persist(&dir, &self.config) {
             eprintln!(
                 "dropterm: failed to persist settings write {}: {err}",
                 key.key_name()
@@ -7975,6 +8136,11 @@ pub(crate) fn boot(
     // no summon binding exists and the flow is not retired; a binding
     // through any path retires it.
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+    // The GNOME Shell extension ask (gnome-extension F9) follows the
+    // onboarding consultation: both read the shell at App level, and
+    // the two windows never open together. Boot does not wait on the
+    // Shell's answer; the tick applies it when it comes.
+    maybe_ask_shell_extension_at_boot(cx, &shell);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
     // come and go; the shell owns the machine and must not).
@@ -12520,5 +12686,331 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             !dir.0.join("plugins-settings.json").exists(),
             "no store file without an accepted write"
         );
+    }
+
+    // --- the one-time ask about the GNOME Shell extension (gnome-extension Task 8) ---
+
+    use dropterm::core::shell_extension::Seen;
+
+    /// A shell whose two calls for the ask are doubles, and whose
+    /// settings writes land in a directory of the test's own: the look
+    /// answers `seen`, and the switch-on records its uuids.
+    struct AskRig {
+        shell: Entity<Shell>,
+        store: ScratchDir,
+        switched_on: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl AskRig {
+        /// What the store says about the key: `None` while nothing was
+        /// written to it.
+        fn asked_in_the_store(&self) -> Option<bool> {
+            let path = self
+                .store
+                .0
+                .join(dropterm::core::config::store::SETTINGS_FILE);
+            dropterm::core::config::store::load::<DropTermConfig>(&path)
+                .map(|config| config.gnome_extension_asked)
+        }
+
+        /// The uuids the switch-on was asked for.
+        fn switched_on(&self) -> Vec<String> {
+            self.switched_on.lock().expect("switched-on lock").clone()
+        }
+
+        /// Whether one tick of the pump queues the ask's window.
+        fn queues_the_ask(&self, cx: &mut gpui::VisualTestContext) -> bool {
+            let pumped = cx.update(|_window, cx| self.shell.update(cx, Shell::pump));
+            pumped
+                .actions
+                .iter()
+                .any(|action| matches!(action, Action::AskShellExtension))
+        }
+
+        /// The next consultation, as `maybe_ask_shell_extension_at_boot`
+        /// sees it: `Some` while the boot still needs the Shell.
+        fn next_look(
+            &self,
+            cx: &mut gpui::VisualTestContext,
+        ) -> Option<impl FnOnce() + Send + use<>> {
+            cx.update(|_window, cx| {
+                self.shell
+                    .update(cx, |shell, _| shell.shell_extension_look_to_run())
+            })
+        }
+    }
+
+    fn ask_rig(
+        cx: &mut gpui::TestAppContext,
+        mode: Verdict,
+        asked: bool,
+        guide_retired: bool,
+        seen: Seen,
+        version_matches: Option<bool>,
+    ) -> (AskRig, &mut gpui::VisualTestContext) {
+        let config = DropTermConfig {
+            session_persistence_enabled: false,
+            gnome_extension_asked: asked,
+            onboarding_dismissed: guide_retired,
+            ..DropTermConfig::default()
+        };
+        let ((shell, _verbs, _tray, _phase), cx) = shell_with_verb_wire_in_mode(cx, config, mode);
+        let store = ScratchDir::new("extension-ask");
+        let switched_on = Arc::new(Mutex::new(Vec::new()));
+        let recording = Arc::clone(&switched_on);
+        let store_dir = store.0.clone();
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_dir = Some(store_dir);
+                shell.extension_ask = ShellExtensionSeams {
+                    look: Arc::new(move || (seen, version_matches)),
+                    switch_on: Arc::new(move |uuid| {
+                        recording
+                            .lock()
+                            .expect("switched-on lock")
+                            .push(uuid.to_string());
+                    }),
+                };
+            });
+        });
+        (
+            AskRig {
+                shell,
+                store,
+                switched_on,
+            },
+            cx,
+        )
+    }
+
+    /// The boot's consultation under cheap facts that settle it: no
+    /// look for a thread to run, no window action, nothing written.
+    fn assert_boot_settled_without_a_look(
+        cx: &mut gpui::TestAppContext,
+        mode: Verdict,
+        asked: bool,
+        guide_retired: bool,
+    ) {
+        let (rig, cx) = ask_rig(cx, mode, asked, guide_retired, Seen::State(2), Some(true));
+        assert!(
+            rig.next_look(cx).is_none(),
+            "the cheap facts settle the boot"
+        );
+
+        cx.update(|_window, cx| maybe_ask_shell_extension_at_boot(cx, &rig.shell));
+
+        assert!(!rig.queues_the_ask(cx), "no ask is queued");
+        assert_eq!(rig.asked_in_the_store(), None, "nothing is written");
+    }
+
+    #[gpui::test]
+    fn extension_ask_an_x11_boot_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
+        assert_boot_settled_without_a_look(cx, Verdict::X11Window, false, true);
+    }
+
+    #[gpui::test]
+    fn extension_ask_a_layer_shell_boot_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
+        assert_boot_settled_without_a_look(cx, Verdict::LayerShell, false, true);
+    }
+
+    #[gpui::test]
+    fn extension_ask_an_asked_key_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
+        assert_boot_settled_without_a_look(cx, Verdict::PlainWindow, true, true);
+    }
+
+    #[gpui::test]
+    fn extension_ask_an_unretired_guide_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
+        assert_boot_settled_without_a_look(cx, Verdict::PlainWindow, false, false);
+    }
+
+    #[gpui::test]
+    fn extension_ask_an_inactive_extension_queues_the_ask(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
+        let look = rig
+            .next_look(cx)
+            .expect("the boot needs the Shell's answer");
+
+        // The whole body of the look's thread, run on the test's thread.
+        look();
+
+        assert!(
+            rig.queues_the_ask(cx),
+            "an extension that is off is asked about"
+        );
+        assert_eq!(rig.asked_in_the_store(), None, "the ask writes nothing");
+        assert_eq!(rig.switched_on(), Vec::<String>::new());
+    }
+
+    #[gpui::test]
+    fn extension_ask_a_shell_that_did_not_answer_skips_the_ask(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, true, Seen::Absent, None);
+        rig.next_look(cx).expect("the boot asks the Shell")();
+
+        assert!(!rig.queues_the_ask(cx), "no Shell, no ask");
+        assert_eq!(rig.asked_in_the_store(), None, "and nothing is set");
+    }
+
+    #[gpui::test]
+    fn extension_ask_an_active_extension_retires_the_key_without_asking(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(1),
+            Some(true),
+        );
+        rig.next_look(cx).expect("the boot asks the Shell")();
+
+        assert!(
+            !rig.queues_the_ask(cx),
+            "an extension that is on is not asked about"
+        );
+        assert_eq!(rig.asked_in_the_store(), Some(true), "but the key is set");
+    }
+
+    #[gpui::test]
+    fn extension_ask_the_action_opens_the_ask_at_app_level(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
+        let before = cx.update(|_window, cx| cx.windows().len());
+
+        cx.update(|_window, cx| apply_action(cx, &rig.shell, Action::AskShellExtension));
+
+        assert_eq!(
+            cx.update(|_window, cx| cx.windows().len()),
+            before + 1,
+            "the action opens one window"
+        );
+    }
+
+    /// Opens the ask for real, over the rig's shell.
+    fn opened_ask(
+        rig: &AskRig,
+        cx: &mut gpui::VisualTestContext,
+    ) -> gpui::WindowHandle<crate::extension_ask::AskView> {
+        let (window, _view) = cx
+            .update(|_window, cx| crate::extension_ask::open(cx, rig.shell.clone()))
+            .expect("the ask opens headless");
+        cx.run_until_parked();
+        window
+    }
+
+    fn click(
+        window: gpui::WindowHandle<crate::extension_ask::AskView>,
+        button: &'static str,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        let mut ask = gpui::VisualTestContext::from_window(window.into(), cx);
+        let bounds = ask
+            .debug_bounds(button)
+            .unwrap_or_else(|| panic!("{button} rendered no button"));
+        ask.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn window_is_gone(
+        window: gpui::WindowHandle<crate::extension_ask::AskView>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> bool {
+        cx.update(|_window, cx| window.update(cx, |_, _, _| ()).is_err())
+    }
+
+    #[gpui::test]
+    fn extension_ask_turn_on_writes_the_key_and_switches_the_extension_on(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
+        let window = opened_ask(&rig, cx);
+
+        click(window, "extension-ask-turn-on", cx);
+
+        assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
+        assert_eq!(
+            rig.switched_on(),
+            vec![dropterm::core::shell_extension::uuid().to_string()],
+            "the switch-on ran once, with the uuid"
+        );
+        assert!(window_is_gone(window, cx), "the ask closed");
+        assert!(
+            rig.next_look(cx).is_none(),
+            "the question is not asked twice"
+        );
+    }
+
+    #[gpui::test]
+    fn extension_ask_not_now_writes_the_key_and_switches_nothing_on(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
+        let window = opened_ask(&rig, cx);
+
+        click(window, "extension-ask-not-now", cx);
+
+        assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
+        assert_eq!(
+            rig.switched_on(),
+            Vec::<String>::new(),
+            "nothing is switched on"
+        );
+        assert!(window_is_gone(window, cx), "the ask closed");
+        assert!(
+            rig.next_look(cx).is_none(),
+            "the question is not asked twice"
+        );
+    }
+
+    #[gpui::test]
+    fn extension_ask_the_compositors_close_gesture_sets_nothing(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
+        let window = opened_ask(&rig, cx);
+
+        // The test platform's `simulate_close` runs a window's
+        // should-close hook and nothing else: `false` means the ask
+        // arms none, so the compositor's close simply removes it.
+        let hooked = gpui::VisualTestContext::from_window(window.into(), cx).simulate_close();
+
+        assert!(!hooked, "the ask arms no close hook");
+        assert_eq!(rig.asked_in_the_store(), None, "no key is written");
+        assert_eq!(
+            rig.switched_on(),
+            Vec::<String>::new(),
+            "nothing is switched on"
+        );
+        assert!(rig.next_look(cx).is_some(), "so the next start asks again");
     }
 }
