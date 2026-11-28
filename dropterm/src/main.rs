@@ -546,6 +546,198 @@ mod tests {
         );
     }
 
+    // --- the GNOME Shell extension's words (gnome-extension Task 5) ---
+    //
+    // The extension is a separate program that reads DropTerm's words
+    // off the bus and matches its window by title. Those words live in
+    // three files under gnome-extension/; the pins below hold them to
+    // the binary's own constants, so the two sides cannot drift apart
+    // unnoticed.
+
+    /// A file of the extension's tree, beside the workspace root.
+    fn extension_file(name: &str) -> String {
+        let path = format!("{}/../gnome-extension/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    /// The one object literal of `contract.js`, member by member. The
+    /// file is read by its shape: the text between its first brace and
+    /// its last, one `key: 'value',` a line. Any other shape fails
+    /// here, by design.
+    fn extension_contract() -> std::collections::HashMap<String, String> {
+        let text = extension_file("contract.js");
+        let open = text.find('{').expect("contract.js opens an object literal");
+        let close = text
+            .rfind('}')
+            .expect("contract.js closes an object literal");
+        text[open + 1..close]
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                let member = line.strip_suffix(',').unwrap_or(line);
+                let (key, value) = member.split_once(": '").unwrap_or_else(|| {
+                    panic!("contract.js: a member reads `key: 'value',`, found {line:?}")
+                });
+                let value = value.strip_suffix('\'').unwrap_or_else(|| {
+                    panic!("contract.js: a value closes its quote, found {line:?}")
+                });
+                (key.to_string(), value.to_string())
+            })
+            .collect()
+    }
+
+    /// `metadata.json`, parsed.
+    fn extension_metadata() -> serde_json::Value {
+        serde_json::from_str(&extension_file("metadata.json")).expect("metadata.json parses")
+    }
+
+    /// The object path a bus name is served at: the name's dots become
+    /// slashes, under a leading slash.
+    fn slash_form(bus_name: &str) -> String {
+        format!("/{}", bus_name.replace('.', "/"))
+    }
+
+    /// Both identities as this build names them, as `(bus name, object
+    /// path)`: the release app, then its `.Dev` twin. Whichever feature
+    /// set is on, the active one is the crate's own constant.
+    fn extension_identities() -> [(String, String); 2] {
+        let active = dropterm::core::APP_ID;
+        let (release, dev) = if cfg!(feature = "dev-identity") {
+            let release = active
+                .strip_suffix(".Dev")
+                .expect("the dev identity is the release one with a `.Dev` suffix");
+            (release.to_string(), active.to_string())
+        } else {
+            (active.to_string(), format!("{active}.Dev"))
+        };
+        [
+            (release.clone(), slash_form(&release)),
+            (dev.clone(), slash_form(&dev)),
+        ]
+    }
+
+    #[test]
+    fn extension_contract_carries_exactly_the_six_words() {
+        let contract = extension_contract();
+        let mut keys: Vec<&str> = contract.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "appId",
+                "devAppId",
+                "devObjectPath",
+                "interface",
+                "objectPath",
+                "terminalTitle",
+            ]
+        );
+    }
+
+    #[test]
+    fn extension_contract_pins_both_identities_to_the_binary() {
+        let contract = extension_contract();
+        let [(release, release_path), (dev, dev_path)] = extension_identities();
+
+        assert_eq!(contract["appId"], release, "the release bus name");
+        assert_eq!(contract["devAppId"], dev, "the dev bus name");
+        assert_eq!(
+            contract["objectPath"], release_path,
+            "the release object path"
+        );
+        assert_eq!(contract["devObjectPath"], dev_path, "the dev object path");
+        // The active identity's path is the served one, under whichever
+        // feature set this leg runs.
+        let served = dropterm::core::dbus_state::OBJECT_PATH;
+        if cfg!(feature = "dev-identity") {
+            assert_eq!(contract["devObjectPath"], served);
+        } else {
+            assert_eq!(contract["objectPath"], served);
+        }
+    }
+
+    #[test]
+    fn extension_contract_pins_the_interface_and_the_terminal_title() {
+        let contract = extension_contract();
+
+        assert_eq!(contract["interface"], dropterm::core::dbus_state::INTERFACE);
+        assert_eq!(
+            contract["terminalTitle"],
+            crate::executor::TERMINAL_WINDOW_TITLE,
+            "the extension matches the terminal window by this title"
+        );
+    }
+
+    #[test]
+    fn extension_contract_metadata_carries_the_five_keys() {
+        let metadata = extension_metadata();
+        let mut keys: Vec<&str> = metadata
+            .as_object()
+            .expect("metadata.json is an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "description",
+                "name",
+                "shell-version",
+                "uuid",
+                "version-name"
+            ]
+        );
+    }
+
+    #[test]
+    fn extension_contract_metadata_pins_the_uuid() {
+        let metadata = extension_metadata();
+        let uuid = metadata["uuid"].as_str().expect("uuid is a string");
+
+        assert_eq!(uuid, "dropterm@l1br3-io.github.io");
+        // The Shell enforces no charset of its own. This is the
+        // published rule (gjs.guide, Anatomy of an Extension): two
+        // non-empty parts around one `@`, each of letters, digits,
+        // period, underscore, and hyphen.
+        let (id, namespace) = uuid.split_once('@').expect("the uuid reads `id@namespace`");
+        for part in [id, namespace] {
+            assert!(!part.is_empty(), "a part of the uuid is empty");
+            assert!(
+                part.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
+                "{part} carries a character outside letters, digits, period, underscore, and hyphen"
+            );
+        }
+    }
+
+    #[test]
+    fn extension_contract_metadata_pins_the_shell_version_and_the_version_name() {
+        let metadata = extension_metadata();
+
+        assert_eq!(metadata["shell-version"], serde_json::json!(["48"]));
+        let version_name = metadata["version-name"]
+            .as_str()
+            .expect("version-name is a string");
+        assert_eq!(
+            version_name,
+            env!("CARGO_PKG_VERSION"),
+            "the version the Shell reports is compared after an in-place upgrade"
+        );
+        // The Shell's rule for the field (same page): 1 to 16
+        // characters of letters, digits, space, and period, with at
+        // least one letter or digit.
+        assert!(
+            (1..=16).contains(&version_name.len())
+                && version_name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " .".contains(c))
+                && version_name.chars().any(|c| c.is_ascii_alphanumeric()),
+            "{version_name:?} is not a version the Shell accepts"
+        );
+    }
+
     /// Every `(package, version)` pair in this crate's normal
     /// dependency graph, deduplicated — `cargo tree --prefix none`
     /// emits one `name vX.Y.Z (source)` per node.

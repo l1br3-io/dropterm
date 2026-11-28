@@ -760,6 +760,11 @@ fn configured_size(geometry: Geometry, output: (u32, u32)) -> (u32, u32) {
     (width.unwrap_or(output.0), height_px)
 }
 
+/// The title the plain window opens with. The GNOME Shell extension
+/// finds that window by it, beside the app id and the pid, and a pin
+/// in `main.rs` holds `gnome-extension/contract.js` to this constant.
+pub(crate) const TERMINAL_WINDOW_TITLE: &str = "DropTerm";
+
 /// The plain strategy's window options: a `WindowKind::Normal`
 /// toplevel at `size`, which [`GpuiExecutor::plain_open_size`] picks.
 /// The placement vocabulary (anchor, margins, layer, zone,
@@ -778,7 +783,7 @@ fn configured_size(geometry: Geometry, output: (u32, u32)) -> (u32, u32) {
 pub(crate) fn plain_window_options(size: (u32, u32)) -> WindowOptions {
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("DropTerm".into()),
+            title: Some(TERMINAL_WINDOW_TITLE.into()),
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Server),
