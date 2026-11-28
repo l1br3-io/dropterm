@@ -255,13 +255,15 @@ pub struct LaidRow {
 }
 
 /// One laid entry of a view's rows (panel-controls spec): a text row,
-/// the press target, or a field, laid as the answer gave it. A field
-/// composes no runs and carries no press id: it is no button, and its
-/// events name it by its own id.
+/// the press target, a field, or a chip, laid as the answer gave it.
+/// A field composes no runs and carries no press id: it is no button,
+/// and its events name it by its own id. A chip is the same: it is no
+/// row-press target, and a band paints it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LaidItem {
     Row(LaidRow),
     Field(dropterm::core::slots::PanelField),
+    Chip(dropterm::core::slots::PanelChip),
 }
 
 /// The right rail's live state (panel-slot): the registry's sync rows
@@ -388,7 +390,7 @@ impl PanelRail {
                         view: view.id.as_str(),
                         field,
                     }),
-                    PanelItem::Row(_) => None,
+                    PanelItem::Row(_) | PanelItem::Chip(_) => None,
                 }))
             })
             .flatten()
@@ -414,7 +416,7 @@ impl PanelRail {
             .iter()
             .filter_map(|item| match item {
                 PanelItem::Field(field) => Some(field.field.as_str()),
-                PanelItem::Row(_) => None,
+                PanelItem::Row(_) | PanelItem::Chip(_) => None,
             })
             .collect();
         let current = fields.iter().position(|id| *id == field)?;
@@ -478,6 +480,7 @@ impl PanelRail {
                             style: row.style.clone(),
                         }),
                         PanelItem::Field(field) => LaidItem::Field(field.clone()),
+                        PanelItem::Chip(chip) => LaidItem::Chip(chip.clone()),
                     })
                     .collect();
                 Some(PanelSectionVm {
@@ -714,7 +717,7 @@ mod rail_tests {
     fn text_row(item: &LaidItem) -> &LaidRow {
         match item {
             LaidItem::Row(row) => row,
-            LaidItem::Field(_) => panic!("the entry is a text row"),
+            LaidItem::Field(_) | LaidItem::Chip(_) => panic!("the entry is a text row"),
         }
     }
 
@@ -812,6 +815,124 @@ mod rail_tests {
         );
         assert_eq!(alpha.runs[0].text, "alpha");
         assert_eq!(bravo.runs[0].text, "bravo");
+    }
+
+    // --- the chip entries in the lay (panel-bands, PB1) ---
+
+    /// A chip row as a bare answer carries it: its text, no spans.
+    fn chip_item(id: &str, text: &str) -> PanelItem {
+        PanelItem::Chip(dropterm::core::slots::PanelChip {
+            chip: id.to_owned(),
+            text: Some(text.to_owned()),
+            spans: None,
+            badge: None,
+            tip: None,
+            class: None,
+            copy: None,
+            action: None,
+        })
+    }
+
+    /// The laid chip's id and label, or `None` for any other entry.
+    fn chip_of(item: &LaidItem) -> Option<(&str, &str)> {
+        match item {
+            LaidItem::Chip(chip) => Some((chip.chip.as_str(), chip.text.as_deref()?)),
+            _ => None,
+        }
+    }
+
+    /// The lay keeps a chip where the answer had it, as its own entry
+    /// with no press id, and the positional press ids count it: a
+    /// chip takes a place, the field's rule.
+    #[test]
+    fn the_lay_keeps_a_chip_where_the_answer_had_it_and_counts_it_in_the_press_ids() {
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![view("chips")]);
+        let token = rail
+            .requery_due(std::time::Instant::now())
+            .expect("the boot ask");
+        rail.apply_reply(
+            token,
+            false,
+            vec![PanelAnswerRow {
+                id: "chips".to_owned(),
+                content: Some(PanelContent::Rows {
+                    rows: vec![
+                        chip_item("clock", "12:30"),
+                        text_item("alpha", None),
+                        chip_item("cwd", "~"),
+                        text_item("bravo", None),
+                    ],
+                }),
+            }],
+        );
+        let laid = rail.sections_laid(&dropterm::core::style_engine::StyleSet::default());
+        let [section] = laid.as_slice() else {
+            panic!("one section: {laid:?}");
+        };
+        assert_eq!(
+            section.rows.len(),
+            4,
+            "one entry per answer row, in its order"
+        );
+        let [clock, alpha, cwd, bravo] = section.rows.as_slice() else {
+            panic!("four entries: {:?}", section.rows);
+        };
+        assert_eq!(
+            (chip_of(clock), chip_of(cwd)),
+            (Some(("clock", "12:30")), Some(("cwd", "~"))),
+            "each chip lays as the answer gave it: no runs, no press id"
+        );
+        let (LaidItem::Row(alpha), LaidItem::Row(bravo)) = (alpha, bravo) else {
+            panic!("the second and fourth entries are text rows");
+        };
+        assert_eq!(
+            (alpha.press_id.as_str(), bravo.press_id.as_str()),
+            ("1", "3"),
+            "each chip takes a place in the positional ids, so a text row after a chip \
+             numbers as the entry it is"
+        );
+        assert_eq!(alpha.runs[0].text, "alpha");
+        assert_eq!(bravo.runs[0].text, "bravo");
+    }
+
+    /// A chip is no field to the field walk and to Tab: the walk names
+    /// the fields alone, Tab steps over a chip, and a chip's id is no
+    /// field's.
+    #[test]
+    fn a_chip_is_no_field_to_the_walk_and_to_tab() {
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![view("search")]);
+        let token = rail
+            .requery_due(std::time::Instant::now())
+            .expect("the boot ask");
+        rail.apply_reply(
+            token,
+            false,
+            vec![PanelAnswerRow {
+                id: "search".to_owned(),
+                content: Some(PanelContent::Rows {
+                    rows: vec![
+                        field_item("q", "Filter…"),
+                        chip_item("clock", "12:30"),
+                        field_item("go", "Jump to a number"),
+                    ],
+                }),
+            }],
+        );
+        let walked: Vec<(&str, &str)> = rail
+            .fields()
+            .iter()
+            .map(|field| (field.view, field.field.field.as_str()))
+            .collect();
+        assert_eq!(walked, [("search", "q"), ("search", "go")]);
+        assert_eq!(rail.tab_neighbour("search", "q", false), Some("go"));
+        assert_eq!(rail.tab_neighbour("search", "go", true), Some("q"));
+        assert_eq!(
+            rail.tab_neighbour("search", "clock", false),
+            None,
+            "a chip's id is no field's"
+        );
     }
 
     /// Tab's order and wrap (panel-controls): a view's fields in row

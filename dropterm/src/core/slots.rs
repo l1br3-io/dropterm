@@ -818,13 +818,56 @@ pub struct PanelField {
     pub set: Option<u64>,
 }
 
-/// One entry of a view's `rows` list: a text row (the button), or a
-/// field. Untagged on the wire like [`PanelContent`]. The two are
-/// told apart at the parse by the `field` key, never by serde: a row
-/// table carrying it takes its own closed keyset.
+/// One chip of a view's answer (panel-bands spec): a drawn status
+/// item, addressed by its id inside its view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PanelChip {
+    /// The chip's id: the press event's `element_id`. Non-empty,
+    /// unique inside the view.
+    pub chip: String,
+    /// The label: plain text, or spans with classes (the row's
+    /// existing shape). Exactly one of the two stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spans: Option<Vec<Span>>,
+    /// A small trailing label (a count, a state word).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// The hover tip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<String>,
+    /// The style hook: the `chip` element's class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// Clicking copies this value in the shell, with no event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
+    /// Clicking runs this host action in the shell, with no event.
+    /// At most one of `copy` and `action` stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<ChipAction>,
+}
+
+/// What a chip's click does in the shell (panel-bands spec): a
+/// closed set, one word today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChipAction {
+    ScrollToBottom,
+}
+
+/// One entry of a view's `rows` list: a text row (the button), a
+/// field, or a chip. Untagged on the wire like [`PanelContent`]. The
+/// three are told apart at the parse by the `field` and `chip` keys,
+/// never by serde: a row table carrying either takes its own closed
+/// keyset. The chip stands first because untagged serde tries the
+/// variants in order, and a chip labelled by `spans` has a text
+/// row's shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PanelItem {
+    Chip(PanelChip),
     Row(PanelRow),
     Field(PanelField),
 }
@@ -864,6 +907,17 @@ pub enum PanelError {
     LoneFieldKey(&'static str),
     /// A row span failed the slot contract's own rules.
     Body(SlotError),
+    /// A chip's id was the empty string.
+    EmptyChipId,
+    /// Two chips of one view shared an id — their presses would be
+    /// ambiguous.
+    DuplicateChipId(String),
+    /// A chip carried both `text` and `spans`, or neither.
+    ChipLabel,
+    /// A chip carried both `copy` and `action`: a click does one.
+    ChipClick,
+    /// A chip's `action` named a word outside the closed set.
+    UnknownChipAction(String),
 }
 
 impl std::fmt::Display for PanelError {
@@ -879,6 +933,16 @@ impl std::fmt::Display for PanelError {
                 "a field's '{key}' key stands alone: 'value' and 'set' travel together"
             ),
             PanelError::Body(error) => write!(f, "a row: {error}"),
+            PanelError::EmptyChipId => write!(f, "a chip's id is empty"),
+            PanelError::DuplicateChipId(id) => write!(f, "two chips share the id '{id}'"),
+            PanelError::ChipLabel => {
+                write!(f, "a chip needs exactly one of 'text' and 'spans'")
+            }
+            PanelError::ChipClick => write!(
+                f,
+                "a chip's 'copy' and 'action' stand together; a click does one"
+            ),
+            PanelError::UnknownChipAction(word) => write!(f, "unknown chip action '{word}'"),
         }
     }
 }
@@ -915,8 +979,18 @@ pub fn parse_panel_content(
     let mut parsed = Vec::with_capacity(rows.len());
     let mut seen = std::collections::HashSet::new();
     let mut seen_fields = std::collections::HashSet::new();
+    let mut seen_chips = std::collections::HashSet::new();
     for row in rows {
         let map = row.as_object().ok_or(PanelError::WrongType("row"))?;
+        if map.contains_key("chip") {
+            // A chip row: its own keyset, its own refusals.
+            let chip = parse_chip(map, drops)?;
+            if !seen_chips.insert(chip.chip.clone()) {
+                return Err(PanelError::DuplicateChipId(chip.chip));
+            }
+            parsed.push(PanelItem::Chip(chip));
+            continue;
+        }
         if map.contains_key("field") {
             // A field row: its own keyset, its own refusals.
             let field = parse_field(map)?;
@@ -1021,15 +1095,8 @@ fn parse_field(map: &serde_json::Map<String, serde_json::Value>) -> Result<Panel
     if field.is_empty() {
         return Err(PanelError::EmptyFieldId);
     }
-    let string_key = |key: &'static str| match map.get(key) {
-        Some(raw) => raw
-            .as_str()
-            .map(|text| Some(text.to_owned()))
-            .ok_or(PanelError::WrongType(key)),
-        None => Ok(None),
-    };
-    let placeholder = string_key("placeholder")?;
-    let value = string_key("value")?;
+    let placeholder = string_key(map, "placeholder")?;
+    let value = string_key(map, "value")?;
     let set = match map.get("set") {
         Some(raw) => Some(raw.as_u64().ok_or(PanelError::WrongType("set"))?),
         None => None,
@@ -1049,6 +1116,86 @@ fn parse_field(map: &serde_json::Map<String, serde_json::Value>) -> Result<Panel
     })
 }
 
+/// An optional string key of a row's closed keyset: its text when it
+/// stands, `None` when it is absent, and the key's own type error when
+/// it stands as anything but a string.
+fn string_key(
+    map: &serde_json::Map<String, serde_json::Value>,
+    key: &'static str,
+) -> Result<Option<String>, PanelError> {
+    match map.get(key) {
+        Some(raw) => raw
+            .as_str()
+            .map(|text| Some(text.to_owned()))
+            .ok_or(PanelError::WrongType(key)),
+        None => Ok(None),
+    }
+}
+
+/// A chip row's closed keyset (panel-bands spec): the label is
+/// `text` or `spans`, and a text row's other keys are not a chip's.
+const CHIP_KEYS: [&str; 8] = [
+    "chip", "text", "spans", "badge", "tip", "class", "copy", "action",
+];
+
+/// Parse one chip row (panel-bands spec): `chip` a non-empty string,
+/// exactly one of `text` and `spans` as the label, the four text keys
+/// strings when they stand, `action` a word of the closed set, and
+/// `copy` and `action` never together. The removed styling keys'
+/// leniency is a text row's alone: a chip's keyset is closed. Each
+/// refusal is typed, so the caller's one line names the script's bug
+/// and the whole answer is rejected.
+fn parse_chip(
+    map: &serde_json::Map<String, serde_json::Value>,
+    drops: &mut Vec<String>,
+) -> Result<PanelChip, PanelError> {
+    for key in map.keys() {
+        if !CHIP_KEYS.contains(&key.as_str()) {
+            return Err(PanelError::UnknownKey(key.clone()));
+        }
+    }
+    let chip = map
+        .get("chip")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(PanelError::WrongType("chip"))?
+        .to_owned();
+    if chip.is_empty() {
+        return Err(PanelError::EmptyChipId);
+    }
+    let text = string_key(map, "text")?;
+    if text.is_some() == map.contains_key("spans") {
+        return Err(PanelError::ChipLabel);
+    }
+    let spans = match map.get("spans") {
+        Some(raw) => Some(parse_spans(raw, drops).map_err(PanelError::Body)?),
+        None => None,
+    };
+    let badge = string_key(map, "badge")?;
+    let tip = string_key(map, "tip")?;
+    let class = string_key(map, "class")?;
+    let copy = string_key(map, "copy")?;
+    let action = match map.get("action") {
+        Some(raw) => Some(match raw.as_str().ok_or(PanelError::WrongType("action"))? {
+            "scroll_to_bottom" => ChipAction::ScrollToBottom,
+            word => return Err(PanelError::UnknownChipAction(word.to_owned())),
+        }),
+        None => None,
+    };
+    if copy.is_some() && action.is_some() {
+        return Err(PanelError::ChipClick);
+    }
+    Ok(PanelChip {
+        chip,
+        text,
+        spans,
+        badge,
+        tip,
+        class,
+        copy,
+        action,
+    })
+}
+
 /// One interactive slot's report, riding [`SLOT_EVENT`] over the bus:
 /// which surface's slot, which element inside its content, which
 /// interaction. The payload's four keys are closed — a handler
@@ -1056,7 +1203,8 @@ fn parse_field(map: &serde_json::Map<String, serde_json::Value>) -> Result<Panel
 /// this module's event-path test). A dialog's answer adds up to two
 /// optional keys. No other event carries `request_id`; a panel
 /// field's `input:change` and `input:submit` carry `value` (the
-/// second event-path test).
+/// second event-path test), and a panel chip's `chip:press` carries
+/// neither.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotEvent {
     /// The slot surface that produced the event (`"status"`,
@@ -2256,7 +2404,7 @@ end)";
     fn text_row(item: &PanelItem) -> &PanelRow {
         match item {
             PanelItem::Row(row) => row,
-            PanelItem::Field(_) => panic!("the entry is a text row"),
+            PanelItem::Field(_) | PanelItem::Chip(_) => panic!("the entry is a text row"),
         }
     }
 
@@ -2488,6 +2636,7 @@ end)";
             .map(|item| match item {
                 PanelItem::Row(row) => format!("row {:?}", row.id),
                 PanelItem::Field(field) => format!("field {}", field.field),
+                PanelItem::Chip(chip) => format!("chip {}", chip.chip),
             })
             .collect();
         assert_eq!(
@@ -2579,6 +2728,189 @@ end)";
         let back: PanelContent =
             serde_json::from_slice(&serde_json::to_vec(&content).expect("serializes"))
                 .expect("round-trips");
+        assert_eq!(back, content);
+    }
+
+    // --- the chip row (panel-bands, PB1) ---
+
+    /// A chip with plain text and every optional key but `action`,
+    /// which never stands beside `copy`.
+    #[test]
+    fn a_chip_row_parses_with_its_keys() {
+        let mut drops = Vec::new();
+        let content = parse_panel_content(
+            &json!({
+                "rows": [{
+                    "chip": "clock",
+                    "text": "◷ 12:30",
+                    "badge": "utc",
+                    "tip": "Click to copy",
+                    "class": "clock",
+                    "copy": "12:30",
+                }],
+            }),
+            &mut drops,
+        )
+        .expect("a chip row parses");
+        assert!(drops.is_empty(), "a chip row costs no line: {drops:?}");
+        let PanelContent::Rows { rows } = content else {
+            panic!("a rows table parses as Rows");
+        };
+        assert_eq!(
+            rows,
+            [PanelItem::Chip(PanelChip {
+                chip: "clock".to_owned(),
+                text: Some("◷ 12:30".to_owned()),
+                spans: None,
+                badge: Some("utc".to_owned()),
+                tip: Some("Click to copy".to_owned()),
+                class: Some("clock".to_owned()),
+                copy: Some("12:30".to_owned()),
+                action: None,
+            })]
+        );
+    }
+
+    /// A chip labelled by spans may carry the one shell action in
+    /// place of a copy value.
+    #[test]
+    fn a_chip_takes_spans_and_the_shell_action() {
+        let content = parse_panel_content(
+            &json!({
+                "rows": [{
+                    "chip": "scrolled",
+                    "spans": [{ "text": "↑", "class": "chip-arrow" }, { "text": " 12" }],
+                    "tip": "Scrolled back 12 lines",
+                    "action": "scroll_to_bottom",
+                }],
+            }),
+            &mut Vec::new(),
+        )
+        .expect("a chip row parses");
+        let PanelContent::Rows { rows } = content else {
+            panic!("a rows table parses as Rows");
+        };
+        assert_eq!(
+            rows,
+            [PanelItem::Chip(PanelChip {
+                chip: "scrolled".to_owned(),
+                text: None,
+                spans: Some(vec![
+                    Span {
+                        text: "↑".to_owned(),
+                        class: Some("chip-arrow".to_owned()),
+                        id: None,
+                        style: Vec::new(),
+                    },
+                    Span {
+                        text: " 12".to_owned(),
+                        class: None,
+                        id: None,
+                        style: Vec::new(),
+                    },
+                ]),
+                badge: None,
+                tip: Some("Scrolled back 12 lines".to_owned()),
+                class: None,
+                copy: None,
+                action: Some(ChipAction::ScrollToBottom),
+            })]
+        );
+    }
+
+    /// Every bad chip shape is its typed error, and the whole answer
+    /// is rejected.
+    #[test]
+    fn every_chip_bad_shape_yields_its_typed_error() {
+        let error = |row: serde_json::Value| {
+            parse_panel_content(&json!({ "rows": [row] }), &mut Vec::new())
+                .expect_err("a bad chip row rejects the whole answer")
+        };
+        // `chip` itself: a string, and not empty.
+        assert_eq!(
+            error(json!({ "chip": 3, "text": "x" })),
+            PanelError::WrongType("chip")
+        );
+        assert_eq!(
+            error(json!({ "chip": "", "text": "x" })),
+            PanelError::EmptyChipId
+        );
+        // The label: exactly one of `text` and `spans`.
+        assert_eq!(error(json!({ "chip": "c" })), PanelError::ChipLabel);
+        assert_eq!(
+            error(json!({ "chip": "c", "text": "x", "spans": [] })),
+            PanelError::ChipLabel
+        );
+        assert_eq!(
+            error(json!({ "chip": "c", "spans": "x" })),
+            PanelError::Body(SlotError::WrongType("spans"))
+        );
+        // The four text keys.
+        for key in ["badge", "tip", "class", "copy"] {
+            let mut row = json!({ "chip": "c", "text": "x" });
+            row[key] = json!(3);
+            assert_eq!(error(row), PanelError::WrongType(key), "for {key}");
+        }
+        // `action`: the closed set, one word today.
+        assert_eq!(
+            error(json!({ "chip": "c", "text": "x", "action": 3 })),
+            PanelError::WrongType("action")
+        );
+        assert_eq!(
+            error(json!({ "chip": "c", "text": "x", "action": "run" })),
+            PanelError::UnknownChipAction("run".to_owned())
+        );
+        assert_eq!(
+            error(json!({ "chip": "c", "text": "x", "copy": "y", "action": "scroll_to_bottom" })),
+            PanelError::ChipClick
+        );
+        // A key of the other kinds is unknown, and the removed styling
+        // keys' leniency is a text row's alone.
+        for key in ["id", "field", "style", "color", "icon"] {
+            let mut row = json!({ "chip": "c", "text": "x" });
+            row[key] = json!("x");
+            assert_eq!(
+                error(row),
+                PanelError::UnknownKey(key.to_owned()),
+                "for {key}"
+            );
+        }
+        // Two chips of one view sharing an id.
+        assert_eq!(
+            parse_panel_content(
+                &json!({ "rows": [{ "chip": "c", "text": "x" }, { "text": "row" }, { "chip": "c", "text": "y" }] }),
+                &mut Vec::new(),
+            )
+            .expect_err("two chips share an id"),
+            PanelError::DuplicateChipId("c".to_owned())
+        );
+    }
+
+    /// A rows answer carrying a chip crosses the wire and comes back
+    /// as itself: a chip labelled by `spans` must not read as a text
+    /// row on the way back.
+    #[test]
+    fn a_rows_answer_carrying_a_chip_round_trips_through_serde() {
+        let content = parse_panel_content(
+            &json!({
+                "rows": [
+                    { "chip": "clock", "spans": [{ "text": "◷ 12:30" }], "badge": "utc" },
+                    { "id": 2, "text": "row" },
+                    { "chip": "jump", "text": "↑", "action": "scroll_to_bottom" },
+                    { "field": "q", "placeholder": "Filter…" },
+                ],
+            }),
+            &mut Vec::new(),
+        )
+        .expect("parses");
+        let wire = serde_json::to_vec(&content).expect("serializes");
+        let value: serde_json::Value = serde_json::from_slice(&wire).expect("is JSON");
+        assert_eq!(
+            value["rows"][0],
+            json!({ "chip": "clock", "spans": [{ "text": "◷ 12:30" }], "badge": "utc" }),
+            "an absent key is absent on the wire"
+        );
+        let back: PanelContent = serde_json::from_slice(&wire).expect("round-trips");
         assert_eq!(back, content);
     }
 
@@ -3244,6 +3576,7 @@ end)";
                     .map(|span| span.text.as_str())
                     .collect::<String>()
             ),
+            PanelItem::Chip(chip) => format!("chip {}", chip.text.as_deref().unwrap_or_default()),
         }
     }
 

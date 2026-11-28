@@ -7131,6 +7131,7 @@ end)
                     field.field, field.value, field.set
                 ),
                 PanelItem::Row(row) => format!("row {} id={:?}", row.spans[0].text, row.id),
+                PanelItem::Chip(chip) => format!("chip {}", chip.chip),
             })
             .collect()
     }
