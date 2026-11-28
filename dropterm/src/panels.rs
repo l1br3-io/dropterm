@@ -222,18 +222,18 @@ mod tests {
 // --- the rail's ask/drain state (panel-slot, PS2) ---
 
 use dropterm::core::lua_host::{PanelAnswerRow, PanelViewRow};
-use dropterm::core::slots::PanelContent;
+use dropterm::core::slots::{PanelContent, PanelItem};
 use std::collections::HashMap;
 
 /// One laid section of the rail's view (panel-slot): the view's id,
-/// its title, and its rows — each row's painted runs with the
+/// its title, and its rows — each text row's painted runs with the
 /// element id its press carries (the script-named `id`, else the
-/// positional index as a string).
+/// positional index as a string), each field as the answer gave it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelSectionVm {
     pub id: String,
     pub title: String,
-    pub rows: Vec<LaidRow>,
+    pub rows: Vec<LaidItem>,
 }
 
 /// One laid row (panel-slot, style-engine SE4): the composed runs
@@ -251,6 +251,16 @@ pub struct LaidRow {
     pub id: Option<u32>,
     /// The row's inline declarations.
     pub style: Vec<dropterm::core::style_engine::Declaration>,
+}
+
+/// One laid entry of a view's rows (panel-controls spec): a text row,
+/// the press target, or a field, laid as the answer gave it. A field
+/// composes no runs and carries no press id: it is no button, and its
+/// events name it by its own id.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LaidItem {
+    Row(LaidRow),
+    Field(dropterm::core::slots::PanelField),
 }
 
 /// The right rail's live state (panel-slot): the registry's sync rows
@@ -380,37 +390,36 @@ impl PanelRail {
                         return Some(PanelSectionVm {
                             id: view.id.clone(),
                             title: view.title.clone(),
-                            rows: vec![LaidRow {
+                            rows: vec![LaidItem::Row(LaidRow {
                                 press_id: String::new(),
                                 runs,
                                 class: None,
                                 id: None,
                                 style: Vec::new(),
-                            }],
+                            })],
                         });
                     }
                 };
                 let laid = rows
                     .iter()
                     .enumerate()
-                    .map(|(index, row)| {
-                        let press_id = row
-                            .id
-                            .map_or_else(|| index.to_string(), |id| id.to_string());
-                        let runs = dropterm::core::status::script_runs(
-                            &dropterm::core::slots::SlotContent::Styled {
-                                spans: row.spans.clone(),
-                            },
-                            engine,
-                            None,
-                        );
-                        LaidRow {
-                            press_id,
-                            runs,
+                    .map(|(index, item)| match item {
+                        PanelItem::Row(row) => LaidItem::Row(LaidRow {
+                            press_id: row
+                                .id
+                                .map_or_else(|| index.to_string(), |id| id.to_string()),
+                            runs: dropterm::core::status::script_runs(
+                                &dropterm::core::slots::SlotContent::Styled {
+                                    spans: row.spans.clone(),
+                                },
+                                engine,
+                                None,
+                            ),
                             class: row.class.clone(),
                             id: row.id,
                             style: row.style.clone(),
-                        }
+                        }),
+                        PanelItem::Field(field) => LaidItem::Field(field.clone()),
                     })
                     .collect();
                 Some(PanelSectionVm {
@@ -426,6 +435,7 @@ impl PanelRail {
 #[cfg(test)]
 mod rail_tests {
     use super::*;
+    use dropterm::core::slots::{PanelField, Span};
 
     fn view(id: &str) -> PanelViewRow {
         PanelViewRow {
@@ -513,7 +523,7 @@ mod rail_tests {
         assert_eq!(laid.len(), 1);
         assert_eq!(laid[0].id, "tasks");
         assert_eq!(laid[0].rows.len(), 1);
-        assert_eq!(laid[0].rows[0].runs[0].text, "three tasks");
+        assert_eq!(text_row(&laid[0].rows[0]).runs[0].text, "three tasks");
         // The next trip hides it (nil): the section renders nothing.
         let next = rail
             .requery_due(std::time::Instant::now() + dropterm::core::status::SCRIPT_QUERY_INTERVAL);
@@ -543,7 +553,7 @@ mod rail_tests {
                 id: "tasks".to_owned(),
                 content: Some(PanelContent::Rows {
                     rows: vec![
-                        dropterm::core::slots::PanelRow {
+                        dropterm::core::slots::PanelItem::Row(dropterm::core::slots::PanelRow {
                             spans: vec![Span {
                                 text: "one".to_owned(),
                                 class: None,
@@ -553,8 +563,8 @@ mod rail_tests {
                             id: Some(9),
                             class: None,
                             style: Vec::new(),
-                        },
-                        dropterm::core::slots::PanelRow {
+                        }),
+                        dropterm::core::slots::PanelItem::Row(dropterm::core::slots::PanelRow {
                             spans: vec![Span {
                                 text: "two".to_owned(),
                                 class: None,
@@ -564,19 +574,17 @@ mod rail_tests {
                             id: None,
                             class: None,
                             style: Vec::new(),
-                        },
+                        }),
                     ],
                 }),
             }],
         );
         let laid = rail.sections_laid(&dropterm::core::style_engine::StyleSet::default());
-        assert_eq!(laid[0].rows.len(), 2);
-        assert_eq!(laid[0].rows[0].press_id, "9", "the script-named id rides");
-        assert_eq!(
-            laid[0].rows[1].press_id, "1",
-            "the positional index stands in"
-        );
-        assert_eq!(laid[0].rows[0].runs[0].text, "one");
+        let rows: Vec<_> = laid[0].rows.iter().map(text_row).collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].press_id, "9", "the script-named id rides");
+        assert_eq!(rows[1].press_id, "1", "the positional index stands in");
+        assert_eq!(rows[0].runs[0].text, "one");
     }
 
     /// The press routing: a registered view's row press yields the
@@ -636,7 +644,116 @@ mod rail_tests {
         let laid = rail.sections_laid(&dropterm::core::style_engine::StyleSet::default());
         assert_eq!(laid.len(), 1, "b's section swept with its seat");
         assert_eq!(laid[0].id, "a");
-        assert_eq!(laid[0].rows[0].runs[0].text, "a's", "the survivor keeps");
+        assert_eq!(
+            text_row(&laid[0].rows[0]).runs[0].text,
+            "a's",
+            "the survivor keeps"
+        );
+    }
+
+    /// The text row an entry holds: every entry of these pins'
+    /// answers is one.
+    fn text_row(item: &LaidItem) -> &LaidRow {
+        match item {
+            LaidItem::Row(row) => row,
+            LaidItem::Field(_) => panic!("the entry is a text row"),
+        }
+    }
+
+    // --- the field entries in the lay (panel-controls, CTL1) ---
+
+    /// A text row of one span, with the id the script named or none.
+    fn text_item(text: &str, id: Option<u32>) -> PanelItem {
+        PanelItem::Row(dropterm::core::slots::PanelRow {
+            spans: vec![Span {
+                text: text.to_owned(),
+                class: None,
+                id: None,
+                style: Vec::new(),
+            }],
+            id,
+            class: None,
+            style: Vec::new(),
+        })
+    }
+
+    /// A field row as a bare answer carries it.
+    fn field_item(id: &str, placeholder: &str) -> PanelItem {
+        PanelItem::Field(PanelField {
+            field: id.to_owned(),
+            placeholder: Some(placeholder.to_owned()),
+            value: None,
+            set: None,
+        })
+    }
+
+    /// The lay keeps a field where the answer had it, as its own
+    /// entry with no press id, and the positional press ids count it:
+    /// a view with no field numbers its rows exactly as before.
+    #[test]
+    fn the_lay_keeps_a_field_where_the_answer_had_it_and_counts_it_in_the_press_ids() {
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![view("search")]);
+        let token = rail
+            .requery_due(std::time::Instant::now())
+            .expect("the boot ask");
+        rail.apply_reply(
+            token,
+            false,
+            vec![PanelAnswerRow {
+                id: "search".to_owned(),
+                content: Some(PanelContent::Rows {
+                    rows: vec![
+                        field_item("q", "Filter…"),
+                        text_item("alpha", None),
+                        field_item("go", "Jump to a number"),
+                        text_item("bravo", None),
+                    ],
+                }),
+            }],
+        );
+        let laid = rail.sections_laid(&dropterm::core::style_engine::StyleSet::default());
+        let [section] = laid.as_slice() else {
+            panic!("one section: {laid:?}");
+        };
+        assert_eq!(
+            section.rows.len(),
+            4,
+            "one entry per answer row, in its order"
+        );
+        let [q, alpha, go, bravo] = section.rows.as_slice() else {
+            panic!("four entries: {:?}", section.rows);
+        };
+        assert_eq!(
+            q,
+            &LaidItem::Field(PanelField {
+                field: "q".to_owned(),
+                placeholder: Some("Filter…".to_owned()),
+                value: None,
+                set: None,
+            }),
+            "the field lays as the answer gave it: no runs, no press id"
+        );
+        assert_eq!(
+            go,
+            &LaidItem::Field(PanelField {
+                field: "go".to_owned(),
+                placeholder: Some("Jump to a number".to_owned()),
+                value: None,
+                set: None,
+            })
+        );
+        let (LaidItem::Row(alpha), LaidItem::Row(bravo)) = (alpha, bravo) else {
+            panic!("the second and fourth entries are text rows");
+        };
+        assert_eq!(
+            (alpha.press_id.as_str(), bravo.press_id.as_str()),
+            ("1", "3"),
+            "each field takes a place in the positional ids, so a text row after a field \
+             numbers as the entry it is"
+        );
+        assert_eq!(alpha.runs[0].text, "alpha");
+        assert_eq!(bravo.runs[0].text, "bravo");
     }
 }
 

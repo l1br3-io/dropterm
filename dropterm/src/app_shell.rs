@@ -51,8 +51,9 @@ use notify::Watcher as _;
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
-    DEFAULT_RAIL_WIDTH, OutputChannels, OutputSection, OverlayPanel, PanelContainer, PanelRail,
-    PanelSectionVm, RailSectionNotices, RailSectionRef, order_rail_sections,
+    DEFAULT_RAIL_WIDTH, LaidItem, LaidRow, OutputChannels, OutputSection, OverlayPanel,
+    PanelContainer, PanelRail, PanelSectionVm, RailSectionNotices, RailSectionRef,
+    order_rail_sections,
 };
 use crate::status_bar;
 use crate::tab_bar;
@@ -7268,83 +7269,96 @@ impl Shell {
                     .child(section.title.clone());
                 let shell = cx.entity();
                 let view_id = section.id.clone();
-                let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
-                    section.rows.iter().map(|row| {
-                        // The row resolves its own `row` node (SE4):
-                        // the class hooks, the numeric id's string
-                        // form, the inline declarations — the runs
-                        // paint through the band's composer.
-                        let classes: Vec<&str> = row
-                            .class
-                            .as_deref()
-                            .unwrap_or_default()
-                            .split_whitespace()
-                            .collect();
-                        let id_string = row.id.map(|id| id.to_string());
-                        let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                            element: "row",
-                            classes: &classes,
-                            id: id_string.as_deref(),
-                            inline: &row.style,
-                        });
-                        let runs = status_bar::paint_script_segment(&row.runs, &palette);
-                        // The row is the press target (panel-slot
-                        // PS3): the hand gets the pointer and the
-                        // hover, the press routes the slot-event
-                        // through the shell's one emit.
-                        let shell = shell.clone();
-                        let view_id = view_id.clone();
-                        let press_id = row.press_id.clone();
-                        let mut div = gpui::div()
-                            .id(gpui::ElementId::Name(
-                                format!("panel-row-{view_id}-{press_id}").into(),
-                            ))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.secondary))
-                            .on_click(move |_: &gpui::ClickEvent, _window, cx| {
-                                shell.update(cx, |shell, _cx| {
-                                    shell.panel_row_pressed(&view_id, &press_id);
-                                });
+                let paint_row = |row: &LaidRow| {
+                    // The row resolves its own `row` node (SE4):
+                    // the class hooks, the numeric id's string
+                    // form, the inline declarations — the runs
+                    // paint through the band's composer.
+                    let classes: Vec<&str> = row
+                        .class
+                        .as_deref()
+                        .unwrap_or_default()
+                        .split_whitespace()
+                        .collect();
+                    let id_string = row.id.map(|id| id.to_string());
+                    let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                        element: "row",
+                        classes: &classes,
+                        id: id_string.as_deref(),
+                        inline: &row.style,
+                    });
+                    let runs = status_bar::paint_script_segment(&row.runs, &palette);
+                    // The row is the press target (panel-slot
+                    // PS3): the hand gets the pointer and the
+                    // hover, the press routes the slot-event
+                    // through the shell's one emit.
+                    let shell = shell.clone();
+                    let view_id = view_id.clone();
+                    let press_id = row.press_id.clone();
+                    let mut div = gpui::div()
+                        .id(gpui::ElementId::Name(
+                            format!("panel-row-{view_id}-{press_id}").into(),
+                        ))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme.secondary))
+                        .on_click(move |_: &gpui::ClickEvent, _window, cx| {
+                            shell.update(cx, |shell, _cx| {
+                                shell.panel_row_pressed(&view_id, &press_id);
                             });
-                        if let Some(background) = paint(style.background.as_ref()) {
-                            div = div.bg(background);
+                        });
+                    if let Some(background) = paint(style.background.as_ref()) {
+                        div = div.bg(background);
+                    }
+                    if let Some(color) = paint(style.color.as_ref()) {
+                        div = div.text_color(color);
+                    }
+                    div.children(runs.iter().map(|run| {
+                        let mut child = gpui::div().child(run.text.clone()).text_color(run.color);
+                        if let Some(background) = run.background {
+                            child = child.bg(background);
                         }
-                        if let Some(color) = paint(style.color.as_ref()) {
-                            div = div.text_color(color);
+                        if let Some(weight) = run.weight {
+                            child = child.font_weight(match weight {
+                                dropterm::core::style_engine::FontWeight::Bold => {
+                                    gpui::FontWeight::BOLD
+                                }
+                                dropterm::core::style_engine::FontWeight::Normal => {
+                                    gpui::FontWeight::NORMAL
+                                }
+                            });
                         }
-                        div.children(runs.iter().map(|run| {
-                            let mut child =
-                                gpui::div().child(run.text.clone()).text_color(run.color);
-                            if let Some(background) = run.background {
-                                child = child.bg(background);
+                        if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
+                            child = child.italic();
+                        }
+                        match run.decoration {
+                            Some(dropterm::core::style_engine::TextDecoration::Underline) => {
+                                child = child.underline();
                             }
-                            if let Some(weight) = run.weight {
-                                child = child.font_weight(match weight {
-                                    dropterm::core::style_engine::FontWeight::Bold => {
-                                        gpui::FontWeight::BOLD
-                                    }
-                                    dropterm::core::style_engine::FontWeight::Normal => {
-                                        gpui::FontWeight::NORMAL
-                                    }
-                                });
+                            Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
+                                child = child.line_through();
                             }
-                            if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
-                                child = child.italic();
+                            Some(dropterm::core::style_engine::TextDecoration::None) => {
+                                child = child.text_decoration_none();
                             }
-                            match run.decoration {
-                                Some(dropterm::core::style_engine::TextDecoration::Underline) => {
-                                    child = child.underline();
-                                }
-                                Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
-                                    child = child.line_through();
-                                }
-                                Some(dropterm::core::style_engine::TextDecoration::None) => {
-                                    child = child.text_decoration_none();
-                                }
-                                None => {}
-                            }
-                            child
-                        }))
+                            None => {}
+                        }
+                        child
+                    }))
+                };
+                // A field is one `panel-input` node (panel-controls):
+                // its own frame, under the field's selector, and no
+                // press target, since a field is no button.
+                let paint_field = |field: &dropterm::core::slots::PanelField| {
+                    let name = format!("panel-input-{view_id}-{}", field.field);
+                    gpui::div()
+                        .debug_selector(move || name)
+                        .w_full()
+                        .into_any_element()
+                };
+                let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
+                    section.rows.iter().map(|item| match item {
+                        LaidItem::Row(row) => paint_row(row).into_any_element(),
+                        LaidItem::Field(field) => paint_field(field),
                     }),
                 );
                 let section_id = section.id.clone();
@@ -16275,11 +16289,103 @@ end)";
         });
     }
 
+    // --- the rail's fields (panel-controls, CTL1) ---
+
+    /// A view's answer holding two fields between two text rows: the
+    /// rail's field fixtures, the walk fixture's shape.
+    const FIELD_VIEW: &str = "return { rows = {\n\
+         { field = 'q', placeholder = 'Filter…' },\n\
+         { text = 'alpha' },\n\
+         { field = 'go', placeholder = 'Jump to a number' },\n\
+         { text = 'bravo' },\n\
+       } }";
+
+    /// A Shell over one plugin whose `search` view answers `view`
+    /// (the body of its handler), drained until the answer lands in
+    /// the rail: the registry's report, the ask, the reply.
+    fn shell_with_a_view(cx: &mut gpui::TestAppContext, view: &str) -> Entity<Shell> {
+        let script = format!(
+            "d.panel_view('search', {{ container = 'right-rail', title = 'Search' }}, function()\n\
+             {view}\n\
+             end)\n\
+             d.output('{OUTPUT_SENTINEL}')"
+        );
+        let (shell, _plugins) = shell_over_output_plugins(&[("toolkit", &script)], cx);
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panel_views
+                .iter()
+                .any(|view| view.id == "search")),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "search")
+            }),
+            "the view's answer lands"
+        );
+        shell
+    }
+
+    /// A field paints its own frame in the rail, in row order
+    /// (panel-controls): under its own selector, inside its section.
+    /// The lay gives a field no press id (the rail's own pin), so no
+    /// `panel-row-` target stands for it.
+    #[gpui::test]
+    fn a_field_paints_its_frame_inside_the_rail_in_row_order(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let section = visual
+            .debug_bounds("panel-view-search")
+            .expect("the view section painted");
+        let first = visual
+            .debug_bounds("panel-input-search-q")
+            .expect("the first field painted");
+        let second = visual
+            .debug_bounds("panel-input-search-go")
+            .expect("the second field painted");
+        for frame in [first, second] {
+            assert!(
+                frame.size.width > px(0.),
+                "a field takes the rail's width: {frame:?}"
+            );
+            assert!(
+                frame.origin.x >= section.origin.x
+                    && frame.origin.x + frame.size.width <= section.origin.x + section.size.width,
+                "a field paints inside its section: {frame:?} in {section:?}"
+            );
+        }
+        assert!(
+            second.origin.y >= first.origin.y + first.size.height,
+            "the fields lay in row order: {second:?} after {first:?}"
+        );
+    }
+
     // --- the rail's section list (rail-sections, RS2) ---
 
     /// The user's section list, set.
     fn section_list(entries: &[&str]) -> Vec<String> {
         entries.iter().map(|entry| (*entry).to_owned()).collect()
+    }
+
+    /// The text row a laid entry holds: every entry of these pins'
+    /// answers is one.
+    fn laid_text_row(item: &LaidItem) -> &LaidRow {
+        match item {
+            LaidItem::Row(row) => row,
+            LaidItem::Field(_) => panic!("the entry is a text row"),
+        }
     }
 
     /// The shell's resolved rail order, read the way the paint and
@@ -16389,7 +16495,8 @@ end)";
                 );
                 assert_eq!(laid[0].id, "tasks");
                 assert_eq!(
-                    laid[0].rows[0].runs[0].text, "ship the review",
+                    laid_text_row(&laid[0].rows[0]).runs[0].text,
+                    "ship the review",
                     "the content it keeps"
                 );
                 assert_eq!(
