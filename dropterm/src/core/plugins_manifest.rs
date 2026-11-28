@@ -37,6 +37,31 @@ pub const MANIFEST_FILE_NAME: &str = "plugin.json";
 /// manifest band may not take it.
 pub const SHELL_BAND_ID: &str = "tab-strip";
 
+/// The core chips plugin's id (panel-bands spec): the embedded plugin
+/// that fills the band `chips`. A user plugin dir with the same id
+/// shadows it whole.
+pub const CORE_CHIPS_ID: &str = "core-chips";
+
+/// One plugin shipped inside the binary (panel-bands spec). Its
+/// manifest and its script are text in the binary, never files on the
+/// user's disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedPlugin {
+    pub id: &'static str,
+    pub manifest: &'static str,
+    pub script: &'static str,
+}
+
+/// The plugins the binary ships inside itself (panel-bands spec): one
+/// list, the core chips.
+pub fn core_plugins() -> &'static [EmbeddedPlugin] {
+    &[EmbeddedPlugin {
+        id: CORE_CHIPS_ID,
+        manifest: include_str!("plugins/core-chips/plugin.json"),
+        script: include_str!("plugins/core-chips/plugin.lua"),
+    }]
+}
+
 /// The settings store's file name, under the config dir — the same
 /// dir `plugins/` lives in. User config: the settings window is its
 /// only writer, scripts never touch it.
@@ -181,6 +206,10 @@ pub struct ScannedPlugin {
     /// declares, in declaration order. Two plugins declaring one band
     /// id is the band set's merge, never the scan's.
     pub bands: Vec<DeclaredBand>,
+    /// The script is the binary's own (panel-bands spec): an embedded
+    /// plugin, whose text is read from memory where a dir plugin's is
+    /// read from its file.
+    pub embedded: bool,
 }
 
 /// One band a manifest declares (panel-bands spec): the slug that
@@ -303,6 +332,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                     styles: Vec::new(),
                     profiles: Vec::new(),
                     bands: Vec::new(),
+                    embedded: false,
                 });
                 continue;
             }
@@ -327,10 +357,51 @@ pub fn scan(dir: &Path) -> PluginScan {
                 styles: data.styles,
                 profiles: data.profiles,
                 bands: data.bands,
+                embedded: false,
             });
         }
     }
     scan
+}
+
+/// Put the embedded plugins in front of a scan (panel-bands spec):
+/// each first, in the list's order, so each loads before every dir
+/// plugin and a view of its own yields its seat only to a later
+/// registration. A scan that already holds an embedded plugin's id is
+/// a user dir with that id: it shadows the embedded plugin whole, at
+/// one line. The scan of a missing dir is empty; this is what makes
+/// the core plugin stand.
+pub fn merge_embedded(scan: &mut PluginScan, embedded: &[EmbeddedPlugin]) {
+    let mut front: Vec<ScannedPlugin> = Vec::new();
+    for plugin in embedded {
+        if scan.plugins.iter().any(|user| user.id == plugin.id) {
+            scan.logs.push(format!(
+                "{}: shadowed whole by the user's plugin dir with its id",
+                plugin.id
+            ));
+            continue;
+        }
+        let (data, logs) = parse_manifest(plugin.id, plugin.manifest);
+        scan.logs.extend(logs);
+        if let Some(data) = data {
+            front.push(ScannedPlugin {
+                id: plugin.id.to_owned(),
+                display_name: data.display_name,
+                has_script: true,
+                has_manifest: true,
+                activation: data.activation,
+                commands: data.commands,
+                settings: data.settings,
+                styles: data.styles,
+                profiles: data.profiles,
+                bands: data.bands,
+                embedded: true,
+            });
+        }
+    }
+    let mut plugins = front;
+    plugins.append(&mut scan.plugins);
+    scan.plugins = plugins;
 }
 
 /// The v1 manifest's serde shape — kebab-case keys, closed
@@ -2249,6 +2320,7 @@ mod tests {
             styles: Vec::new(),
             profiles: Vec::new(),
             bands: Vec::new(),
+            embedded: false,
             settings: vec![DeclaredSetting {
                 key: key.to_owned(),
                 label: format!("{key} label"),
@@ -3012,6 +3084,7 @@ mod tests {
                 })
                 .collect(),
             bands: Vec::new(),
+            embedded: false,
         }
     }
 
@@ -3541,6 +3614,111 @@ mod tests {
         assert_eq!(
             scan.logs,
             vec!["p: ignoring unknown band key 'colour'".to_owned()]
+        );
+    }
+
+    // --- the embedded plugins (panel-bands, PB7) ---
+
+    /// A plugin dir `id` holding only `manifest`, in a scratch root.
+    fn plugin_dir(root: &TempDir, id: &str, manifest: &str) -> PathBuf {
+        let plugin = root.plugin(id);
+        fs::write(plugin.join(MANIFEST_FILE_NAME), manifest).expect("the manifest");
+        plugin
+    }
+
+    /// The scan's plugin ids, in order.
+    fn ids(scan: &PluginScan) -> Vec<&str> {
+        scan.plugins
+            .iter()
+            .map(|plugin| plugin.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_core_plugin_declares_the_chips_band_and_nothing_else() {
+        let [core] = core_plugins() else {
+            panic!("one embedded plugin: {:?}", core_plugins())
+        };
+        assert_eq!(core.id, "core-chips");
+        let (data, logs) = parse_manifest(core.id, core.manifest);
+        assert!(logs.is_empty(), "{logs:?}");
+        let data = data.expect("the embedded manifest parses");
+        assert_eq!(data.activation, Activation::AtStartup);
+        assert_eq!(
+            data.bands,
+            vec![DeclaredBand {
+                id: "chips".to_owned(),
+                edge: DeclaredEdge::Free
+            }]
+        );
+        assert!(
+            data.commands.is_empty()
+                && data.settings.is_empty()
+                && data.styles.is_empty()
+                && data.profiles.is_empty(),
+            "no command, no setting row, no rule, no profile"
+        );
+        assert!(!core.script.trim().is_empty(), "the script rides along");
+    }
+
+    #[test]
+    fn the_merge_makes_the_core_plugin_stand_over_a_missing_dir() {
+        let root = TempDir::new("embedded-missing");
+        let missing = root.0.join("nothing");
+        let mut scan = scan(&missing);
+        assert!(
+            scan.plugins.is_empty(),
+            "the scan of a missing dir is empty"
+        );
+        merge_embedded(&mut scan, core_plugins());
+        assert_eq!(ids(&scan), ["core-chips"]);
+        let core = &scan.plugins[0];
+        assert!(
+            core.embedded && core.has_script && core.has_manifest,
+            "marked embedded, with a script and a manifest"
+        );
+        assert_eq!(
+            core.bands,
+            vec![DeclaredBand {
+                id: "chips".to_owned(),
+                edge: DeclaredEdge::Free
+            }]
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+    }
+
+    #[test]
+    fn the_merge_puts_the_core_plugin_before_the_dirs_plugins() {
+        let root = TempDir::new("embedded-order");
+        plugin_dir(&root, "aaa", r#"{ "name": "First by id" }"#);
+        plugin_dir(&root, "zzz", r#"{ "name": "Last by id" }"#);
+        let mut scan = scan(&root.0);
+        assert_eq!(ids(&scan), ["aaa", "zzz"]);
+        merge_embedded(&mut scan, core_plugins());
+        assert_eq!(
+            ids(&scan),
+            ["core-chips", "aaa", "zzz"],
+            "first, whatever the plugin ids' order"
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+    }
+
+    #[test]
+    fn a_user_dir_with_the_core_plugin_s_id_shadows_it_whole_at_one_line() {
+        let root = TempDir::new("embedded-shadow");
+        plugin_dir(&root, "core-chips", r#"{ "name": "The user's own" }"#);
+        let mut scan = scan(&root.0);
+        merge_embedded(&mut scan, core_plugins());
+        assert_eq!(ids(&scan), ["core-chips"], "the user's, once");
+        let user = &scan.plugins[0];
+        assert!(!user.embedded, "the user's dir, not the binary's");
+        assert_eq!(user.display_name.as_deref(), Some("The user's own"));
+        assert_eq!(
+            scan.logs,
+            vec![format!(
+                "{CORE_CHIPS_ID}: shadowed whole by the user's plugin dir with its id"
+            )],
+            "one line"
         );
     }
 

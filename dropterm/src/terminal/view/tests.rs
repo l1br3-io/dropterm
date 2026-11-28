@@ -3728,11 +3728,12 @@ fn title_forwards_are_change_gated(cx: &mut gpui::TestAppContext) {
 #[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate across the suite under parallel load (the abort observed at closure 2026-11-22, after a run of green passes): every assertion runs and passes in isolation — read the stdout, not the exit code (just test a_gate_closed_pane -- --ignored)"]
 #[gpui::test]
 fn a_gate_closed_pane_forwards_nothing_into_the_channel(cx: &mut gpui::TestAppContext) {
-    // The quiet-by-default pin at the channel surface: the shell
-    // hands an inlet only when the plugins dir stood at boot, so a
-    // pane without one can never send — the host stays dormant, its
-    // channel never even materializes. Engine events arrive
-    // constantly; nobody drains a channel whose host never spawned.
+    // A pane handed no inlet sends nothing: its events never reach
+    // the channel, so the host stays dormant and its channel never
+    // even materializes. Engine events arrive constantly; nobody
+    // drains a channel whose host never spawned. The shell no longer
+    // closes this gate itself (panel-bands decision 11 stands the bus
+    // in every session); the pane's own rule is what this pins.
     let dir = PluginsDir::new("closed", EH_PROBE);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
     let pane = boot_quiet_pane(cx);

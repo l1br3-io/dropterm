@@ -600,6 +600,7 @@ mod tests {
                     edge: *edge,
                 })
                 .collect(),
+            embedded: false,
         }
     }
 

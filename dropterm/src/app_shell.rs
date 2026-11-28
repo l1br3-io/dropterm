@@ -1422,17 +1422,18 @@ impl Shell {
         Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
         dropterm::core::plugins_manifest::StoreValues,
     ) {
-        let stood = lua_host.plugins_dir().exists();
-        let lua_bus = stood.then(|| lua_host.handle());
+        // Every session stands the bus, arms the boot asks, and scans
+        // (panel-bands decision 11): the binary's embedded plugins
+        // are plugins too, so the gate on the plugins dir standing is
+        // gone. The host stays lazy at its own level: the first pump's
+        // startup mark is its first work item.
+        let lua_bus = Some(lua_host.handle());
         let mut scripts = status::ScriptSegmentsState::default();
         let mut asks = dropterm::core::tabs::TabTitleAsks::default();
-        if stood {
-            scripts.arm_boot_query();
-        }
-        if stood {
-            asks.arm_boot_ask();
-        }
-        let scan = dropterm::core::plugins_manifest::scan(lua_host.plugins_dir());
+        scripts.arm_boot_query();
+        asks.arm_boot_ask();
+        let mut scan = dropterm::core::plugins_manifest::scan(lua_host.plugins_dir());
+        dropterm::core::plugins_manifest::merge_embedded(&mut scan, lua_host.embedded());
         let plugin_manifests = scan.plugins;
         for line in &scan.logs {
             println!("dropterm: plugins: {line}");
@@ -1960,12 +1961,11 @@ impl Shell {
         }
         // The startup mark (plugin-manifest spec): the first painted
         // frame's pump is the anchor — boot-to-frame milliseconds, the
-        // 50 ms window's measure, sent once and only when the plugins
-        // dir stood at boot (the lua_bus gate; a no-plugins session
-        // keeps the quiet-by-default pin). The mark is the host's
-        // first work item when it stands, so `on_startup_finished`
-        // plugins load past this point in either direction of the
-        // ruled branch.
+        // 50 ms window's measure, sent once and in every session
+        // (panel-bands decision 11 ended the plugins-dir gate on the
+        // bus; the bus always stands). The mark is the host's first
+        // work item, so `on_startup_finished` plugins load past this
+        // point in either direction of the ruled branch.
         if self.lua_bus.is_some() && !self.startup_marked {
             self.startup_marked = true;
             // The settings push rides the mark's guard (plugin-manifest
@@ -6939,7 +6939,8 @@ impl Shell {
     /// or removal lands on the rows at the same reload the host's
     /// interpreter feels.
     fn rescan_manifests(&mut self, cx: &mut Context<Self>) {
-        let scan = dropterm::core::plugins_manifest::scan(self.lua_host.plugins_dir());
+        let mut scan = dropterm::core::plugins_manifest::scan(self.lua_host.plugins_dir());
+        dropterm::core::plugins_manifest::merge_embedded(&mut scan, self.lua_host.embedded());
         for line in &scan.logs {
             println!("dropterm: plugins: {line}");
         }
@@ -9231,13 +9232,17 @@ pub(crate) fn boot(
         std::thread::park();
     });
     // The Lua plugin host (lua-host Task L4): channels only at boot —
-    // no thread, no scan, no log (the lazy pin at the shell level;
-    // the host spawns on the first work item, and v1's only
-    // dispatcher is the plugins watcher). The watcher thread parks
+    // no thread until the first work item, which the first pump's
+    // startup mark sends in every session (panel-bands decision 11).
+    // The host carries the binary's embedded plugins beside the dir,
+    // the one construction that does. The watcher thread parks
     // holding the guard (the config watcher's shape); a missing
     // plugins dir arms nothing and prints nothing (the theme-files
     // posture).
-    let lua_host = dropterm::core::lua_host::LuaHost::new(config_dir.join("plugins"));
+    let lua_host = dropterm::core::lua_host::LuaHost::with_embedded(
+        config_dir.join("plugins"),
+        dropterm::core::plugins_manifest::core_plugins(),
+    );
     // The watcher's shell-side wake (plugin-manifest): the same
     // notify callback that queues the host's Reload pings the shell's
     // manifest channel, so the advertising rows re-merge at the same
@@ -14178,6 +14183,37 @@ deploy:line('deploy started')";
         panels_state: &std::path::Path,
         cx: &mut gpui::TestAppContext,
     ) -> Entity<Shell> {
+        shell_over_host(
+            dropterm::core::lua_host::LuaHost::new(plugins),
+            panels_state,
+            cx,
+        )
+    }
+
+    /// A Shell over the host `boot` builds (panel-bands): the dir's
+    /// host carrying the binary's embedded plugins, which every load
+    /// puts first.
+    fn shell_over_the_boot_host(
+        plugins: std::path::PathBuf,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
+        shell_over_host(
+            dropterm::core::lua_host::LuaHost::with_embedded(
+                plugins,
+                dropterm::core::plugins_manifest::core_plugins(),
+            ),
+            &absent_panels_state(),
+            cx,
+        )
+    }
+
+    /// A paneless Shell over a chosen host and band state file — the
+    /// scaffold every shell pin builds on.
+    fn shell_over_host(
+        lua_host: dropterm::core::lua_host::LuaHost,
+        panels_state: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
         let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
         let (signals_tx, signals_rx) = std::sync::mpsc::channel();
         let (_config_tx, config_rx) = std::sync::mpsc::channel();
@@ -14217,7 +14253,7 @@ deploy:line('deploy started')";
                         rx: specs_rx,
                     },
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
-                    dropterm::core::lua_host::LuaHost::new(plugins),
+                    lua_host,
                     std::sync::mpsc::channel::<()>().1,
                     panels_state,
                 )
@@ -14997,6 +15033,201 @@ deploy:line('deploy started')";
         );
     }
 
+    // --- the boot in every session (panel-bands, PB7) ---
+
+    /// A plugins dir no test creates.
+    fn absent_plugins_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("dropterm-plugins-absent-{}", std::process::id()))
+    }
+
+    /// The core chips' selectors, in the script's order. The activity
+    /// chip stands only on a missed-activity mark.
+    const CORE_CHIP_SELECTORS: [&str; 6] = [
+        "band-chip-process-process",
+        "band-chip-cwd-cwd",
+        "band-chip-branch-branch",
+        "band-chip-command-command",
+        "band-chip-scrolled-scrolled",
+        "band-chip-clock-clock",
+    ];
+
+    /// Over the host `boot` builds: the core views report, and the
+    /// chips answer one ask carrying a mirror a live pane would
+    /// gather (the paneless probe has none).
+    fn shell_over_the_reported_core_views(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let shell = shell_over_the_boot_host(absent_plugins_dir(), cx);
+        wake_the_host(&shell, cx, 0);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 7),
+            "the core views report"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.status_mirror = serde_json::json!({
+                    "shell": "/bin/bash",
+                    "home": "/home/u",
+                    "hostname": "box",
+                    "cwd": "/home/u/src/proj",
+                    "branch": "main",
+                    "clock": "12:30",
+                    "foreground": "cargo",
+                    "running_elapsed": 161.0,
+                    "scrolled_back": 12,
+                    "missed_activity": false,
+                });
+                shell.panel_ask_tick();
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                ["process", "cwd", "branch", "command", "scrolled", "clock"]
+                    .iter()
+                    .all(|id| shell.panel_rail.has_content(id))
+            }),
+            "the chips answer off the mirror"
+        );
+        shell
+    }
+
+    /// Every session stands the bus and merges the embedded plugin
+    /// into the boot scan, with no plugins dir at all. Construction
+    /// still spawns nothing; the first pump's startup mark is the work
+    /// item that loads the core plugin; and hidden, the boot ask lands
+    /// its chips (panel-bands rulings 17, 18, and 20).
+    #[gpui::test]
+    fn every_session_stands_the_bus_sends_the_startup_mark_and_asks_once_while_hidden(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_the_boot_host(absent_plugins_dir(), cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell.lua_bus.is_some(),
+                "the bus stands with no plugins dir"
+            );
+            assert!(!shell.startup_marked, "the mark waits for the first pump");
+            let ids: Vec<&str> = shell
+                .plugin_manifests
+                .iter()
+                .map(|plugin| plugin.id.as_str())
+                .collect();
+            assert_eq!(
+                ids,
+                ["core-chips"],
+                "the boot scan merges the embedded plugin"
+            );
+            assert!(
+                !shell.lua_host.spawned(),
+                "still lazy: construction spawns nothing"
+            );
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pump(cx);
+            });
+        });
+        assert!(
+            cx.update(|cx| shell.read(cx).startup_marked),
+            "the first pump sent the mark"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).lua_host.spawned()),
+            "the mark is the host's first work item"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 7),
+            "the core views report"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_rail.has_content("process")),
+            "hidden, the boot ask lands the chips"
+        );
+    }
+
+    /// Over the boot host the chips band stands at the free edge with
+    /// the core chips under their own selectors in the script's order,
+    /// the activity chip absent without a mark, and a fresh tab reads
+    /// `Terminal 1` (panel-bands).
+    #[gpui::test]
+    fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_the_reported_core_views(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.tabs.spawn(false);
+            });
+        });
+        let standing: Vec<(String, crate::panels::BandEdge)> = cx.update(|cx| {
+            shell
+                .read(cx)
+                .bands
+                .standing(Edge::Top, |_| true)
+                .into_iter()
+                .map(|(band, edge)| (band.id.clone(), edge))
+                .collect()
+        });
+        assert_eq!(
+            standing,
+            [("chips".to_owned(), crate::panels::BandEdge::Bottom)],
+            "the free edge of a top-anchored drawer"
+        );
+        assert_eq!(
+            cx.update(|cx| { shell.read(cx).tabs.records()[0].title.clone() }),
+            "Terminal 1",
+            "a tab no plugin has named"
+        );
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let band = visual.debug_bounds("band-chips").expect("the band painted");
+        let mut right_edge = band.origin.x;
+        for selector in CORE_CHIP_SELECTORS {
+            let bounds = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} painted"));
+            assert!(
+                bounds.origin.x >= right_edge
+                    && bounds.origin.x + bounds.size.width <= band.origin.x + band.size.width,
+                "{selector} follows the last and ends inside the band: {bounds:?} in {band:?}"
+            );
+            right_edge = bounds.origin.x + bounds.size.width;
+        }
+        assert!(
+            visual.debug_bounds("band-chip-activity-activity").is_none(),
+            "no mark, no activity chip"
+        );
+    }
+
+    /// `boot` builds the app's host through the embedded constructor,
+    /// and nothing else in production does (panel-bands decision 11).
+    #[test]
+    fn boot_builds_its_host_with_the_embedded_list() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        assert_eq!(
+            production.matches("LuaHost::with_embedded(").count(),
+            1,
+            "one construction, and it is boot's"
+        );
+        let boot = production
+            .split("pub(crate) fn boot(")
+            .nth(1)
+            .expect("boot stands")
+            .split("\n}\n")
+            .next()
+            .expect("boot's body");
+        assert!(
+            boot.contains("LuaHost::with_embedded(")
+                && boot.contains("config_dir.join(\"plugins\")")
+                && boot.contains("dropterm::core::plugins_manifest::core_plugins()"),
+            "boot builds the host over the dir and the binary's plugins"
+        );
+        assert!(!boot.contains("LuaHost::new("), "never over the dir alone");
+    }
+
     #[gpui::test]
     fn the_drain_routes_real_host_events_into_the_band_state(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -15533,10 +15764,16 @@ deploy:line('deploy started')";
     }
 
     #[gpui::test]
-    fn an_empty_registry_costs_no_ctx_build_and_no_dispatch(cx: &mut gpui::TestAppContext) {
+    fn an_empty_registry_costs_no_ctx_build_and_no_dispatch_though_the_boot_query_wakes_the_host(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(gpui_component::init);
         let dir = ScratchDir::new("empty");
         let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        assert!(
+            !cx.update(|cx| shell.read(cx).lua_host.spawned()),
+            "construction spawns nothing, in every session"
+        );
         for _ in 0..3 {
             cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
             cx.update(|cx| shell.update(cx, Shell::drain_lua_host));
@@ -15544,8 +15781,8 @@ deploy:line('deploy started')";
         cx.update(|cx| {
             let shell = shell.read(cx);
             assert!(
-                !shell.lua_host.spawned(),
-                "zero dispatches at the channel surface: the host never spawns"
+                shell.lua_host.spawned(),
+                "the boot query wakes the host in every session (panel-bands decision 11)"
             );
             assert!(
                 shell.status.script.is_empty(),
@@ -15559,38 +15796,44 @@ deploy:line('deploy started')";
     }
 
     #[gpui::test]
-    fn the_boot_query_wakes_the_host_when_the_plugins_dir_stood_at_launch(
+    fn the_boot_query_wakes_the_host_whether_or_not_the_plugins_dir_stood(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
-        let dir = ScratchDir::new("boot");
-        std::fs::create_dir_all(dir.0.join("plugins")).expect("plugins dir");
-        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-        assert!(
-            !cx.update(|cx| shell.read(cx).lua_host.spawned()),
-            "construction arms nothing — the tick's refresh sends the boot query"
-        );
-        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
-        assert!(
-            cx.update(|cx| shell.read(cx).lua_host.spawned()),
-            "one refresh sends the boot query: the first work item wakes the host"
-        );
-        // The wake loads the (here empty) dir and reports the empty
-        // registry; drain to quiet — no crash, no spam, and the flag
-        // is spent (the earlier test pins the absent-dir counterpart:
-        // no dir, no boot query, the host never spawns).
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let quiet = cx.update(|cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.drain_lua_host(cx);
-                    shell.lua_host.try_event().is_none()
-                })
-            });
-            if quiet || Instant::now() >= deadline {
-                break;
+        for stood in [false, true] {
+            let dir = ScratchDir::new("boot");
+            let plugins = dir.0.join("plugins");
+            if stood {
+                std::fs::create_dir_all(&plugins).expect("plugins dir");
             }
-            std::thread::sleep(Duration::from_millis(20));
+            let shell = shell_over_plugins(plugins, cx);
+            assert!(
+                !cx.update(|cx| shell.read(cx).lua_host.spawned()),
+                "construction arms nothing — the tick's refresh sends the boot query"
+            );
+            cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+            assert!(
+                cx.update(|cx| shell.read(cx).lua_host.spawned()),
+                "one refresh sends the boot query: the first work item wakes the host, dir or no dir"
+            );
+            // The wake loads the (here empty) dir and reports the
+            // empty registry; drain to quiet — no crash, no spam, and
+            // the flag is spent. (The pin was `..._when_the_plugins_
+            // dir_stood_at_launch`; since panel-bands decision 11 the
+            // absent dir wakes the host the same way.)
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let quiet = cx.update(|cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.drain_lua_host(cx);
+                        shell.lua_host.try_event().is_none()
+                    })
+                });
+                if quiet || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 
@@ -15766,10 +16009,12 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     }
 
     #[gpui::test]
-    fn focus_flips_without_plugins_never_reach_the_channel(cx: &mut gpui::TestAppContext) {
-        // The closed-gate norm: a plugins dir that never stood keeps
-        // `lua_bus` None, so flips queue nowhere and the forward is
-        // silent — the host stays dormant at the channel surface.
+    fn focus_flips_reach_the_channel_in_every_session(cx: &mut gpui::TestAppContext) {
+        // The bus stands in every session (panel-bands decision 11):
+        // with no plugins dir at all a focus flip still reaches the
+        // channel, and the flip is a work item that wakes the host.
+        // The pin was `focus_flips_without_plugins_never_reach_the_
+        // channel`, the closed-gate norm, reshaped on purpose.
         let absent =
             std::env::temp_dir().join(format!("dropterm-eh2-absent-{}-never", std::process::id()));
         let (shell, _tab, cx) = shell_over_lua_plugins(cx, absent);
@@ -15781,8 +16026,8 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             });
             let spawned = shell.read(cx).lua_host.spawned();
             assert!(
-                !spawned,
-                "focus flips on a closed gate must never reach the channel"
+                spawned,
+                "a focus flip on the standing bus reaches the channel and wakes the host"
             );
         });
     }
@@ -15799,11 +16044,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     }
 
     #[gpui::test]
-    fn declared_commands_advertise_at_launch_without_a_host_thread(cx: &mut gpui::TestAppContext) {
+    fn declared_commands_advertise_at_launch_before_the_host_wakes(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let dir = ScratchDir::new("advertise");
         // A one-command manifest and nothing else: the row stands from
-        // boot, the interpreter never does.
+        // boot, and construction wakes nothing. (The pin was
+        // `..._without_a_host_thread`; since panel-bands decision 11
+        // the host wakes at the first pump in every session, so the
+        // row standing before that is the fact.)
         write_manifest(
             &dir.0.join("plugins"),
             "lazy",
@@ -15829,11 +16077,13 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     }
 
     #[gpui::test]
-    fn a_manifest_style_rule_stands_at_launch_without_a_host_thread(cx: &mut gpui::TestAppContext) {
+    fn a_manifest_style_rule_stands_at_launch_before_the_host_wakes(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let dir = ScratchDir::new("styled-launch");
         // One styles rule and nothing else: the rule stands in the
-        // engine from boot, the interpreter never does.
+        // engine from boot, and construction wakes nothing. (The pin
+        // was `..._without_a_host_thread`; since panel-bands decision
+        // 11 the host wakes at the first pump in every session.)
         write_manifest(
             &dir.0.join("plugins"),
             "tabber",

@@ -1,0 +1,5 @@
+{
+  "name": "Core chips",
+  "activation": ["on_startup"],
+  "bands": [{ "id": "chips", "edge": "free" }]
+}

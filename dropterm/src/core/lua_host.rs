@@ -452,6 +452,10 @@ pub struct LuaHost {
     /// The plugins dir the first scan (and every future reload)
     /// reads — one plugin dir per child, the dir-per-plugin layout.
     plugins_dir: PathBuf,
+    /// The plugins the binary ships inside itself (panel-bands spec),
+    /// which every load puts in front of the dir's scan. Empty for a
+    /// host built over a dir alone: every host pin's baseline.
+    embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     /// The gate: the channel halves sit here until the first `send`
     /// takes them (never replaces them); `None` is the spawned
     /// marker. Arc-shared with the dir watcher (task L3) so its
@@ -477,11 +481,33 @@ impl LuaHost {
         let (event_tx, events) = mpsc::channel();
         Self {
             plugins_dir: plugins_dir.into(),
+            embedded: &[],
             dormant: Arc::new(Mutex::new(Some((command_rx, event_tx)))),
             commands: Mutex::new(commands),
             events,
             panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
         }
+    }
+
+    /// Build the host over `plugins_dir`, carrying the binary's
+    /// embedded plugins (panel-bands spec): each loads first at every
+    /// load, its script read from memory. `boot` builds the app's
+    /// host this way and nothing else does; [`Self::new`] is every
+    /// other construction's baseline. Lazy as `new` is.
+    pub fn with_embedded(
+        plugins_dir: impl Into<PathBuf>,
+        embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
+    ) -> Self {
+        Self {
+            embedded,
+            ..Self::new(plugins_dir)
+        }
+    }
+
+    /// The embedded plugins the host carries (panel-bands spec): the
+    /// shell reads them back to merge into its own scans.
+    pub fn embedded(&self) -> &'static [crate::core::plugins_manifest::EmbeddedPlugin] {
+        self.embedded
     }
 
     /// Offer one rail field's text to the host (panel-controls spec).
@@ -581,7 +607,12 @@ impl LuaHost {
     /// command pays the interpreter. Taking the dormant halves under
     /// the lock makes the first caller the only spawner.
     fn spawn_if_dormant(&self) {
-        spawn_from_gate(&self.dormant, &self.plugins_dir, &self.panel_inputs);
+        spawn_from_gate(
+            &self.dormant,
+            &self.plugins_dir,
+            &self.panel_inputs,
+            self.embedded,
+        );
     }
 
     /// The pane-side inlet (event-hooks spec): the command half
@@ -598,6 +629,7 @@ impl LuaHost {
                 .expect("the lua host gate is only contended briefly")
                 .clone(),
             plugins_dir: self.plugins_dir.clone(),
+            embedded: self.embedded,
             panel_inputs: Arc::clone(&self.panel_inputs),
         }
     }
@@ -626,6 +658,7 @@ impl LuaHost {
         let dormant = Arc::clone(&self.dormant);
         let plugins_dir = self.plugins_dir.clone();
         let panel_inputs = Arc::clone(&self.panel_inputs);
+        let embedded = self.embedded;
         let mut watcher =
             match notify::recommended_watcher(move |event: Result<notify::Event, notify::Error>| {
                 // Only content-changing events reload. notify's inotify
@@ -646,7 +679,7 @@ impl LuaHost {
                     Err(_) => false, // a watcher error is not a change; the next real event reloads
                 };
                 if changes_content {
-                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs);
+                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs, embedded);
                     let _ = commands.send(HostCommand::Reload);
                     let _ = shell_wake.send(());
                 }
@@ -681,6 +714,7 @@ fn spawn_from_gate(
     dormant: &Arc<Mutex<DormantChannels>>,
     plugins_dir: &Path,
     panel_inputs: &Arc<Mutex<InputSlots>>,
+    embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
 ) {
     let Some((commands, events)) = dormant
         .lock()
@@ -693,7 +727,7 @@ fn spawn_from_gate(
     let panel_inputs = Arc::clone(panel_inputs);
     let spawned = thread::Builder::new()
         .name("dropterm-lua-host".to_owned())
-        .spawn(move || host_thread(&plugins_dir, &commands, &events, &panel_inputs));
+        .spawn(move || host_thread(&plugins_dir, &commands, &events, &panel_inputs, embedded));
     if let Err(err) = spawned {
         println!("dropterm: plugins: host thread failed to spawn: {err}");
     }
@@ -716,6 +750,9 @@ pub struct LuaHostHandle {
     commands: Sender<HostCommand>,
     /// The dir the first send's scan reads.
     plugins_dir: PathBuf,
+    /// The embedded plugins the first send's load puts first
+    /// (panel-bands spec), the owner's list.
+    embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     /// The rail fields' newest-text slots, for the spawning wake.
     panel_inputs: Arc<Mutex<InputSlots>>,
 }
@@ -726,7 +763,12 @@ impl LuaHostHandle {
     /// channel's first command. The send is the work item; the caller
     /// never waits on an answer.
     pub fn emit(&self, event: &str, payload: serde_json::Value) {
-        spawn_from_gate(&self.dormant, &self.plugins_dir, &self.panel_inputs);
+        spawn_from_gate(
+            &self.dormant,
+            &self.plugins_dir,
+            &self.panel_inputs,
+            self.embedded,
+        );
         let alive = self
             .commands
             .send(HostCommand::Emit {
@@ -994,6 +1036,7 @@ fn host_thread(
     commands: &Receiver<HostCommand>,
     events: &Sender<HostEvent>,
     panel_inputs: &Arc<Mutex<InputSlots>>,
+    embedded: &[crate::core::plugins_manifest::EmbeddedPlugin],
 ) {
     let frame = Rc::new(TimeoutFrame::new());
     let mut first_generation = true;
@@ -1086,6 +1129,7 @@ fn host_thread(
                 &generation.commands,
                 &generation.panel_views,
                 plugins_dir,
+                embedded,
                 events,
                 &frame,
                 state,
@@ -2938,10 +2982,14 @@ fn cut_line(text: &str) -> (&str, bool) {
 /// an empty dir included — ends with the registry-sync report
 /// (status-segments spec): the live id set is the asking surface's
 /// source of truth, and the tab-title seat's and command registry's
-/// own reports ride beside it (their specs).
+/// own reports ride beside it (their specs). The binary's embedded
+/// plugins (panel-bands spec) load through this same path, first: the
+/// merge puts each in front of the dir's scan, and its script is the
+/// binary's own text where a dir plugin's is its file. Nothing is
+/// written to disk.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one registry table per script surface; the panel registry joins its peers"
+    reason = "one registry table per script surface; the panel registry and the embedded list join their peers"
 )]
 fn load_scripts(
     lua: &Lua,
@@ -2950,12 +2998,14 @@ fn load_scripts(
     commands: &Table,
     panel_views: &Table,
     dir: &Path,
+    embedded: &[crate::core::plugins_manifest::EmbeddedPlugin],
     events: &Sender<HostEvent>,
     frame: &TimeoutFrame,
     state: &mut ActivationState,
     current_plugin: &Rc<std::cell::RefCell<Option<String>>>,
 ) {
-    let scan = plugins_manifest::scan(dir);
+    let mut scan = plugins_manifest::scan(dir);
+    plugins_manifest::merge_embedded(&mut scan, embedded);
     for line in &scan.logs {
         log(events, line);
     }
@@ -2963,27 +3013,39 @@ fn load_scripts(
     // The active set's loadable scripts, resolved against the fresh
     // scan up front — a plugin dir without its script loads nothing
     // silently (the manifest rows still advertise; the empty dir is a
-    // scaffold, not a failure).
+    // scaffold, not a failure). The walk is the scan's order, so the
+    // embedded plugins load before every dir plugin whatever the ids'
+    // order, and a later registration of one of their view ids takes
+    // the seat; the dir plugins keep their id order, the one the scan
+    // sorts by.
     let loadable: Vec<String> = {
-        let plugins = state.plugins.borrow();
-        state
-            .active
+        let active = &state.active;
+        scan.plugins
             .iter()
-            .filter(|id| {
-                plugins
-                    .iter()
-                    .any(|plugin| &plugin.id == *id && plugin.has_script)
-            })
-            .cloned()
+            .filter(|plugin| plugin.has_script && active.contains(&plugin.id))
+            .map(|plugin| plugin.id.clone())
             .collect()
     };
     for id in &loadable {
-        let path = dir.join(id).join(SCRIPT_FILE_NAME);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) => {
-                log(events, format!("skipped {id}: unreadable: {err}"));
-                continue;
+        // An embedded plugin's script is the binary's own text; a
+        // dir plugin's is read from its file.
+        let is_embedded = scan
+            .plugins
+            .iter()
+            .any(|plugin| &plugin.id == id && plugin.embedded);
+        let text = if let Some(plugin) = embedded
+            .iter()
+            .find(|plugin| is_embedded && plugin.id == *id)
+        {
+            plugin.script.to_owned()
+        } else {
+            let path = dir.join(id).join(SCRIPT_FILE_NAME);
+            match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    log(events, format!("skipped {id}: unreadable: {err}"));
+                    continue;
+                }
             }
         };
         // The owner stamp: every registration inside this exec reads
@@ -5456,6 +5518,162 @@ end)"
             answer_texts(events),
             [("w".to_owned(), CHIP_PRESS_KEYS.to_owned())],
             "the press queued behind the reload reached the owner once, on the new generation: {seen}"
+        );
+    }
+
+    // --- the embedded core plugin (panel-bands, PB7) ---
+
+    /// A host built the way `boot` builds it: over `dir`, carrying
+    /// the binary's embedded plugins.
+    fn booted_host(dir: &TempDir) -> LuaHost {
+        LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins())
+    }
+
+    /// One wake's events, drained to silence.
+    fn woken(host: &LuaHost) -> Vec<HostEvent> {
+        emit(host, "wake");
+        events_until_quiet(host)
+    }
+
+    /// The core chips' seven views, in the script's order.
+    fn core_views() -> Vec<PanelViewRow> {
+        [
+            seated("process", "Process", "chips"),
+            seated("cwd", "Directory", "chips"),
+            seated("branch", "Branch", "chips"),
+            seated("command", "Command", "chips"),
+            seated("scrolled", "Scrolled", "chips"),
+            seated("activity", "Activity", "chips"),
+            seated("clock", "Clock", "chips"),
+        ]
+        .to_vec()
+    }
+
+    #[test]
+    fn the_embedded_core_plugin_loads_first_and_seats_its_seven_views() {
+        let dir = TempDir::new("embedded-load");
+        // Two user plugins, one whose id sorts before the core plugin's
+        // and one after: each loads after it.
+        for (id, view) in [("aaa", "user-a"), ("zzz", "user-z")] {
+            script(
+                &dir,
+                &format!("{id}.lua"),
+                &format!(
+                    "{PORT}\nd.panel_view('{view}', {{ container = 'right-rail', title = 'U' }}, function() end)"
+                ),
+            );
+        }
+        let events = woken(&booted_host(&dir));
+        let mut rows = core_views();
+        rows.extend([
+            seated("user-a", "U", RIGHT_RAIL),
+            seated("user-z", "U", RIGHT_RAIL),
+        ]);
+        assert_eq!(the_rows(&events), Some(rows), "the core chips lead");
+        let loads: Vec<String> = the_lines(&events)
+            .into_iter()
+            .filter(|line| line.starts_with("loaded "))
+            .collect();
+        assert_eq!(
+            loads,
+            ["loaded core-chips", "loaded aaa", "loaded zzz"],
+            "through the one load path, first"
+        );
+    }
+
+    #[test]
+    fn a_user_plugin_registering_a_core_chip_s_id_takes_the_seat_whatever_its_id() {
+        let dir = TempDir::new("embedded-seat");
+        // `aaa` sorts before `core-chips`: the order alone could not
+        // let it take the seat; loading first is what does.
+        script(
+            &dir,
+            "aaa.lua",
+            &format!(
+                "{PORT}\nd.panel_view('clock', {{ container = 'right-rail', title = 'Mine' }}, function() end)"
+            ),
+        );
+        let events = woken(&booted_host(&dir));
+        let mut rows = core_views();
+        rows[6] = seated("clock", "Mine", RIGHT_RAIL);
+        assert_eq!(
+            the_rows(&events),
+            Some(rows),
+            "the user's clock, in the core's slot"
+        );
+        assert!(
+            the_lines(&events).contains(
+                &"panel_view 'clock' replaced (one live seat, moved from 'chips' to 'right-rail')"
+                    .to_owned()
+            ),
+            "logged: {:?}",
+            the_lines(&events)
+        );
+    }
+
+    #[test]
+    fn the_embedded_plugin_writes_nothing_to_the_user_s_disk() {
+        let dir = TempDir::new("embedded-disk");
+        let before = fs::read_dir(&dir.0).expect("the dir lists").count();
+        let _ = woken(&booted_host(&dir));
+        let after: Vec<String> = fs::read_dir(&dir.0)
+            .expect("the dir lists")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(before, 0);
+        assert!(
+            after.is_empty(),
+            "the embedded source never lands in the plugins dir: {after:?}"
+        );
+    }
+
+    #[test]
+    fn a_user_dir_with_the_core_plugin_s_id_shadows_it_whole() {
+        let dir = TempDir::new("embedded-shadow");
+        // No manifest, so the user's script loads eager, as the
+        // embedded one does; it opens a channel and seats no view.
+        script(
+            &dir,
+            "core-chips.lua",
+            &format!("{PORT}\nd.output('the-user-s-core-ran')"),
+        );
+        let events = woken(&booted_host(&dir));
+        assert!(
+            the_rows(&events).is_none_or(|rows| rows.is_empty()),
+            "the embedded script never ran: no core chip stands: {:?}",
+            the_rows(&events)
+        );
+        assert!(
+            opened_channels(&events)
+                .contains(&("core-chips".to_owned(), "the-user-s-core-ran".to_owned())),
+            "the user's script ran in its place"
+        );
+        assert_eq!(
+            the_lines(&events)
+                .iter()
+                .filter(|line| *line
+                    == "core-chips: shadowed whole by the user's plugin dir with its id")
+                .count(),
+            1,
+            "one line: {:?}",
+            the_lines(&events)
+        );
+    }
+
+    #[test]
+    fn a_host_built_without_the_embedded_list_never_loads_it() {
+        // Every other host pin's baseline: `new` carries no embedded
+        // plugin, over any dir.
+        let dir = TempDir::new("embedded-baseline");
+        let events = woken(&LuaHost::new(&dir.0));
+        assert!(the_rows(&events).is_none_or(|rows| rows.is_empty()));
+        assert!(
+            the_lines(&events)
+                .iter()
+                .all(|line| !line.contains("core-chips")),
+            "{:?}",
+            the_lines(&events)
         );
     }
 
