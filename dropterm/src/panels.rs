@@ -394,6 +394,38 @@ impl PanelRail {
             .collect()
     }
 
+    /// Whether a view has content to paint (panel-controls spec): a
+    /// section standing in the rail, whatever its answer's shape.
+    pub fn has_content(&self, view_id: &str) -> bool {
+        self.sections.contains_key(view_id)
+    }
+
+    /// The field Tab lands on from `field` inside its view
+    /// (panel-controls spec): the next in row order, or the previous
+    /// when `backward` is set, wrapping at both ends. A view's only
+    /// field is its own neighbour. `None` when the view has no content
+    /// or holds no field of that id.
+    pub fn tab_neighbour(&self, view_id: &str, field: &str, backward: bool) -> Option<&str> {
+        let PanelContent::Rows { rows } = self.sections.get(view_id)? else {
+            return None;
+        };
+        let fields: Vec<&str> = rows
+            .iter()
+            .filter_map(|item| match item {
+                PanelItem::Field(field) => Some(field.field.as_str()),
+                PanelItem::Row(_) => None,
+            })
+            .collect();
+        let current = fields.iter().position(|id| *id == field)?;
+        let count = fields.len();
+        let next = if backward {
+            (current + count - 1) % count
+        } else {
+            (current + 1) % count
+        };
+        fields.get(next).copied()
+    }
+
     /// The laid sections, in registration order: only views standing
     /// in the registry, only sections with content, each row's runs
     /// composed and its press id resolved (the script-named `id`,
@@ -779,6 +811,66 @@ mod rail_tests {
         );
         assert_eq!(alpha.runs[0].text, "alpha");
         assert_eq!(bravo.runs[0].text, "bravo");
+    }
+
+    /// Tab's order and wrap (panel-controls): a view's fields in row
+    /// order, next and previous, wrapping at both ends; a lone field
+    /// is its own neighbour; an unknown id, or a view without content,
+    /// names none.
+    #[test]
+    fn tab_moves_through_a_views_fields_in_row_order_and_wraps() {
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![view("search"), view("notes")]);
+        let token = rail
+            .requery_due(std::time::Instant::now())
+            .expect("the boot ask");
+        rail.apply_reply(
+            token,
+            false,
+            vec![PanelAnswerRow {
+                id: "search".to_owned(),
+                content: Some(PanelContent::Rows {
+                    rows: vec![
+                        field_item("q", "Filter…"),
+                        text_item("alpha", None),
+                        field_item("go", "Jump"),
+                        text_item("bravo", None),
+                        field_item("z", "Last"),
+                    ],
+                }),
+            }],
+        );
+        assert!(
+            rail.has_content("search") && !rail.has_content("notes"),
+            "a view that answered has content; a view that never did has none"
+        );
+        assert_eq!(
+            rail.tab_neighbour("search", "q", false),
+            Some("go"),
+            "the next field in row order, the text rows skipped"
+        );
+        assert_eq!(rail.tab_neighbour("search", "go", false), Some("z"));
+        assert_eq!(
+            rail.tab_neighbour("search", "z", false),
+            Some("q"),
+            "the list wraps at its end"
+        );
+        assert_eq!(
+            rail.tab_neighbour("search", "q", true),
+            Some("z"),
+            "and backwards at its start"
+        );
+        assert_eq!(rail.tab_neighbour("search", "go", true), Some("q"));
+        assert_eq!(
+            rail.tab_neighbour("search", "nope", false),
+            None,
+            "an id the view does not hold"
+        );
+        assert_eq!(
+            rail.tab_neighbour("notes", "q", false),
+            None,
+            "a view with no content"
+        );
     }
 }
 
