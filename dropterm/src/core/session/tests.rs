@@ -960,3 +960,10 @@ fn due_writes_enabled_matches_the_plain_due() {
     let p = plain.mark().expect("armed");
     assert_eq!(gated.due_writes(g, true), plain.due(p));
 }
+
+/// The panel arrangement file sits beside the session file, under the
+/// same state seat (panel-bands).
+#[test]
+fn panels_state_path_sits_beside_the_session_file() {
+    assert_eq!(panels_state_path(), state_dir().join("panels.ron"));
+}

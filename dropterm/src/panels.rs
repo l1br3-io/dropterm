@@ -2,9 +2,11 @@
 
 //! The host-owned panel containers (panel-containers spec): named
 //! regions the shell declares and positions — the fixed-workbench
-//! moment. Two kinds: an edge rail per side (the dormant seam
-//! `panel-slot` docks into, config-gated off until a tenant lands)
-//! and overlay panels (the images panel's genus). Pure state: the
+//! moment. Three kinds: an edge rail per side (the dormant seam
+//! `panel-slot` docks into, config-gated off until a tenant lands),
+//! overlay panels (the images panel's genus), and bands (the
+//! panel-bands spec: strips at the drawer column's top or bottom
+//! edge, which a plugin's manifest may declare too). Pure state: the
 //! shell owns the transitions, this module pins them headless. No
 //! plugin surface lives here — `panel-slot` registers views into
 //! these once the containers stand.
@@ -55,11 +57,20 @@ pub struct OverlayPanel {
 }
 
 /// A host-owned panel container. Declared by the shell, never by a
-/// script; `panel-slot` registers views into these.
+/// script at runtime; a band is also declared by a plugin's manifest
+/// (panel-bands). `panel-slot` registers views into these.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelContainer {
     Edge(EdgeRail),
     Overlay(OverlayPanel),
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the column constructs bands once a view seats into one"
+        )
+    )]
+    Band(BandContainer),
 }
 
 impl PanelContainer {
@@ -77,20 +88,25 @@ impl PanelContainer {
     pub fn armed(&self) -> Option<&std::path::Path> {
         match self {
             PanelContainer::Overlay(overlay) => overlay.armed.as_deref(),
-            PanelContainer::Edge(_) => None,
+            PanelContainer::Edge(_) | PanelContainer::Band(_) => None,
         }
     }
 
     /// The container's open door: an overlay that takes the keyboard
     /// records where it sat (`Some`); the images panel's genus never
     /// does (`None` — the pane keeps the keyboard under its veil). An
-    /// edge rail's door is the config gate, never this transition.
+    /// edge rail's door is the config gate, never this transition. A
+    /// band's door is its hidden flag: open shows it, and a band
+    /// keeps no claim.
     pub fn open(&mut self, claim: Option<FocusClaim>) {
         if let PanelContainer::Overlay(overlay) = self
             && !overlay.open
         {
             overlay.open = true;
             overlay.focus_claim = claim;
+        }
+        if let PanelContainer::Band(band) = self {
+            band.hidden = false;
         }
     }
 
@@ -109,6 +125,10 @@ impl PanelContainer {
                 overlay.focus_claim.take()
             }
             PanelContainer::Edge(_) => None,
+            PanelContainer::Band(band) => {
+                band.hidden = true;
+                None
+            }
         }
     }
 
@@ -118,6 +138,7 @@ impl PanelContainer {
         match self {
             PanelContainer::Overlay(overlay) => overlay.open,
             PanelContainer::Edge(_) => false,
+            PanelContainer::Band(band) => !band.hidden,
         }
     }
 }
@@ -147,9 +168,240 @@ impl EdgeRail {
     }
 }
 
+// --- the bands: the model and the state file (panel-bands spec) ---
+
+use dropterm::core::plugins_manifest::{DeclaredBand, DeclaredEdge, ScannedPlugin};
+use serde::{Deserialize, Serialize};
+
+/// A band's height when nothing remembers another (panel-bands
+/// spec): the status band's own.
+pub const DEFAULT_BAND_HEIGHT: u32 = 28;
+
+/// A band's height floor: a band cannot shrink to nothing, and a
+/// remembered height below it reads the floor.
+pub const MIN_BAND_HEIGHT: u32 = 20;
+
+/// The drawer-column edge a band lays at (panel-bands spec), once a
+/// `free` edge is resolved against the anchor. A type of its own: the
+/// drawer's `Edge` names the anchor, and `RailEdge` the rails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandEdge {
+    Top,
+    Bottom,
+}
+
+impl BandEdge {
+    /// Where a band lays: its own edge when it has one, else the
+    /// edge opposite the drawer's anchor.
+    pub fn resolve(edge: DeclaredEdge, anchor: dropterm::core::config::Edge) -> Self {
+        match edge {
+            DeclaredEdge::Top => Self::Top,
+            DeclaredEdge::Bottom => Self::Bottom,
+            DeclaredEdge::Free => match anchor {
+                dropterm::core::config::Edge::Top => Self::Bottom,
+                dropterm::core::config::Edge::Bottom => Self::Top,
+            },
+        }
+    }
+}
+
+/// One band container (panel-bands spec): a slim strip docked to the
+/// drawer column's top or bottom edge, declared by a plugin's
+/// manifest or by the shell. The edge is the declared or the
+/// user-set one, `free` included; it resolves at the lay. The height
+/// and the hidden flag are the user's, remembered in `panels.ron`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BandContainer {
+    pub id: String,
+    pub edge: DeclaredEdge,
+    pub height_px: u32,
+    pub hidden: bool,
+}
+
+impl BandContainer {
+    /// A declared band as it starts: at its declared edge, shown, at
+    /// the default height.
+    fn of(declared: &DeclaredBand) -> Self {
+        Self {
+            id: declared.id.clone(),
+            edge: declared.edge,
+            height_px: DEFAULT_BAND_HEIGHT,
+            hidden: false,
+        }
+    }
+
+    /// Take what the file remembers: the edge, the hidden flag, and
+    /// the height over its floor.
+    fn remember(&mut self, state: BandState) {
+        self.edge = state.edge;
+        self.hidden = state.hidden;
+        self.height_px = state.height_px.max(MIN_BAND_HEIGHT);
+    }
+}
+
+/// What `panels.ron` remembers for one band (panel-bands spec).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BandState {
+    pub edge: DeclaredEdge,
+    pub hidden: bool,
+    pub height_px: u32,
+}
+
+/// The schema version `panels.ron` carries, as `session.ron` carries
+/// its own: a file of another version is one line and the defaults.
+pub const PANELS_VERSION: u32 = 1;
+
+/// `panels.ron`'s shape (panel-bands spec): the version, and a
+/// `bands` map keyed by band id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PanelsFile {
+    pub version: u32,
+    #[serde(default)]
+    pub bands: BTreeMap<String, BandState>,
+}
+
+impl Default for PanelsFile {
+    fn default() -> Self {
+        Self {
+            version: PANELS_VERSION,
+            bands: BTreeMap::new(),
+        }
+    }
+}
+
+impl PanelsFile {
+    /// The file at `path`, with the lines it cost. A missing file is
+    /// the default state at no line; one that does not parse, or
+    /// carries another version, is one line and the defaults. Nothing
+    /// is quarantined, unlike `session.ron`.
+    pub fn load(path: &std::path::Path) -> (Self, Vec<String>) {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), Vec::new());
+            }
+            Err(err) => {
+                return (
+                    Self::default(),
+                    vec![format!(
+                        "{} is unreadable: {err}; using the defaults",
+                        path.display()
+                    )],
+                );
+            }
+        };
+        match Self::parse(&text) {
+            Ok(file) => (file, Vec::new()),
+            Err(line) => (Self::default(), vec![line]),
+        }
+    }
+
+    /// The file's text; `Err` is the one line a malformed text, or
+    /// another version, costs.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match ron::from_str::<Self>(text) {
+            Ok(file) if file.version == PANELS_VERSION => Ok(file),
+            Ok(file) => Err(format!(
+                "panels.ron carries version {}, not {PANELS_VERSION}; using the defaults",
+                file.version
+            )),
+            Err(err) => Err(format!(
+                "panels.ron does not parse: {err}; using the defaults"
+            )),
+        }
+    }
+
+    /// The file as `panels.ron`'s text.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the first write is a band control's (hide, move, resize)"
+        )
+    )]
+    pub fn encode(&self) -> String {
+        ron::to_string(self).expect("a map of plain values always serializes")
+    }
+}
+
+/// The drawer column's bands (panel-bands spec): what the manifests
+/// declare, merged with what `panels.ron` remembers. Pure state: the
+/// shell owns the transitions.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BandSet {
+    /// The declared bands, in scan order.
+    bands: Vec<BandContainer>,
+    /// The remembered entries, kept whole: an entry nothing declares
+    /// waits here for the scan that declares it, and goes back to the
+    /// file.
+    remembered: BTreeMap<String, BandState>,
+}
+
+impl BandSet {
+    /// The bands a scan declares, each at its defaults.
+    pub fn declared(scan: &[ScannedPlugin]) -> Self {
+        let mut set = Self::default();
+        set.redeclare(scan);
+        set
+    }
+
+    /// A scan's declarations. The scan is in plugin id order, so the
+    /// lowest plugin's declaration of a shared id stands, at no line.
+    /// A band's state is what the file remembers for it, else its
+    /// declaration: a hide, a move, or a resize outlives a plugin's
+    /// reload because it is remembered, and a declaration the author
+    /// changed reaches a band the user never touched.
+    pub fn redeclare(&mut self, scan: &[ScannedPlugin]) {
+        let mut bands: Vec<BandContainer> = Vec::new();
+        for declared in scan.iter().flat_map(|plugin| &plugin.bands) {
+            if bands.iter().any(|band| band.id == declared.id) {
+                continue;
+            }
+            let mut band = BandContainer::of(declared);
+            if let Some(state) = self.remembered.get(&declared.id).copied() {
+                band.remember(state);
+            }
+            bands.push(band);
+        }
+        self.bands = bands;
+    }
+
+    /// Merge the remembered state: a declared band with an entry
+    /// takes it; an entry nothing declares is kept and lays nothing.
+    pub fn remember(&mut self, file: PanelsFile) {
+        self.remembered = file.bands;
+        for band in &mut self.bands {
+            if let Some(state) = self.remembered.get(&band.id).copied() {
+                band.remember(state);
+            }
+        }
+    }
+
+    /// The bands that lay, in declaration order, each at its resolved
+    /// edge: a hidden band lays nothing, and so does a band no view
+    /// is seated in (it costs no height).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the column asks once a view seats into a band")
+    )]
+    pub fn standing(
+        &self,
+        anchor: dropterm::core::config::Edge,
+        seated: impl Fn(&str) -> bool,
+    ) -> Vec<(&BandContainer, BandEdge)> {
+        self.bands
+            .iter()
+            .filter(|band| !band.hidden && seated(&band.id))
+            .map(|band| (band, BandEdge::resolve(band.edge, anchor)))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dropterm::core::config::Edge;
+    use dropterm::core::plugins_manifest::{Activation, DeclaredBand, DeclaredEdge, ScannedPlugin};
 
     /// The overlay's open→close round trip: the claim comes back,
     /// the armed pair dies with the close (the images panel's own
@@ -216,6 +468,275 @@ mod tests {
         if let PanelContainer::Edge(edge) = &rail {
             assert_eq!(edge.width, MIN_RAIL_WIDTH, "the memory survives");
         }
+    }
+
+    // --- the bands: the model and the state file (panel-bands, PB3) ---
+
+    /// A scanned plugin carrying only bands, as the set takes a scan:
+    /// `(band id, edge)` in declaration order.
+    fn banded(plugin: &str, bands: &[(&str, DeclaredEdge)]) -> ScannedPlugin {
+        ScannedPlugin {
+            id: plugin.to_owned(),
+            display_name: None,
+            has_script: false,
+            has_manifest: true,
+            activation: Activation::Lazy,
+            commands: Vec::new(),
+            settings: Vec::new(),
+            styles: Vec::new(),
+            profiles: Vec::new(),
+            bands: bands
+                .iter()
+                .map(|(id, edge)| DeclaredBand {
+                    id: (*id).to_owned(),
+                    edge: *edge,
+                })
+                .collect(),
+        }
+    }
+
+    /// A remembered entry.
+    fn state(edge: DeclaredEdge, hidden: bool, height_px: u32) -> BandState {
+        BandState {
+            edge,
+            hidden,
+            height_px,
+        }
+    }
+
+    /// The standing bands as `(id, edge, height)`.
+    fn standing(
+        set: &BandSet,
+        anchor: Edge,
+        seated: impl Fn(&str) -> bool,
+    ) -> Vec<(String, BandEdge, u32)> {
+        set.standing(anchor, seated)
+            .into_iter()
+            .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
+            .collect()
+    }
+
+    #[test]
+    fn the_merge_keeps_the_lowest_plugin_ids_declaration_of_a_shared_band() {
+        // The scan is in plugin id order, so the first declaration of a
+        // shared id is the lowest plugin's, and it costs no line.
+        let set = BandSet::declared(&[
+            banded(
+                "alpha",
+                &[("shared", DeclaredEdge::Top), ("a", DeclaredEdge::Free)],
+            ),
+            banded(
+                "beta",
+                &[("shared", DeclaredEdge::Bottom), ("b", DeclaredEdge::Top)],
+            ),
+        ]);
+        let ids: Vec<(&str, DeclaredEdge)> = set
+            .standing(Edge::Top, |_| true)
+            .into_iter()
+            .map(|(band, _)| (band.id.as_str(), band.edge))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("shared", DeclaredEdge::Top),
+                ("a", DeclaredEdge::Free),
+                ("b", DeclaredEdge::Top),
+            ],
+            "scan order, and alpha's `shared` stands"
+        );
+    }
+
+    #[test]
+    fn a_declared_band_with_no_entry_reads_its_defaults() {
+        let mut set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
+        set.remember(PanelsFile::default());
+        let (band, _) = set.standing(Edge::Top, |_| true)[0];
+        assert_eq!(band.edge, DeclaredEdge::Free);
+        assert!(!band.hidden);
+        assert_eq!(band.height_px, DEFAULT_BAND_HEIGHT);
+    }
+
+    #[test]
+    fn a_remembered_entry_shapes_its_band_and_an_entry_nothing_declares_waits() {
+        // `a` takes its entry; `b`, with none, keeps its defaults; `gone`
+        // lays nothing while nothing declares it, and its entry is kept
+        // for the scan that declares it again.
+        let mut set = BandSet::declared(&[banded(
+            "p",
+            &[("a", DeclaredEdge::Free), ("b", DeclaredEdge::Free)],
+        )]);
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([
+                ("a".to_owned(), state(DeclaredEdge::Top, false, 40)),
+                ("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99)),
+            ]),
+        });
+        assert_eq!(
+            standing(&set, Edge::Top, |_| true),
+            [
+                ("a".to_owned(), BandEdge::Top, 40),
+                ("b".to_owned(), BandEdge::Bottom, DEFAULT_BAND_HEIGHT),
+            ]
+        );
+        set.redeclare(&[banded(
+            "p",
+            &[("a", DeclaredEdge::Free), ("gone", DeclaredEdge::Free)],
+        )]);
+        assert_eq!(
+            standing(&set, Edge::Top, |_| true),
+            [("a".to_owned(), BandEdge::Top, 40)],
+            "`gone` came back hidden, and `b` left with its declaration"
+        );
+        assert!(
+            set.standing(Edge::Top, |_| true)
+                .iter()
+                .all(|(band, _)| band.id != "b")
+        );
+    }
+
+    #[test]
+    fn a_redeclare_takes_the_remembered_entry_else_the_fresh_declaration() {
+        // The author moves `build` to `free` and declares `chips`
+        // free too. The file remembers `chips` on the top edge, so
+        // only `build`, which the user never touched, follows.
+        let mut set = BandSet::declared(&[banded("p", &[("build", DeclaredEdge::Top)])]);
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([("chips".to_owned(), state(DeclaredEdge::Top, false, 40))]),
+        });
+        set.redeclare(&[banded(
+            "p",
+            &[("build", DeclaredEdge::Free), ("chips", DeclaredEdge::Free)],
+        )]);
+        assert_eq!(
+            standing(&set, Edge::Top, |_| true),
+            [
+                ("build".to_owned(), BandEdge::Bottom, DEFAULT_BAND_HEIGHT),
+                ("chips".to_owned(), BandEdge::Top, 40),
+            ]
+        );
+    }
+
+    #[test]
+    fn free_resolves_opposite_the_anchor_on_both_anchors() {
+        let set = BandSet::declared(&[banded(
+            "p",
+            &[("free", DeclaredEdge::Free), ("pinned", DeclaredEdge::Top)],
+        )]);
+        assert_eq!(
+            standing(&set, Edge::Top, |_| true)
+                .into_iter()
+                .map(|(_, edge, _)| edge)
+                .collect::<Vec<_>>(),
+            [BandEdge::Bottom, BandEdge::Top]
+        );
+        assert_eq!(
+            standing(&set, Edge::Bottom, |_| true)
+                .into_iter()
+                .map(|(_, edge, _)| edge)
+                .collect::<Vec<_>>(),
+            [BandEdge::Top, BandEdge::Top],
+            "a pinned edge does not move with the anchor"
+        );
+    }
+
+    #[test]
+    fn a_hidden_band_and_a_band_with_no_seated_view_lay_nothing() {
+        let mut set = BandSet::declared(&[banded(
+            "p",
+            &[
+                ("hidden", DeclaredEdge::Top),
+                ("empty", DeclaredEdge::Top),
+                ("seated", DeclaredEdge::Top),
+                ("later", DeclaredEdge::Top),
+            ],
+        )]);
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([("hidden".to_owned(), state(DeclaredEdge::Top, true, 28))]),
+        });
+        assert_eq!(
+            standing(&set, Edge::Top, |id| id != "empty"),
+            [
+                ("seated".to_owned(), BandEdge::Top, 28),
+                ("later".to_owned(), BandEdge::Top, 28)
+            ],
+            "declaration order within the edge"
+        );
+        assert!(set.standing(Edge::Top, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_band_containers_door_is_its_hidden_flag() {
+        let mut band = PanelContainer::Band(BandContainer {
+            id: "chips".to_owned(),
+            edge: DeclaredEdge::Free,
+            height_px: DEFAULT_BAND_HEIGHT,
+            hidden: true,
+        });
+        assert!(!band.is_open(), "a hidden band lays nothing");
+        assert!(band.armed().is_none(), "a band has no delete seat");
+        band.open(Some(FocusClaim("pane".to_owned())));
+        assert!(band.is_open(), "open shows a band");
+        assert!(band.close().is_none(), "a band holds no claim to give back");
+        assert!(!band.is_open(), "close hides a band");
+    }
+
+    #[test]
+    fn the_state_file_round_trips_and_carries_its_version_and_map() {
+        let file = PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([
+                ("chips".to_owned(), state(DeclaredEdge::Top, false, 40)),
+                (
+                    "build".to_owned(),
+                    state(DeclaredEdge::Free, true, DEFAULT_BAND_HEIGHT),
+                ),
+            ]),
+        };
+        let text = file.encode();
+        assert_eq!(PanelsFile::parse(&text).expect("its own text parses"), file);
+        assert!(
+            text.starts_with("(version:1,bands:{")
+                && text.contains(r#""chips":(edge:top,hidden:false,height_px:40)"#),
+            "compact RON, the version first, the bands keyed by id: {text}"
+        );
+        assert!(
+            text.contains("chips") && text.contains("bands"),
+            "keyed by band id: {text}"
+        );
+        // A hand-written file is the same shape.
+        let hand = PanelsFile::parse(
+            r#"(version: 1, bands: { "chips": (edge: top, hidden: false, height_px: 40) })"#,
+        )
+        .expect("a hand-written file parses");
+        assert_eq!(hand.bands["chips"], state(DeclaredEdge::Top, false, 40));
+    }
+
+    #[test]
+    fn a_missing_state_file_is_the_default_state() {
+        let missing = std::env::temp_dir().join("dropterm-panels-absent-state.ron");
+        let (file, lines) = PanelsFile::load(&missing);
+        assert_eq!(file, PanelsFile::default());
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn a_malformed_state_file_is_one_line_and_the_defaults() {
+        for text in ["not ron at all", "(version: 7, bands: {})", "(bands: {})"] {
+            let line = PanelsFile::parse(text).expect_err("a file that does not parse is refused");
+            assert!(line.contains("using the defaults"), "for {text:?}: {line}");
+        }
+        let path = std::env::temp_dir().join(format!(
+            "dropterm-panels-malformed-{}.ron",
+            std::process::id()
+        ));
+        std::fs::write(&path, "not ron at all").expect("the file");
+        let (file, lines) = PanelsFile::load(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(file, PanelsFile::default());
+        assert_eq!(lines.len(), 1, "{lines:?}");
     }
 }
 
