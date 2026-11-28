@@ -924,6 +924,7 @@ mod tests {
             ("dialog-button", vec!["accent"], None),
             ("panel", vec![], None),
             ("panel-view", vec![], Some("tasks")),
+            ("panel-input", vec![], None),
             ("span", vec!["warn"], Some("rx")),
             // The row's numeric event id is not rule-addressable (a
             // digit-led `#id` does not parse — the fail-to-default);
@@ -1005,7 +1006,7 @@ mod tests {
 
     /// The styling page's element+class words: the addressable
     /// tree's names, the pin's second half.
-    const DOCUMENTED_TREE_WORDS: [&str; 30] = [
+    const DOCUMENTED_TREE_WORDS: [&str; 31] = [
         "band",
         "band.left",
         "band.right",
@@ -1032,6 +1033,7 @@ mod tests {
         "dialog-item.selected",
         "panel",
         "panel-view",
+        "panel-input",
         "output-channel",
         "output-line",
         "span",

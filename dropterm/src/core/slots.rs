@@ -2725,7 +2725,7 @@ end)";
     /// fails the pin until the row follows. The backticked form is
     /// required, so a bare word elsewhere in the prose cannot
     /// satisfy the check.
-    const DOCUMENTED_KEYS: [&str; 43] = [
+    const DOCUMENTED_KEYS: [&str; 45] = [
         // the answer table's words
         "kind",
         "spans",
@@ -2766,6 +2766,9 @@ end)";
         "container",
         "right-rail",
         "rows",
+        // the field row's words (panel-controls)
+        "field",
+        "input:change",
         // the output channel's words (output-channels)
         "output",
         "line",
@@ -3146,6 +3149,168 @@ dropterm.state.set('last-run', { at = os.time(), ok = true })";
         assert!(
             typed_answers_section().contains(STATE_EXAMPLE),
             "the plugin-storage spec's Lua example must appear verbatim in the docs"
+        );
+    }
+
+    // --- the field's docs pins (panel-controls, CTL5) ---
+
+    /// The panel-controls spec's Lua example, verbatim: a filter whose
+    /// field row comes first and whose handler keeps each change and
+    /// pulls a refresh.
+    const FIELD_EXAMPLE: &str = "\
+local items = { 'alpha', 'bravo', 'charlie' }
+local query, set = '', 0
+dropterm.panel_view('search', {
+  container = 'right-rail',
+  title = 'Search',
+}, function()
+  local rows = {
+    { field = 'q', placeholder = 'Filter…', value = query, set = set },
+  }
+  for _, item in ipairs(items) do
+    if item:sub(1, #query) == query then
+      rows[#rows + 1] = { text = item }
+    end
+  end
+  return { rows = rows }
+end)
+dropterm.on('slot-event', function(p)
+  if p.slot == 'search' and p.kind == 'input:change' then
+    query = p.value
+    dropterm.emit('status-refresh')
+  end
+end)";
+
+    #[test]
+    fn the_docs_carry_the_field_example_verbatim() {
+        assert!(
+            typed_answers_section().contains(FIELD_EXAMPLE),
+            "the panel-controls spec's field example must appear verbatim in the docs"
+        );
+    }
+
+    /// The next host event `wanted` accepts, or panic naming every
+    /// event passed over (a five-second deadline).
+    fn wait_event(host: &LuaHost, wanted: impl Fn(&HostEvent) -> bool) -> HostEvent {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut passed = Vec::new();
+        loop {
+            if let Some(event) = host.try_event() {
+                if wanted(&event) {
+                    return event;
+                }
+                passed.push(format!("{event:?}"));
+            } else {
+                assert!(
+                    Instant::now() < deadline,
+                    "the host raised no event the pin waited for; passed over: {passed:?}"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// The next panel answer for `token`: its rows. Panics naming the
+    /// ask if none lands before the deadline.
+    fn wait_panel_answer(host: &LuaHost, token: u64) -> Vec<crate::core::lua_host::PanelAnswerRow> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match host.try_event() {
+                Some(HostEvent::PanelAnswer {
+                    token: asked,
+                    values,
+                    ..
+                }) if asked == token => return values,
+                Some(_) => {}
+                None => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the panel answer for ask {token} never landed"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    /// One laid entry as a line: `field <id>` or `row <text>`.
+    fn entry_line(item: &PanelItem) -> String {
+        match item {
+            PanelItem::Field(field) => format!("field {}", field.field),
+            PanelItem::Row(row) => format!(
+                "row {}",
+                row.spans
+                    .iter()
+                    .map(|span| span.text.as_str())
+                    .collect::<String>()
+            ),
+        }
+    }
+
+    /// Run the field example's Lua as a plugin script and drive it as
+    /// the shell does: one ask, a change of `br` and the refresh it
+    /// pulls, one more ask. Returns what each ask answered, one line
+    /// per entry.
+    fn field_example_answers() -> Vec<Vec<String>> {
+        let dir = TempDir::new("field-example");
+        fs::create_dir_all(dir.0.join("example")).expect("the plugin dir");
+        fs::write(
+            dir.0.join("example").join("plugin.lua"),
+            format!("dropterm = require('dropterm')\n{FIELD_EXAMPLE}"),
+        )
+        .expect("the fixture writes");
+        let host = LuaHost::new(&dir.0);
+        // Any work item loads the script; the example registers its
+        // view and its handler as it loads.
+        host.handle().emit(SLOT_EVENT, json!({}));
+        wait_event(&host, |event| {
+            matches!(event, HostEvent::PanelViewsSync { views }
+                if views.iter().any(|view| view.id == "search"))
+        });
+        let mut asks = Vec::new();
+        for (token, change) in [(1, None), (2, Some("br"))] {
+            if let Some(text) = change {
+                host.panel_input("search", "q", text, false);
+                wait_event(&host, |event| matches!(event, HostEvent::SegmentsDirty));
+            }
+            host.send(crate::core::lua_host::HostCommand::PanelAsk {
+                token,
+                views: vec!["search".to_owned()],
+            });
+            let values = wait_panel_answer(&host, token);
+            let lines: Vec<String> = values
+                .iter()
+                .filter_map(|row| match &row.content {
+                    Some(PanelContent::Rows { rows }) => {
+                        Some(rows.iter().map(entry_line).collect::<Vec<_>>())
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            asks.push(lines);
+        }
+        asks
+    }
+
+    /// The docs' field example is a working filter on this host: the
+    /// first ask answers the field and the three rows, a change of
+    /// `br` reaches the owning handler and pulls a refresh, and the
+    /// next ask answers `bravo` alone.
+    #[test]
+    fn the_docs_field_example_filters_through_its_field() {
+        assert_eq!(
+            field_example_answers(),
+            [
+                vec![
+                    "field q".to_owned(),
+                    "row alpha".to_owned(),
+                    "row bravo".to_owned(),
+                    "row charlie".to_owned(),
+                ],
+                vec!["field q".to_owned(), "row bravo".to_owned()],
+            ],
+            "the ask's answer carries the field, and the change narrows the rows"
         );
     }
 
