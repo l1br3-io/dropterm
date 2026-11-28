@@ -47,6 +47,7 @@ pub mod plugins_manifest;
 pub mod profile;
 pub mod session;
 pub mod settings;
+pub mod shell_extension;
 pub mod shell_integration;
 pub mod slide;
 pub mod slots;
