@@ -14,10 +14,13 @@ COSMIC does not yet implement the XDG `GlobalShortcuts` portal, so no app can re
 No, and not for want of trying: cosmic-comp does not expose the layer-shell and toplevel-management protocols a true drop-down needs to sandboxed clients. A sandboxed DropTerm could not drop down at all ([Known issues](known-issues.md)).
 
 **Which platforms does it run on?**
-The drop-down runs on COSMIC and on other Wayland desktops that offer the layer-shell protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11 sessions, DropTerm starts in an experimental window mode: the same shortcut summons a normal terminal window, without the drop-down's anchoring and always-on-top ([portability plan](research/portability-plan.md)). macOS and Windows are planned.
+The drop-down runs on COSMIC and on other Wayland desktops that offer the layer-shell protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11 sessions, DropTerm starts in an experimental window mode: the same shortcut summons a normal terminal window, without the drop-down's anchoring and always-on-top ([portability plan](research/portability-plan.md)). On GNOME, the GNOME Shell extension bundled with the tarball (experimental) gives that window the anchoring and the always-on-top back; on X11 nothing does. macOS and Windows are planned.
+
+**DropTerm asked whether to turn on a GNOME Shell extension. What is it?**
+GNOME has no layer-shell, so on GNOME the terminal opens as a normal window, wherever the desktop puts it. The tarball carries a small GNOME Shell extension (experimental) that places that window at the top or bottom edge of the screen, above other windows and on every workspace, the way the drop-down behaves elsewhere. DropTerm asks once, at the first start after a login that follows the install: **Turn on** switches it on, **Not now** leaves it off, and either answer retires the question. To change your mind later, use GNOME's Extensions app or run `gnome-extensions enable dropterm@l1br3-io.github.io`. The window stays in Alt-Tab while it is shown, and the extension needs a login after every install or upgrade ([Known issues](known-issues.md)).
 
 **How do I uninstall it?**
-Remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` - or, from a source checkout, `sudo just uninstall` ([README: Installing](https://github.com/l1br3-io/dropterm#installing)).
+Remove the two `dropterm*` binaries from `/usr/bin`, the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/`, and the `dropterm@l1br3-io.github.io` directory under `/usr/share/gnome-shell/extensions/` - or, from a source checkout, `sudo just uninstall` ([README: Installing](https://github.com/l1br3-io/dropterm#installing)).
 
 ## Behavior
 
