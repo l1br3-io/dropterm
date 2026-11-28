@@ -27,6 +27,7 @@ mod context_menu;
 mod dbus;
 mod dialog_slot;
 mod executor;
+mod extension_ask;
 mod fonts;
 mod images_panel;
 mod kit_check;
