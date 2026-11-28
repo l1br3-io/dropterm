@@ -5448,8 +5448,27 @@ impl Shell {
     /// `write_config`'s discipline): clamp, persist through the
     /// store, and let the watcher's echo drive every apply — the
     /// drawer never applies anything itself, and drawer writes and
-    /// hand edits remain one event stream.
+    /// hand edits remain one event stream. The rail's keys are the one
+    /// exception (rail-settings spec): a write to one of them lands on
+    /// the running config at once, because the echo drops the signal
+    /// of a write that lands inside its quiet window.
     pub(crate) fn write_settings(&mut self, write: &dropterm::core::settings::PlannedWrite) {
+        let dir = self
+            .settings_dir
+            .clone()
+            .unwrap_or_else(dropterm::core::config::store::store_dir);
+        self.write_settings_in(write, &dir);
+    }
+
+    /// [`Self::write_settings`] over a chosen store dir, so a pin can
+    /// write to a scratch store, never the real one. The persist comes
+    /// first: a rail key's value lands on the running config only
+    /// after the file took it, and a failed persist applies nothing.
+    fn write_settings_in(
+        &mut self,
+        write: &dropterm::core::settings::PlannedWrite,
+        dir: &std::path::Path,
+    ) {
         let write = write.clamped();
         let key = write.key();
         println!(
@@ -5457,16 +5476,14 @@ impl Shell {
             key.key_name(),
             self.boot.elapsed().as_millis()
         );
-        let dir = self
-            .settings_dir
-            .clone()
-            .unwrap_or_else(dropterm::core::config::store::store_dir);
-        if let Err(err) = write.persist(&dir, &self.config) {
+        if let Err(err) = write.persist(dir, &self.config) {
             eprintln!(
                 "dropterm: failed to persist settings write {}: {err}",
                 key.key_name()
             );
+            return;
         }
+        write.apply_live(&mut self.config);
     }
 
     /// One title sync (the tick's apply point): re-title every tab
@@ -11178,6 +11195,166 @@ mod tests {
 
         let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
         assert!(!rail_stands, "the corrected file's values apply");
+    }
+
+    // --- a rail write lands at once (rail-settings RT2) ---
+
+    /// A rail write lands on the running config at once (rail-settings
+    /// RT2): with no tick pumped and no echo drained, the config the
+    /// shell reads already carries the write, and the file holds the
+    /// same value.
+    #[gpui::test]
+    fn a_rail_write_lands_on_the_running_config_before_any_echo(cx: &mut gpui::TestAppContext) {
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let store = ScratchDir::new("rail-write-at-once");
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.write_settings_in(
+                    &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
+                    &store.0,
+                );
+            });
+        });
+
+        let stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(
+            stands,
+            "the running config carries the write with no tick pumped"
+        );
+        assert!(
+            DropTermConfig::load_from(&store.0).panel_rail_enabled,
+            "the file holds the same value"
+        );
+    }
+
+    /// A landed echo changes nothing (rail-settings RT2): the reload
+    /// over the same store reads the value the write already landed.
+    #[gpui::test]
+    fn a_landed_echo_leaves_a_rail_write_as_it_is(cx: &mut gpui::TestAppContext) {
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let store = ScratchDir::new("rail-write-landed-echo");
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.write_settings_in(
+                    &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
+                    &store.0,
+                );
+            });
+        });
+        let stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(stands, "the write landed first");
+
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+
+        let stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(stands, "a landed echo changes nothing");
+    }
+
+    /// The hazard the at-once step exists for (rail-settings RT2). The
+    /// echo's quiet window drops the signal of a write that lands
+    /// inside it, so without the at-once step the running config would
+    /// stay behind the file until a later echo landed. With the window
+    /// standing and the signal pending, the drain returns before any
+    /// reload, and the running config still carries the write.
+    #[gpui::test]
+    fn a_rail_write_reaches_the_running_config_inside_the_echo_s_quiet_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let store = ScratchDir::new("rail-write-quiet-window");
+        // The echo's signal, pending. The scaffold drops its sender,
+        // so the pin hands the shell a channel of its own.
+        let (config_tx, config_rx) = std::sync::mpsc::channel::<()>();
+        config_tx.send(()).expect("the signal queues");
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.config_changes = config_rx;
+                shell.write_settings_in(
+                    &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
+                    &store.0,
+                );
+                shell.config_quiet_until = Some(Instant::now() + Duration::from_secs(3600));
+                // A reload bumps the window's epoch; the drain must not.
+                let epoch = shell.settings.config_epoch;
+                shell.drain_config_changes(&mut Vec::new());
+                assert_eq!(
+                    shell.settings.config_epoch, epoch,
+                    "the quiet window returns before any reload"
+                );
+            });
+        });
+
+        let stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(
+            stands,
+            "the running config carries the write, though its echo was dropped"
+        );
+    }
+
+    /// A failed persist applies nothing (rail-settings RT2): the
+    /// running config takes a rail write only after the file took it,
+    /// so a store that cannot hold the file leaves the config as it
+    /// was.
+    #[gpui::test]
+    fn a_rail_write_that_fails_to_persist_applies_nothing(cx: &mut gpui::TestAppContext) {
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let store = ScratchDir::new("rail-write-failed");
+        // A store dir that cannot hold a file: a regular file stands
+        // where the directory would be.
+        let blocked = store.0.join("blocked");
+        std::fs::write(&blocked, b"").expect("the blocker file");
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.write_settings_in(
+                    &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
+                    &blocked,
+                );
+            });
+        });
+
+        let stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
+        assert!(
+            !stands,
+            "a write the file did not take never reaches the running config"
+        );
+    }
+
+    /// The order the two pins above stand on, against the source: the
+    /// write path persists through the store first, and lands a rail
+    /// write on the running config only after that.
+    #[test]
+    fn a_rail_write_persists_before_it_lands_on_the_running_config() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find("fn write_settings_in(")
+            .expect("the write path beside its doc");
+        let end = start
+            + source[start..]
+                .find("\n    }\n")
+                .expect("the write path's closing brace");
+        let body = &source[start..end];
+        let persisted = body
+            .find(".persist(")
+            .expect("the write path persists through the store");
+        let applied = body
+            .find(".apply_live(")
+            .expect("a rail write lands on the running config");
+        assert!(
+            persisted < applied,
+            "the file takes the write before the running config does:\n{body}"
+        );
+        assert_eq!(
+            body.matches(".apply_live(").count(),
+            1,
+            "one landing step, in the one write path:\n{body}"
+        );
     }
 
     #[test]

@@ -489,7 +489,9 @@ pub struct DropTermConfig {
     /// with it on, an empty rail stands beside the column. The
     /// rail's width is the shared per-edge size memory (the model's
     /// own default; nothing resizes it until a tenant needs to).
-    /// Applies on the config echo's next view pass.
+    /// A write from the Settings window lands on the running config
+    /// at once and the rail stands or leaves on the next frame; a
+    /// hand edit applies on the config echo's next view pass.
     pub panel_rail_enabled: bool,
     /// The right rail's section list (rail-sections spec): `None`
     /// (the default) shows every standing section, the panel views in

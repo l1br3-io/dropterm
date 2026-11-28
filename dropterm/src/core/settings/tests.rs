@@ -3162,6 +3162,34 @@ fn a_rail_gate_write_persists_its_key_and_keeps_the_rest() {
     assert_eq!(loaded.height_percent, 70, "the file's own value is kept");
 }
 
+/// The at-once step (rail-settings RT2): a rail key's planned value
+/// lands on the running config, and the write answers `true`.
+#[test]
+fn apply_live_lands_the_rail_gate_on_a_running_config() {
+    let mut config = DropTermConfig::default();
+    assert!(!config.panel_rail_enabled, "the gate starts off");
+    assert!(
+        PlannedWrite::PanelRailEnabled(true).apply_live(&mut config),
+        "the rail gate is a rail key"
+    );
+    assert!(config.panel_rail_enabled, "the planned value landed");
+}
+
+/// Every key that is not a rail key keeps the echo's rule
+/// (rail-settings RT2): `apply_live` answers `false` and leaves the
+/// running config exactly as it was, so a drawer write and a hand edit
+/// stay one event stream for every other key.
+#[test]
+fn apply_live_leaves_every_other_key_to_the_echo() {
+    let before = DropTermConfig::default();
+    let mut config = before.clone();
+    assert!(
+        !PlannedWrite::StatusBarEnabled(false).apply_live(&mut config),
+        "the status band's gate is no rail key"
+    );
+    assert_eq!(config, before, "the running config is untouched");
+}
+
 #[test]
 fn keybinds_write_persists_the_whole_map_through_the_store() {
     // The settings module's whole-map write lands as one section
