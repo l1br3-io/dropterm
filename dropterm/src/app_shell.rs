@@ -7594,9 +7594,25 @@ impl Shell {
                         }
                     });
                 match self.panel_inputs.get(&key) {
-                    Some(input) => frame
-                        .child(Input::new(&input.state).w_full())
-                        .into_any_element(),
+                    Some(input) => {
+                        let state = input.state.clone();
+                        frame
+                            // A click anywhere in the frame gives the
+                            // field the keyboard. The Kit's frame
+                            // tracks a focus handle of its own, so a
+                            // press on its padding would focus that
+                            // one: the field would look focused and
+                            // take no text, since the state registers
+                            // text input only under its own handle.
+                            // This frame is the field's outermost
+                            // element, so its listener runs after the
+                            // toolkit's own focus rule.
+                            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                                state.read(cx).focus_handle(cx).focus(window, cx);
+                            })
+                            .child(Input::new(&input.state).w_full())
+                            .into_any_element()
+                    }
                     // The pass at the render's head builds every
                     // input before the paint; a caller that paints
                     // without it still gets the bare frame.
@@ -17547,6 +17563,59 @@ end)";
             );
         });
     }
+    /// A click anywhere in a field gives it the keyboard
+    /// (panel-controls), the Kit frame's padding included: the Kit's
+    /// frame tracks a focus handle of its own, so a click on its
+    /// padding would leave the field looking focused and taking no
+    /// text.
+    #[gpui::test]
+    fn a_click_on_a_fields_frame_padding_still_gives_the_field_the_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = rail_on(&shell, cx);
+        let key = field_key();
+        let frame = visual
+            .debug_bounds("panel-input-search-q")
+            .expect("the field painted");
+        let mut typed = String::new();
+        for (name, corner) in [
+            ("top-left", gpui::point(px(2.), px(2.))),
+            (
+                "bottom-right",
+                gpui::point(frame.size.width - px(2.), frame.size.height - px(2.)),
+            ),
+            (
+                "left edge, mid-height",
+                gpui::point(px(2.), frame.size.height / 2.),
+            ),
+            (
+                "right edge, mid-height",
+                gpui::point(frame.size.width - px(2.), frame.size.height / 2.),
+            ),
+        ] {
+            visual.simulate_click(
+                gpui::point(frame.origin.x + corner.x, frame.origin.y + corner.y),
+                gpui::Modifiers::default(),
+            );
+            visual.run_until_parked();
+            assert_eq!(
+                holder(&mut visual, &shell),
+                "q",
+                "a click two pixels in from the {name} gives the field the keyboard"
+            );
+            visual.simulate_input("a");
+            visual.run_until_parked();
+            typed.push('a');
+            assert_eq!(
+                cx.update(|cx| field_text(shell.read(cx), cx, &key)),
+                Some(typed.clone()),
+                "and the typing lands ({name})"
+            );
+        }
+    }
+
     // --- the rail's section list (rail-sections, RS2) ---
 
     /// The user's section list, set.
