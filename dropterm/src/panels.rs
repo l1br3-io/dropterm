@@ -230,6 +230,27 @@ impl BandContainer {
         }
     }
 
+    /// Resize the band to `height_px`, clamped (panel-bands spec, the
+    /// open question's heights): never under the floor, never over
+    /// half the column, so a band never takes the column whole.
+    pub fn resize(&mut self, height_px: u32, column_px: u32) {
+        self.height_px = height_px.clamp(MIN_BAND_HEIGHT, (column_px / 2).max(MIN_BAND_HEIGHT));
+    }
+
+    /// Move the band to the column's `edge`.
+    pub fn move_to(&mut self, edge: BandEdge) {
+        self.edge = match edge {
+            BandEdge::Top => DeclaredEdge::Top,
+            BandEdge::Bottom => DeclaredEdge::Bottom,
+        };
+    }
+
+    /// Hide the band: it lays nothing and costs no height, its seat
+    /// and its views' content standing.
+    pub fn hide(&mut self) {
+        self.hidden = true;
+    }
+
     /// Take what the file remembers: the edge, the hidden flag, and
     /// the height over its floor.
     fn remember(&mut self, state: BandState) {
@@ -312,13 +333,6 @@ impl PanelsFile {
     }
 
     /// The file as `panels.ron`'s text.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first write is a band control's (hide, move, resize)"
-        )
-    )]
     pub fn encode(&self) -> String {
         ron::to_string(self).expect("a map of plain values always serializes")
     }
@@ -391,6 +405,92 @@ impl BandSet {
             .map(|band| (band, BandEdge::resolve(band.edge, anchor)))
             .collect()
     }
+
+    /// The band `id`, to change it.
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut BandContainer> {
+        self.bands.iter_mut().find(|band| band.id == id)
+    }
+
+    /// The state file as the set would write it (panel-bands spec):
+    /// every declared band as it stands, and the entries nothing
+    /// declares, kept for the scan that declares them again.
+    pub fn to_file(&self) -> PanelsFile {
+        let mut bands = self.remembered.clone();
+        bands.extend(self.bands.iter().map(|band| {
+            (
+                band.id.clone(),
+                BandState {
+                    edge: band.edge,
+                    hidden: band.hidden,
+                    height_px: band.height_px,
+                },
+            )
+        }));
+        PanelsFile {
+            version: PANELS_VERSION,
+            bands,
+        }
+    }
+}
+
+/// One row of a column edge (panel-bands decision 4): the strip band,
+/// or a band by id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the column composes its rows from the strip band's task"
+    )
+)]
+pub enum ColumnRow {
+    Strip,
+    Band(String),
+}
+
+/// The column's two edge groups (panel-bands decision 4), each top to
+/// bottom: the bottom group under the pane, the top group above it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the column composes its rows from the strip band's task"
+    )
+)]
+pub struct ColumnRows {
+    pub top: Vec<ColumnRow>,
+    pub bottom: Vec<ColumnRow>,
+}
+
+/// The column's rows per edge (panel-bands decision 4) over the bands
+/// that stand, with the strip band's own edge: the strip is home, and
+/// the first declared band lays nearest it. At the bottom edge the
+/// strip leads and the bands follow in declaration order; at the top
+/// edge the bands reverse and the strip closes the group.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the column composes its rows from the strip band's task"
+    )
+)]
+pub fn column_rows(standing: &[(&BandContainer, BandEdge)], strip_edge: BandEdge) -> ColumnRows {
+    let (mut top, mut bottom): (Vec<ColumnRow>, Vec<ColumnRow>) = (Vec::new(), Vec::new());
+    for (band, edge) in standing {
+        match edge {
+            BandEdge::Bottom => bottom.push(ColumnRow::Band(band.id.clone())),
+            BandEdge::Top => top.push(ColumnRow::Band(band.id.clone())),
+        }
+    }
+    // At the top edge the bands reverse: the first declared lays
+    // nearest the pane, and so nearest the strip when it stands below.
+    top.reverse();
+    match strip_edge {
+        BandEdge::Bottom => bottom.insert(0, ColumnRow::Strip),
+        BandEdge::Top => top.push(ColumnRow::Strip),
+    }
+    ColumnRows { top, bottom }
 }
 
 // --- the chip fit (panel-bands spec) ---
@@ -469,10 +569,15 @@ pub fn fit_chips<T>(
             row.push(natural);
         } else if laid.len() < rows && chip.natural <= width {
             laid.push(vec![natural]);
+        } else if laid.len() < rows && chip.elided <= width {
+            // Wider than any row whole, with a row still to come:
+            // it wraps to that row elided. The last row's remedies
+            // are the last row's; they never squeeze the row before
+            // it.
+            laid.push(vec![elided]);
         } else if laid.is_empty() {
-            if chip.elided <= width {
-                laid.push(vec![elided]);
-            }
+            // Wider than the band even elided, with no row to share:
+            // nothing lays.
         } else {
             // The last row overflows: one remedy, the longest chip on
             // the row eliding, seats the newcomer whole.
@@ -846,6 +951,152 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(file, PanelsFile::default());
         assert_eq!(lines.len(), 1, "{lines:?}");
+    }
+
+    // --- the band controls (panel-bands, PB8) ---
+
+    /// A band as its declaration makes it: at the free edge, shown,
+    /// the default height.
+    fn band(id: &str) -> BandContainer {
+        BandContainer::of(&DeclaredBand {
+            id: id.to_owned(),
+            edge: DeclaredEdge::Free,
+        })
+    }
+
+    /// The rows of one edge as `(kind, id)` pairs: `"strip"` for the
+    /// strip band, a band's id for a band.
+    fn named(rows: &[ColumnRow]) -> Vec<(&'static str, &str)> {
+        rows.iter()
+            .map(|row| match row {
+                ColumnRow::Strip => ("strip", ""),
+                ColumnRow::Band(id) => ("band", id.as_str()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_resize_clamps_to_the_floor_and_half_the_column() {
+        let mut band = band("chips");
+        band.resize(56, 800);
+        assert_eq!(band.height_px, 56, "a taller band, as dragged");
+        band.resize(4, 800);
+        assert_eq!(band.height_px, MIN_BAND_HEIGHT, "the floor");
+        band.resize(700, 800);
+        assert_eq!(
+            band.height_px, 400,
+            "half the column: a band never takes it whole"
+        );
+        band.resize(56, 30);
+        assert_eq!(
+            band.height_px, MIN_BAND_HEIGHT,
+            "a column too short for its own half keeps the floor"
+        );
+        band.resize(u32::MAX, 1000);
+        assert_eq!(band.height_px, 500, "no overflow at the extreme");
+    }
+
+    #[test]
+    fn a_move_and_a_hide_change_the_container_and_nothing_else() {
+        let mut band = band("chips");
+        band.resize(56, 800);
+        band.move_to(BandEdge::Top);
+        assert_eq!(
+            (band.id.as_str(), band.edge, band.height_px, band.hidden),
+            ("chips", DeclaredEdge::Top, 56, false)
+        );
+        band.hide();
+        assert_eq!(
+            (band.edge, band.height_px, band.hidden),
+            (DeclaredEdge::Top, 56, true),
+            "the hide touches the flag alone"
+        );
+        // Through the set: a hidden band stands on neither edge.
+        let mut set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
+        assert_eq!(set.standing(Edge::Top, |_| true).len(), 1);
+        set.get_mut("chips").expect("the band").hide();
+        assert!(set.standing(Edge::Top, |_| true).is_empty());
+        assert!(set.get_mut("nowhere").is_none());
+    }
+
+    #[test]
+    fn the_file_the_set_writes_carries_every_band_and_the_orphans() {
+        let mut set = BandSet::declared(&[banded(
+            "p",
+            &[("chips", DeclaredEdge::Free), ("build", DeclaredEdge::Top)],
+        )]);
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99))]),
+        });
+        set.get_mut("chips").expect("the band").resize(56, 800);
+        set.get_mut("chips").expect("the band").hide();
+        assert_eq!(
+            set.to_file(),
+            PanelsFile {
+                version: PANELS_VERSION,
+                bands: BTreeMap::from([
+                    ("build".to_owned(), state(DeclaredEdge::Top, false, 28)),
+                    ("chips".to_owned(), state(DeclaredEdge::Free, true, 56)),
+                    ("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99)),
+                ]),
+            },
+            "each band as it stands, and the entry nothing declares, for the next launch"
+        );
+    }
+
+    #[test]
+    fn column_rows_orders_the_edges_with_the_first_declared_nearest_the_strip() {
+        let mut set = BandSet::declared(&[banded(
+            "p",
+            &[
+                ("chips", DeclaredEdge::Free),
+                ("build", DeclaredEdge::Top),
+                ("logs", DeclaredEdge::Free),
+            ],
+        )]);
+        // A top-anchored drawer: the free edge is the bottom, where
+        // the strip stands.
+        let rows = column_rows(&set.standing(Edge::Top, |_| true), BandEdge::Bottom);
+        assert_eq!(
+            named(&rows.bottom),
+            [("strip", ""), ("band", "chips"), ("band", "logs")],
+            "the strip leads its edge, then the bands in declaration order"
+        );
+        assert_eq!(
+            named(&rows.top),
+            [("band", "build")],
+            "no strip at the top edge: the band keeps its order"
+        );
+        // Two bands at the top edge: the order reverses, so the first
+        // declared stays nearest the strip below.
+        set.get_mut("logs")
+            .expect("the band")
+            .move_to(BandEdge::Top);
+        let rows = column_rows(&set.standing(Edge::Top, |_| true), BandEdge::Bottom);
+        assert_eq!(named(&rows.top), [("band", "logs"), ("band", "build")]);
+        // A bottom-anchored drawer: the free edge is the top, so the
+        // free bands follow the anchor there, and the strip closes the
+        // group.
+        let rows = column_rows(&set.standing(Edge::Bottom, |_| true), BandEdge::Top);
+        assert_eq!(
+            named(&rows.top),
+            [
+                ("band", "logs"),
+                ("band", "build"),
+                ("band", "chips"),
+                ("strip", "")
+            ],
+            "the strip closes its edge, the first declared just above it"
+        );
+        assert!(rows.bottom.is_empty(), "the free bands followed the anchor");
+        // A hidden band stands in no group.
+        set.get_mut("logs").expect("the band").hide();
+        let rows = column_rows(&set.standing(Edge::Bottom, |_| true), BandEdge::Top);
+        assert_eq!(
+            named(&rows.top),
+            [("band", "build"), ("band", "chips"), ("strip", "")]
+        );
     }
 }
 
@@ -1923,6 +2174,20 @@ mod rail_tests {
         assert_eq!(band_rows(56), 2);
         assert_eq!(band_rows(100), 3);
         assert_eq!(band_rows(20), 1, "the floor's band still lays one row");
+    }
+
+    #[test]
+    fn a_chip_too_wide_for_any_row_wraps_elided_onto_the_next_row() {
+        // Two rows, and a chip wider than the band itself: it takes
+        // the next row elided, and never squeezes the row before it.
+        assert_eq!(
+            fit(100.0, 2, &[30.0, 140.0, 20.0]),
+            [vec![(0, false)], vec![(1, true), (2, false)]],
+            "the wide chip wraps elided and the row before it stands whole"
+        );
+        // One row: no row to wrap to, so the last row's own remedy
+        // seats it, elided beside the first.
+        assert_eq!(fit(100.0, 1, &[30.0, 140.0]), [vec![(0, false), (1, true)]]);
     }
 
     /// Tab's order and wrap (panel-controls): a view's fields in row

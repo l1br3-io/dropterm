@@ -50,7 +50,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use notify::Watcher as _;
 
-use crate::band::{BandView, ChipClick, ChipKey, ChipVm};
+use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
@@ -192,6 +192,24 @@ fn viewport_px(size: gpui::Size<Pixels>) -> (u32, u32) {
 /// The copied segment's `✓` window — the reference band's own
 /// 800 ms, owned here like the libcosmic app owns it.
 const STATUS_COPY_FLASH: Duration = Duration::from_millis(800);
+
+/// How long a drag's moves wait before the state file is written
+/// (panel-bands ruling 9), the session save's own shape: a burst
+/// coalesces on at most one write per this interval.
+const BANDS_WRITE_DEBOUNCE: Duration = Duration::from_millis(400);
+
+/// A px height as the band's u32 memory, the mirror of the rail's
+/// `width_px`: rounded to the nearest pixel, never under one, and a
+/// height past u32 saturates, which the clamp then takes as unbounded.
+fn px_height(height: f32) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a px height of at least one, rounded: the u32 is the band's memory unit, and a float-to-int cast saturates"
+    )]
+    let px = height.max(1.0).round() as u32;
+    px
+}
 
 /// The paste-refusal verdict's window (the audit's F7) — readable,
 /// unlike the copy flash: a verdict the user must read to learn
@@ -542,6 +560,14 @@ pub(crate) struct Shell {
     /// (panel-bands): the next frame's chip fit reads it, since a
     /// band can be narrower than the window when the rail stands.
     band_widths: HashMap<String, Rc<Cell<f32>>>,
+    /// The band state file's path (panel-bands): the shell's input,
+    /// which every change to a band is written through.
+    panels_state: std::path::PathBuf,
+    /// A pending write of the band state file (panel-bands), and the
+    /// moment it is due. A drag's moves coalesce on at most one write
+    /// an interval out; a discrete change is due at once. `None` when
+    /// nothing is pending, and the tick writes nothing.
+    bands_due: Option<Instant>,
     /// The live panel views' sync rows (panel-slot): the registry's
     /// truth, the rail's titled sections' input.
     panel_views: Vec<dropterm::core::lua_host::PanelViewRow>,
@@ -1312,6 +1338,8 @@ impl Shell {
             status_mirror: serde_json::Value::Null,
             chip_copied: None,
             band_widths: HashMap::new(),
+            panels_state: panels_state.to_owned(),
+            bands_due: None,
             panel_views: Vec::new(),
             panel_fields: PanelFields::default(),
             panel_inputs: std::collections::BTreeMap::new(),
@@ -5882,6 +5910,8 @@ impl Shell {
                     .filter(|(key, _)| chips.iter().any(|chip| chip.key == *key))
                     .map(|(key, _)| key.clone());
                 let shell = shell.clone();
+                let shell_for_menu = shell.clone();
+                let shell_for_press = shell.clone();
                 BandView::new(
                     &id,
                     edge,
@@ -5894,8 +5924,14 @@ impl Shell {
                     laid,
                 )
                 .copied(copied)
+                .on_resize(move |id, height, _window, cx| {
+                    shell.update(cx, |shell, cx| shell.band_resized(id, height, cx));
+                })
+                .on_menu_pick(move |id, pick, _window, cx| {
+                    Self::band_menu_pick(&shell_for_menu, id, pick, cx);
+                })
                 .on_press(move |key, click, _window, cx| {
-                    shell.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
+                    shell_for_press.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
                 })
                 .into_any_element()
             })
@@ -5958,6 +5994,131 @@ impl Shell {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload.to_owned()));
         self.chip_copied = Some((key.clone(), Instant::now() + STATUS_COPY_FLASH));
         cx.notify();
+    }
+
+    /// A move of a band's handle (panel-bands ruling 5): the height
+    /// the pointer's travel asks for, which the band reports
+    /// unclamped, lands in the clamp (a 20 px floor and half the
+    /// column), and the file's write waits the debounce out, so a
+    /// drag's moves coalesce.
+    fn band_resized(&mut self, id: &str, height: f32, cx: &mut Context<Self>) {
+        if !height.is_finite() {
+            return;
+        }
+        // The column is the window's height; with no window bounds
+        // yet, the clamp has no cap.
+        let column_px = self
+            .last_bounds
+            .map_or(u32::MAX, |bounds| px_height(f32::from(bounds.size.height)));
+        let Some(band) = self.bands.get_mut(id) else {
+            return;
+        };
+        band.resize(px_height(height), column_px);
+        self.bands_changed(BANDS_WRITE_DEBOUNCE);
+        cx.notify();
+    }
+
+    /// A press on a row of a band's menu (panel-bands ruling 30), at
+    /// the App level: the Settings door opens a window, which no
+    /// shell update may wrap, the way the strip's gear does it. Every
+    /// other pick lands in the shell.
+    fn band_menu_pick(shell: &Entity<Self>, id: &str, pick: BandMenuPick, cx: &mut App) {
+        if pick == BandMenuPick::Settings {
+            Self::open_settings_window(
+                shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+            return;
+        }
+        shell.update(cx, |shell, cx| shell.band_menu_pick_in(id, pick, cx));
+    }
+
+    /// The menu's other picks (panel-bands ruling 30): the band's
+    /// three doors change the band and write its state, and the two
+    /// of the strip's doors that ride the shell take its own paths.
+    fn band_menu_pick_in(&mut self, id: &str, pick: BandMenuPick, cx: &mut Context<Self>) {
+        match pick {
+            BandMenuPick::MoveToTop => {
+                if let Some(band) = self.bands.get_mut(id) {
+                    band.move_to(crate::panels::BandEdge::Top);
+                }
+                self.bands_changed(Duration::ZERO);
+                cx.notify();
+            }
+            BandMenuPick::MoveToBottom => {
+                if let Some(band) = self.bands.get_mut(id) {
+                    band.move_to(crate::panels::BandEdge::Bottom);
+                }
+                self.bands_changed(Duration::ZERO);
+                cx.notify();
+            }
+            BandMenuPick::Hide => self.hide_band(id, cx),
+            BandMenuPick::NewTab => self.new_tab(cx),
+            BandMenuPick::PastedImages => self.open_images_panel(cx),
+            // The App-level door took it before this ran.
+            BandMenuPick::Settings => {}
+        }
+    }
+
+    /// Hide a band (panel-bands): its flag turns, its seat and its
+    /// views' content stand, and the state is written.
+    fn hide_band(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(band) = self.bands.get_mut(id) {
+            band.hide();
+        }
+        self.bands_changed(Duration::ZERO);
+        cx.notify();
+    }
+
+    /// A band's toggle (panel-bands): the palette's row and the chord
+    /// land here. The flag flips in the band set and the state file is
+    /// written; `config.ron` is not touched.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the palette's row and the chord land here")
+    )]
+    pub(crate) fn toggle_band(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(band) = self.bands.get_mut(id) {
+            band.hidden = !band.hidden;
+        }
+        self.bands_changed(Duration::ZERO);
+        cx.notify();
+    }
+
+    /// A change to a band (panel-bands ruling 9): the state file is
+    /// written at the tick's apply point, `delay` from now at the
+    /// latest. The session save's shape: a change inside a pending
+    /// debounce brings its write no later than `delay` allows, never
+    /// postpones it.
+    fn bands_changed(&mut self, delay: Duration) {
+        let due = Instant::now() + delay;
+        self.bands_due = Some(self.bands_due.map_or(due, |pending| pending.min(due)));
+    }
+
+    /// The band state file's pending write, when it is due: one write
+    /// of the whole file, and nothing pending after it.
+    pub(crate) fn pump_bands_save(&mut self) {
+        if let Some(due) = self.bands_due
+            && Instant::now() >= due
+        {
+            self.bands_due = None;
+            self.write_bands_state();
+        }
+    }
+
+    /// The band state file, written whole and atomically (panel-bands
+    /// spec): every band as it stands and the entries nothing
+    /// declares. A failed write costs one line and leaves the old
+    /// file; the next change tries again.
+    fn write_bands_state(&self) {
+        let text = self.bands.to_file().encode();
+        if let Err(err) = dropterm::core::session::write_text_atomic(&self.panels_state, &text) {
+            println!(
+                "dropterm: panels: {} would not write: {err}",
+                self.panels_state.display()
+            );
+        }
     }
 
     /// The band's event funnel (gn-4): every press and hover the
@@ -9370,6 +9531,9 @@ pub(crate) fn boot(
                 shell.update(cx, Shell::drain_completions);
                 // gpui-parity Task 3: the debounced session save.
                 shell.update(cx, Shell::pump_session_save);
+                // panel-bands: the band state file's debounced write,
+                // on the same apply point.
+                shell.update(cx, |shell, _| shell.pump_bands_save());
                 // gpui-tabs Task 1: the tab titles sync on the same
                 // apply point — each pane's report and cwd polled,
                 // re-resolved through core only on a move.
@@ -14702,7 +14866,12 @@ deploy:line('deploy started')";
     /// beside the `neighbor`, which names every `slot-event` it
     /// hears. Drained until the view's answer lands, the surface
     /// shown.
-    fn shell_over_a_chipped_band(cx: &mut gpui::TestAppContext, rows: &str) -> Entity<Shell> {
+    /// `shell_over_a_chipped_band` over a chosen band state file.
+    fn shell_over_a_chipped_band_at(
+        cx: &mut gpui::TestAppContext,
+        rows: &str,
+        state: &std::path::Path,
+    ) -> Entity<Shell> {
         let dir = ScratchDir::new("chipped-band");
         let plugin = dir.0.join("plugins").join("toolkit");
         std::fs::create_dir_all(&plugin).expect("the plugin dir");
@@ -14740,8 +14909,7 @@ deploy:line('deploy started')";
             ),
         )
         .expect("the neighbor");
-        let shell =
-            shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
+        let shell = shell_over_plugins_with_state(dir.0.join("plugins"), state, cx);
         keep_scratch(dir);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
@@ -14768,6 +14936,10 @@ deploy:line('deploy started')";
         );
         show_the_surface(&shell, cx);
         shell
+    }
+
+    fn shell_over_a_chipped_band(cx: &mut gpui::TestAppContext, rows: &str) -> Entity<Shell> {
+        shell_over_a_chipped_band_at(cx, rows, &absent_panels_state())
     }
 
     /// The three chips the pins click: a copy, an action, and a
@@ -15226,6 +15398,458 @@ deploy:line('deploy started')";
             "boot builds the host over the dir and the binary's plugins"
         );
         assert!(!boot.contains("LuaHost::new("), "never over the dir alone");
+    }
+
+    /// The tick pumps the band state file's pending write, on the
+    /// session save's own apply point: no test calls `boot`, and a
+    /// tick without it would leave every change to a band unwritten.
+    #[test]
+    fn the_tick_pumps_the_band_state_file_s_write() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        let call = "shell.update(cx, |shell, _| shell.pump_bands_save());";
+        assert_eq!(
+            production.matches(call).count(),
+            1,
+            "one call, and it is the tick's"
+        );
+        let boot = production
+            .split("pub(crate) fn boot(")
+            .nth(1)
+            .expect("boot stands")
+            .split("\n}\n")
+            .next()
+            .expect("boot's body");
+        let session = "shell.update(cx, Shell::pump_session_save);";
+        let session_end = boot.find(session).expect("the session save's pump") + session.len();
+        let call_at = boot.find(call).expect("the band state file's");
+        let between = &boot[session_end..call_at];
+        assert!(
+            between
+                .lines()
+                .all(|line| line.trim().is_empty() || line.trim_start().starts_with("//")),
+            "right after the session save's pump, comments alone between: {between:?}"
+        );
+    }
+
+    // --- a band hides, moves, resizes, and remembers (panel-bands, PB8) ---
+
+    use dropterm::core::plugins_manifest::DeclaredEdge;
+
+    /// A scratch dir with a state dir in it, and the band state
+    /// file's path under that.
+    fn band_state_scratch(tag: &str) -> (ScratchDir, std::path::PathBuf) {
+        let dir = ScratchDir::new(tag);
+        let state = dir.0.join("state").join("panels.ron");
+        std::fs::create_dir_all(state.parent().expect("the state dir")).expect("the state dir");
+        (dir, state)
+    }
+
+    /// The chips band's entry as the state file holds it; `None`
+    /// when no file stands.
+    fn written_chips(state: &std::path::Path) -> Option<crate::panels::BandState> {
+        let text = std::fs::read_to_string(state).ok()?;
+        let mut file = crate::panels::PanelsFile::parse(&text).expect("the file parses");
+        file.bands.remove("chips")
+    }
+
+    /// Whether the written entry satisfies `check`; `false` with no
+    /// file.
+    fn written(
+        state: &std::path::Path,
+        check: impl FnOnce(&crate::panels::BandState) -> bool,
+    ) -> bool {
+        written_chips(state).is_some_and(|entry| check(&entry))
+    }
+
+    /// The file's last modification, nanoseconds since the epoch.
+    fn modified(state: &std::path::Path) -> u128 {
+        std::fs::metadata(state)
+            .expect("the file stands")
+            .modified()
+            .expect("a modification time")
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_nanos()
+    }
+
+    /// The tick's apply point for the band state file.
+    fn pump_bands(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| shell.update(cx, |shell, _| shell.pump_bands_save()));
+    }
+
+    /// The chips band as the shell holds it: `(edge, hidden, height)`.
+    /// Read through the set's one accessor by id, which is the
+    /// mutable one: nothing in the app reads a band by id alone.
+    fn read_chips_band(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> (DeclaredEdge, bool, u32) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let band = shell.bands.get_mut("chips").expect("the band");
+                (band.edge, band.hidden, band.height_px)
+            })
+        })
+    }
+
+    /// The column's height as the shell last saw it: the resize
+    /// clamp's cap is half of it.
+    fn column_height(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, height: f32) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.last_bounds = Some(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(px(800.), px(height)),
+                });
+            });
+        });
+    }
+
+    /// A move of the chips band's handle that asks for `height`.
+    fn resize(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, height: f32) {
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.band_resized("chips", height, cx)));
+    }
+
+    fn pick(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, pick: BandMenuPick) {
+        cx.update(|cx| Shell::band_menu_pick(shell, "chips", pick, cx));
+    }
+
+    #[gpui::test]
+    fn hide_move_and_resize_each_write_the_file_at_the_shells_path(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-writes");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        assert!(!state.exists(), "nothing is written before a change");
+
+        // Resize through the handle's road: the heights its reports
+        // ask for, unclamped, land in the clamp. A column 200 px
+        // tall: half of it is the cap.
+        column_height(&shell, cx, 200.);
+        resize(&shell, cx, 172.);
+        assert_eq!(
+            read_chips_band(&shell, cx).2,
+            100,
+            "the cap: half the column"
+        );
+        resize(&shell, cx, -72.);
+        assert_eq!(
+            read_chips_band(&shell, cx).2,
+            20,
+            "the floor: a pointer dragged past the far edge"
+        );
+        column_height(&shell, cx, 2000.);
+        resize(&shell, cx, 55.6);
+        assert_eq!(read_chips_band(&shell, cx).2, 56, "rounded to the px");
+        pump_bands(&shell, cx);
+        assert!(!state.exists(), "a drag's moves wait for the debounce");
+
+        // Hide and move: discrete changes, written at the tick's
+        // apply point. The hide lands inside the drag's debounce and
+        // is written at once anyway, carrying the drag's height: no
+        // change waits on a drag's debounce.
+        pick(&shell, cx, BandMenuPick::Hide);
+        assert!(
+            !written(&state, |entry| entry.hidden),
+            "the write waits for the tick's apply point"
+        );
+        pump_bands(&shell, cx);
+        assert_eq!(
+            written_chips(&state),
+            Some(crate::panels::BandState {
+                edge: DeclaredEdge::Free,
+                hidden: true,
+                height_px: 56,
+            }),
+            "the hide is written at once, and the drag's height with it"
+        );
+        pick(&shell, cx, BandMenuPick::MoveToTop);
+        pump_bands(&shell, cx);
+        assert_eq!(
+            written_chips(&state),
+            Some(crate::panels::BandState {
+                edge: DeclaredEdge::Top,
+                hidden: true,
+                height_px: 56,
+            }),
+            "the move is written beside the rest"
+        );
+    }
+
+    #[gpui::test]
+    fn a_fresh_shell_over_the_file_stands_the_band_as_it_was_left(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-remember");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let band = shell.bands.get_mut("chips").expect("the band");
+                band.resize(44, 800);
+                band.move_to(crate::panels::BandEdge::Top);
+                shell.bands_changed(Duration::ZERO);
+            });
+        });
+        pump_bands(&shell, cx);
+        assert_eq!(
+            written_chips(&state),
+            Some(crate::panels::BandState {
+                edge: DeclaredEdge::Top,
+                hidden: false,
+                height_px: 44,
+            })
+        );
+        // A fresh shell over the same plugins and the same file.
+        let fresh = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        assert_eq!(
+            read_chips_band(&fresh, cx),
+            (DeclaredEdge::Top, false, 44),
+            "moved, taller, and shown: as it was left"
+        );
+        let standing: Vec<String> = cx.update(|cx| {
+            fresh
+                .read(cx)
+                .bands
+                .standing(Edge::Top, |_| true)
+                .into_iter()
+                .map(|(band, _)| band.id.clone())
+                .collect()
+        });
+        assert_eq!(standing, ["chips"], "a band at the top edge still stands");
+    }
+
+    #[gpui::test]
+    fn a_drag_of_many_moves_costs_one_write_after_the_debounce(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-debounce");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        // Five moves up the handle, a pump inside the debounce after
+        // each: the file stays unwritten, and each move lands in the
+        // set.
+        let mut heights = Vec::new();
+        for asked in [40.0_f32, 48.0, 56.0, 64.0, 72.0] {
+            resize(&shell, cx, asked);
+            pump_bands(&shell, cx);
+            heights.push(read_chips_band(&shell, cx).2);
+        }
+        assert_eq!(heights, [40, 48, 56, 64, 72], "each move lands in the set");
+        assert!(
+            !state.exists(),
+            "five moves, five pumps inside the debounce: no write"
+        );
+        std::thread::sleep(BANDS_WRITE_DEBOUNCE * 2);
+        pump_bands(&shell, cx);
+        assert_eq!(
+            written_chips(&state).map(|entry| entry.height_px),
+            Some(72),
+            "one write after the debounce, the last move's height"
+        );
+        let first = modified(&state);
+        pump_bands(&shell, cx);
+        pump_bands(&shell, cx);
+        assert_eq!(
+            modified(&state),
+            first,
+            "and nothing pending after it: no second write"
+        );
+    }
+
+    /// The whole road, end to end: the handle a standing band paints
+    /// takes a press, and each move of the drag reaches the shell and
+    /// resizes the band there. The move that begins the drag has no
+    /// travel, so 60 px of pointer grow the band by the 30 px after it.
+    /// No write lands inside the debounce.
+    #[gpui::test]
+    fn a_drag_on_a_standing_band_s_handle_resizes_it_in_the_shell(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-drag");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let band = visual.debug_bounds("band-chips").expect("the band painted");
+        let standing = cx.update(|cx| standing_bands(shell.read(cx)));
+        let (_, edge, height) = standing[0];
+        // The handle hugs the band's pane-facing edge: its top for a
+        // band at the column's bottom, its bottom for one at the top,
+        // and the pointer grows the band by travelling away from it.
+        let at_bottom = edge == crate::panels::BandEdge::Top;
+        let y = if at_bottom {
+            band.origin.y + band.size.height - px(2.)
+        } else {
+            band.origin.y + px(2.)
+        };
+        let press = gpui::Point {
+            x: band.origin.x + px(100.),
+            y,
+        };
+        let way = if at_bottom { 1.0_f32 } else { -1.0 };
+        visual.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        for travel in [30.0_f32, 60.0] {
+            let to = gpui::Point {
+                x: press.x,
+                y: press.y + px(way * travel),
+            };
+            visual.simulate_mouse_move(
+                to,
+                Some(gpui::MouseButton::Left),
+                gpui::Modifiers::default(),
+            );
+            draw_a_frame(&mut visual);
+        }
+        visual.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            read_chips_band(&shell, cx).2,
+            height + 30,
+            "the band's height grown by the travel past the move that began the drag"
+        );
+        assert!(!state.exists(), "a drag's moves wait for the debounce");
+    }
+    #[gpui::test]
+    fn a_taller_band_wraps_its_chips_onto_a_second_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, WIDE_PRESS_CHIPS);
+        let mut one_row = draw_band_probe(&shell, Some(150.0), cx);
+        assert_eq!(
+            one_row
+                .debug_bounds("band-chips")
+                .expect("band")
+                .size
+                .height,
+            px(28.0)
+        );
+        assert!(
+            one_row.debug_bounds("band-chip-chips-bravo").is_none(),
+            "at one row the narrow column drops the last chip"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .bands
+                    .get_mut("chips")
+                    .expect("the band")
+                    .resize(56, 800);
+            });
+        });
+        let mut visual = draw_band_probe(&shell, Some(150.0), cx);
+        assert_eq!(
+            visual.debug_bounds("band-chips").expect("band").size.height,
+            px(56.0)
+        );
+        let state = visual
+            .debug_bounds("band-chip-chips-bravo")
+            .expect("the second row seats it");
+        assert!(state.origin.y >= px(28.0), "on the second row: {state:?}");
+    }
+
+    #[gpui::test]
+    fn each_menu_pick_lands_in_its_funnel(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-picks");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        pick(&shell, cx, BandMenuPick::PastedImages);
+        assert!(
+            cx.update(|cx| shell.read(cx).images_panel.is_open()),
+            "Pasted Images… is the images panel's door"
+        );
+        assert!(!state.exists(), "a strip door writes no band state");
+        cx.update(|cx| shell.update(cx, Shell::close_images_panel));
+
+        pick(&shell, cx, BandMenuPick::Settings);
+        assert!(
+            cx.update(|cx| shell.read(cx).settings_window.is_some()),
+            "Settings… is the gear's door"
+        );
+
+        assert_eq!(
+            read_chips_band(&shell, cx).0,
+            DeclaredEdge::Free,
+            "the strip doors moved nothing"
+        );
+        pick(&shell, cx, BandMenuPick::MoveToTop);
+        assert_eq!(read_chips_band(&shell, cx).0, DeclaredEdge::Top);
+        pick(&shell, cx, BandMenuPick::MoveToBottom);
+        assert_eq!(read_chips_band(&shell, cx).0, DeclaredEdge::Bottom);
+        assert!(!state.exists(), "the moves wait for the tick");
+        pump_bands(&shell, cx);
+        assert_eq!(
+            written_chips(&state).map(|entry| entry.edge),
+            Some(DeclaredEdge::Bottom)
+        );
+    }
+
+    /// The routing `just check` can hold for the New Tab row, and
+    /// only as a source pin: the row takes the strip's own door, the
+    /// tab menu's arm, since no headless test can spawn a tab.
+    #[test]
+    fn the_bands_new_tab_row_takes_the_strip_s_own_door() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        assert!(
+            production.contains("TabMenuPick::NewTab => self.new_tab(cx),")
+                && production.contains("BandMenuPick::NewTab => self.new_tab(cx),"),
+            "the band menu's row and the tab menu's row are one door"
+        );
+    }
+
+    /// New Tab is the strip's `+` door: the pick spawns a tab, which
+    /// boots a real pane. Ignored, as every pin that boots a pane is:
+    /// the class `docs/research/pty-test-gate.md` diagnoses, a live
+    /// PTY reader's wake landing inside a poll window, which trips the
+    /// test scheduler's thread-affinity gate under load. For this pin
+    /// that red was not seen: green in isolation and in one parallel
+    /// suite run before it was ignored. The gate is a timing flake, so
+    /// one run is no proof. Read the stdout, not the exit code
+    /// (`just test a_menu_pick_new_tab -- --ignored`).
+    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records. Green in isolation and in one parallel suite run before it was ignored, and never seen red: the gate is a timing flake, and one run is no proof — read the stdout, not the exit code (just test a_menu_pick_new_tab -- --ignored)"]
+    #[gpui::test]
+    fn a_menu_pick_new_tab_spawns_a_tab_through_the_strip_s_door(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-pick-new-tab");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        let tabs = cx.update(|cx| shell.read(cx).tabs.records().len());
+        pick(&shell, cx, BandMenuPick::NewTab);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).tabs.records().len()),
+            tabs + 1,
+            "New Tab is the strip's own door"
+        );
+        assert!(!state.exists(), "a strip door writes no band state");
+    }
+
+    #[gpui::test]
+    fn a_bands_toggle_flips_its_flag_and_writes_the_state_file_never_the_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-toggle");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_band("chips", cx)));
+        assert!(read_chips_band(&shell, cx).1, "hidden");
+        pump_bands(&shell, cx);
+        assert!(written(&state, |entry| entry.hidden));
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("band-chips").is_none(),
+            "a hidden band lays nothing"
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_band("chips", cx)));
+        pump_bands(&shell, cx);
+        assert!(
+            written(&state, |entry| !entry.hidden),
+            "shown again, and written"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.clone()),
+            config,
+            "config.ron's keys are not touched: the arrangement is host state"
+        );
     }
 
     #[gpui::test]
