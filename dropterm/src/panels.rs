@@ -1125,6 +1125,66 @@ fn resolve_rail_section<'a>(
     })
 }
 
+/// The memo behind the rail's two gap lines (rail-sections spec). A
+/// gap is news only when its list changed, so one evaluation per tick
+/// never repeats a standing gap, and a list that empties is stored
+/// without a line.
+///
+/// Nothing is news before the registry's first report: the tick loop
+/// starts before the plugin host has loaded, and without that latch
+/// every launch with a set list would name each listed section "not
+/// standing" for one beat.
+#[derive(Debug, Default)]
+pub struct RailSectionNotices {
+    registry_reported: bool,
+    not_standing: Vec<String>,
+    hidden: Vec<String>,
+}
+
+impl RailSectionNotices {
+    /// Latch the registry's first report: from here on a gap is news.
+    pub fn note_registry_report(&mut self) {
+        self.registry_reported = true;
+    }
+
+    /// Apply one resolved order and return the lines it is news for:
+    /// the `not standing` line (the absent addresses, then the
+    /// repeated entries) and the `not listed` line (the hidden set),
+    /// each only when its list changed and is not empty. Both lists
+    /// are stored either way. Returns nothing before the registry's
+    /// first report.
+    pub fn note(&mut self, order: &RailOrder<'_>) -> Vec<String> {
+        if !self.registry_reported {
+            return Vec::new();
+        }
+        let mut lines = Vec::new();
+        let not_standing: Vec<String> = order
+            .absent
+            .iter()
+            .chain(&order.repeated)
+            .cloned()
+            .collect();
+        if not_standing != self.not_standing {
+            if !not_standing.is_empty() {
+                lines.push(format!(
+                    "dropterm: plugins: rail sections configured but not standing: {not_standing:?}"
+                ));
+            }
+            self.not_standing = not_standing;
+        }
+        if order.hidden != self.hidden {
+            if !order.hidden.is_empty() {
+                lines.push(format!(
+                    "dropterm: plugins: rail sections standing but not listed: {:?}",
+                    order.hidden
+                ));
+            }
+            self.hidden.clone_from(&order.hidden);
+        }
+        lines
+    }
+}
+
 #[cfg(test)]
 mod rail_section_tests {
     use super::*;
@@ -1358,5 +1418,126 @@ mod rail_section_tests {
 
         let order = order_rail_sections(&views, store.sections(), None);
         assert!(order.hidden.is_empty(), "an unset list hides nothing");
+    }
+
+    // --- the two gap lines' memo (rail-sections, RS3) ---
+
+    /// A memo past the registry's first report.
+    fn reported() -> RailSectionNotices {
+        let mut notices = RailSectionNotices::default();
+        notices.note_registry_report();
+        notices
+    }
+
+    /// No line before the registry's first report: the tick loop
+    /// starts before the plugin host has loaded, and every launch with
+    /// a set list would otherwise name each listed section for a beat.
+    #[test]
+    fn nothing_is_said_before_the_registry_reports() {
+        let mut notices = RailSectionNotices::default();
+        let views = [view("tasks")];
+        let store = channels(&[("ops", "build")]);
+        let gapped = order_rail_sections(&views, store.sections(), Some(&list(&["ghost"])));
+        assert!(
+            notices.note(&gapped).is_empty(),
+            "no line before the registry's first report"
+        );
+        notices.note_registry_report();
+        assert_eq!(
+            notices.note(&gapped),
+            [
+                "dropterm: plugins: rail sections configured but not standing: [\"ghost\"]",
+                "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"ops/build\"]",
+            ],
+            "the same order speaks once the registry has reported, not standing first"
+        );
+    }
+
+    /// A line is said when its list changes and never when it empties:
+    /// the emptied list is stored, so the same gap is news when it
+    /// returns.
+    #[test]
+    fn a_line_is_said_when_its_list_changes_and_never_when_it_empties() {
+        let mut notices = reported();
+        let views = [view("tasks")];
+        let store = channels(&[("ops", "build")]);
+        // Every list here names the channel, so the hidden set stays
+        // empty and the not standing list is the only news.
+        let one_ghost = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&["ghost", "tasks", "ops/build"])),
+        );
+        assert_eq!(
+            notices.note(&one_ghost),
+            ["dropterm: plugins: rail sections configured but not standing: [\"ghost\"]"],
+            "said once"
+        );
+        assert!(
+            notices.note(&one_ghost).is_empty(),
+            "the same list is quiet"
+        );
+        // The repeat stands, so its later copy joins the line after
+        // the absent address; an absent id is never also a repeat.
+        let repeated = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&["ghost", "tasks", "tasks", "ops/build"])),
+        );
+        assert_eq!(
+            notices.note(&repeated),
+            [
+                "dropterm: plugins: rail sections configured but not standing: [\"ghost\", \"tasks\"]"
+            ],
+            "a changed list is said with its new content: the absent address, then the repeat"
+        );
+        let whole = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&["tasks", "ops/build"])),
+        );
+        assert!(
+            notices.note(&whole).is_empty(),
+            "a list that empties is stored and never said"
+        );
+        assert_eq!(
+            notices.note(&repeated),
+            [
+                "dropterm: plugins: rail sections configured but not standing: [\"ghost\", \"tasks\"]"
+            ],
+            "and the gap returning is news again, which proves the emptied list was stored"
+        );
+    }
+
+    /// The same hidden set is quiet from the second evaluation on, and
+    /// an unset list, which empties both gaps without a line, lets the
+    /// same set speak again.
+    #[test]
+    fn the_same_list_is_quiet_and_an_unset_list_lets_it_speak_again() {
+        let mut notices = reported();
+        let views = [view("tasks"), view("git")];
+        let store = channels(&[("ops", "build")]);
+        let tasks_alone = order_rail_sections(&views, store.sections(), Some(&list(&["tasks"])));
+        let line =
+            "dropterm: plugins: rail sections standing but not listed: [\"git\", \"ops/build\"]";
+        assert_eq!(
+            notices.note(&tasks_alone),
+            [line],
+            "the hidden set is said once"
+        );
+        assert!(
+            notices.note(&tasks_alone).is_empty(),
+            "the same list is quiet"
+        );
+        let unset = order_rail_sections(&views, store.sections(), None);
+        assert!(
+            notices.note(&unset).is_empty(),
+            "an unset list empties the gaps without a line"
+        );
+        assert_eq!(
+            notices.note(&tasks_alone),
+            [line],
+            "the same gap speaks again once the list returns"
+        );
     }
 }
