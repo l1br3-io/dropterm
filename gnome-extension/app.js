@@ -1,6 +1,7 @@
 /**
  * DropTerm as the Shell sees it: its two bus names, the pid behind
- * each, and the placement the app serves on its V1 interface.
+ * each, and the words the app serves on its V1 interface: the
+ * placement, and whether the terminal window slides.
  *
  * The Shell's main thread is the compositor, so nothing here waits on
  * the bus. Every answer arrives through the `bus` object, which is
@@ -24,26 +25,31 @@
 
 const EDGES = ['Top', 'Bottom'];
 const ALIGNMENTS = ['Left', 'Center', 'Right'];
+const SLIDE_TOGGLE = 'SlideAnimationEnabled';
 const DEFAULT_PLACEMENT = Object.freeze({ edge: 'Top', hAlign: 'Center' });
 
 /**
- * What one `PropertiesChanged` says about the placement.
+ * What one `PropertiesChanged` says about the three words this
+ * extension reads.
  *
- * The words are the configuration file's own, as DropTerm serves them,
- * so there is nothing to map. A word this extension does not know is
- * left out and named in `unknown`: the caller keeps the last good
- * placement and says so once.
+ * The placement words are the configuration file's own, as DropTerm
+ * serves them, so there is nothing to map; the slide toggle is a
+ * boolean. A word this extension does not know, or a toggle that is
+ * not a boolean, is left out and named in `unknown`: the caller keeps
+ * the last good value and says so once.
  *
  * @param {Record<string, unknown>} changed The changed properties, as plain values.
  * @param {string[]} invalidated The names whose values the sender dropped.
  * @returns {{
  *     placement: { edge?: 'Top' | 'Bottom', hAlign?: 'Left' | 'Center' | 'Right' },
+ *     slideAnimation?: boolean,
  *     reread: string[],
  *     unknown: string[],
  * }}
  */
-export function decodePlacement(changed, invalidated = []) {
+export function decodeServed(changed, invalidated = []) {
     const placement = {};
+    const slide = {};
     const reread = [];
     const unknown = [];
     for (const [name, value] of Object.entries(changed)) {
@@ -51,16 +57,18 @@ export function decodePlacement(changed, invalidated = []) {
             placement.edge = value;
         } else if (name === 'HAlign' && ALIGNMENTS.includes(value)) {
             placement.hAlign = value;
-        } else if (name === 'Edge' || name === 'HAlign') {
+        } else if (name === SLIDE_TOGGLE && typeof value === 'boolean') {
+            slide.slideAnimation = value;
+        } else if (name === 'Edge' || name === 'HAlign' || name === SLIDE_TOGGLE) {
             unknown.push(`${name}=${String(value)}`);
         }
     }
     for (const name of invalidated) {
-        if (name === 'Edge' || name === 'HAlign') {
+        if (name === 'Edge' || name === 'HAlign' || name === SLIDE_TOGGLE) {
             reread.push(name);
         }
     }
-    return { placement, reread, unknown };
+    return { placement, ...slide, reread, unknown };
 }
 
 /**
@@ -112,6 +120,9 @@ export class DropTermApp {
     #placedFrom = new Set();
     /** The bus names already reported as serving no placement. */
     #noPlacementNoted = new Set();
+    /** Whether the terminal window slides: the configuration's
+     * `slide_animation_enabled`, on until DropTerm says otherwise. */
+    #slideAnimation = true;
 
     /**
      * @param {{ bus: object, log: { info(message: string): void, warn(message: string): void } }} peers
@@ -161,11 +172,24 @@ export class DropTermApp {
     }
 
     /**
-     * Reports each change of the pid set or of the placement.
-     * `callback({ pids: boolean, placement: boolean })` runs for each.
-     * The returned function stops the reports.
+     * Whether the terminal window slides with its show and hide. `true`
+     * until DropTerm says otherwise, which is also what a DropTerm too
+     * old to serve the toggle is read as: the configuration's default.
      *
-     * @param {(change: { pids?: true, placement?: true }) => void} callback
+     * @returns {boolean}
+     */
+    slideAnimation() {
+        return this.#slideAnimation;
+    }
+
+    /**
+     * Reports each change of the pid set, of the placement, or of the
+     * slide toggle. `callback` runs once per change with the groups
+     * that changed: `{ pids: true }`, `{ placement: true }`,
+     * `{ slide: true }`, or more than one when one message carried
+     * them. The returned function stops the reports.
+     *
+     * @param {(change: { pids?: true, placement?: true, slide?: true }) => void} callback
      * @returns {() => void}
      */
     onChange(callback) {
@@ -218,12 +242,19 @@ export class DropTermApp {
 
     #propertiesChanged(busName, changed, invalidated) {
         const heard = plainProperties(changed);
-        const { placement, reread, unknown } = decodePlacement(heard, invalidated);
+        const { placement, slideAnimation, reread, unknown } = decodeServed(heard, invalidated);
         for (const word of unknown) {
-            const kept = `${this.#placement.edge} and ${this.#placement.hAlign}`;
-            this.#log.warn(
-                `dropterm extension: DropTerm served a placement word this extension does not know (${word}); keeping ${kept}`,
-            );
+            if (word.startsWith(`${SLIDE_TOGGLE}=`)) {
+                const kept = this.#slideAnimation ? 'on' : 'off';
+                this.#log.warn(
+                    `dropterm extension: DropTerm served a slide word this extension does not know (${word}); keeping the slide ${kept}`,
+                );
+            } else {
+                const kept = `${this.#placement.edge} and ${this.#placement.hAlign}`;
+                this.#log.warn(
+                    `dropterm extension: DropTerm served a placement word this extension does not know (${word}); keeping ${kept}`,
+                );
+            }
         }
         if (reread.length > 0) {
             const watch = this.#propertyWatches.find((watch) => watch.busName === busName);
@@ -245,15 +276,21 @@ export class DropTermApp {
                 `dropterm extension: DropTerm at ${busName} serves no Edge or HAlign (a build older than the extension); its window is placed Top and Center`,
             );
         }
-        if (!known) {
-            return;
+        const change = {};
+        if (known) {
+            const next = { ...this.#placement, ...placement };
+            if (next.edge !== this.#placement.edge || next.hAlign !== this.#placement.hAlign) {
+                this.#placement = next;
+                change.placement = true;
+            }
         }
-        const next = { ...this.#placement, ...placement };
-        if (next.edge === this.#placement.edge && next.hAlign === this.#placement.hAlign) {
-            return;
+        if (slideAnimation !== undefined && slideAnimation !== this.#slideAnimation) {
+            this.#slideAnimation = slideAnimation;
+            change.slide = true;
         }
-        this.#placement = next;
-        this.#announce({ placement: true });
+        if (Object.keys(change).length > 0) {
+            this.#announce(change);
+        }
     }
 
     #announce(change) {
