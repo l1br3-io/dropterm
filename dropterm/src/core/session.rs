@@ -488,5 +488,11 @@ pub fn state_file_path() -> PathBuf {
     state_dir().join("session.ron")
 }
 
+/// `$XDG_STATE_HOME/<app id>/panels.ron` — the panel arrangement file
+/// under the state seat: what the user did to the drawer's bands.
+pub fn panels_state_path() -> PathBuf {
+    state_dir().join("panels.ron")
+}
+
 #[cfg(test)]
 mod tests;

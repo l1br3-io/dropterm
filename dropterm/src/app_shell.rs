@@ -51,10 +51,10 @@ use notify::Watcher as _;
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
-    DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, LaidItem, LaidRow, OutputChannels, OutputSection,
-    OverlayPanel, PanelContainer, PanelFields, PanelRail, PanelSectionVm, RailSectionNotices,
-    RailSectionRef, RailSettingRow, order_rail_sections, plan_rail_section_move,
-    plan_rail_section_toggle, rail_setting_rows,
+    BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, LaidItem, LaidRow, OutputChannels,
+    OutputSection, OverlayPanel, PanelContainer, PanelFields, PanelRail, PanelSectionVm,
+    RailSectionNotices, RailSectionRef, RailSettingRow, order_rail_sections,
+    plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
 };
 use crate::status_bar;
 use crate::tab_bar;
@@ -524,6 +524,10 @@ pub(crate) struct Shell {
     /// dormant container `panel-slot` docks into — sized by the
     /// shared per-edge memory, standing only behind the config gate.
     rail: PanelContainer,
+    /// The drawer column's bands (panel-bands): what the manifests
+    /// declare, merged with what `panels.ron` remembers. The shell
+    /// owns the transitions.
+    bands: BandSet,
     /// The live panel views' sync rows (panel-slot): the registry's
     /// truth, the rail's titled sections' input.
     panel_views: Vec<dropterm::core::lua_host::PanelViewRow>,
@@ -1128,6 +1132,7 @@ impl Shell {
         tray_actions: Receiver<crate::tray::TrayAction>,
         lua_host: dropterm::core::lua_host::LuaHost,
         manifest_wake: Receiver<()>,
+        panels_state: &std::path::Path,
     ) -> Self {
         // The plain strategy's one inputs patch: no slide. A toplevel
         // cannot slide itself off-screen (xdg-toplevel has no position
@@ -1163,6 +1168,14 @@ impl Shell {
             plugin_manifests,
             plugin_settings_values,
         ) = Self::plugins_boot_state(&lua_host);
+        // The band state file is the shell's input, the Lua host's
+        // dir rule: no pin reads the owner's real `panels.ron`.
+        let (panels_file, panels_lines) = crate::panels::PanelsFile::load(panels_state);
+        for line in &panels_lines {
+            println!("dropterm: panels: {line}");
+        }
+        let mut bands = BandSet::declared(&plugin_manifests);
+        bands.remember(panels_file);
         let manifest_rules: Vec<dropterm::core::style_engine::Rule> = plugin_manifests
             .iter()
             .flat_map(|plugin| plugin.styles.clone())
@@ -1208,6 +1221,7 @@ impl Shell {
             wizard: None,
             images_panel,
             rail,
+            bands,
             panel_views: Vec::new(),
             panel_fields: PanelFields::default(),
             panel_inputs: std::collections::BTreeMap::new(),
@@ -6697,6 +6711,9 @@ impl Shell {
             println!("dropterm: plugins: {line}");
         }
         self.plugin_manifests = scan.plugins;
+        // The bands follow the fresh scan (panel-bands): a band keeps
+        // its state across a plugin's reload.
+        self.bands.redeclare(&self.plugin_manifests);
         // The channels outlive the interpreter, never the plugin: a
         // plugin the scan no longer sees takes its channels with it
         // (output-channels spec).
@@ -9029,6 +9046,7 @@ pub(crate) fn boot(
             tray_actions,
             lua_host,
             manifest_wake,
+            &dropterm::core::session::panels_state_path(),
         )
     });
     // The served placement's cell is handed over here and not through
@@ -9331,6 +9349,7 @@ mod tests {
                     // ever sent, so no thread, no scan, no log.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -9463,6 +9482,7 @@ mod tests {
                     // ever sent, so no thread, no scan, no log.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -9668,6 +9688,7 @@ mod tests {
                     // ever sent, so no thread, no scan, no log.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -10311,6 +10332,7 @@ mod tests {
                     // this scaffold.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -10385,6 +10407,7 @@ mod tests {
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -11850,6 +11873,7 @@ mod tests {
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -13698,6 +13722,7 @@ deploy:line('deploy started')";
                     // ever sent, so no thread, no scan, no log.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -13794,6 +13819,7 @@ deploy:line('deploy started')";
                     // ever sent, so no thread, no scan, no log.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });
@@ -13895,6 +13921,21 @@ deploy:line('deploy started')";
         plugins: std::path::PathBuf,
         cx: &mut gpui::TestAppContext,
     ) -> Entity<Shell> {
+        shell_over_plugins_with_state(plugins, &absent_panels_state(), cx)
+    }
+
+    /// A `panels.ron` path nothing wrote: the state file's defaults,
+    /// and never the owner's real file.
+    fn absent_panels_state() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("dropterm-panels-absent-{}.ron", std::process::id()))
+    }
+
+    /// `shell_over_plugins` over a chosen band state file.
+    fn shell_over_plugins_with_state(
+        plugins: std::path::PathBuf,
+        panels_state: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
         let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
         let (signals_tx, signals_rx) = std::sync::mpsc::channel();
         let (_config_tx, config_rx) = std::sync::mpsc::channel();
@@ -13936,9 +13977,156 @@ deploy:line('deploy started')";
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
                     dropterm::core::lua_host::LuaHost::new(plugins),
                     std::sync::mpsc::channel::<()>().1,
+                    panels_state,
                 )
             })
         })
+    }
+
+    /// A plugin dir whose one plugin's manifest declares the `bands`
+    /// array `bands`, and nothing else.
+    fn declare_bands(dir: &ScratchDir, bands: &str) {
+        let plugin = dir.0.join("plugins").join("toolkit");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            format!(r#"{{ "bands": [{bands}] }}"#),
+        )
+        .expect("the manifest");
+    }
+
+    /// The shell's bands as they stand for a shown drop-down with
+    /// every band seated: `(id, edge, height)`.
+    fn standing_bands(shell: &Shell) -> Vec<(String, crate::panels::BandEdge, u32)> {
+        shell
+            .bands
+            .standing(dropterm::core::config::Edge::Top, |_| true)
+            .into_iter()
+            .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
+            .collect()
+    }
+
+    /// The shell reads its bands from the path it was given
+    /// (panel-bands): the manifest's declarations merged with the
+    /// remembered state, a declared band with no entry at its
+    /// defaults.
+    #[gpui::test]
+    fn the_shell_reads_its_bands_from_the_path_it_was_given(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("bands-state");
+        declare_bands(
+            &dir,
+            r#"{ "id": "build", "edge": "top" }, { "id": "chips" }"#,
+        );
+        let (plugins, state) = (dir.0.join("plugins"), dir.0.join("panels.ron"));
+        std::fs::write(
+            &state,
+            crate::panels::PanelsFile {
+                version: crate::panels::PANELS_VERSION,
+                bands: std::collections::BTreeMap::from([(
+                    "chips".to_owned(),
+                    crate::panels::BandState {
+                        edge: dropterm::core::plugins_manifest::DeclaredEdge::Top,
+                        hidden: false,
+                        height_px: 40,
+                    },
+                )]),
+            }
+            .encode(),
+        )
+        .expect("the state file");
+        keep_scratch(dir);
+        let shell = shell_over_plugins_with_state(plugins, &state, cx);
+        let standing = cx.update(|cx| standing_bands(shell.read(cx)));
+        assert_eq!(
+            standing
+                .iter()
+                .map(|(id, edge, height)| (id.as_str(), *edge, *height))
+                .collect::<Vec<_>>(),
+            [
+                ("build", crate::panels::BandEdge::Top, 28),
+                ("chips", crate::panels::BandEdge::Top, 40),
+            ],
+            "`build` at its declared edge and default height, `chips` as its entry remembers it"
+        );
+    }
+
+    /// A rescan re-declares the bands from the fresh scan
+    /// (panel-bands): a band still declared keeps its state, one that
+    /// left goes, and a new one starts at its defaults.
+    #[gpui::test]
+    fn a_rescan_redeclares_the_bands_from_the_fresh_scan(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("bands-rescan");
+        declare_bands(&dir, r#"{ "id": "build" }, { "id": "chips" }"#);
+        let (plugins, state) = (dir.0.join("plugins"), dir.0.join("panels.ron"));
+        std::fs::write(
+            &state,
+            crate::panels::PanelsFile {
+                version: crate::panels::PANELS_VERSION,
+                bands: std::collections::BTreeMap::from([(
+                    "chips".to_owned(),
+                    crate::panels::BandState {
+                        edge: dropterm::core::plugins_manifest::DeclaredEdge::Top,
+                        hidden: false,
+                        height_px: 40,
+                    },
+                )]),
+            }
+            .encode(),
+        )
+        .expect("the state file");
+        keep_scratch(dir);
+        let shell = shell_over_plugins_with_state(plugins.clone(), &state, cx);
+
+        let manifest = plugins.join("toolkit").join("plugin.json");
+        std::fs::write(
+            &manifest,
+            r#"{ "bands": [{ "id": "logs", "edge": "bottom" }, { "id": "chips" }] }"#,
+        )
+        .expect("the edited manifest");
+        cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
+        let standing = cx.update(|cx| standing_bands(shell.read(cx)));
+        assert_eq!(
+            standing
+                .iter()
+                .map(|(id, edge, height)| (id.as_str(), *edge, *height))
+                .collect::<Vec<_>>(),
+            [
+                ("logs", crate::panels::BandEdge::Bottom, 28),
+                ("chips", crate::panels::BandEdge::Top, 40),
+            ],
+            "`build` left, `logs` is new, and `chips` kept what the file remembered"
+        );
+    }
+
+    /// With bands declared and remembered, the column is a bandless
+    /// shell's while no view is seated in a band (panel-bands): a
+    /// band nothing sits in lays nothing and costs no height.
+    #[gpui::test]
+    fn the_column_is_a_bandless_shells_while_no_view_is_seated_in_a_band(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let plain_dir = ScratchDir::new("bands-column-plain");
+        let plain = shell_over_plugins(plain_dir.0.join("plugins"), cx);
+        keep_scratch(plain_dir);
+        let banded_dir = ScratchDir::new("bands-column-banded");
+        declare_bands(
+            &banded_dir,
+            r#"{ "id": "chips" }, { "id": "build", "edge": "top" }"#,
+        );
+        let banded = shell_over_plugins(banded_dir.0.join("plugins"), cx);
+        keep_scratch(banded_dir);
+        let mut plain_visual = draw_rail_probe(&plain, cx);
+        let mut banded_visual = draw_rail_probe(&banded, cx);
+        for selector in ["probe-root", "probe-column"] {
+            assert_eq!(
+                banded_visual.debug_bounds(selector),
+                plain_visual.debug_bounds(selector),
+                "{selector}"
+            );
+        }
     }
 
     #[gpui::test]
@@ -14621,6 +14809,7 @@ deploy:line('deploy started')";
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
                     dropterm::core::lua_host::LuaHost::new(plugins_dir),
                     std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
                 )
             })
         });

@@ -19,7 +19,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::core::keybinds::{MAX_COMMAND_NAME_LEN, valid_command_name};
 use crate::core::profile::{Profile, command_line_parts};
@@ -191,10 +191,12 @@ pub struct DeclaredBand {
     pub edge: DeclaredEdge,
 }
 
-/// The edge a manifest's band declares: one of the drawer column's
-/// two, or `free`, the edge opposite the drawer's anchor, resolved
-/// when the band set lays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The edge a band is put at (panel-bands spec): one of the drawer
+/// column's two, or `free`, the edge opposite the drawer's anchor,
+/// resolved when the band set lays. A manifest declares it, and the
+/// state file remembers it in the same words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DeclaredEdge {
     Top,
     Bottom,
