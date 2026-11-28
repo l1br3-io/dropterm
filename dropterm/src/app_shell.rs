@@ -13,8 +13,10 @@
 //! (the drainer cannot touch this context), and the shell publishes
 //! its machine phase for the drainer's served-state mirror.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,6 +50,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use notify::Watcher as _;
 
+use crate::band::{BandView, ChipClick, ChipKey, ChipVm};
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
@@ -532,6 +535,13 @@ pub(crate) struct Shell {
     /// `status_ctx` shapes it, gathered each tick whatever the old
     /// band's keys hide, and handed to the panel ask.
     status_mirror: serde_json::Value,
+    /// The band chip flashing its `✓` (panel-bands): which chip, and
+    /// until when, the copy's own 800 ms window.
+    chip_copied: Option<(ChipKey, Instant)>,
+    /// Where each band wrote the width it was laid at last frame
+    /// (panel-bands): the next frame's chip fit reads it, since a
+    /// band can be narrower than the window when the rail stands.
+    band_widths: HashMap<String, Rc<Cell<f32>>>,
     /// The live panel views' sync rows (panel-slot): the registry's
     /// truth, the rail's titled sections' input.
     panel_views: Vec<dropterm::core::lua_host::PanelViewRow>,
@@ -1058,6 +1068,79 @@ fn plugin_surfaces() -> (PanelContainer, PanelContainer, PanelRail) {
     )
 }
 
+/// One laid chip as a band paints it (panel-bands): its label's runs
+/// and the look its class resolves to through the engine, a `chip`
+/// node, with the palette the rail resolves through. A plain-text
+/// chip wears the resolved text color on its one run; a spans chip
+/// keeps each span's own style, the row's way.
+fn chip_vm(
+    view: &str,
+    chip: &dropterm::core::slots::PanelChip,
+    engine: &dropterm::core::style_engine::StyleSet,
+    palette: &status_bar::ScriptPalette,
+    fg: gpui::Hsla,
+) -> ChipVm {
+    use dropterm::core::slots::SlotColor;
+    let paint = |value: Option<&SlotColor>| match value {
+        Some(SlotColor::Token(token)) => palette.color(token),
+        Some(SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
+        None => None,
+    };
+    let classes: Vec<&str> = chip
+        .class
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+        element: "chip",
+        classes: &classes,
+        id: None,
+        inline: &[],
+    });
+    let text_color = paint(style.color.as_ref()).unwrap_or(fg);
+    let runs = match (&chip.text, &chip.spans) {
+        (Some(text), _) => vec![status_bar::StyledRun {
+            text: text.clone(),
+            color: text_color,
+            background: None,
+            weight: None,
+            slant: None,
+            decoration: None,
+        }],
+        (None, spans) => status_bar::paint_script_segment(
+            &dropterm::core::status::script_runs(
+                &dropterm::core::slots::SlotContent::Styled {
+                    spans: spans.clone().unwrap_or_default(),
+                },
+                engine,
+                None,
+            ),
+            palette,
+        ),
+    };
+    let fill = paint(style.background.as_ref()).unwrap_or(gpui::Hsla { a: 0.1, ..fg });
+    ChipVm {
+        key: ChipKey {
+            view: view.to_owned(),
+            chip: chip.chip.clone(),
+        },
+        runs,
+        badge: chip.badge.clone(),
+        tip: chip.tip.clone(),
+        outline: paint(style.background.as_ref()).unwrap_or(gpui::Hsla { a: 0.25, ..fg }),
+        text: text_color,
+        fill,
+        click: if let Some(payload) = &chip.copy {
+            ChipClick::Copy(payload.clone())
+        } else if let Some(action) = chip.action {
+            ChipClick::Action(action)
+        } else {
+            ChipClick::Press
+        },
+    }
+}
+
 /// The manifest-declared commands as advertising rows, in dir order —
 /// the scan's registry speaking, no interpreter (plugin-manifest).
 fn declared_command_rows_of(
@@ -1227,6 +1310,8 @@ impl Shell {
             rail,
             bands,
             status_mirror: serde_json::Value::Null,
+            chip_copied: None,
+            band_widths: HashMap::new(),
             panel_views: Vec::new(),
             panel_fields: PanelFields::default(),
             panel_inputs: std::collections::BTreeMap::new(),
@@ -5745,6 +5830,136 @@ impl Shell {
         );
     }
 
+    /// The bands that stand (panel-bands): a band a view is seated
+    /// in, at its edge, its chips its seated views' in registration
+    /// order. The column lays them in the old status band's slot and
+    /// the probe paints them as a root. A band's fit width is its own
+    /// laid width as its last frame recorded it; until a frame lands
+    /// the window's bounds stand in.
+    fn standing_bands(
+        &mut self,
+        pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let (strip, fg) = tab_bar::strip_pair(pane_background);
+        let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
+            tab_bar::hsla(rgb.r, rgb.g, rgb.b)
+        });
+        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
+        let anchor = self.inputs.geometry.edge;
+        let standing: Vec<(String, crate::panels::BandEdge, u32)> = self
+            .bands
+            .standing(anchor, |band| !self.panel_rail.band_views(band).is_empty())
+            .into_iter()
+            .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
+            .collect();
+        let window_width = self
+            .last_bounds
+            .map_or(0.0, |bounds| f32::from(bounds.size.width));
+        let shell = cx.entity();
+        // The engine is borrowed off its own handle, so the closure
+        // below can still reach the shell's other fields.
+        let engine = Rc::clone(&self.style_engine);
+        let engine = engine.borrow();
+        standing
+            .into_iter()
+            .map(|(id, edge, height_px)| {
+                let chips = self.band_chips(&id, &engine, &palette, fg);
+                let laid = self
+                    .band_widths
+                    .entry(id.clone())
+                    .or_insert_with(|| Rc::new(Cell::new(0.0)))
+                    .clone();
+                let width = if laid.get() > 0.0 {
+                    laid.get()
+                } else {
+                    window_width
+                };
+                let copied = self
+                    .chip_copied
+                    .as_ref()
+                    .filter(|(key, _)| chips.iter().any(|chip| chip.key == *key))
+                    .map(|(key, _)| key.clone());
+                let shell = shell.clone();
+                BandView::new(
+                    &id,
+                    edge,
+                    height_px,
+                    width,
+                    chips,
+                    strip,
+                    fg,
+                    self.band_font.clone(),
+                    laid,
+                )
+                .copied(copied)
+                .on_press(move |key, click, _window, cx| {
+                    shell.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
+                })
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    /// A band's chips (panel-bands): its seated views' chip entries
+    /// in registration order, each with the look the engine resolves
+    /// for its class, through the palette the rail and the old band
+    /// resolve through.
+    fn band_chips(
+        &self,
+        band: &str,
+        engine: &dropterm::core::style_engine::StyleSet,
+        palette: &status_bar::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> Vec<ChipVm> {
+        self.panel_rail
+            .band_views(band)
+            .into_iter()
+            .filter_map(|view| {
+                let section = self
+                    .panel_rail
+                    .sections_laid(engine)
+                    .into_iter()
+                    .find(|section| section.id == view.id)?;
+                Some(section.rows.into_iter().filter_map(|item| match item {
+                    LaidItem::Chip(chip) => Some(chip_vm(&view.id, &chip, engine, palette, fg)),
+                    _ => None,
+                }))
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// A chip's click in a band (panel-bands decision 7): `copy`
+    /// writes the clipboard, `action` runs its host verb, and a chip
+    /// with neither reaches its view's owning plugin alone. The first
+    /// two send nothing to Lua.
+    fn band_chip_pressed(&mut self, key: &ChipKey, click: &ChipClick, cx: &mut Context<Self>) {
+        match click {
+            ChipClick::Copy(payload) => self.chip_copy(key, payload, cx),
+            ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom) => {
+                self.scroll_active_to_bottom(cx);
+            }
+            ChipClick::Press => self.lua_host.panel_chip(&key.view, &key.chip),
+        }
+    }
+
+    /// A chip's copy (panel-bands): the old band's own path, the
+    /// clipboard write and the `✓` flash, for a chip.
+    fn chip_copy(&mut self, key: &ChipKey, payload: &str, cx: &mut Context<Self>) {
+        println!(
+            "dropterm: band chip copy {}.{} ({} bytes) at +{}ms",
+            key.view,
+            key.chip,
+            payload.len(),
+            self.boot.elapsed().as_millis()
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload.to_owned()));
+        self.chip_copied = Some((key.clone(), Instant::now() + STATUS_COPY_FLASH));
+        cx.notify();
+    }
+
     /// The band's event funnel (gn-4): every press and hover the
     /// band's root reports, dispatched into the machine — the
     /// associated-fn shape `open_settings_window` set (the menu's
@@ -6946,6 +7161,14 @@ impl Shell {
             self.status_paste_refusal = None;
             cx.notify();
         }
+        // A band chip's copy flash (panel-bands): the copy's own
+        // window, the old band's.
+        if let Some((_, until)) = self.chip_copied
+            && Instant::now() >= until
+        {
+            self.chip_copied = None;
+            cx.notify();
+        }
         let toggles = self.config.status_toggles();
         // The clock recomputes each tick and flips exactly at the
         // minute boundary (a pure format of now, never a timer of
@@ -7881,12 +8104,18 @@ impl Shell {
         let status_band = (self.config.status_bar_enabled)
             .then(|| self.status_band(cx, pane_background).into_any_element());
         let mut status_band = status_band;
+        // The bands that stand (panel-bands) lay in the old status
+        // band's slot, before it, until the old band dies.
+        let mut bands = self.standing_bands(pane_background, cx);
         let mut children: Vec<gpui::AnyElement> = Vec::new();
         for strip in status::column_stacking(self.inputs.geometry.edge, self.config.tab_position) {
             match strip {
                 Strip::Tabs => children.extend(bar.take()),
                 Strip::Terminal => children.extend(pane_area.take()),
-                Strip::StatusBand => children.extend(status_band.take()),
+                Strip::StatusBand => {
+                    children.append(&mut bands);
+                    children.extend(status_band.take());
+                }
                 Strip::GrabBar => {}
             }
         }
@@ -14427,6 +14656,345 @@ deploy:line('deploy started')";
                 "the show armed one ask, and it spent"
             );
         });
+    }
+
+    // --- the band in the shell (panel-bands, PB6) ---
+
+    /// A Shell over one plugin that declares the band `chips` and
+    /// seats in it the view `chips`, whose answer's rows are `rows`
+    /// and a text row naming the chip presses its handler has seen;
+    /// beside the `neighbor`, which names every `slot-event` it
+    /// hears. Drained until the view's answer lands, the surface
+    /// shown.
+    fn shell_over_a_chipped_band(cx: &mut gpui::TestAppContext, rows: &str) -> Entity<Shell> {
+        let dir = ScratchDir::new("chipped-band");
+        let plugin = dir.0.join("plugins").join("toolkit");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
+        )
+        .expect("the manifest");
+        let script = [
+            "local d = require('dropterm')",
+            "local seen = {}",
+            "d.on('slot-event', function(p)",
+            "  if p.kind == 'chip:press' then seen[#seen + 1] = p.element_id end",
+            "end)",
+            "d.on('wake', function(p) d.output('woke-' .. tostring(p.n)) end)",
+            "d.panel_view('chips', { container = 'chips', title = 'Chips' }, function()",
+            "  return { rows = {",
+            rows,
+            "    { text = 'saw ' .. table.concat(seen, ',') },",
+            "  } }",
+            "end)",
+        ]
+        .join("\n")
+            + &format!("\nd.output('{OUTPUT_SENTINEL}')");
+        std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
+        let neighbor = dir.0.join("plugins").join("neighbor");
+        std::fs::create_dir_all(&neighbor).expect("the neighbor dir");
+        std::fs::write(
+            neighbor.join("plugin.lua"),
+            concat!(
+                "local d = require('dropterm')\n",
+                "d.on('slot-event', function(p)\n",
+                "  d.output('neighbor-saw-' .. string.gsub(p.kind, ':', '-'))\n",
+                "end)"
+            ),
+        )
+        .expect("the neighbor");
+        let shell =
+            shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| !shell.panel_views.is_empty()),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_rail.has_content("chips")),
+            "the view's answer lands"
+        );
+        show_the_surface(&shell, cx);
+        shell
+    }
+
+    /// The three chips the pins click: a copy, an action, and a
+    /// plain press.
+    const THREE_CHIPS: &str = "    { chip = 'cwd', text = '~/src', copy = '/home/u/src', tip = 'Click to copy the path' },\n    \
+         { chip = 'jump', text = '↑ 12', action = 'scroll_to_bottom' },\n    \
+         { chip = 'state', text = 'idle', tip = 'Click to tell the plugin' },";
+
+    /// Three press chips too wide for a 150 px column.
+    const WIDE_PRESS_CHIPS: &str = "    { chip = 'alpha', text = 'aaaaaaaaaaaaaaaaaaaa' },\n    \
+         { chip = 'bravo', text = 'bbbbbbbbbbbbbbbbbbbb' },\n    \
+         { chip = 'charlie', text = 'cccccccccccccccccccc' },";
+
+    /// The shell's standing bands painted as a root, in a column of
+    /// an optional fixed width: the headless render proof for a band,
+    /// since the real column needs a live pane.
+    struct BandProbe {
+        shell: Entity<Shell>,
+        column: Option<f32>,
+    }
+
+    impl gpui::Render for BandProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let bands = self
+                .shell
+                .update(cx, |shell, cx| shell.standing_bands(None, cx));
+            let column = div()
+                .size_full()
+                .debug_selector(|| "probe-column".to_owned())
+                .children(bands);
+            let column: gpui::AnyElement = match self.column {
+                Some(width) => div().w(px(width)).child(column).into_any_element(),
+                None => column.into_any_element(),
+            };
+            div()
+                .size_full()
+                .debug_selector(|| "probe-root".to_owned())
+                .child(column)
+        }
+    }
+
+    /// Open a band probe over the shell and paint two frames: the
+    /// first records each band's laid width, the second fits against it.
+    fn draw_band_probe(
+        shell: &Entity<Shell>,
+        column: Option<f32>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        let probe = cx.update(|cx| {
+            cx.new(|_| BandProbe {
+                shell: shell.clone(),
+                column,
+            })
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(800.), px(80.)),
+                    })),
+                    ..Default::default()
+                },
+                |_window, _cx| probe.clone(),
+            )
+            .expect("the window opens")
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        draw_a_frame(&mut visual);
+        draw_a_frame(&mut visual);
+        visual
+    }
+
+    /// Click a painted element's center.
+    fn click_selector(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"));
+        visual.simulate_click(bounds.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+    }
+
+    /// Ask the views again through the tick, as the pump would on a
+    /// shown surface.
+    fn re_ask(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.panel_rail.note_dirty();
+                shell.panel_ask_tick();
+            });
+        });
+    }
+
+    /// The view's own account of the chip presses it has seen, read
+    /// after the wake `n` behind the re-ask is served.
+    fn saw_after(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, n: u32) -> String {
+        re_ask(shell, cx);
+        wake_the_host(shell, cx, n);
+        assert!(
+            drain_until(cx, shell, |shell| channel_stands(
+                shell,
+                "toolkit",
+                &format!("woke-{n}")
+            )),
+            "the wake behind the ask is served"
+        );
+        cx.update(|cx| view_text(shell.read(cx), "chips").expect("the view answers"))
+    }
+
+    /// A band's chips lay in registration order under their own
+    /// selectors, inside the band at its default height (panel-bands).
+    #[gpui::test]
+    fn a_bands_chips_lay_in_registration_order_under_their_own_selectors(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let band = visual.debug_bounds("band-chips").expect("the band painted");
+        assert_eq!(band.size.height, px(28.0), "one row at the default height");
+        let chips = [
+            "band-chip-chips-cwd",
+            "band-chip-chips-jump",
+            "band-chip-chips-state",
+        ]
+        .map(|selector| {
+            let bounds = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} painted"));
+            assert!(
+                bounds.origin.x >= band.origin.x
+                    && bounds.origin.x + bounds.size.width <= band.origin.x + band.size.width
+                    && bounds.origin.y >= band.origin.y
+                    && bounds.origin.y + bounds.size.height <= band.origin.y + band.size.height,
+                "{selector} paints inside the band: {bounds:?} in {band:?}"
+            );
+            bounds
+        });
+        assert!(
+            chips[0].origin.x < chips[1].origin.x && chips[1].origin.x < chips[2].origin.x,
+            "registration order, left to right"
+        );
+    }
+
+    /// A `copy` chip's click writes the clipboard and flashes the
+    /// chip; an `action` chip's click copies nothing; neither sends
+    /// anything to Lua (panel-bands decision 7).
+    #[gpui::test]
+    fn a_copy_chip_click_writes_the_clipboard_and_an_action_chip_sends_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "band-chip-chips-cwd");
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text()),
+            Some("/home/u/src".to_owned()),
+            "the copy chip wrote its value"
+        );
+        let flashing = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .chip_copied
+                    .as_ref()
+                    .map(|(key, _)| (key.view.clone(), key.chip.clone()))
+            })
+        };
+        assert_eq!(
+            flashing(cx),
+            Some(("chips".to_owned(), "cwd".to_owned())),
+            "the chip flashes"
+        );
+        // The flashing chip still lays, its `✓` measured in the fit.
+        draw_a_frame(&mut visual);
+        assert!(visual.debug_bounds("band-chip-chips-cwd").is_some());
+
+        click_selector(&mut visual, "band-chip-chips-jump");
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text()),
+            Some("/home/u/src".to_owned()),
+            "the action chip copied nothing"
+        );
+        assert_eq!(
+            saw_after(&shell, cx, 1),
+            "saw ",
+            "neither click reached Lua"
+        );
+        cx.update(|cx| {
+            assert!(
+                output_seats(shell.read(cx))
+                    .iter()
+                    .all(|(_, name)| !name.starts_with("neighbor-saw")),
+                "the neighbor heard nothing: {:?}",
+                output_seats(shell.read(cx))
+            );
+        });
+    }
+
+    /// A chip with neither `copy` nor `action` reaches its view's
+    /// owning plugin alone (panel-bands decision 7): the owner's
+    /// handler sees `chip:press`, the neighbor hears nothing.
+    #[gpui::test]
+    fn a_press_chip_click_reaches_the_owner_alone(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "band-chip-chips-state");
+        assert_eq!(
+            saw_after(&shell, cx, 1),
+            "saw state",
+            "the owner saw the press"
+        );
+        cx.update(|cx| {
+            assert!(
+                output_seats(shell.read(cx))
+                    .iter()
+                    .all(|(_, name)| !name.starts_with("neighbor-saw")),
+                "the neighbor heard nothing: {:?}",
+                output_seats(shell.read(cx))
+            );
+        });
+    }
+
+    /// With the column narrower than the window, the shape the side
+    /// rail gives, the band fits against its own laid width: the chips
+    /// past what it holds drop, the last one ends inside the band, and
+    /// a click lands on the chip under the pointer (the spec's success
+    /// criterion 12).
+    #[gpui::test]
+    fn a_narrow_column_fits_the_band_to_its_own_width_and_a_click_lands_on_the_chip_under_the_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, WIDE_PRESS_CHIPS);
+        let mut visual = draw_band_probe(&shell, Some(150.0), cx);
+        let band = visual.debug_bounds("band-chips").expect("the band painted");
+        assert_eq!(
+            band.size.width,
+            px(150.0),
+            "the band is its column's width, not the window's"
+        );
+        assert!(
+            visual.debug_bounds("band-chip-chips-bravo").is_none()
+                && visual.debug_bounds("band-chip-chips-charlie").is_none(),
+            "the chips past what the column holds dropped"
+        );
+        let alpha = visual
+            .debug_bounds("band-chip-chips-alpha")
+            .expect("the first chip elides into the row");
+        assert!(
+            alpha.origin.x + alpha.size.width <= band.origin.x + band.size.width,
+            "the last chip ends inside the band: {alpha:?} in {band:?}"
+        );
+        click_selector(&mut visual, "band-chip-chips-alpha");
+        assert_eq!(
+            saw_after(&shell, cx, 1),
+            "saw alpha",
+            "the click landed on the chip under the pointer"
+        );
     }
 
     #[gpui::test]

@@ -380,10 +380,6 @@ impl BandSet {
     /// The bands that lay, in declaration order, each at its resolved
     /// edge: a hidden band lays nothing, and so does a band no view
     /// is seated in (it costs no height).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the column asks once a view seats into a band")
-    )]
     pub fn standing(
         &self,
         anchor: dropterm::core::config::Edge,
@@ -395,6 +391,118 @@ impl BandSet {
             .map(|band| (band, BandEdge::resolve(band.edge, anchor)))
             .collect()
     }
+}
+
+// --- the chip fit (panel-bands spec) ---
+
+/// A chip's two widths in px: as written, and elided.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChipWidth {
+    pub natural: f32,
+    pub elided: f32,
+}
+
+/// Where the fit put one chip: its index among the chips it was
+/// given, and whether it lays elided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChipPlace {
+    pub index: usize,
+    pub elided: bool,
+}
+
+/// How many chip rows a band `height_px` tall lays: one at the
+/// default height, one more per height unit, never none.
+pub fn band_rows(height_px: u32) -> usize {
+    usize::try_from((height_px / DEFAULT_BAND_HEIGHT).max(1)).unwrap_or(1)
+}
+
+/// The chip fit (panel-bands rulings 26 and 29). Chips lay left to
+/// right in the order given, with no right cluster and no
+/// separators, and wrap onto further rows while the band has them.
+/// On the last row a chip that does not fit finds one remedy, the
+/// longest chip on the row eliding, and when that does not seat it,
+/// it drops and costs no space: the chips after it take the room.
+pub fn fit_chips<T>(
+    width: f32,
+    rows: usize,
+    gap: f32,
+    chips: &[T],
+    width_of: impl Fn(&T) -> ChipWidth,
+) -> Vec<Vec<ChipPlace>> {
+    let widths: Vec<ChipWidth> = chips.iter().map(&width_of).collect();
+    let rows = rows.max(1);
+    let laid_width = |row: &[ChipPlace]| -> f32 {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a chip count as f32: a row holds a handful of chips, exact in any mantissa"
+        )]
+        let gaps = gap * (row.len().saturating_sub(1)) as f32;
+        row.iter()
+            .map(|place| {
+                let chip = widths[place.index];
+                if place.elided {
+                    chip.elided
+                } else {
+                    chip.natural
+                }
+            })
+            .sum::<f32>()
+            + gaps
+    };
+    let seats = |row: &[ChipPlace], next: f32| -> bool {
+        laid_width(row) + if row.is_empty() { 0.0 } else { gap } + next <= width
+    };
+    let mut laid: Vec<Vec<ChipPlace>> = Vec::new();
+    for index in 0..widths.len() {
+        let chip = widths[index];
+        let natural = ChipPlace {
+            index,
+            elided: false,
+        };
+        let elided = ChipPlace {
+            index,
+            elided: true,
+        };
+        if let Some(row) = laid.last_mut()
+            && seats(row, chip.natural)
+        {
+            row.push(natural);
+        } else if laid.len() < rows && chip.natural <= width {
+            laid.push(vec![natural]);
+        } else if laid.is_empty() {
+            if chip.elided <= width {
+                laid.push(vec![elided]);
+            }
+        } else {
+            // The last row overflows: one remedy, the longest chip on
+            // the row eliding, seats the newcomer whole.
+            let last = laid.len() - 1;
+            let row = &mut laid[last];
+            let longest = row
+                .iter()
+                .enumerate()
+                .filter(|(_, place)| !place.elided)
+                .max_by(|(_, a), (_, b)| {
+                    widths[a.index].natural.total_cmp(&widths[b.index].natural)
+                });
+            let mut seated = false;
+            if let Some((slot, _)) = longest
+                && widths[row[slot].index].natural > chip.natural
+            {
+                row[slot].elided = true;
+                if seats(row, chip.natural) {
+                    row.push(natural);
+                    seated = true;
+                } else {
+                    row[slot].elided = false;
+                }
+            }
+            if !seated && seats(row, chip.elided) {
+                row.push(elided);
+            }
+        }
+    }
+    laid
 }
 
 #[cfg(test)]
@@ -910,13 +1018,6 @@ impl PanelRail {
 
     /// The registered views seated in the band `band`, in registration
     /// order.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the column lays a band's views from the first chip"
-        )
-    )]
     pub fn band_views(&self, band: &str) -> Vec<&PanelViewRow> {
         self.views
             .iter()
@@ -1715,6 +1816,112 @@ mod rail_tests {
                 .is_none(),
             "the mirror that ask carried is the baseline"
         );
+    }
+
+    // --- the chip fit (panel-bands, PB6) ---
+
+    /// One chip's widths: `natural` as written, half of it elided.
+    fn width_of(natural: f32) -> ChipWidth {
+        ChipWidth {
+            natural,
+            elided: natural / 2.0,
+        }
+    }
+
+    /// The fit over chips whose widths are given in order, no gap:
+    /// each row as `(index, elided)`.
+    fn fit(width: f32, rows: usize, widths: &[f32]) -> Vec<Vec<(usize, bool)>> {
+        fit_chips(width, rows, 0.0, widths, |&natural| width_of(natural))
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|place| (place.index, place.elided))
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn chips_lay_in_order_and_wrap_onto_further_rows() {
+        assert_eq!(
+            fit(100.0, 2, &[30.0, 30.0, 30.0, 30.0]),
+            [vec![(0, false), (1, false), (2, false)], vec![(3, false)]],
+            "a row fills until the next chip does not fit, then wraps"
+        );
+        assert_eq!(
+            fit(100.0, 1, &[30.0, 30.0, 30.0]),
+            [vec![(0, false), (1, false), (2, false)]],
+            "one row at the default height"
+        );
+    }
+
+    #[test]
+    fn on_an_overflowing_row_the_longest_elides_first() {
+        assert_eq!(
+            fit(100.0, 1, &[40.0, 30.0, 20.0, 30.0]),
+            [vec![(0, true), (1, false), (2, false), (3, false)]],
+            "the longest chip on the row gives its text half to seat the next"
+        );
+    }
+
+    #[test]
+    fn an_overflowing_chip_no_elision_seats_drops_and_costs_no_space() {
+        assert_eq!(
+            fit(100.0, 1, &[40.0, 30.0, 20.0, 70.0, 10.0]),
+            [vec![(0, false), (1, false), (2, false), (4, false)]],
+            "the 70 px chip drops, nothing elides for it, and the 10 px chip after takes the room"
+        );
+        assert_eq!(
+            fit(100.0, 1, &[40.0, 30.0, 20.0, 60.0]),
+            [vec![(0, false), (1, false), (2, false)]],
+            "one elision is the remedy; when it does not seat the chip, the chip drops and the row stands as it was"
+        );
+    }
+
+    #[test]
+    fn the_overflowing_chip_itself_elides_when_it_is_the_longest() {
+        assert_eq!(
+            fit(100.0, 1, &[200.0]),
+            [vec![(0, true)]],
+            "a chip wider than the band alone elides to its half"
+        );
+        assert_eq!(
+            fit(100.0, 1, &[40.0, 30.0, 45.0]),
+            [vec![(0, false), (1, false), (2, true)]],
+            "the longest is the one at the door: it elides, and the row does not"
+        );
+        assert!(
+            fit(10.0, 1, &[30.0, 30.0]).is_empty(),
+            "nothing fits, nothing lays"
+        );
+    }
+
+    #[test]
+    fn the_gap_counts_and_the_rows_follow_the_height() {
+        let widths = [30.0, 30.0, 30.0, 30.0];
+        let laid = fit_chips(100.0, 1, 5.0, &widths, |&natural| width_of(natural));
+        assert_eq!(
+            laid,
+            [vec![
+                ChipPlace {
+                    index: 0,
+                    elided: false
+                },
+                ChipPlace {
+                    index: 1,
+                    elided: false
+                },
+                ChipPlace {
+                    index: 2,
+                    elided: false
+                },
+            ]],
+            "three chips and two gaps fill 100 px; the fourth would need elision it cannot afford alone"
+        );
+        assert_eq!(band_rows(28), 1);
+        assert_eq!(band_rows(56), 2);
+        assert_eq!(band_rows(100), 3);
+        assert_eq!(band_rows(20), 1, "the floor's band still lays one row");
     }
 
     /// Tab's order and wrap (panel-controls): a view's fields in row

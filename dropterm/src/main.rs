@@ -23,6 +23,7 @@
 //! the release boundary holds.
 
 mod app_shell;
+mod band;
 mod context_menu;
 mod dbus;
 mod dialog_slot;
