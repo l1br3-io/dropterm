@@ -186,7 +186,9 @@ function slideShell() {
 
         animationsEnabled: () => St.Settings.get().enable_animations,
 
-        overviewVisible: () => Main.overview.visible,
+        // The Shell animates a window while the overview is closing,
+        // so the slide does too.
+        overviewVisible: () => Main.overview.visible && !Main.overview.closing,
 
         skipEffect: (actor) => Main.wm.skipNextEffect(actor),
 

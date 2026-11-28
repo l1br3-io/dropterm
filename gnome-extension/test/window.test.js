@@ -106,7 +106,8 @@ function fakeSlideShell({
         animationsEnabled: () => state.animationsEnabled,
         overviewVisible: () => state.overviewVisible,
         skipEffect: (actor) => skipped.push(actor),
-        monitorRect: () => state.monitor,
+        // The compositor clears a window's monitor inside the call that unmanages it.
+        monitorRect: (window) => (window?.gone ? null : state.monitor),
         set(what) {
             Object.assign(state, what);
         },
@@ -176,12 +177,16 @@ function fakeWindow({
         move_frame: (userOp, x, y) => {
             window.calls.push(['move_frame', userOp, x, y]);
             window.frame = { ...window.frame, x, y };
-            Object.assign(actor, { x, y });
+            if (actor) {
+                Object.assign(actor, { x, y });
+            }
         },
         move_resize_frame: (userOp, x, y, width, height) => {
             window.calls.push(['move_resize_frame', userOp, x, y, width, height]);
             window.frame = { x, y, width, height };
-            Object.assign(actor, { x, y, width, height });
+            if (actor) {
+                Object.assign(actor, { x, y, width, height });
+            }
         },
         make_above: () => {
             window.calls.push(['make_above']);
@@ -581,18 +586,26 @@ test('the frames carry the curve: hidden, an eighth of the way at the midpoint, 
     assert.equal(window.actor.translation_y, 0);
 });
 
-test('the actor is clipped to its monitor at the first frame, in its own coordinates, and unclipped at rest', () => {
+test('the actor is clipped to its monitor on every frame, and the edge stays put while the image travels', () => {
     const { manager, window, slide } = setup();
     manager.onWindowCreated(window);
     mutterMaps(window, slide);
     const timeline = slide.timelines[0];
+    const monitor = { x: -480, y: -27, width: 1920, height: 1080 };
+    // The clip lives inside the actor's own transform, so it would
+    // travel with the image unless it is moved back by the translation.
+    const clipAt = (translationY) => ({ ...monitor, y: monitor.y - translationY });
 
-    // The window stands at the edge by the first frame, as the `shown`
-    // handler placed it and the compositor synced the actor.
+    // Nothing is written before the first frame.
     assert.deepEqual(slide.clips, []);
     timeline.frame(0);
     timeline.frame(75);
-    assert.deepEqual(slide.clips, [[window.actor, { x: -480, y: -27, width: 1920, height: 1080 }]]);
+    timeline.frame(150);
+    assert.deepEqual(slide.clips, [
+        [window.actor, clipAt(-400)],
+        [window.actor, clipAt(-50)],
+        [window.actor, clipAt(0)],
+    ]);
 
     timeline.done();
     assert.deepEqual(slide.clips.at(-1), [window.actor, null]);
@@ -722,7 +735,9 @@ test('at the destroy of a managed window, the Shell effect is flattened and the 
     for (const name of ['opacity', 'scale-x', 'scale-y']) {
         const stock = window.actor.transitions.get(name);
         assert.deepEqual([stock.from, stock.to], name === 'opacity' ? [255, 255] : [1, 1], name);
-        assert.equal(stock.duration, DURATION_MS, name);
+        // The Shell destroys the actor when these end, so they are kept
+        // a couple of frames longer than the slide.
+        assert.ok(stock.duration > DURATION_MS, name);
     }
     // The window stands at rest when the slide-out begins.
     assert.equal(window.actor.translation_y, 0);
@@ -761,10 +776,14 @@ test('the hide slide leaves the clip on: the actor is on its way out', () => {
     slide.windowManager.emit('destroy', window.actor);
     const out = slide.timelines.at(-1);
     out.frame(0);
+    out.frame(75);
     out.done();
 
+    // Each frame holds the monitor's top edge in place, and the last
+    // clip stays on: the actor is on its way out.
     assert.deepEqual(slide.clips.slice(clipsAtRest), [
         [window.actor, { x: -480, y: -27, width: 1920, height: 1080 }],
+        [window.actor, { x: -480, y: 23, width: 1920, height: 1080 }],
     ]);
 });
 
@@ -1007,6 +1026,135 @@ test('a finished slide forgets the actor own destroy, and stopping again is harm
 
     manager.destroy();
     assert.equal(slide.timelines[0].stopped, true);
+});
+
+// --- a hide in the compositor's order ---
+
+/** One call of `meta_window_unmanage` (mutter 48.7): unmanaging, the destroy effect, unmanaged. */
+function mutterUnmanages(window, slide) {
+    window.emit('unmanaging');
+    slide.windowManager.emit('destroy', window.actor);
+    window.gone = true;
+    window.emit('unmanaged');
+}
+
+test('in the compositor order, the hide slide outlives its window and runs to its end', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+
+    mutterUnmanages(window, slide);
+    const out = slide.timelines.at(-1);
+
+    // The window is gone and its slide is not stopped with it.
+    assert.equal(out.stopped, false);
+    out.frame(75);
+    assert.equal(window.actor.translation_y, -50);
+    out.frame(150);
+    out.done();
+    assert.equal(window.actor.translation_y, -400);
+});
+
+test('the hide slide keeps the monitor it was given, though its window has none anymore', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+    mutterUnmanages(window, slide);
+    const out = slide.timelines.at(-1);
+    const clipsAtStart = slide.clips.length;
+
+    out.frame(75);
+
+    assert.deepEqual(slide.clips.slice(clipsAtStart), [
+        [window.actor, { x: -480, y: 23, width: 1920, height: 1080 }],
+    ]);
+});
+
+test('disable still stops a hide slide whose window is already gone', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+
+    mutterUnmanages(window, slide);
+    const out = slide.timelines.at(-1);
+    out.frame(75);
+
+    manager.destroy();
+
+    assert.equal(out.stopped, true);
+});
+
+test('the actor own destroy still ends a hide slide whose window is gone', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+
+    mutterUnmanages(window, slide);
+    const out = slide.timelines.at(-1);
+    out.frame(75);
+    window.actor.emit('destroy');
+    const pose = window.actor.translation_y;
+
+    out.frame(150);
+    out.done();
+
+    assert.equal(out.stopped, true);
+    assert.equal(window.actor.translation_y, pose);
+});
+
+// --- the Shell taking its effects back ---
+
+test('when the Shell kills the effects during a show slide, the slide stops and the window rests', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].frame(40);
+
+    slide.windowManager.emit('kill-window-effects', window.actor);
+    // A late frame, as a stopped timeline might still owe.
+    slide.timelines[0].frame(80);
+
+    assert.equal(slide.timelines[0].stopped, true);
+    assert.equal(window.actor.translation_y, 0);
+    assert.deepEqual(slide.clips.at(-1), [window.actor, null]);
+});
+
+test('when the Shell kills the effects during a hide slide, the slide stops and the actor stands', () => {
+    const { manager, window, slide } = setup();
+    manager.onWindowCreated(window);
+    mutterMaps(window, slide);
+    slide.timelines[0].done();
+    stockDestroyEffect(window.actor);
+    slide.windowManager.emit('destroy', window.actor);
+    const out = slide.timelines.at(-1);
+    out.frame(75);
+
+    slide.windowManager.emit('kill-window-effects', window.actor);
+    const pose = window.actor.translation_y;
+    out.frame(150);
+
+    assert.equal(out.stopped, true);
+    assert.equal(window.actor.translation_y, pose);
+});
+
+// --- a window without an actor ---
+
+test('a window without a compositor actor asks for no skip', () => {
+    const { manager, window, slide, app } = setup({ actor: null });
+    app.setSlideAnimation(false);
+    manager.onWindowCreated(window);
+
+    window.emit('unmanaging');
+
+    assert.deepEqual(slide.skipped, []);
 });
 
 // --- leaving ---

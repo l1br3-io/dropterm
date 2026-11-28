@@ -2,6 +2,15 @@ import { targetRect } from './geometry.js';
 import { DURATION_MS, offset, reverse, shouldSlide, start, translation } from './slide.js';
 
 /**
+ * How long the Shell's flattened close transitions outlast the slide,
+ * in milliseconds: two frames at 60 Hz. The Shell destroys the window's
+ * actor when they end, and the slide's last frame has to be painted
+ * before that, whatever order the compositor advances two timelines
+ * that share a frame in.
+ */
+const HIDE_LINGER_MS = 34;
+
+/**
  * The match rule: a window is DropTerm's terminal when it carries one
  * of DropTerm's two app ids, belongs to a process that owns one of the
  * two bus names, and is titled `DropTerm`.
@@ -62,9 +71,12 @@ export function isTerminalWindow(window, pids, contract) {
  * Shell's transitions then run flat and still carry its completion.
  * On `destroy` the Shell's own fade and shrink are flattened the same
  * way, and the frozen actor slides out; a hide that lands while the
- * show slide runs turns the window back from where it stood. The
- * window itself never moves or resizes: only its image is translated,
- * and clipped to its monitor while it travels.
+ * show slide runs turns the window back from where it stood. That
+ * slide outlives its window: the compositor announces the unmanaging,
+ * the effect, and the `unmanaged` from one call, while the actor lives
+ * on until the effect completes. The window itself never moves or
+ * resizes: only its image is translated, and kept inside its monitor
+ * while it travels.
  *
  * With the slide toggle off the window gets none of the GNOME effect
  * either: the toggle means instant, as it does where the app draws the
@@ -84,6 +96,8 @@ export class WindowManager {
     #tracked = new Map();
     /** The Shell as the slide needs it: the window manager's signals, the two settings, the timeline, the clip. */
     #slide;
+    /** The managed windows already unmanaged whose hide slide still runs. */
+    #leaving = new Set();
     /** The Shell-wide signals, as [emitter, signal id] pairs. */
     #shellHandlers = [];
     #unsubscribe;
@@ -94,7 +108,8 @@ export class WindowManager {
      *   `window-created` and `workareas-changed`. `layoutManager` answers the
      *   work area of a monitor and signals `monitors-changed`. `slide` is the
      *   Shell as the slide needs it: `windowManager` (the compositor's `map`
-     *   and `destroy` signals, each handing the window's actor),
+     *   and `destroy` signals, each handing the window's actor, and
+     *   `kill-window-effects`, when the Shell takes them back),
      *   `animationsEnabled()` and `overviewVisible()` (the Shell's own
      *   conditions for animating a window), `monitorRect(window)` (the
      *   window's monitor in stage coordinates, or null), `play(actor,
@@ -133,6 +148,12 @@ export class WindowManager {
         this.#shellHandlers.push([
             slide.windowManager,
             slide.windowManager.connect('destroy', (_shellWm, actor) => this.#onDestroy(actor)),
+        ]);
+        this.#shellHandlers.push([
+            slide.windowManager,
+            slide.windowManager.connect('kill-window-effects', (_shellWm, actor) =>
+                this.#onEffectsKilled(actor),
+            ),
         ]);
     }
 
@@ -186,7 +207,7 @@ export class WindowManager {
      * window still shown must not stay translated behind a disabled
      * extension, so a show slide in progress leaves it at rest.
      * Nothing calls a window at `unmanaged`: by then the window is
-     * gone.
+     * gone, and only its actor, still sliding out, is remembered here.
      */
     destroy() {
         this.#unsubscribe();
@@ -194,6 +215,9 @@ export class WindowManager {
             emitter.disconnect(signalId);
         }
         this.#shellHandlers = [];
+        for (const entry of this.#leaving) {
+            this.#stopSlide(entry);
+        }
         for (const [window, entry] of this.#tracked) {
             this.#stopSlide(entry, true);
             if (entry.managed) {
@@ -227,7 +251,15 @@ export class WindowManager {
         if (!entry) {
             return;
         }
-        this.#stopSlide(entry);
+        // The compositor announces `unmanaged` from the same call that
+        // started the hide slide, and the actor lives on until that
+        // slide's effect completes. The slide is kept, and set aside,
+        // so that `destroy()` still finds it.
+        if (entry.slide?.slide.direction === 'Out') {
+            this.#leaving.add(entry);
+        } else {
+            this.#stopSlide(entry);
+        }
         for (const signalId of entry.signalIds) {
             window.disconnect(signalId);
         }
@@ -275,7 +307,8 @@ export class WindowManager {
      * the toggle on nothing is skipped: the slide replaces the effect.
      */
     #skipIfOff(entry) {
-        if (this.#app.slideAnimation()) {
+        // A window without a compositor actor has no effect to skip.
+        if (this.#app.slideAnimation() || !entry.actor) {
             return;
         }
         this.#slide.skipEffect(entry.actor);
@@ -307,13 +340,15 @@ export class WindowManager {
      * Plays `slide` on the managed window's actor. A slide in first
      * puts the actor at the resting scale and opacity, since GNOME's
      * effect starts from a tiny, transparent one. Each frame writes the
-     * eased translation; the first also clips the actor to its
-     * monitor, because the compositor clips a window to nothing and a
-     * monitor stacked beyond the edge would otherwise show the drawer
-     * arriving. The live slide is returned with its last elapsed time,
-     * which is where a reversal starts from.
+     * eased translation and the monitor's clip around it, because the
+     * compositor clips a window to nothing and a monitor stacked beyond
+     * the edge would otherwise show the drawer arriving. The live slide
+     * is returned with its last elapsed time, which is where a
+     * reversal starts from. `monitor` is the window's monitor's rect
+     * when the caller could read it; otherwise the first frame reads
+     * it, by which time the window has been placed.
      */
-    #playSlide(entry, slide, edge) {
+    #playSlide(entry, slide, edge, monitor = null) {
         const { actor } = entry;
         const showing = slide.direction === 'In';
         if (showing) {
@@ -323,19 +358,19 @@ export class WindowManager {
             actor.translation_x = 0;
         }
         actor.translation_y = translation(edge, offset(slide, 0));
-        const live = { slide, elapsed: 0, stopped: false, handle: null, onDestroy: 0 };
-        let clipped = false;
+        const live = { slide, elapsed: 0, stopped: false, handle: null, onDestroy: 0, monitor };
         live.handle = this.#slide.play(actor, DURATION_MS, {
             frame: (elapsedMs) => {
                 if (live.stopped) {
                     return;
                 }
                 live.elapsed = elapsedMs;
-                if (!clipped) {
-                    clipped = true;
-                    this.#clipToMonitor(entry);
-                }
-                actor.translation_y = translation(edge, offset(slide, elapsedMs));
+                const translationY = translation(edge, offset(slide, elapsedMs));
+                actor.translation_y = translationY;
+                // No rect yet means none could be read (the monitors
+                // being reconfigured), so it is tried again.
+                live.monitor ??= this.#slide.monitorRect(entry.window);
+                this.#clipToMonitor(entry, live.monitor, translationY);
             },
             done: () => {
                 if (live.stopped) {
@@ -372,8 +407,9 @@ export class WindowManager {
     #onDestroy(actor) {
         // Nothing below reads the actor before this return. With
         // GNOME's animations off, the Shell completes its effect inside
-        // its own handler and the actor is destroyed before this one
-        // runs.
+        // its own handler, and the compositor then destroys the actor
+        // as soon as this signal's handlers return: there is nothing
+        // left to slide.
         const managed = this.#managedByActor(actor);
         if (!managed || !this.#slideWanted()) {
             return;
@@ -388,32 +424,57 @@ export class WindowManager {
             if (stock) {
                 stock.set_from(flat);
                 stock.set_to(flat);
-                stock.duration = DURATION_MS;
+                // The Shell destroys the actor when these end. They are
+                // kept longer than the slide, so its last frame is always
+                // painted before the actor goes.
+                stock.duration = DURATION_MS + HIDE_LINGER_MS;
             }
         }
         const showing = entry.slide;
         const distance = window.get_frame_rect().height;
         const slide = showing ? reverse(showing.slide, showing.elapsed) : start('Out', distance);
+        // The monitor is read now: the compositor clears it from the
+        // window before this call returns, and every frame of the
+        // slide comes after that.
+        const monitor = this.#slide.monitorRect(window);
         this.#stopSlide(entry);
-        entry.slide = this.#playSlide(entry, slide, this.#app.placement().edge);
+        entry.slide = this.#playSlide(entry, slide, this.#app.placement().edge, monitor);
         this.#log.info(
             `dropterm extension: sliding a DropTerm terminal window out (${this.#app.placement().edge})`,
         );
     }
 
-    /** Clips a managed window's actor to its monitor, in the actor's own coordinates. */
-    #clipToMonitor(entry) {
-        const monitor = this.#slide.monitorRect(entry.window);
+    /**
+     * Keeps a managed window's image inside its monitor. The clip is
+     * written in the actor's own coordinates, and it sits inside the
+     * actor's transform, so it travels with the translation unless it
+     * is moved back by it: that is why every frame writes it anew.
+     */
+    #clipToMonitor(entry, monitor, translationY) {
         if (!monitor) {
             return;
         }
         const { actor } = entry;
         this.#slide.clip(actor, {
-            x: monitor.x - actor.x,
-            y: monitor.y - actor.y,
+            x: monitor.x - actor.x - actor.translation_x,
+            y: monitor.y - actor.y - translationY,
             width: monitor.width,
             height: monitor.height,
         });
+    }
+
+    /**
+     * The Shell taking a window's effects back. It does so when it
+     * minimizes or resizes the window mid-effect, and it resets the
+     * translation itself before animating the actor its own way. The
+     * slide steps aside at once, leaving a shown window at rest, or the
+     * two would write the translation in turns.
+     */
+    #onEffectsKilled(actor) {
+        const managed = this.#managedByActor(actor);
+        if (managed) {
+            this.#stopSlide(managed.entry, true);
+        }
     }
 
     /**
@@ -428,6 +489,7 @@ export class WindowManager {
             return;
         }
         entry.slide = null;
+        this.#leaving.delete(entry);
         live.stopped = true;
         live.handle.stop();
         entry.actor.disconnect(live.onDestroy);

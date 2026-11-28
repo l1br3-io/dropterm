@@ -63,10 +63,13 @@ export function translation(edge, offsetPx) {
 
 /**
  * Whether a managed window's effect is replaced by the slide. The
- * toggle is DropTerm's; the other two are GNOME's own conditions for
- * animating a window at all, read where the Shell reads them. A slide
- * against any of the three would be motion the desktop or the user
- * asked not to see.
+ * toggle is DropTerm's; the other two are the Shell's own conditions
+ * for animating a window, as far as an extension can read them. A
+ * slide against any of the three would be motion the desktop or the
+ * user asked not to see. The Shell keeps two more to itself, a
+ * workspace-switch gesture and the overview's closing, and neither is
+ * mirrored here: the first is a private field, and the entry file
+ * reads the second into `overviewVisible` for the Shell's own meaning.
  */
 export function shouldSlide({ slideAnimation, animationsEnabled, overviewVisible }) {
     return slideAnimation && animationsEnabled && !overviewVisible;
