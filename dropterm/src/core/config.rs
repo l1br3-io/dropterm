@@ -491,6 +491,18 @@ pub struct DropTermConfig {
     /// own default; nothing resizes it until a tenant needs to).
     /// Applies on the config echo's next view pass.
     pub panel_rail_enabled: bool,
+    /// The right rail's section list (rail-sections spec): `None`
+    /// (the default) shows every standing section, the panel views in
+    /// registration order and then the output channels in creation
+    /// order; `Some(list)` shows exactly the listed sections that
+    /// stand, in list order, with the two kinds interleaved as
+    /// listed. Omission is the toggle: an unlisted section hides on
+    /// the paint side and keeps its seat and its content. A view is
+    /// named by its view id and a channel by `plugin-id/name`. A
+    /// listed id nothing stands behind, and a standing section the
+    /// list leaves out, each cost at most one quiet log line. Applies
+    /// live on the config echo. `panel_rail_enabled` stands above it.
+    pub panel_rail_sections: Option<Vec<String>>,
     /// Whether the tab strip renders its border hairline
     /// (bar-borders spec): a 1 px line on the strip's
     /// terminal-facing edge, in the pane-derived foreground at low
@@ -743,6 +755,7 @@ impl Default for DropTermConfig {
             status_bar_show_script_progress: true,
             status_script_segments: None,
             panel_rail_enabled: false,
+            panel_rail_sections: None,
             tab_bar_border: true,
             status_bar_border: true,
             status_bar_activity_mark: true,
