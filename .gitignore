@@ -18,3 +18,8 @@ carried/alacritty-terminal/target/
 
 # The extension gate's dev tool, installed from its lockfile (gnome-extension F11)
 /gnome-extension/node_modules/
+
+# The hand-off's staging tree and the tarball packed from it, both
+# regenerated per hand-off (gnome-slide task 11)
+/stage/
+/dropterm-*-extension.tar.gz
