@@ -787,6 +787,11 @@ pub enum LaidItem {
     Chip(dropterm::core::slots::PanelChip),
 }
 
+/// The soonest a changed mirror may ask again after the previous ask
+/// (panel-bands ruling 28): a scroll or a clock tick re-asks a band
+/// view, but not faster than this.
+pub const MIRROR_ASK_FLOOR: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// The right rail's live state (panel-slot): the registry's sync rows
 /// (the titled sections' truth), each view's last painted content
 /// (the stale-degrade keeps priors), and the one cadence's
@@ -801,6 +806,12 @@ pub struct PanelRail {
     queried_at: Option<std::time::Instant>,
     dirty: bool,
     boot_armed: bool,
+    /// One ask the drop-down's hidden-to-shown turn armed, spent by
+    /// the next ask (panel-bands ruling 20).
+    show_armed: bool,
+    /// The mirror the last ask carried: a band view's ctx is diffed
+    /// against it (panel-bands ruling 28).
+    last_mirror: Option<serde_json::Value>,
 }
 
 impl PanelRail {
@@ -829,20 +840,55 @@ impl PanelRail {
     /// ask, a drained dirty pull, or the interval past the last
     /// dispatch fires one ask — the token bumps and the clock
     /// stamps. Returns the dispatch's token for the send.
-    pub fn requery_due(&mut self, now: std::time::Instant) -> Option<u64> {
+    /// The requery decision. An empty registry never fires. Hidden,
+    /// nothing fires but the boot ask, which fires once at launch so
+    /// the first summon paints fresh. Shown, one ask fires for the
+    /// ask the show armed, a drained dirty pull, the interval past
+    /// the last dispatch, or a changed mirror once the floor has
+    /// passed since the previous ask (only a registry holding a view
+    /// seated in a band reads the mirror). The token bumps and the
+    /// clock and the mirror stamp. Returns the dispatch's token for
+    /// the send.
+    pub fn requery_due(
+        &mut self,
+        now: std::time::Instant,
+        shown: bool,
+        mirror: Option<&serde_json::Value>,
+    ) -> Option<u64> {
         if self.views.is_empty() {
             return None;
         }
         let interval = dropterm::core::status::SCRIPT_QUERY_INTERVAL;
         let interval_due = self.queried_at.is_none_or(|at| now >= at + interval);
-        if !self.boot_armed && !self.dirty && !interval_due {
+        let floor_passed = self
+            .queried_at
+            .is_none_or(|at| now >= at + MIRROR_ASK_FLOOR);
+        let mirror_due = shown
+            && floor_passed
+            && self.last_mirror.as_ref() != mirror
+            && self
+                .views
+                .iter()
+                .any(|view| view.container != dropterm::core::lua_host::RIGHT_RAIL);
+        if !self.boot_armed
+            && !(shown && (self.show_armed || self.dirty || interval_due))
+            && !mirror_due
+        {
             return None;
         }
         self.boot_armed = false;
+        self.show_armed = false;
         self.dirty = false;
         self.queried_at = Some(now);
+        self.last_mirror = mirror.cloned();
         self.token += 1;
         Some(self.token)
+    }
+
+    /// The drop-down turned shown: one ask is armed, so the bands
+    /// paint as they stand at each summon. Spent by the next ask.
+    pub fn note_shown(&mut self) {
+        self.show_armed = true;
     }
 
     /// The ask's view ids, in registration order.
@@ -1061,16 +1107,18 @@ mod rail_tests {
     fn the_boot_ask_fires_once_and_an_empty_registry_never() {
         let mut rail = PanelRail::default();
         assert!(
-            rail.requery_due(std::time::Instant::now()).is_none(),
+            rail.requery_due(std::time::Instant::now(), true, None)
+                .is_none(),
             "no views, no ask"
         );
         rail.note_views(vec![view("tasks")]);
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("the boot ask fires");
         assert_eq!(token, 1);
         assert!(
-            rail.requery_due(std::time::Instant::now()).is_none(),
+            rail.requery_due(std::time::Instant::now(), true, None)
+                .is_none(),
             "the boot ask is spent; the interval has not elapsed"
         );
         assert_eq!(rail.due_views(), vec!["tasks".to_owned()]);
@@ -1089,7 +1137,7 @@ mod rail_tests {
         let mut rail = PanelRail::default();
         rail.note_views(vec![view("tasks")]);
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("the boot ask");
         // A stale reply drops whole — nothing stored.
         rail.apply_reply(
@@ -1136,8 +1184,11 @@ mod rail_tests {
         assert_eq!(laid[0].rows.len(), 1);
         assert_eq!(text_row(&laid[0].rows[0]).runs[0].text, "three tasks");
         // The next trip hides it (nil): the section renders nothing.
-        let next = rail
-            .requery_due(std::time::Instant::now() + dropterm::core::status::SCRIPT_QUERY_INTERVAL);
+        let next = rail.requery_due(
+            std::time::Instant::now() + dropterm::core::status::SCRIPT_QUERY_INTERVAL,
+            true,
+            None,
+        );
         assert!(next.is_some(), "the interval fires");
         rail.apply_reply(
             next.expect("the token"),
@@ -1156,6 +1207,8 @@ mod rail_tests {
         // positional press ids.
         let again = rail.requery_due(
             std::time::Instant::now() + 2 * dropterm::core::status::SCRIPT_QUERY_INTERVAL,
+            true,
+            None,
         );
         rail.apply_reply(
             again.expect("the token"),
@@ -1236,7 +1289,9 @@ mod rail_tests {
         use dropterm::core::slots::{PanelContent, SlotContent};
         let mut rail = PanelRail::default();
         rail.note_views(vec![view("a"), view("b")]);
-        let token = rail.requery_due(std::time::Instant::now()).expect("asks");
+        let token = rail
+            .requery_due(std::time::Instant::now(), true, None)
+            .expect("asks");
         rail.apply_reply(
             token,
             false,
@@ -1306,7 +1361,7 @@ mod rail_tests {
         let mut rail = PanelRail::default();
         rail.note_views(vec![view("search")]);
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("the boot ask");
         rail.apply_reply(
             token,
@@ -1399,7 +1454,7 @@ mod rail_tests {
         let mut rail = PanelRail::default();
         rail.note_views(vec![view("chips")]);
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("the boot ask");
         rail.apply_reply(
             token,
@@ -1454,7 +1509,7 @@ mod rail_tests {
         let mut rail = PanelRail::default();
         rail.note_views(vec![view("search")]);
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("the boot ask");
         rail.apply_reply(
             token,
@@ -1531,6 +1586,137 @@ mod rail_tests {
         );
     }
 
+    // --- the ask's two inputs (panel-bands, PB5) ---
+
+    /// The interval and the floor, for the pins' clocks.
+    const INTERVAL: std::time::Duration = dropterm::core::status::SCRIPT_QUERY_INTERVAL;
+    const FLOOR: std::time::Duration = MIRROR_ASK_FLOOR;
+
+    /// The status mirror with `scrolled_back` lines.
+    fn mirror(scrolled_back: u32) -> serde_json::Value {
+        serde_json::json!({ "scrolled_back": scrolled_back })
+    }
+
+    /// A rail over one view seated in `container`, its boot ask spent
+    /// at `t0` carrying `mirror`.
+    fn asked_rail(
+        container: &str,
+        t0: std::time::Instant,
+        mirror: Option<&serde_json::Value>,
+    ) -> PanelRail {
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![seated_view("v", container)]);
+        rail.requery_due(t0, true, mirror).expect("the boot ask");
+        rail
+    }
+
+    #[test]
+    fn hidden_nothing_fires_but_the_boot_ask_once() {
+        let t0 = std::time::Instant::now();
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![seated_view("v", "chips")]);
+        assert_eq!(
+            rail.requery_due(t0, false, Some(&mirror(0))),
+            Some(1),
+            "the boot ask fires once at launch, so the first summon paints"
+        );
+        assert!(
+            rail.requery_due(t0, false, Some(&mirror(9))).is_none(),
+            "not a mirror change"
+        );
+        rail.note_dirty();
+        assert!(
+            rail.requery_due(t0, false, None).is_none(),
+            "not a dirty pull"
+        );
+        assert!(
+            rail.requery_due(t0 + 2 * INTERVAL, false, None).is_none(),
+            "not the interval"
+        );
+        assert_eq!(
+            rail.requery_due(t0 + 2 * INTERVAL, true, None),
+            Some(2),
+            "shown, the pull that waited fires"
+        );
+    }
+
+    #[test]
+    fn a_show_arms_one_ask_and_it_spends() {
+        let t0 = std::time::Instant::now();
+        let mut rail = asked_rail("right-rail", t0, None);
+        assert!(
+            rail.requery_due(t0, true, None).is_none(),
+            "shown by itself asks nothing: the turn arms the ask"
+        );
+        rail.note_shown();
+        assert_eq!(rail.requery_due(t0, true, None), Some(2), "the show's ask");
+        assert!(rail.requery_due(t0, true, None).is_none(), "spent");
+    }
+
+    #[test]
+    fn a_changed_mirror_asks_once_the_floor_has_passed_and_never_inside_it() {
+        let t0 = std::time::Instant::now();
+        let mut rail = asked_rail("chips", t0, Some(&mirror(0)));
+        assert!(
+            rail.requery_due(t0 + FLOOR / 2, true, Some(&mirror(9)))
+                .is_none(),
+            "inside the floor"
+        );
+        assert_eq!(
+            rail.requery_due(t0 + FLOOR, true, Some(&mirror(9))),
+            Some(2),
+            "the floor passed and the mirror changed"
+        );
+        assert!(
+            rail.requery_due(t0 + 3 * FLOOR, true, Some(&mirror(9)))
+                .is_none(),
+            "an unchanged mirror fires nothing"
+        );
+        assert_eq!(
+            rail.requery_due(t0 + FLOOR + INTERVAL, true, Some(&mirror(9))),
+            Some(3),
+            "the interval fires with no change"
+        );
+    }
+
+    #[test]
+    fn a_registry_of_rail_views_alone_never_asks_on_the_mirror() {
+        let t0 = std::time::Instant::now();
+        let mut rail = asked_rail("right-rail", t0, Some(&mirror(0)));
+        assert!(
+            rail.requery_due(t0 + 3 * FLOOR, true, Some(&mirror(9)))
+                .is_none(),
+            "no band view watches the mirror"
+        );
+        assert_eq!(
+            rail.requery_due(t0 + INTERVAL, true, Some(&mirror(9))),
+            Some(2),
+            "the interval still fires"
+        );
+    }
+
+    #[test]
+    fn hidden_a_changed_mirror_asks_nothing_and_the_show_carries_the_new_mirror() {
+        let t0 = std::time::Instant::now();
+        let mut rail = asked_rail("chips", t0, Some(&mirror(0)));
+        assert!(
+            rail.requery_due(t0 + 3 * INTERVAL, false, Some(&mirror(9)))
+                .is_none(),
+            "hidden, the mirror's change waits"
+        );
+        rail.note_shown();
+        assert_eq!(
+            rail.requery_due(t0 + 3 * INTERVAL, true, Some(&mirror(9))),
+            Some(2),
+            "one ask at the show"
+        );
+        assert!(
+            rail.requery_due(t0 + 3 * INTERVAL + FLOOR, true, Some(&mirror(9)))
+                .is_none(),
+            "the mirror that ask carried is the baseline"
+        );
+    }
+
     /// Tab's order and wrap (panel-controls): a view's fields in row
     /// order, next and previous, wrapping at both ends; a lone field
     /// is its own neighbour; an unknown id, or a view without content,
@@ -1540,7 +1726,7 @@ mod rail_tests {
         let mut rail = PanelRail::default();
         rail.note_views(vec![view("search"), view("notes")]);
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("the boot ask");
         rail.apply_reply(
             token,
@@ -1793,7 +1979,7 @@ mod field_tests {
         rail.note_views(views.iter().map(|id| view(id)).collect());
         rail.note_dirty();
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("a dirty rail asks");
         rail.apply_reply(token, false, rows);
     }
@@ -1969,7 +2155,7 @@ mod field_tests {
         // A stale reply is dropped whole, whatever it says.
         rail.note_dirty();
         let token = rail
-            .requery_due(std::time::Instant::now())
+            .requery_due(std::time::Instant::now(), true, None)
             .expect("a dirty rail asks");
         rail.apply_reply(
             token,

@@ -3609,6 +3609,7 @@ end)";
             host.send(crate::core::lua_host::HostCommand::PanelAsk {
                 token,
                 views: vec!["search".to_owned()],
+                mirror: serde_json::Value::Null,
             });
             let values = wait_panel_answer(&host, token);
             let lines: Vec<String> = values

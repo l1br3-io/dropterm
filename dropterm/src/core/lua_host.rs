@@ -169,6 +169,10 @@ pub enum HostCommand {
         token: u64,
         /// The due views' ids, in registration order.
         views: Vec<String>,
+        /// The status mirror (panel-bands ruling 28): the facts a view
+        /// seated in a band receives beside its settings, flattened
+        /// into its ctx. A rail view's ctx does not carry it.
+        mirror: serde_json::Value,
     },
     /// Run one registered command's handler (script-commands spec) —
     /// fire-and-forget: no reply arm exists to wait on. The handler
@@ -1191,7 +1195,11 @@ fn host_thread(
                         break;
                     }
                 }
-                HostCommand::PanelAsk { token, views } => {
+                HostCommand::PanelAsk {
+                    token,
+                    views,
+                    mirror,
+                } => {
                     if !scanned {
                         load(&mut state);
                         scanned = true;
@@ -1199,7 +1207,7 @@ fn host_thread(
                             break;
                         }
                     }
-                    query_panel_views(&generation, token, &views, events, &frame);
+                    query_panel_views(&generation, token, &views, &mirror, events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -3108,6 +3116,7 @@ fn query_panel_views(
     generation: &Generation,
     token: u64,
     views: &[String],
+    mirror: &serde_json::Value,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
@@ -3122,17 +3131,37 @@ fn query_panel_views(
             continue;
         };
         let owner = entry.get::<Option<String>>("owner").ok().flatten();
-        let ctx = generation
-            .lua
-            .to_value(&serde_json::json!({
-                "settings": settings_object(
-                    owner.as_deref(),
-                    &generation.settings,
-                    &generation.manifests,
-                    events,
-                ),
-            }))
-            .unwrap_or(mlua::Value::Nil);
+        // The ctx fork (panel-bands): a view seated in a band
+        // receives the status mirror flattened beside `settings`, so
+        // a handler reads `ctx.clock`; a rail view's ctx is
+        // `{ settings }` alone.
+        let in_a_band = entry
+            .get::<String>("container")
+            .is_ok_and(|container| container != RIGHT_RAIL);
+        let ctx = serde_json::json!({
+            "settings": settings_object(
+                owner.as_deref(),
+                &generation.settings,
+                &generation.manifests,
+                events,
+            ),
+        });
+        let ctx = if in_a_band {
+            let mut ctx = ctx;
+            if let (Some(ctx), Some(mirror)) = (ctx.as_object_mut(), mirror.as_object()) {
+                for (key, value) in mirror {
+                    // The mirror's facts stand beside the settings,
+                    // never over them.
+                    if key != "settings" {
+                        ctx.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            ctx
+        } else {
+            ctx
+        };
+        let ctx = generation.lua.to_value(&ctx).unwrap_or(mlua::Value::Nil);
         let _stamp = frame.stamp_plugin(owner);
         let answer = match handler.call::<Option<Table>>(ctx) {
             Ok(answer) => answer,
@@ -5134,6 +5163,7 @@ mod tests {
         host.send(HostCommand::PanelAsk {
             token: 7,
             views: vec!["v".to_owned()],
+            mirror: serde_json::Value::Null,
         });
         let events = events_until(
             &host,
@@ -5154,6 +5184,91 @@ mod tests {
             text.as_deref(),
             Some("settings"),
             "a rail view's ctx is exactly its settings: {events:?}"
+        );
+    }
+
+    /// Ask `views` carrying `mirror`; each answer's first row's text,
+    /// by view id.
+    fn asked_texts(
+        host: &LuaHost,
+        token: u64,
+        views: &[&str],
+        mirror: serde_json::Value,
+    ) -> Vec<(String, String)> {
+        host.send(HostCommand::PanelAsk {
+            token,
+            views: views.iter().map(|view| (*view).to_owned()).collect(),
+            mirror,
+        });
+        let events = events_until(
+            host,
+            |event| matches!(event, HostEvent::PanelAnswer { token: asked, .. } if *asked == token),
+            LONG_WAIT,
+        );
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                HostEvent::PanelAnswer { values, .. } => Some(values),
+                _ => None,
+            })
+            .flatten()
+            .map(|row| {
+                let text = match row.content {
+                    Some(crate::core::slots::PanelContent::Rows { rows }) => {
+                        match rows.as_slice() {
+                            [crate::core::slots::PanelItem::Row(row), ..] => {
+                                row.spans[0].text.clone()
+                            }
+                            _ => String::new(),
+                        }
+                    }
+                    _ => String::new(),
+                };
+                (row.id, text)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_band_views_ctx_carries_the_mirror_beside_its_settings() {
+        // The fork (panel-bands): a view seated in a band receives
+        // the mirror's keys flattened beside `settings`; a rail view's
+        // ctx stays `{ settings }`, asked in the same trip.
+        let dir = TempDir::new("panel-mirror");
+        manifest(
+            &dir,
+            "bands",
+            r#"{ "bands": [{ "id": "build" }], "activation": ["on_startup"] }"#,
+        );
+        let echo = "function(ctx)
+          local keys = {}
+          for key in pairs(ctx) do keys[#keys + 1] = key end
+          table.sort(keys)
+          return { rows = { { text = table.concat(keys, ',') .. '|' .. tostring(ctx.scrolled_back) } } }
+        end";
+        script(
+            &dir,
+            "bands.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('w', {{ container = 'build', title = 'W' }}, {echo})\n\
+                 d.panel_view('r', {{ container = 'right-rail', title = 'R' }}, {echo})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        assert_eq!(
+            asked_texts(
+                &host,
+                5,
+                &["w", "r"],
+                serde_json::json!({ "scrolled_back": 12, "cwd": "/x" })
+            ),
+            [
+                ("w".to_owned(), "cwd,scrolled_back,settings|12".to_owned()),
+                ("r".to_owned(), "settings|nil".to_owned()),
+            ]
         );
     }
 
@@ -6938,6 +7053,7 @@ mod tests {
         host.send(HostCommand::PanelAsk {
             token: 4,
             views: vec!["v".to_owned()],
+            mirror: serde_json::Value::Null,
         });
         let events = events_until(
             &host,
@@ -7031,6 +7147,7 @@ mod tests {
         host.send(HostCommand::PanelAsk {
             token: 1,
             views: vec!["search".to_owned()],
+            mirror: serde_json::Value::Null,
         });
         let events = events_until(
             &host,
@@ -7414,6 +7531,7 @@ end)
             host.send(HostCommand::PanelAsk {
                 token,
                 views: vec!["search".to_owned()],
+                mirror: serde_json::Value::Null,
             });
         };
 
@@ -7693,6 +7811,7 @@ end)
         host.send(HostCommand::PanelAsk {
             token: 1,
             views: vec!["tasks".to_owned()],
+            mirror: serde_json::Value::Null,
         });
         let events = events_until(
             &host,
