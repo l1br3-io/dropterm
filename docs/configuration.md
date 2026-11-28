@@ -197,16 +197,56 @@ All live. A hidden segment is never computed - hiding the branch stops the `.git
 | `tab_bar_border` | `true` | A 1 px hairline on the tab strip's terminal-facing edge (it moves with `tab_position`). |
 | `status_bar_border` | `true` | The same hairline on the status band's side away from the grab bar. |
 
+The color follows the active scheme, so a scheme flip recolors both lines. Where the strips adjoin, only one line renders - no doubled seam. Pure display: no bar changes height, and both keys are independent. Toggle them in the [Settings window](settings.md): **Show the tab bar border** on the Tabs page, and **Show the status band border** on the Status bar page.
+
 ## Panel rail
 
 `panel_rail_enabled` (default `false`) stands the host-owned right
 edge rail - the container plugin views dock into (the panel-slot
-seam). Off, nothing in the composition changes; on, an empty rail
-stands beside the drawer's column at the rail's remembered width
-(280 px, nothing resizes it until a tenant needs to). No plugin
-surface exists yet: the rail is the declared, dormant container.
+seam). Off, nothing in the composition changes; on, the rail stands
+beside the drawer's column at the rail's remembered width (280 px,
+nothing resizes it until a tenant needs to). Two plugin surfaces fill
+it, one titled section each: [panel views](plugins.md#panel-views)
+and [output channels](plugins.md#output-channels).
 
-The color follows the active scheme, so a scheme flip recolors both lines. Where the strips adjoin, only one line renders - no doubled seam. Pure display: no bar changes height, and both keys are independent. Toggle them on the Behavior tab.
+`panel_rail_sections` (default unset) says which of those sections
+show, and in what order:
+
+```ron
+    panel_rail_sections: Some(["ops-helpers/build", "tasks", "ops-helpers/test"]),
+```
+
+A panel view is named by its view id (`tasks`). An output channel
+is named by its plugin id and its name joined by one slash
+(`ops-helpers/build`). Unset, the rail is as the plugins built it:
+every view in registration order, then every channel in the order
+the scripts opened them. Set, exactly the listed sections that exist
+show, in the list's order, and the two kinds interleave as listed - a
+channel may stand above a view. An empty list (`Some([])`) leaves
+the rail standing and shows no section.
+
+A section the list leaves out is hidden, and hiding is on the paint
+side: it keeps its seat and its content, a hidden view is still
+asked on the rail's cadence, a hidden channel still takes its lines,
+and listing it again shows it again with what it kept. Two quiet
+`dropterm:` log lines explain the gaps between the list and what
+stands, each said once when its set changes:
+`rail sections configured but not standing: [...]` for a listed id
+nothing stands behind (a plugin not installed, or a lazy one not
+loaded yet), and `rail sections standing but not listed: [...]` for
+a section the list leaves out. An entry listed more than once keeps
+its first place, and its later copies are named in the first line.
+An id with exactly one slash is a channel's address only while that
+channel stands; otherwise it is a view id, so a view whose id
+carries a slash cannot be listed while a channel with that plugin
+and name stands.
+
+`panel_rail_enabled` stands above the list: with the rail off, the
+list changes nothing in the composition, though the two log lines
+are still said. A change to either key applies live, on the config
+echo's next view pass. Both keys are config-file-only until the
+Settings window gains their rows, and no script writes either one:
+they are the user's.
 
 ## Close confirmation
 

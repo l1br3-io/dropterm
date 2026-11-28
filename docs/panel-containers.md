@@ -6,13 +6,17 @@ dock into - never a plugin surface themselves. Two kinds:
 - The **right edge rail** (`panel_rail_enabled`, default off): the
   declared container plugin views dock into through
   `dropterm.panel_view` - [panel views](plugins.md#panel-views) is
-  the plugin-facing contract. The output channels stand below the
-  views, one titled section per `dropterm.output` channel -
-  [output channels](plugins.md#output-channels). Off, nothing in the
-  composition changes; on, the rail stands beside the drawer's column
-  at its remembered width (280 px; nothing resizes it until a tenant
-  needs to). The rail is display + click only - the terminal keeps
-  the keyboard.
+  the plugin-facing contract. The output channels stand there too,
+  one titled section per `dropterm.output` channel -
+  [output channels](plugins.md#output-channels). Which sections show,
+  and in what order, is the user's say through
+  `panel_rail_sections` ([configuration](configuration.md#panel-rail)):
+  unset, the views stand in registration order and the channels below
+  them; set, exactly the listed sections stand, in list order. Off,
+  nothing in the composition changes; on, the rail stands beside the
+  drawer's column at its remembered width (280 px; nothing resizes it
+  until a tenant needs to). The rail is display + click only - the
+  terminal keeps the keyboard.
 - **Overlay panels** (the images panel's genus): shell chrome behind
   the same container model (`src/panels.rs`), no plugin surface.
 

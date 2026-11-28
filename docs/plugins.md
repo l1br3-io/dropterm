@@ -531,7 +531,11 @@ keeps its prior content - never a raise into the terminal. A `nil`
 hides the view this round. The rail scrolls its own content; a long
 view scrolls within it (no per-view scroll machinery in v1). The
 rail is display + click only: the terminal keeps the keyboard while
-the rail stands.
+the rail stands. Which sections the rail shows, and in what order, is
+the user's say: the `panel_rail_sections` config key
+([configuration](configuration.md#panel-rail)) lists them, and a view
+the list leaves out stays registered and is still asked - only not
+painted.
 
 ### Status segments and tab titles
 
@@ -554,8 +558,10 @@ dispatch runs.
 ## Output channels
 
 `dropterm.output(name)` gives a plugin its own visible log: one titled
-section in the right rail, below the panel views - `output` is the
-factory verb, the rail's `panel_rail_enabled` container the target. A
+section in the right rail, below the panel views unless the
+`panel_rail_sections` config key orders the rail otherwise - `output`
+is the factory verb, the rail's `panel_rail_enabled` container the
+target. A
 script's lines in the shared `dropterm:` log interleave with every
 other plugin's; a channel is the plugin's own.
 
