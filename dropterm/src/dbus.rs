@@ -513,10 +513,12 @@ mod tests {
             placement,
         } = resting_cells();
         let mirrored = published(&phase, &tabs, &placement);
+        // The slide rides the default, so the edit moves the two
+        // geometry properties alone whatever the toggle ships as.
         let moved = Placement {
             edge: Edge::Bottom,
             h_align: HAlign::Left,
-            slide_animation: true,
+            ..Placement::default()
         };
         *placement.lock().expect("placement lock") = moved;
 
@@ -539,16 +541,18 @@ mod tests {
             placement,
         } = resting_cells();
         let mirrored = published(&phase, &tabs, &placement);
-        let off = Placement {
-            slide_animation: false,
+        // The slide ships off by default (`033d0d2`), so the toggle's
+        // edit flips toward the slide.
+        let flipped = Placement {
+            slide_animation: true,
             ..Placement::default()
         };
-        *placement.lock().expect("placement lock") = off;
+        *placement.lock().expect("placement lock") = flipped;
 
         let snapshot = mirror_step(mirrored, &phase, &tabs, &placement).expect("a changed poll");
         let diff = dbus_state::changed(mirrored, snapshot);
 
-        assert_eq!(snapshot.placement, off);
+        assert_eq!(snapshot.placement, flipped);
         assert!(diff.slide_animation);
         assert!(!diff.edge);
         assert!(!diff.h_align);
