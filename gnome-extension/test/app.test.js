@@ -117,6 +117,37 @@ test('an invalidated placement name is a request to read it again, and only thos
     });
 });
 
+// --- the properties as GJS hands them over ---
+
+/** A `GLib.Variant` that unpacks to `value`. */
+function variant(value) {
+    return { recursiveUnpack: () => value };
+}
+
+test('a change whose values are still variants moves the placement, and nothing is called unknown', () => {
+    const bus = fakeBus();
+    const log = fakeLog();
+    const app = new DropTermApp({ bus, log }, CONTRACT);
+
+    // The walk logged the first shape as `Edge=[object variant of type "s"]`.
+    bus.serve(CONTRACT.appId, { Edge: variant('Bottom'), Visible: variant(false) }, []);
+    bus.serve(CONTRACT.appId, variant({ HAlign: 'Right' }), []);
+
+    assert.deepEqual(app.placement(), { edge: 'Bottom', hAlign: 'Right' });
+    assert.deepEqual(log.lines, []);
+});
+
+test('a change of only wrapped properties that are not the placement still notes an older DropTerm', () => {
+    const bus = fakeBus();
+    const log = fakeLog();
+    new DropTermApp({ bus, log }, CONTRACT);
+
+    bus.serve(CONTRACT.appId, { Visible: variant(false), TabCount: variant(1) }, []);
+
+    assert.equal(log.lines.length, 1);
+    assert.match(log.lines[0][1], /serves no Edge or HAlign/);
+});
+
 // --- DropTermApp on the bus ---
 
 test('both identities are watched from the start, each at its own object path', () => {
