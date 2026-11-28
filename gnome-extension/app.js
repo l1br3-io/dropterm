@@ -16,8 +16,10 @@
  *   unique name, and answers off the main thread's critical path.
  * - `watchProperties(busName, objectPath, onChange)` follows an object's
  *   properties and hands `onChange(changed, invalidated)` each
- *   `PropertiesChanged`. It answers with a handle that can `reread(names)`
- *   and `destroy()`.
+ *   `PropertiesChanged`. The properties arrive as GJS handed them to
+ *   the bus object, so their values may still be `GLib.Variant`s
+ *   (`plainProperties` is where they become plain). It answers with a
+ *   handle that can `reread(names)` and `destroy()`.
  */
 
 const EDGES = ['Top', 'Bottom'];
@@ -32,7 +34,7 @@ const DEFAULT_PLACEMENT = Object.freeze({ edge: 'Top', hAlign: 'Center' });
  * left out and named in `unknown`: the caller keeps the last good
  * placement and says so once.
  *
- * @param {Record<string, unknown>} changed The changed properties, deep-unpacked.
+ * @param {Record<string, unknown>} changed The changed properties, as plain values.
  * @param {string[]} invalidated The names whose values the sender dropped.
  * @returns {{
  *     placement: { edge?: 'Top' | 'Bottom', hAlign?: 'Left' | 'Center' | 'Right' },
@@ -59,6 +61,32 @@ export function decodePlacement(changed, invalidated = []) {
         }
     }
     return { placement, reread, unknown };
+}
+
+/**
+ * The changed properties as a plain object with plain values.
+ *
+ * GJS hands a property of an `a{sv}` over as a `GLib.Variant`, and
+ * `deepUnpack()` leaves it one: only `recursiveUnpack()` goes into a
+ * `v` (gjs 1.82.3, `modules/core/overrides/GLib.js`,
+ * `_unpackVariant`). So `changed` arrives as the whole dictionary in a
+ * variant, or as an object whose values are still variants. Each is
+ * unpacked here, once, and a value already plain is let through.
+ * `null` stays: a cached property the sender no longer serves.
+ *
+ * @param {object} changed
+ * @returns {Record<string, unknown>}
+ */
+function plainProperties(changed) {
+    const plain = {};
+    for (const [name, value] of Object.entries(plainValue(changed))) {
+        plain[name] = plainValue(value);
+    }
+    return plain;
+}
+
+function plainValue(value) {
+    return typeof value?.recursiveUnpack === 'function' ? value.recursiveUnpack() : value;
 }
 
 /**
@@ -189,7 +217,8 @@ export class DropTermApp {
     }
 
     #propertiesChanged(busName, changed, invalidated) {
-        const { placement, reread, unknown } = decodePlacement(changed, invalidated);
+        const heard = plainProperties(changed);
+        const { placement, reread, unknown } = decodePlacement(heard, invalidated);
         for (const word of unknown) {
             const kept = `${this.#placement.edge} and ${this.#placement.hAlign}`;
             this.#log.warn(
@@ -204,7 +233,7 @@ export class DropTermApp {
         if (known) {
             this.#placedFrom.add(busName);
         } else if (
-            ('Visible' in changed || 'TabCount' in changed) &&
+            ('Visible' in heard || 'TabCount' in heard) &&
             !this.#placedFrom.has(busName) &&
             !this.#noPlacementNoted.has(busName)
         ) {

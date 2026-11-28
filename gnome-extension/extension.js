@@ -19,7 +19,9 @@ import { WindowManager } from './window.js';
  * the id that `Gio.bus_unwatch_name` takes; `Gio.DBusProxy.new_for_bus`
  * is the constructor that does not block the main loop; and
  * `g-properties-changed` hands the changed properties as a
- * `GLib.Variant` that the handler unpacks itself.
+ * `GLib.Variant`, which is handed on as it is: their values are
+ * variants even after `deepUnpack()`, so `app.js` unpacks them, where
+ * node can test it.
  *
  * @param {{ warn(message: string): void }} log
  */
@@ -102,7 +104,7 @@ function sessionBus(log) {
                     watch.handler = proxy.connect(
                         'g-properties-changed',
                         (_p, changed, invalidated) => {
-                            deliver(deepUnpacked(changed), invalidated);
+                            deliver(changed, invalidated);
                         },
                     );
                     // A proxy caches its properties as it is built, and that
@@ -111,7 +113,7 @@ function sessionBus(log) {
                     // on which of the two came first.
                     const cached = {};
                     for (const name of proxy.get_cached_property_names() ?? []) {
-                        cached[name] = proxy.get_cached_property(name)?.deepUnpack();
+                        cached[name] = proxy.get_cached_property(name);
                     }
                     deliver(cached, []);
                 },
@@ -132,7 +134,8 @@ function sessionBus(log) {
                             (source, result) => {
                                 let value;
                                 try {
-                                    [value] = source.call_finish(result).deepUnpack();
+                                    // The reply is `(v)`: its one child, as it is.
+                                    value = source.call_finish(result).get_child_value(0);
                                 } catch (error) {
                                     if (!watch.destroyed) {
                                         log.warn(
@@ -162,15 +165,6 @@ function sessionBus(log) {
             };
         },
     };
-}
-
-/**
- * `changed` as a plain object. GJS hands the changed properties of
- * `g-properties-changed` as a `GLib.Variant`; this unpacks one, and
- * lets an object already unpacked through.
- */
-function deepUnpacked(changed) {
-    return typeof changed.deepUnpack === 'function' ? changed.deepUnpack() : changed;
 }
 
 /**
