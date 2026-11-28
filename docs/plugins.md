@@ -346,13 +346,14 @@ and the slot keeps its prior - never a raise into the terminal.
 
 Interactive slots report back over the bus under one event name,
 `slot-event`, with one payload shape - four keys, no others:
-`surface`, `slot`, `element_id`, `kind`. The dialog surface and the
-band's [progress chip](#progress) produce them today; the panel
-surfaces follow. The shape is pinned by test on
+`surface`, `slot`, `element_id`, `kind`. The dialog surface, the
+band's [progress chip](#progress), and the panel views produce them
+today. The shape is pinned by test on
 both sides. A dialog's answer can carry two more keys, `request_id`
 and `value`, and only when it has them - [the input and pick
-kinds](#input-and-pick-kinds) below; every other event has exactly the
-four.
+kinds](#input-and-pick-kinds) below; a panel field's two events carry
+`value` too ([panel fields](#panel-fields)); every other event has
+exactly the four.
 
 ## Dialogs
 
@@ -476,10 +477,11 @@ the button dialog's `press` and `dismiss`:
 | `pick:select` | the four, plus `request_id` when given | the chosen row's id is the `element_id` |
 | `pick:dismiss` | the four, plus `request_id` when given | Escape, the scrim's press, or a focus escape |
 
-A pick addresses its choice through `element_id`; `value` rides
-`input:submit` only. One live seat stands for the new kinds too: a
-second open replaces the first - one `dropterm:` line, and the
-replaced one emits nothing.
+A pick addresses its choice through `element_id`; among these kinds
+`value` rides `input:submit` only (a panel field's two words carry it
+too - [panel fields](#panel-fields)). One live seat stands for the new
+kinds too: a second open replaces the first - one `dropterm:` line,
+and the replaced one emits nothing.
 
 An input dialog can ask for anything, and what is typed there reaches
 the script as plain text. That is the read-before-you-answer rule
@@ -530,12 +532,97 @@ A wrong shape costs the answer one `dropterm:` log line and the view
 keeps its prior content - never a raise into the terminal. A `nil`
 hides the view this round. The rail scrolls its own content; a long
 view scrolls within it (no per-view scroll machinery in v1). The
-rail is display + click only: the terminal keeps the keyboard while
-the rail stands. Which sections the rail shows, and in what order, is
-the user's say: the `panel_rail_sections` config key
-([configuration](configuration.md#panel-rail)) lists them, and a view
-the list leaves out stays registered and is still asked - only not
-painted.
+rail is display + click only, except its text fields: the terminal
+keeps the keyboard while the rail stands, and a field holds it while
+it has focus ([panel fields](#panel-fields)). Which sections the rail
+shows, and in what order, is the user's say: the `panel_rail_sections`
+config key ([configuration](configuration.md#panel-rail)) lists them,
+and a view the list leaves out stays registered and is still asked -
+only not painted.
+
+### Panel fields
+
+A view's rows can hold text fields beside its text rows. A row table
+with a `field` key is one: it paints as a single-line input in the
+rail, in row order among the rows, and the text rows stay the buttons.
+The example is a working filter - the field first, the rows that match
+after it, and a handler that keeps each change and pulls a refresh so
+the list narrows at once:
+
+```lua
+local items = { 'alpha', 'bravo', 'charlie' }
+local query, set = '', 0
+dropterm.panel_view('search', {
+  container = 'right-rail',
+  title = 'Search',
+}, function()
+  local rows = {
+    { field = 'q', placeholder = 'Filter…', value = query, set = set },
+  }
+  for _, item in ipairs(items) do
+    if item:sub(1, #query) == query then
+      rows[#rows + 1] = { text = item }
+    end
+  end
+  return { rows = rows }
+end)
+dropterm.on('slot-event', function(p)
+  if p.slot == 'search' and p.kind == 'input:change' then
+    query = p.value
+    dropterm.emit('status-refresh')
+  end
+end)
+```
+
+A field row has its own closed keyset. A text row's keys are not a
+field's, and the reverse: a key of the other kind is an unknown key,
+and costs the answer its one `dropterm:` line while the view keeps its
+prior content.
+
+| Key | Meaning |
+|---|---|
+| `field` | the field's id - non-empty, unique inside its view; the event's `element_id` |
+| `placeholder` | optional; the hint painted while the field is empty |
+| `value` | optional; the text the script puts in the field - it travels with `set`, and one without the other costs the answer its line |
+| `set` | optional; a non-negative whole number - `value` applies only when this changes |
+
+A field takes a place in the positional press ids: with a field first,
+the text rows after it number from `1`.
+
+A field is no press target. Its events reach the owning plugin's
+`slot-event` handlers alone, while a row's press stays on the bus for
+every plugin:
+
+| Word | Keys | Meaning |
+|---|---|---|
+| `input:change` | the four, plus `value` | the text changed; `value` is the field's text, whole |
+| `input:submit` | the four, plus `value` | the user pressed Enter; `value` is the text, whole |
+
+Neither carries `request_id`. A slow handler never sees a queue of
+older changes: while one of a field's changes waits, a newer one
+replaces it, and the handler sees the newest text once. A submit is
+never held back, and always carries its own text.
+
+The host keeps what the user typed. It asks the view every second and
+each answer replaces the view's whole content, so the typed text would
+be wiped each time if the script's answer decided it. A script sets or
+clears the text with `value` and a changed `set`: an answer repeating
+the same `set` never replaces the typed text, however its `value`
+reads, and a set never comes back as an `input:change`. A field dies
+with its view's content - a `nil` answer, or a view that leaves the
+registry, drops the field and its text.
+
+The keyboard: the terminal keeps it while the rail stands, except
+while a field has focus. A click gives a field the keyboard; Enter
+submits and the field keeps it; Escape, or a click on the terminal,
+returns it to the terminal; Tab and Shift-Tab move among one view's
+fields and never leave the rail. While a field has the keyboard the
+terminal's own chords wait. A field whose view stops painting - the
+rail switched off, or the section list hiding the view - hands the
+keyboard back and keeps its text.
+
+One style word restyles every field: `panel-input`
+([styling](styling.md)), its `color` for the typed text.
 
 ### Status segments and tab titles
 
