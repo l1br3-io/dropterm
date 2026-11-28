@@ -7624,6 +7624,21 @@ impl Shell {
                     child
                 }))
             };
+            // In a rail view a chip is a text row with no press target
+            // and no tip: the chip's own painting, its press and its
+            // tip belong to a band.
+            let paint_chip = |chip: &dropterm::core::slots::PanelChip| {
+                let name = format!("panel-chip-{view_id}-{}", chip.chip);
+                let text = match (&chip.text, &chip.spans) {
+                    (Some(text), _) => text.clone(),
+                    (None, spans) => spans
+                        .iter()
+                        .flatten()
+                        .map(|span| span.text.as_str())
+                        .collect(),
+                };
+                gpui::div().debug_selector(move || name).child(text)
+            };
             // A field is one `panel-input` node (panel-controls):
             // the Kit's input in a frame of its own, under the
             // field's selector, with no press target since a field
@@ -7705,6 +7720,7 @@ impl Shell {
                     .children(section.rows.iter().map(|item| match item {
                         LaidItem::Row(row) => paint_row(row).into_any_element(),
                         LaidItem::Field(field) => paint_field(field),
+                        LaidItem::Chip(chip) => paint_chip(chip).into_any_element(),
                     }));
             let section_id = section.id.clone();
             let mut section_div = gpui::div()
@@ -17354,6 +17370,132 @@ end)";
         );
     }
 
+    /// A Shell over the `toolkit` plugin, whose `search` view answers
+    /// a chip and a text row, and the `neighbor` plugin, which opens
+    /// a channel naming every `press` it hears and one more on each
+    /// `wake`; drained until the view's answer lands.
+    fn shell_with_a_chipped_view(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let toolkit = format!(
+            "d.panel_view('search', {{ container = 'right-rail', title = 'Search' }}, function()\n\
+             return {{ rows = {{ {{ chip = 'clock', text = '◷ 12:30' }}, {{ text = 'after' }} }} }}\n\
+             end)\n\
+             d.output('{OUTPUT_SENTINEL}')"
+        );
+        let neighbor = "d.on('slot-event', function(p)\n\
+             if p.kind == 'press' then d.output('saw-press-' .. p.element_id) end\n\
+             end)\n\
+             d.on('wake', function(p) d.output('woke-' .. tostring(p.n)) end)";
+        let (shell, _plugins) =
+            shell_over_output_plugins(&[("toolkit", &toolkit), ("neighbor", neighbor)], cx);
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panel_views
+                .iter()
+                .any(|view| view.id == "search")),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panel_rail
+                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                .iter()
+                .any(|section| section.id == "search")),
+            "the view's answer lands"
+        );
+        shell
+    }
+
+    /// Queue a wake behind whatever the test just did. The host is
+    /// serial and the drain reads in arrival order, so once the wake's
+    /// channel stands everything queued before it was served.
+    fn wake_the_host(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, n: u32) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({ "n": n }),
+                    });
+            });
+        });
+    }
+
+    /// A chip in a rail view paints as a text row and is no press
+    /// target (panel-bands): its text stands inside its section, a
+    /// click on it emits no `press`, the text row after it numbers as
+    /// the entry it is, and the render-head pass builds no input for
+    /// it.
+    #[gpui::test]
+    fn a_chip_in_the_rail_paints_as_text_and_is_no_press_target(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_chipped_view(cx);
+        let mut visual = rail_on(&shell, cx);
+        let section = visual
+            .debug_bounds("panel-view-search")
+            .expect("the view section painted");
+        let chip = visual
+            .debug_bounds("panel-chip-search-clock")
+            .expect("the chip painted as text");
+        assert!(
+            chip.size.width > px(0.) && chip.size.height > px(0.),
+            "the chip takes room: {chip:?}"
+        );
+        assert!(
+            chip.origin.x >= section.origin.x
+                && chip.origin.x + chip.size.width <= section.origin.x + section.size.width,
+            "the chip paints inside its section: {chip:?} in {section:?}"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).panel_inputs.is_empty()),
+            "the render-head pass builds no input for a chip"
+        );
+
+        visual.simulate_click(
+            gpui::point(
+                chip.origin.x + chip.size.width / 2.,
+                chip.origin.y + chip.size.height / 2.,
+            ),
+            gpui::Modifiers::default(),
+        );
+        visual.run_until_parked();
+        wake_the_host(&shell, cx, 1);
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell, "neighbor", "woke-1"
+            )),
+            "the wake behind the click is served"
+        );
+        let heard: Vec<String> = cx.update(|cx| {
+            output_seats(shell.read(cx))
+                .into_iter()
+                .map(|(_, name)| name)
+                .filter(|name| name.starts_with("saw-press"))
+                .collect()
+        });
+        assert_eq!(
+            heard,
+            Vec::<String>::new(),
+            "a click on a chip emits no press"
+        );
+
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_row_pressed("search", "1")));
+        wake_the_host(&shell, cx, 2);
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell,
+                "neighbor",
+                "saw-press-1"
+            )),
+            "the text row after the chip is the press target 1: the chip took the first place"
+        );
+    }
+
     // --- the field's store (panel-controls, CTL2) ---
 
     /// The same view with its field carrying a constant `value` and
@@ -18333,7 +18475,7 @@ end)";
     fn laid_text_row(item: &LaidItem) -> &LaidRow {
         match item {
             LaidItem::Row(row) => row,
-            LaidItem::Field(_) => panic!("the entry is a text row"),
+            LaidItem::Field(_) | LaidItem::Chip(_) => panic!("the entry is a text row"),
         }
     }
 
