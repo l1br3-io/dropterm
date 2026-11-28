@@ -77,9 +77,26 @@ gpui::actions!(
         DismissSettings,
         DismissPalette,
         DismissDialog,
-        KeepKeyboard
+        KeepKeyboard,
+        PanelFieldTab,
+        PanelFieldBackTab,
+        LeavePanelField
     ]
 );
+
+/// The rail field's Tab, Shift-Tab, and Escape claims (panel-controls
+/// spec), registered once beside the Kit init: the dialog's
+/// `bind_dialog_keys` shape. The Kit window root binds Tab to its
+/// focus traversal, and the Kit's field propagates Tab, Shift-Tab, and
+/// Escape, so a field's own frame claims them, deeper than every
+/// ancestor, and handles each without propagating there.
+pub(crate) fn bind_panel_input_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", PanelFieldTab, Some("panel-input")),
+        gpui::KeyBinding::new("shift-tab", PanelFieldBackTab, Some("panel-input")),
+        gpui::KeyBinding::new("escape", LeavePanelField, Some("panel-input")),
+    ]);
+}
 
 /// The modal callback shape: the dismissal paths hand the shell both
 /// halves the strip's callbacks get.
@@ -1668,6 +1685,23 @@ impl Shell {
     /// owes no keyboard repair: its handle dies with it, and the
     /// toolkit blurs a window whose focused handle dropped.
     fn mount_panel_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The keyboard repair (panel-controls spec): a focused field
+        // whose view does not paint this frame hands the keyboard on.
+        // Its input stands on and the pane's claim defers to any
+        // holder, so nothing else would take the keyboard from it.
+        // The field keeps its text.
+        let focused_view = window.focused(cx).and_then(|focused| {
+            self.panel_inputs
+                .iter()
+                .find(|(_, input)| input.state.read(cx).focus_handle(cx) == focused)
+                .map(|(key, _)| key.view.clone())
+        });
+        if focused_view
+            .as_deref()
+            .is_some_and(|view| !self.view_paints(view))
+        {
+            self.release_field_keyboard(window, cx);
+        }
         let fields = self.panel_rail.fields();
         let plan = self
             .panel_fields
@@ -1730,6 +1764,63 @@ impl Shell {
                     state.set_placeholder(placeholder.clone().unwrap_or_default(), window, cx);
                 });
             }
+        }
+    }
+
+    /// Whether a view's section paints this frame (panel-controls
+    /// spec): the rail's gate on, the view among the resolver's
+    /// sections, and content to paint. The paint's own three
+    /// conditions, read by the keyboard repair.
+    fn view_paints(&self, view: &str) -> bool {
+        self.config.panel_rail_enabled
+            && order_rail_sections(
+                &self.panel_views,
+                self.output_channels.sections(),
+                self.config.panel_rail_sections.as_deref(),
+            )
+            .sections
+            .iter()
+            .any(|section| matches!(section, RailSectionRef::View(id) if *id == view))
+            && self.panel_rail.has_content(view)
+    }
+
+    /// Tab's rule for one rail field (panel-controls spec): the
+    /// keyboard moves to the view's next field in row order, or the
+    /// previous when `backward` is set, wrapping at both ends. A
+    /// view's only field keeps the keyboard; an id the view no longer
+    /// holds moves nothing.
+    fn move_panel_field_focus(
+        &mut self,
+        key: &FieldKey,
+        backward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self
+            .panel_rail
+            .tab_neighbour(&key.view, &key.field, backward)
+        else {
+            return;
+        };
+        let next = FieldKey {
+            view: key.view.clone(),
+            field: target.to_owned(),
+        };
+        if let Some(input) = self.panel_inputs.get(&next) {
+            input.state.read(cx).focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// Hand the keyboard off the rail's fields to the active pane, or
+    /// blur where no pane stands (panel-controls spec). Escape calls
+    /// it, and so does the pass for a field whose view stopped
+    /// painting. A dropped input needs none of it: its handle dies
+    /// with it, and the toolkit blurs a window whose focused handle
+    /// dropped.
+    fn release_field_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_pane() {
+            Some(pane) => pane.read(cx).focus_handle().focus(window, cx),
+            None => window.blur(cx),
         }
     }
 
@@ -7363,147 +7454,180 @@ impl Shell {
         // and in what order (rail-sections spec); neither painter
         // sorts, and a section the list leaves out is never painted,
         // though its seat and its content stand.
-        let paint_view =
-            |section: &PanelSectionVm| {
-                // The section is one `panel-view` node: its id the
-                // view's registration id, its resolved values on the
-                // section container.
-                let view = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                    element: "panel-view",
-                    classes: &[],
-                    id: Some(&section.id),
-                    inline: &[],
+        let paint_view = |section: &PanelSectionVm| {
+            // The section is one `panel-view` node: its id the
+            // view's registration id, its resolved values on the
+            // section container.
+            let view = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                element: "panel-view",
+                classes: &[],
+                id: Some(&section.id),
+                inline: &[],
+            });
+            let title = gpui::div()
+                .text_size(gpui::px(11.))
+                .text_color(theme.muted_foreground)
+                .child(section.title.clone());
+            let shell = cx.entity();
+            let view_id = section.id.clone();
+            let paint_row = |row: &LaidRow| {
+                // The row resolves its own `row` node (SE4):
+                // the class hooks, the numeric id's string
+                // form, the inline declarations — the runs
+                // paint through the band's composer.
+                let classes: Vec<&str> = row
+                    .class
+                    .as_deref()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect();
+                let id_string = row.id.map(|id| id.to_string());
+                let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                    element: "row",
+                    classes: &classes,
+                    id: id_string.as_deref(),
+                    inline: &row.style,
                 });
-                let title = gpui::div()
-                    .text_size(gpui::px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(section.title.clone());
-                let shell = cx.entity();
-                let view_id = section.id.clone();
-                let paint_row = |row: &LaidRow| {
-                    // The row resolves its own `row` node (SE4):
-                    // the class hooks, the numeric id's string
-                    // form, the inline declarations — the runs
-                    // paint through the band's composer.
-                    let classes: Vec<&str> = row
-                        .class
-                        .as_deref()
-                        .unwrap_or_default()
-                        .split_whitespace()
-                        .collect();
-                    let id_string = row.id.map(|id| id.to_string());
-                    let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                        element: "row",
-                        classes: &classes,
-                        id: id_string.as_deref(),
-                        inline: &row.style,
-                    });
-                    let runs = status_bar::paint_script_segment(&row.runs, &palette);
-                    // The row is the press target (panel-slot
-                    // PS3): the hand gets the pointer and the
-                    // hover, the press routes the slot-event
-                    // through the shell's one emit.
-                    let shell = shell.clone();
-                    let view_id = view_id.clone();
-                    let press_id = row.press_id.clone();
-                    let mut div = gpui::div()
-                        .id(gpui::ElementId::Name(
-                            format!("panel-row-{view_id}-{press_id}").into(),
-                        ))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme.secondary))
-                        .on_click(move |_: &gpui::ClickEvent, _window, cx| {
-                            shell.update(cx, |shell, _cx| {
-                                shell.panel_row_pressed(&view_id, &press_id);
-                            });
+                let runs = status_bar::paint_script_segment(&row.runs, &palette);
+                // The row is the press target (panel-slot
+                // PS3): the hand gets the pointer and the
+                // hover, the press routes the slot-event
+                // through the shell's one emit.
+                let shell = shell.clone();
+                let view_id = view_id.clone();
+                let press_id = row.press_id.clone();
+                let mut div = gpui::div()
+                    .id(gpui::ElementId::Name(
+                        format!("panel-row-{view_id}-{press_id}").into(),
+                    ))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.secondary))
+                    .on_click(move |_: &gpui::ClickEvent, _window, cx| {
+                        shell.update(cx, |shell, _cx| {
+                            shell.panel_row_pressed(&view_id, &press_id);
                         });
-                    if let Some(background) = paint(style.background.as_ref()) {
-                        div = div.bg(background);
+                    });
+                if let Some(background) = paint(style.background.as_ref()) {
+                    div = div.bg(background);
+                }
+                if let Some(color) = paint(style.color.as_ref()) {
+                    div = div.text_color(color);
+                }
+                div.children(runs.iter().map(|run| {
+                    let mut child = gpui::div().child(run.text.clone()).text_color(run.color);
+                    if let Some(background) = run.background {
+                        child = child.bg(background);
                     }
-                    if let Some(color) = paint(style.color.as_ref()) {
-                        div = div.text_color(color);
+                    if let Some(weight) = run.weight {
+                        child = child.font_weight(match weight {
+                            dropterm::core::style_engine::FontWeight::Bold => {
+                                gpui::FontWeight::BOLD
+                            }
+                            dropterm::core::style_engine::FontWeight::Normal => {
+                                gpui::FontWeight::NORMAL
+                            }
+                        });
                     }
-                    div.children(runs.iter().map(|run| {
-                        let mut child = gpui::div().child(run.text.clone()).text_color(run.color);
-                        if let Some(background) = run.background {
-                            child = child.bg(background);
+                    if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
+                        child = child.italic();
+                    }
+                    match run.decoration {
+                        Some(dropterm::core::style_engine::TextDecoration::Underline) => {
+                            child = child.underline();
                         }
-                        if let Some(weight) = run.weight {
-                            child = child.font_weight(match weight {
-                                dropterm::core::style_engine::FontWeight::Bold => {
-                                    gpui::FontWeight::BOLD
-                                }
-                                dropterm::core::style_engine::FontWeight::Normal => {
-                                    gpui::FontWeight::NORMAL
-                                }
+                        Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
+                            child = child.line_through();
+                        }
+                        Some(dropterm::core::style_engine::TextDecoration::None) => {
+                            child = child.text_decoration_none();
+                        }
+                        None => {}
+                    }
+                    child
+                }))
+            };
+            // A field is one `panel-input` node (panel-controls):
+            // the Kit's input in a frame of its own, under the
+            // field's selector, with no press target since a field
+            // is no button. A resolved `color` rides the frame the
+            // `dialog-input` way: the typed text inherits it, and
+            // the background stays the Kit field's own.
+            let paint_field = |field: &dropterm::core::slots::PanelField| {
+                let name = format!("panel-input-{view_id}-{}", field.field);
+                let mut frame = gpui::div().debug_selector(move || name).w_full();
+                if let Some(color) = paint(input_style.color.as_ref()) {
+                    frame = frame.text_color(color);
+                }
+                let key = FieldKey {
+                    view: view_id.clone(),
+                    field: field.field.clone(),
+                };
+                // The field's key context (panel-controls spec):
+                // its frame claims Tab, Shift-Tab, and Escape deeper
+                // than every ancestor, and handles each here
+                // without propagating, so the Kit Root's traversal
+                // never sees the key (`bind_panel_input_keys`).
+                frame = frame
+                    .key_context("panel-input")
+                    .on_action({
+                        let shell = shell.clone();
+                        let key = key.clone();
+                        move |_: &PanelFieldTab, window, cx| {
+                            shell.update(cx, |shell, cx| {
+                                shell.move_panel_field_focus(&key, false, window, cx);
                             });
                         }
-                        if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
-                            child = child.italic();
+                    })
+                    .on_action({
+                        let shell = shell.clone();
+                        let key = key.clone();
+                        move |_: &PanelFieldBackTab, window, cx| {
+                            shell.update(cx, |shell, cx| {
+                                shell.move_panel_field_focus(&key, true, window, cx);
+                            });
                         }
-                        match run.decoration {
-                            Some(dropterm::core::style_engine::TextDecoration::Underline) => {
-                                child = child.underline();
-                            }
-                            Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
-                                child = child.line_through();
-                            }
-                            Some(dropterm::core::style_engine::TextDecoration::None) => {
-                                child = child.text_decoration_none();
-                            }
-                            None => {}
+                    })
+                    .on_action({
+                        let shell = shell.clone();
+                        move |_: &LeavePanelField, window, cx| {
+                            shell.update(cx, |shell, cx| shell.release_field_keyboard(window, cx));
                         }
-                        child
-                    }))
-                };
-                // A field is one `panel-input` node (panel-controls):
-                // the Kit's input in a frame of its own, under the
-                // field's selector, with no press target since a field
-                // is no button. A resolved `color` rides the frame the
-                // `dialog-input` way: the typed text inherits it, and
-                // the background stays the Kit field's own.
-                let paint_field = |field: &dropterm::core::slots::PanelField| {
-                    let name = format!("panel-input-{view_id}-{}", field.field);
-                    let mut frame = gpui::div().debug_selector(move || name).w_full();
-                    if let Some(color) = paint(input_style.color.as_ref()) {
-                        frame = frame.text_color(color);
-                    }
-                    let key = FieldKey {
-                        view: view_id.clone(),
-                        field: field.field.clone(),
-                    };
-                    match self.panel_inputs.get(&key) {
-                        Some(input) => frame
-                            .child(Input::new(&input.state).w_full())
-                            .into_any_element(),
-                        // The pass at the render's head builds every
-                        // input before the paint; a caller that paints
-                        // without it still gets the bare frame.
-                        None => frame.into_any_element(),
-                    }
-                };
-                let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
-                    section.rows.iter().map(|item| match item {
-                        LaidItem::Row(row) => paint_row(row).into_any_element(),
-                        LaidItem::Field(field) => paint_field(field),
-                    }),
-                );
-                let section_id = section.id.clone();
-                let mut section_div = gpui::div()
-                    .debug_selector(move || format!("panel-view-{section_id}"))
+                    });
+                match self.panel_inputs.get(&key) {
+                    Some(input) => frame
+                        .child(Input::new(&input.state).w_full())
+                        .into_any_element(),
+                    // The pass at the render's head builds every
+                    // input before the paint; a caller that paints
+                    // without it still gets the bare frame.
+                    None => frame.into_any_element(),
+                }
+            };
+            let rows =
+                gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(gpui::px(4.))
-                    .child(title)
-                    .child(rows);
-                if let Some(background) = paint(view.background.as_ref()) {
-                    section_div = section_div.bg(background);
-                }
-                if let Some(color) = paint(view.color.as_ref()) {
-                    section_div = section_div.text_color(color);
-                }
-                section_div
-            };
+                    .gap(gpui::px(2.))
+                    .children(section.rows.iter().map(|item| match item {
+                        LaidItem::Row(row) => paint_row(row).into_any_element(),
+                        LaidItem::Field(field) => paint_field(field),
+                    }));
+            let section_id = section.id.clone();
+            let mut section_div = gpui::div()
+                .debug_selector(move || format!("panel-view-{section_id}"))
+                .flex()
+                .flex_col()
+                .gap(gpui::px(4.))
+                .child(title)
+                .child(rows);
+            if let Some(background) = paint(view.background.as_ref()) {
+                section_div = section_div.bg(background);
+            }
+            if let Some(color) = paint(view.color.as_ref()) {
+                section_div = section_div.text_color(color);
+            }
+            section_div
+        };
         let paint_channel = |section: OutputSection<'_>| {
             // The section is one `output-channel` node: its id the
             // channel's name, its resolved values on the container.
@@ -8655,6 +8779,10 @@ pub(crate) fn boot(
     // The dialog slot claims Tab the same way (input-slot): the Root's
     // traversal would otherwise take the key off a dialog's field or list.
     crate::dialog_slot::bind_dialog_keys(cx);
+    // A rail field claims Tab, Shift-Tab, and Escape the same way
+    // (panel-controls): Tab cycles the view's fields and never leaves
+    // the rail, Escape hands the keyboard back.
+    bind_panel_input_keys(cx);
     // The system-mode watch (theme-defaults td-2) spawns before the
     // boot theme apply: fallback-then-correct — the apply below reads
     // the cell (dark until the portal answers) and never blocks, and
@@ -17074,6 +17202,348 @@ end)";
             assert!(
                 shell.read(cx).pending_dialog.is_none(),
                 "the set emitted no input:change: no echo stands"
+            );
+        });
+    }
+    // --- the field's keyboard (panel-controls, CTL4) ---
+
+    /// Open a probe window over the shell under the Kit Root, the
+    /// production wrap, and paint one frame. The Root's own Tab
+    /// traversal is live here, so a Tab claim is proven against it;
+    /// the harness binds the field's keys as the boot does.
+    fn draw_rail_probe_rooted(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        let probe = cx.update(|cx| {
+            bind_panel_input_keys(cx);
+            cx.new(|_| RailProbe {
+                shell: shell.clone(),
+            })
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(1000.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| gpui_component::Root::new(probe.clone(), window, cx)),
+            )
+            .expect("the window opens")
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        draw_a_frame(&mut visual);
+        visual
+    }
+
+    /// The shell's gate on, and its rail painted once under the Kit
+    /// Root.
+    fn rail_on_rooted(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        draw_rail_probe_rooted(shell, cx)
+    }
+
+    /// A window root that paints one Shell's rail column beside a
+    /// column holding one focusable tab stop of its own: the Tab pins'
+    /// harness. With the two fields a window's only stops, the Kit
+    /// Root's own traversal cycles them and a claim cannot be told
+    /// from it; a stop outside the rail is what an unclaimed Tab
+    /// reaches.
+    struct FieldKeysProbe {
+        shell: Entity<Shell>,
+        outside: gpui::FocusHandle,
+    }
+
+    impl gpui::Render for FieldKeysProbe {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let outside = self.outside.clone();
+            let column = div()
+                .size_full()
+                .debug_selector(|| "probe-column".to_string())
+                .child(
+                    div()
+                        .id("probe-outside")
+                        .tab_stop(true)
+                        .track_focus(&outside)
+                        .debug_selector(|| "probe-outside".to_string())
+                        .w_full()
+                        .h(gpui::px(24.)),
+                );
+            self.shell.update(cx, |shell, cx| {
+                shell.mount_panel_fields(window, cx);
+                shell.rail_column(column, cx)
+            })
+        }
+    }
+
+    /// The shell's gate on, and its rail painted once beside an
+    /// outside tab stop, under the Kit Root.
+    fn field_keys_on_rooted(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let probe = cx.update(|cx| {
+            bind_panel_input_keys(cx);
+            cx.new(|cx| FieldKeysProbe {
+                shell: shell.clone(),
+                outside: cx.focus_handle().tab_stop(true),
+            })
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(1000.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| gpui_component::Root::new(probe.clone(), window, cx)),
+            )
+            .expect("the window opens")
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        draw_a_frame(&mut visual);
+        visual
+    }
+
+    /// The fixtures' second field.
+    fn go_key() -> FieldKey {
+        FieldKey {
+            view: "search".to_owned(),
+            field: "go".to_owned(),
+        }
+    }
+
+    /// Who holds the keyboard: `"q"`, `"go"`, or `"none"` when no
+    /// field does. Any other holder, a field twice, or the two at once
+    /// is named too, so a pin never mistakes a stranger for a field.
+    fn holder(visual: &mut gpui::VisualTestContext, shell: &Entity<Shell>) -> &'static str {
+        visual.update(|window, cx| {
+            let holds =
+                |key: &FieldKey| {
+                    shell.read(cx).panel_inputs.get(key).is_some_and(|input| {
+                        input.state.read(cx).focus_handle(cx).is_focused(window)
+                    })
+                };
+            let (q, go) = (holds(&field_key()), holds(&go_key()));
+            match (q, go, window.focused(cx).is_some()) {
+                (true, false, _) => "q",
+                (false, true, _) => "go",
+                (true, true, _) => "both fields",
+                (false, false, true) => "another handle",
+                (false, false, false) => "none",
+            }
+        })
+    }
+
+    /// Whether the `search` section paints in the last frame.
+    fn section_paints(visual: &mut gpui::VisualTestContext) -> bool {
+        visual.debug_bounds("panel-view-search").is_some()
+    }
+
+    /// Tab and Shift-Tab move among one view's fields and never out of
+    /// the rail (panel-controls): ten rounds either way under the Kit
+    /// Root with a tab stop standing outside it, the list wrapping at
+    /// its end, and no handle outside the two ever holding the
+    /// keyboard.
+    #[gpui::test]
+    fn tab_and_shift_tab_cycle_a_views_fields_and_never_leave_the_rail(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = field_keys_on_rooted(&shell, cx);
+        click_the_field(&mut visual);
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "q",
+            "the click gives the first field the keyboard"
+        );
+        for round in 1..=10 {
+            visual.simulate_keystrokes("tab");
+            visual.run_until_parked();
+            assert_eq!(
+                holder(&mut visual, &shell),
+                "go",
+                "round {round}: Tab moves to the view's next field"
+            );
+            visual.simulate_keystrokes("shift-tab");
+            visual.run_until_parked();
+            assert_eq!(
+                holder(&mut visual, &shell),
+                "q",
+                "round {round}: Shift-Tab moves back"
+            );
+        }
+        visual.simulate_keystrokes("tab");
+        visual.run_until_parked();
+        visual.simulate_keystrokes("tab");
+        visual.run_until_parked();
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "q",
+            "the list wraps: Tab from the last field returns to the first"
+        );
+        visual.simulate_keystrokes("shift-tab");
+        visual.run_until_parked();
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "go",
+            "and Shift-Tab from the first returns to the last"
+        );
+    }
+
+    /// A view with one field keeps it under Tab (panel-controls).
+    #[gpui::test]
+    fn a_views_only_field_keeps_the_keyboard_under_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, ASKING_VIEW);
+        let mut visual = field_keys_on_rooted(&shell, cx);
+        click_the_field(&mut visual);
+        assert_eq!(holder(&mut visual, &shell), "q");
+        for key in ["tab", "shift-tab"] {
+            visual.simulate_keystrokes(key);
+            visual.run_until_parked();
+            assert_eq!(
+                holder(&mut visual, &shell),
+                "q",
+                "{key} on a view's only field leaves the keyboard there"
+            );
+        }
+    }
+
+    /// Enter leaves the field holding the keyboard and emits one
+    /// submit under the Kit Root (panel-controls).
+    #[gpui::test]
+    fn enter_keeps_the_keyboard_and_emits_one_submit_under_the_kit_root(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_field_owner(cx, &[]);
+        let mut visual = rail_on_rooted(&shell, cx);
+        click_the_field(&mut visual);
+        visual.simulate_input("ab");
+        visual.run_until_parked();
+        let change = next_echo(&mut visual, &shell, &[]).expect("the keystrokes' echo lands");
+        assert_eq!(
+            change,
+            "element_id kind slot surface value | input:change | q | - | ab"
+        );
+        press_enter(&mut visual);
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "q",
+            "Enter moves no focus: the field keeps the keyboard"
+        );
+        assert_eq!(
+            next_echo(&mut visual, &shell, std::slice::from_ref(&change)).as_deref(),
+            Some("element_id kind slot surface value | input:submit | q | - | ab"),
+            "one Enter, one submit"
+        );
+        ping(&shell, cx);
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell, "owner", "pinged"
+            )),
+            "the command behind the Enter was served"
+        );
+        cx.update(|cx| {
+            assert!(
+                shell.read(cx).pending_dialog.is_none(),
+                "no echo beyond the submit"
+            );
+        });
+    }
+
+    /// Escape leaves no field holding the keyboard, and keeps the text
+    /// (panel-controls): a paneless shell has no pane to hand it to,
+    /// so the keyboard blurs.
+    #[gpui::test]
+    fn escape_leaves_no_field_holding_the_keyboard_and_keeps_the_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = rail_on_rooted(&shell, cx);
+        click_the_field(&mut visual);
+        visual.simulate_input("bra");
+        visual.run_until_parked();
+        assert_eq!(holder(&mut visual, &shell), "q");
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "none",
+            "Escape hands the keyboard off the rail"
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &field_key()),
+                Some("bra".to_owned()),
+                "and the text stands"
+            );
+        });
+    }
+
+    /// A focused field whose view stops painting hands the keyboard on
+    /// and keeps its text (panel-controls): the rail's gate off between
+    /// frames, and a view the section list hides.
+    #[gpui::test]
+    fn a_focused_field_whose_view_stops_painting_hands_the_keyboard_on_and_keeps_its_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view(cx, FIELD_VIEW);
+        let mut visual = rail_on_rooted(&shell, cx);
+        click_the_field(&mut visual);
+        visual.simulate_input("bra");
+        visual.run_until_parked();
+        assert_eq!(holder(&mut visual, &shell), "q");
+
+        // The gate off between frames: the rail leaves.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
+        draw_a_frame(&mut visual);
+        assert!(!section_paints(&mut visual), "the rail left");
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "none",
+            "the keyboard went with the rail"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        draw_a_frame(&mut visual);
+        assert!(section_paints(&mut visual), "the rail is back");
+
+        // A view the section list hides.
+        click_the_field(&mut visual);
+        assert_eq!(holder(&mut visual, &shell), "q");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(Vec::new());
+            });
+        });
+        draw_a_frame(&mut visual);
+        assert!(!section_paints(&mut visual), "the list hides the view");
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "none",
+            "the keyboard went with the section"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_sections = None));
+        draw_a_frame(&mut visual);
+        assert!(section_paints(&mut visual), "the section is back");
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &field_key()),
+                Some("bra".to_owned()),
+                "with its text"
             );
         });
     }
