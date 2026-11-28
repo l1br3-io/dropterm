@@ -441,10 +441,11 @@ mod tests {
             assert_eq!(row.label, format!("Settings: {title}"));
         }
         // The verb carries the core vocabulary the window's seam
-        // consumes. (Index follows the ten-page ALL — the Auto
-        // complete page joined at rich-input RI-1.)
+        // consumes. (Index follows the twelve-page ALL — the Auto
+        // complete page joined at rich-input RI-1 and the Side panel
+        // page at rail-settings.)
         assert_eq!(
-            settings[9].verb,
+            settings[10].verb,
             Verb::OpenSettings(SettingsPage::Keybindings)
         );
     }
