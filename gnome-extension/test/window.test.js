@@ -1,0 +1,439 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CONTRACT } from '../contract.js';
+import { isTerminalWindow, WindowManager } from '../window.js';
+
+const PID = 4242;
+const WORK_AREA = { x: 0, y: 27, width: 1920, height: 1053 };
+const RECT = { x: 100, y: 500, width: 960, height: 400 };
+
+/** An object with `connect`, `disconnect`, and a test-side `emit`. */
+function emitter(methods) {
+    const handlers = new Map();
+    let nextId = 1;
+    return {
+        ...methods,
+        connect(signal, callback) {
+            const id = nextId++;
+            handlers.set(id, { signal, callback });
+            return id;
+        },
+        disconnect(id) {
+            handlers.delete(id);
+        },
+        /** Runs the handlers of one signal, as the Shell would. */
+        emit(signal, ...args) {
+            for (const { signal: on, callback } of [...handlers.values()]) {
+                if (on === signal) {
+                    callback(...args);
+                }
+            }
+        },
+        handlerCount() {
+            return handlers.size;
+        },
+    };
+}
+
+/** A plain-object stand-in for a `Meta.Window` that records every call. */
+function fakeWindow({
+    wmClass,
+    pid,
+    title,
+    monitor = 0,
+    rect = RECT,
+    mapped = false,
+    above = false,
+}) {
+    const window = emitter({
+        calls: [],
+        mapped,
+        above,
+        get_wm_class: () => wmClass,
+        get_pid: () => pid,
+        get_title: () => title,
+        get_monitor: () => monitor,
+        get_frame_rect: () => rect,
+        move_to_monitor: (to) => {
+            window.calls.push(['move_to_monitor', to]);
+            monitor = to;
+        },
+        move_frame: (userOp, x, y) => window.calls.push(['move_frame', userOp, x, y]),
+        move_resize_frame: (userOp, x, y, width, height) =>
+            window.calls.push(['move_resize_frame', userOp, x, y, width, height]),
+        make_above: () => {
+            window.calls.push(['make_above']);
+            window.above = true;
+        },
+        unmake_above: () => {
+            window.calls.push(['unmake_above']);
+            window.above = false;
+        },
+        stick: () => window.calls.push(['stick']),
+        unstick: () => window.calls.push(['unstick']),
+    });
+    return window;
+}
+
+/** A terminal window: DropTerm's class, pid, and title. */
+function terminalWindow(options = {}) {
+    return fakeWindow({
+        wmClass: CONTRACT.appId,
+        pid: PID,
+        title: CONTRACT.terminalTitle,
+        ...options,
+    });
+}
+
+function fakeApp({ pids = [PID] } = {}) {
+    const listeners = new Set();
+    let placement = { edge: 'Top', hAlign: 'Center' };
+    let owned = [...pids];
+    return {
+        contract: CONTRACT,
+        pids: () => new Set(owned),
+        placement: () => placement,
+        onChange(callback) {
+            listeners.add(callback);
+            return () => listeners.delete(callback);
+        },
+        /** DropTerm served a new placement. */
+        setPlacement(next) {
+            placement = next;
+            for (const callback of listeners) callback({ placement: true });
+        },
+        /** A bus name gained or lost an owner. */
+        setPids(next) {
+            owned = [...next];
+            for (const callback of listeners) callback({ pids: true });
+        },
+    };
+}
+
+function fakeLog() {
+    return {
+        lines: [],
+        info(message) {
+            this.lines.push(message);
+        },
+    };
+}
+
+/**
+ * A manager over one terminal window. `windows` lists other windows
+ * beside it; `pids` replaces the pids behind DropTerm's bus names.
+ */
+function setup(windowOptions = {}, { windows = [], pids } = {}) {
+    const window = terminalWindow(windowOptions);
+    const display = emitter({
+        list_all_windows: () => [...windows, window],
+        get_primary_monitor: () => 0,
+    });
+    const layoutManager = emitter({ getWorkAreaForMonitor: () => WORK_AREA });
+    const app = fakeApp({ pids });
+    const log = fakeLog();
+    const manager = new WindowManager({ display, layoutManager }, app, log);
+    return { manager, window, display, layoutManager, app, log };
+}
+
+/** How many times a window was told to move. */
+const moves = (window) => window.calls.filter(([call]) => call === 'move_frame').length;
+
+// --- the match rule ---
+
+test('a window with a DropTerm app id, a DropTerm pid, and the title DropTerm is the terminal', () => {
+    const pids = new Set([PID]);
+    for (const wmClass of [CONTRACT.appId, CONTRACT.devAppId]) {
+        const window = fakeWindow({ wmClass, pid: PID, title: 'DropTerm' });
+        assert.equal(isTerminalWindow(window, pids, CONTRACT), true, wmClass);
+    }
+});
+
+test('a DropTerm window under another title is refused: Settings, and an untitled window', () => {
+    const pids = new Set([PID]);
+    for (const title of ['Settings - DropTerm', null, 'dropterm', '']) {
+        const window = terminalWindow({ title });
+        assert.equal(isTerminalWindow(window, pids, CONTRACT), false, String(title));
+    }
+});
+
+test('a window of another process is refused, whatever it calls itself', () => {
+    const window = terminalWindow({ pid: PID + 1 });
+    assert.equal(isTerminalWindow(window, new Set([PID]), CONTRACT), false);
+});
+
+test('a window of another class is refused, whoever owns it', () => {
+    const pids = new Set([PID]);
+    for (const wmClass of ['org.gnome.Nautilus', 'io.github.l1br3_io.dropterm.Other', null, '']) {
+        const window = terminalWindow({ wmClass });
+        assert.equal(isTerminalWindow(window, pids, CONTRACT), false, String(wmClass));
+    }
+});
+
+test('the client type is never consulted', () => {
+    const window = terminalWindow();
+    window.get_client_type = () => {
+        throw new Error('the client type was consulted');
+    };
+
+    assert.equal(isTerminalWindow(window, new Set([PID]), CONTRACT), true);
+});
+
+// --- the managed window ---
+
+test('a matched window is, in order, moved to the primary monitor, placed, raised, and stuck', () => {
+    const { manager, window } = setup({ monitor: 1 });
+
+    manager.onWindowCreated(window);
+
+    assert.deepEqual(window.calls, [
+        ['move_to_monitor', 0],
+        ['move_frame', true, 480, 27],
+        ['make_above'],
+        ['stick'],
+    ]);
+});
+
+test('a window already on the primary monitor is not moved to it', () => {
+    const { manager, window } = setup();
+
+    manager.onWindowCreated(window);
+
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['make_above'], ['stick']]);
+});
+
+test('a window too large for the work area is placed, then resized to fit, and only then', () => {
+    const { manager, window } = setup({ rect: { x: 0, y: 0, width: 3000, height: 400 } });
+
+    manager.onWindowCreated(window);
+
+    assert.deepEqual(window.calls, [
+        ['move_frame', true, 0, 27],
+        ['move_resize_frame', false, 0, 27, 1920, 400],
+        ['make_above'],
+        ['stick'],
+    ]);
+});
+
+test('a window that is already above other windows is not raised again, and is still stuck', () => {
+    const { manager, window } = setup({ above: true });
+
+    manager.onWindowCreated(window);
+
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['stick']]);
+});
+
+test('the placement DropTerm serves decides the edge and the alignment', () => {
+    const { manager, window, app } = setup();
+    app.setPlacement({ edge: 'Bottom', hAlign: 'Right' });
+
+    manager.onWindowCreated(window);
+
+    assert.deepEqual(window.calls, [['move_frame', true, 960, 680], ['make_above'], ['stick']]);
+});
+
+test('the match is said in the log once', () => {
+    const { manager, window, log } = setup();
+    manager.onWindowCreated(window);
+    manager.checkAll();
+
+    assert.equal(log.lines.length, 1);
+    assert.match(log.lines[0], /managing a DropTerm terminal window/);
+});
+
+// --- windows that are matched late ---
+
+test('a window whose title arrives late is matched on that notify, and not before', () => {
+    const { manager, window } = setup({ title: null });
+
+    manager.onWindowCreated(window);
+    assert.deepEqual(window.calls, []);
+
+    window.get_title = () => 'DropTerm';
+    window.emit('notify::title');
+
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['make_above'], ['stick']]);
+});
+
+test('a window whose class arrives late is matched on that notify, and not before', () => {
+    const { manager, window } = setup({ wmClass: null });
+
+    manager.onWindowCreated(window);
+    assert.deepEqual(window.calls, []);
+
+    window.get_wm_class = () => CONTRACT.appId;
+    window.emit('notify::wm-class');
+
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['make_above'], ['stick']]);
+});
+
+test('a window is matched once the pid behind its bus name is known', () => {
+    const { manager, window, app } = setup({}, { pids: [] });
+
+    manager.onWindowCreated(window);
+    assert.deepEqual(window.calls, []);
+
+    app.setPids([PID]);
+
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['make_above'], ['stick']]);
+});
+
+test('a window the rule refuses is left alone, to this day and at every later check', () => {
+    const other = fakeWindow({ wmClass: 'org.gnome.Nautilus', pid: 7, title: 'Home' });
+    const { manager, app } = setup({}, { windows: [other] });
+    manager.onWindowCreated(other);
+    manager.checkAll();
+    app.setPids([PID, 7]);
+    other.emit('notify::title');
+    other.emit('notify::wm-class');
+
+    assert.deepEqual(other.calls, []);
+});
+
+test('at enable, every window that exists is checked', () => {
+    const other = fakeWindow({ wmClass: 'org.gnome.Nautilus', pid: 7, title: 'Home' });
+    const { manager, window } = setup({}, { windows: [other] });
+
+    manager.checkAll();
+
+    assert.deepEqual(window.calls, [['move_frame', true, 480, 27], ['make_above'], ['stick']]);
+    assert.deepEqual(other.calls, []);
+});
+
+// --- the placement applied again ---
+
+test('the placement is applied again when the window maps, and nothing else is', () => {
+    const { manager, window } = setup();
+    manager.onWindowCreated(window);
+
+    window.mapped = true;
+    window.emit('notify::mapped');
+
+    assert.deepEqual(window.calls.slice(1), [
+        ['make_above'],
+        ['stick'],
+        ['move_frame', true, 480, 27],
+    ]);
+});
+
+test('a window that unmaps is not placed', () => {
+    const { manager, window } = setup();
+    manager.onWindowCreated(window);
+
+    window.mapped = false;
+    window.emit('notify::mapped');
+
+    assert.equal(moves(window), 1);
+});
+
+test('the placement is applied again when the edge or the alignment changes', () => {
+    const { manager, window, app } = setup();
+    manager.onWindowCreated(window);
+    const before = window.calls.length;
+
+    app.setPlacement({ edge: 'Bottom', hAlign: 'Left' });
+
+    assert.deepEqual(window.calls.slice(before), [['move_frame', true, 0, 680]]);
+});
+
+test('the placement is applied again when the work areas change', () => {
+    const { manager, window, display } = setup();
+    manager.onWindowCreated(window);
+    const before = window.calls.length;
+
+    display.emit('workareas-changed');
+
+    assert.deepEqual(window.calls.slice(before), [['move_frame', true, 480, 27]]);
+});
+
+test('the placement is applied again when the monitors change', () => {
+    const { manager, window, layoutManager } = setup();
+    manager.onWindowCreated(window);
+    const before = window.calls.length;
+
+    layoutManager.emit('monitors-changed');
+
+    assert.deepEqual(window.calls.slice(before), [['move_frame', true, 480, 27]]);
+});
+
+test('nothing else applies the placement again, so a resize by the user stands', () => {
+    const { manager, window, app } = setup();
+    manager.onWindowCreated(window);
+
+    window.emit('notify::title');
+    window.emit('notify::wm-class');
+    app.setPids([PID, 99]);
+    manager.checkAll();
+
+    assert.equal(moves(window), 1);
+});
+
+test('while the monitors are being reconfigured there is no work area, and nothing is placed', () => {
+    const { window, layoutManager } = setup();
+    layoutManager.getWorkAreaForMonitor = () => null;
+    const before = window.calls.length;
+
+    layoutManager.emit('monitors-changed');
+
+    assert.equal(window.calls.length, before);
+});
+
+// --- leaving ---
+
+test('an unmanaged window is forgotten with no call, and is never placed again', () => {
+    const { manager, window, display } = setup();
+    manager.onWindowCreated(window);
+    const before = window.calls.length;
+
+    window.emit('unmanaged');
+    display.emit('workareas-changed');
+    window.emit('notify::title');
+
+    assert.equal(window.calls.length, before);
+    assert.equal(window.handlerCount(), 0);
+});
+
+test('destroy restores every managed window: unraised only if raised, and unstuck', () => {
+    const raised = terminalWindow();
+    const plain = terminalWindow();
+    const display = emitter({
+        list_all_windows: () => [raised, plain],
+        get_primary_monitor: () => 0,
+    });
+    const layoutManager = emitter({ getWorkAreaForMonitor: () => WORK_AREA });
+    const manager = new WindowManager({ display, layoutManager }, fakeApp(), fakeLog());
+    manager.checkAll();
+    plain.above = false;
+
+    manager.destroy();
+
+    assert.deepEqual(raised.calls.slice(-2), [['unmake_above'], ['unstick']]);
+    assert.deepEqual(plain.calls.slice(-1), [['unstick']]);
+});
+
+test('destroy leaves an ordinary window alone', () => {
+    const other = fakeWindow({ wmClass: 'org.gnome.Nautilus', pid: 7, title: 'Home' });
+    const { manager } = setup({}, { windows: [other] });
+    manager.checkAll();
+    manager.destroy();
+
+    assert.deepEqual(other.calls, []);
+    assert.equal(other.handlerCount(), 0);
+});
+
+test('destroy disconnects everything: no Shell signal and no DropTerm change reaches a window', () => {
+    const { manager, window, display, layoutManager, app } = setup();
+    manager.onWindowCreated(window);
+
+    manager.destroy();
+    const afterDestroy = window.calls.length;
+    display.emit('workareas-changed');
+    layoutManager.emit('monitors-changed');
+    app.setPlacement({ edge: 'Bottom' });
+
+    assert.deepEqual(window.calls.slice(-2), [['unmake_above'], ['unstick']]);
+    assert.equal(window.calls.length, afterDestroy);
+    assert.equal(window.handlerCount(), 0);
+    assert.equal(display.handlerCount(), 0);
+    assert.equal(layoutManager.handlerCount(), 0);
+});
