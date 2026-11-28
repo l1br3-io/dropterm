@@ -237,6 +237,7 @@ fn main() {
     }
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
     let verbs = served.verbs;
     // Explicit quit only: the app's lifetime is its own, never the
     // windows'. GPUI's default mode on Linux quits when the last
@@ -274,6 +275,7 @@ fn main() {
                     exit_after,
                     &phase,
                     &tabs,
+                    &placement,
                     verbs,
                     startup,
                     surface_mode,
