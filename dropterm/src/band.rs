@@ -15,19 +15,30 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use dropterm::core::slots::ChipAction;
+use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, px,
 };
-use gpui_component::{Sizable as _, Size, tag::Tag, tooltip::Tooltip};
+use gpui_component::{
+    Sizable as _, Size,
+    menu::{ContextMenuExt as _, PopupMenuItem},
+    resizable::{HandleEdge, resize_handle},
+    tag::Tag,
+    tooltip::Tooltip,
+};
 
 use crate::panels::{BandEdge, ChipWidth, band_rows, fit_chips};
 use crate::status_bar::StyledRun;
 use crate::tab_bar;
 
-/// One chip row's height, and so the default band's whole height.
+/// One chip row's height unit, and so the default band's whole height.
 pub(crate) const ROW_HEIGHT: f32 = 28.0;
+
+/// The room the band's pane-facing edge keeps for its hairline and
+/// the Kit's resize handle: the handle is 1 px plus 4 px of padding.
+pub(crate) const HANDLE_ROOM: f32 = 5.0;
 
 /// The chip's font size.
 pub(crate) const CHIP_FONT_SIZE: f32 = 12.0;
@@ -56,6 +67,57 @@ type Measure<'a> = &'a dyn Fn(&str, f32) -> f32;
 /// Every chip's click: the chip's address, what it does, and the
 /// window and app the click landed in.
 type ChipPressFn = dyn Fn(&ChipKey, &ChipClick, &mut Window, &mut App);
+
+/// A callback from the band to the shell, with the band's id: `A` is
+/// what the band reports.
+type BandFn<A> = Rc<dyn Fn(&str, A, &mut Window, &mut App)>;
+
+/// What a band's handle carries through its drag (panel-bands ruling
+/// 5): whose it is, where the pointer stood when the drag began, the
+/// height the band began from, and the edge the handle rode. The
+/// payload outlives the frames a drag repaints, so the start lives
+/// here and nowhere else. Its type is also what tells drags apart, so
+/// the bands' roots hear `BandDrag` alone, and the pointer drags it as
+/// nothing.
+#[derive(Debug, Clone)]
+pub(crate) struct BandDrag {
+    /// The band whose handle began the drag: every band's root hears
+    /// every band's drag, and the id says whose it is.
+    id: String,
+    /// The pointer's window y when the drag began: `NAN` until then.
+    start_y: Cell<f32>,
+    /// The band's height, as the frame the drag began in painted it.
+    start_height: u32,
+    /// The edge the handle rode: the one the pointer moves.
+    edge: BandEdge,
+}
+
+impl BandDrag {
+    /// The height the drag asks for once the pointer is at
+    /// `pointer_y`: the start's height, grown by the pointer's travel
+    /// toward the band's far edge and shrunk by its travel the other
+    /// way. Unclamped, and it may ask for less than nothing: the
+    /// band's own resize clamps.
+    pub(crate) fn height_at(&self, pointer_y: f32) -> f32 {
+        let travel = match self.edge {
+            BandEdge::Bottom => self.start_y.get() - pointer_y,
+            BandEdge::Top => pointer_y - self.start_y.get(),
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a px height from a u32 memory: f32's mantissa is exact for any band height"
+        )]
+        {
+            self.start_height as f32 + travel
+        }
+    }
+}
+
+impl gpui::Render for BandDrag {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
 
 /// A chip's address: its view's id and its own, which is also the
 /// press event's.
@@ -144,9 +206,18 @@ pub(crate) struct BandView {
     /// next frame's fit reads it. A `RenderOnce` element cannot know
     /// its width before layout, so the fit is one frame late, and the
     /// shell hands the window's bounds until the first frame lands.
+    /// The caller keeps one cell per band across frames: a fresh cell
+    /// each frame reads as a width that always moved, and the recorder
+    /// below asks for frames without end.
     laid_width: Rc<Cell<f32>>,
     /// Every chip's click, with the chip's address and what it does.
     on_press: Rc<ChipPressFn>,
+    /// Every move of the handle's drag: the band's id and the height
+    /// the pointer's travel asks for, unclamped.
+    on_resize: BandFn<f32>,
+    /// A press on a row of the band's menu: the band's id and the
+    /// pick.
+    on_menu_pick: BandFn<BandMenuPick>,
 }
 
 impl BandView {
@@ -177,6 +248,8 @@ impl BandView {
             copied: None,
             laid_width,
             on_press: Rc::new(|_, _, _, _: &mut gpui::App| {}),
+            on_resize: Rc::new(|_, _, _, _: &mut gpui::App| {}),
+            on_menu_pick: Rc::new(|_, _, _, _: &mut gpui::App| {}),
         }
     }
 
@@ -192,6 +265,81 @@ impl BandView {
         self.on_press = Rc::new(on_press);
         self
     }
+
+    /// Every move of the handle's drag, with the band's id and the
+    /// height the pointer's travel asks for, unclamped.
+    pub(crate) fn on_resize(
+        mut self,
+        on_resize: impl Fn(&str, f32, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_resize = Rc::new(on_resize);
+        self
+    }
+
+    /// A press on a row of the band's menu, with the band's id and
+    /// the pick.
+    pub(crate) fn on_menu_pick(
+        mut self,
+        on_menu_pick: impl Fn(&str, BandMenuPick, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu_pick = Rc::new(on_menu_pick);
+        self
+    }
+}
+
+/// What a press on a row of the band's menu does (panel-bands ruling
+/// 30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BandMenuPick {
+    MoveToTop,
+    MoveToBottom,
+    Hide,
+    NewTab,
+    PastedImages,
+    Settings,
+}
+
+/// One row of the band's menu: its label, the pick a press publishes,
+/// whether it renders active, and whether a separator renders above
+/// it. Plain data, composed headless.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BandMenuRow {
+    pub(crate) label: String,
+    pub(crate) pick: BandMenuPick,
+    pub(crate) enabled: bool,
+    pub(crate) separated: bool,
+}
+
+/// The band's menu rows for a band at `edge` (panel-bands ruling 30):
+/// the band's three doors, Move to top, Move to bottom, and Hide, then
+/// a divider and the strip's own three, New Tab, Pasted Images…, and
+/// Settings… — the pasted chip was the images panel's only mouse door.
+/// A move to the edge the band stands at is muted, the tab menu's rule.
+pub(crate) fn band_menu_rows(edge: BandEdge) -> Vec<BandMenuRow> {
+    let row = |label: &str, pick: BandMenuPick, enabled: bool, separated: bool| BandMenuRow {
+        label: label.to_owned(),
+        pick,
+        enabled,
+        separated,
+    };
+    vec![
+        row(
+            "Move to top",
+            BandMenuPick::MoveToTop,
+            edge != BandEdge::Top,
+            false,
+        ),
+        row(
+            "Move to bottom",
+            BandMenuPick::MoveToBottom,
+            edge != BandEdge::Bottom,
+            false,
+        ),
+        row("Hide", BandMenuPick::Hide, true, false),
+        row("New Tab", BandMenuPick::NewTab, true, true),
+        row("Pasted Images…", BandMenuPick::PastedImages, true, false),
+        row("Settings…", BandMenuPick::Settings, true, false),
+    ]
 }
 
 /// One chip as an element: the Kit Tag carrying the label, in a box
@@ -291,6 +439,8 @@ impl gpui::RenderOnce for BandView {
             copied,
             laid_width,
             on_press,
+            on_resize,
+            on_menu_pick,
         } = self;
         let text_system = window.text_system().clone();
         let measure_font = font.clone();
@@ -331,12 +481,13 @@ impl gpui::RenderOnce for BandView {
             |&width| width,
         );
         let band_id = id.clone();
+        // The root has no padding, so the recorder's overlay below is
+        // the band's own width. The rows live in a padded child,
+        // which keeps the handle its room at the band's edge.
         let mut band = div()
             .id(ElementId::Name(format!("band-{id}").into()))
             .debug_selector(move || format!("band-{band_id}"))
             .relative()
-            .flex()
-            .flex_col()
             .w_full()
             .h(px(height))
             .flex_none()
@@ -345,14 +496,25 @@ impl gpui::RenderOnce for BandView {
             .font(font.clone());
         // The hairline always draws on the edge facing the pane: the
         // band's top when it sits at the column's bottom, its bottom
-        // otherwise, the tab strip's own rule.
+        // otherwise, the tab strip's own rule. The Kit's standalone
+        // resize handle hugs that same edge from inside, so the rows
+        // keep it its room there.
         let hairline = gpui::Hsla {
             a: tab_bar::BORDER_ALPHA,
             ..fg
         };
-        band = match edge {
-            BandEdge::Bottom => band.border_t(px(1.)).border_color(hairline),
-            BandEdge::Top => band.border_b(px(1.)).border_color(hairline),
+        let mut content = div().flex().flex_col().size_full();
+        let handle_edge = match edge {
+            BandEdge::Bottom => {
+                band = band.border_t(px(1.)).border_color(hairline);
+                content = content.pt(px(HANDLE_ROOM));
+                HandleEdge::Leading
+            }
+            BandEdge::Top => {
+                band = band.border_b(px(1.)).border_color(hairline);
+                content = content.pb(px(HANDLE_ROOM));
+                HandleEdge::Trailing
+            }
         };
         for row in rows {
             let mut line = div()
@@ -360,7 +522,7 @@ impl gpui::RenderOnce for BandView {
                 .flex_row()
                 .items_center()
                 .gap(px(CHIP_GAP))
-                .h(px(ROW_HEIGHT))
+                .h(px(ROW_HEIGHT - HANDLE_ROOM))
                 .px(px(BAND_PAD))
                 .flex_none();
             for place in row {
@@ -374,8 +536,50 @@ impl gpui::RenderOnce for BandView {
                     &on_press,
                 ));
             }
-            band = band.child(line);
+            content = content.child(line);
         }
+        let band = band.child(content);
+        // The handle's drag: the band's root hears the `BandDrag` the
+        // handle carries, and each move reaches the shell with the
+        // height the pointer's travel asks for. What a drag resizes is
+        // the shell's. A root hears every band's drag, inside or
+        // outside the band, so long as one is on: the payload's id
+        // says whose it is, and another band's is not this one's.
+        let drag_id = id.clone();
+        let band = band
+            .on_drag_move(move |event: &gpui::DragMoveEvent<BandDrag>, window, cx| {
+                let drag = event.drag(cx);
+                if drag.id != *drag_id {
+                    return;
+                }
+                let height = drag.height_at(f32::from(event.event.position.y));
+                on_resize(&drag_id, height, window, cx);
+            })
+            .child(
+                resize_handle::<BandDrag, BandDrag>(
+                    ElementId::Name(format!("band-handle-{id}").into()),
+                    gpui::Axis::Vertical,
+                )
+                .inside(handle_edge)
+                .on_drag(
+                    BandDrag {
+                        id: id.clone(),
+                        start_y: Cell::new(f32::NAN),
+                        start_height: height_px,
+                        edge,
+                    },
+                    |drag: &BandDrag, _position: &gpui::Point<Pixels>, window, cx: &mut App| {
+                        // The move that begins the drag is none of the
+                        // root's: it has no drag to hear yet. It needs no
+                        // report, its travel being none; where the pointer
+                        // stands is the drag's start. The constructor's own
+                        // position is relative to the handle, so the
+                        // window's is read.
+                        drag.start_y.set(f32::from(window.mouse_position().y));
+                        cx.new(|_| drag.clone())
+                    },
+                ),
+            );
         // The recorder: an overlay the band's own size. It writes the
         // width it was laid at, and asks for one more frame only when
         // that width moved since the frame before, so the next
@@ -383,7 +587,7 @@ impl gpui::RenderOnce for BandView {
         // whenever the fit's width differed would never stop: an
         // update that redraws its windows would repaint, ask, and
         // repaint again for as long as the reader lags a frame.
-        band.child(
+        let band = band.child(
             canvas(
                 move |bounds: Bounds<Pixels>, _, cx: &mut App| {
                     let laid = f32::from(bounds.size.width);
@@ -395,7 +599,32 @@ impl gpui::RenderOnce for BandView {
             )
             .absolute()
             .size_full(),
-        )
+        );
+        // The band's menu hangs on the band's root, so a right press
+        // anywhere in the band opens it; a chip takes no menu of its
+        // own. Nothing here stands it down: a pick dismisses it, the
+        // Kit's own rule after an item's handler, and its open state is
+        // the window's element state, which the drawer's hide takes
+        // with the window.
+        let menu_id = id.clone();
+        band.context_menu(move |menu, _window, _cx| {
+            let mut menu = menu;
+            for row in band_menu_rows(edge) {
+                if row.separated {
+                    menu = menu.separator();
+                }
+                let (pick, on_menu_pick, menu_id) =
+                    (row.pick, Rc::clone(&on_menu_pick), menu_id.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(row.label)
+                        .disabled(!row.enabled)
+                        .on_click(move |_event, window, cx| {
+                            on_menu_pick(&menu_id, pick, window, cx);
+                        }),
+                );
+            }
+            menu
+        })
     }
 }
 
@@ -403,8 +632,8 @@ impl gpui::RenderOnce for BandView {
 mod tests {
     use super::*;
     use gpui::{
-        AppContext as _, Bounds, Context, Render, TestAppContext, VisualTestContext, WindowBounds,
-        WindowOptions, point, px,
+        Bounds, Context, Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
+        point, px,
     };
     use std::cell::RefCell;
     use std::time::Duration;
@@ -418,9 +647,20 @@ mod tests {
         width: Option<f32>,
         chips: Vec<ChipVm>,
         height_px: u32,
+        edge: BandEdge,
         copied: Option<ChipKey>,
         laid_width: Rc<Cell<f32>>,
         pressed: Pressed,
+        /// The height each report of the handle's drag asked for.
+        resized: Rc<RefCell<Vec<f32>>>,
+        /// Whether a second band, `other`, stands under the first:
+        /// its root hears a drag of the first one's handle too.
+        neighbor: bool,
+        /// What the neighbor's handle reported.
+        neighbor_resized: Rc<RefCell<Vec<f32>>>,
+        /// The neighbor's recorder, one cell across its frames, as a
+        /// band's always is.
+        neighbor_laid: Rc<Cell<f32>>,
     }
 
     impl Render for BandProbe {
@@ -428,7 +668,7 @@ mod tests {
             let pressed = Rc::clone(&self.pressed);
             let band = BandView::new(
                 "test",
-                BandEdge::Bottom,
+                self.edge,
                 self.height_px,
                 // The first frame guesses; the cell's width, once a
                 // frame landed, is the fit's.
@@ -444,6 +684,10 @@ mod tests {
                 Rc::clone(&self.laid_width),
             )
             .copied(self.copied.clone())
+            .on_resize({
+                let resized = Rc::clone(&self.resized);
+                move |_, height, _, _| resized.borrow_mut().push(height)
+            })
             .on_press(move |key, click, _, _| {
                 pressed.borrow_mut().push((key.clone(), click.clone()));
             });
@@ -451,14 +695,32 @@ mod tests {
                 Some(width) => div().w(px(width)),
                 None => div().size_full(),
             };
+            let column = column
+                .debug_selector(|| "probe-column".to_owned())
+                .child(band);
+            let column = if self.neighbor {
+                let neighbor_resized = Rc::clone(&self.neighbor_resized);
+                column.child(
+                    BandView::new(
+                        "other",
+                        BandEdge::Bottom,
+                        28,
+                        600.0,
+                        Vec::new(),
+                        gpui::black(),
+                        gpui::white(),
+                        gpui::Font::default(),
+                        Rc::clone(&self.neighbor_laid),
+                    )
+                    .on_resize(move |_, height, _, _| neighbor_resized.borrow_mut().push(height)),
+                )
+            } else {
+                column
+            };
             div()
                 .size_full()
                 .debug_selector(|| "probe-root".to_owned())
-                .child(
-                    column
-                        .debug_selector(|| "probe-column".to_owned())
-                        .child(band),
-                )
+                .child(column)
         }
     }
 
@@ -536,9 +798,14 @@ mod tests {
             width: None,
             chips,
             height_px: 28,
+            edge: BandEdge::Bottom,
             copied: None,
             laid_width: Rc::new(Cell::new(0.0)),
             pressed: Rc::new(RefCell::new(Vec::new())),
+            resized: Rc::new(RefCell::new(Vec::new())),
+            neighbor: false,
+            neighbor_resized: Rc::new(RefCell::new(Vec::new())),
+            neighbor_laid: Rc::new(Cell::new(0.0)),
         }
     }
 
@@ -695,6 +962,169 @@ mod tests {
         assert!(
             visual.debug_bounds("band-tip").is_some(),
             "the hover tip stands"
+        );
+    }
+
+    // --- the band's controls (panel-bands, PB8) ---
+
+    /// The menu's rows as `(label, enabled, separated)`.
+    fn menu_rows(edge: BandEdge) -> Vec<(String, bool, bool)> {
+        band_menu_rows(edge)
+            .into_iter()
+            .map(|row| (row.label, row.enabled, row.separated))
+            .collect()
+    }
+
+    #[test]
+    fn the_band_menu_lists_its_three_doors_then_the_strip_s() {
+        assert_eq!(
+            band_menu_rows(BandEdge::Bottom)
+                .into_iter()
+                .map(|row| row.pick)
+                .collect::<Vec<_>>(),
+            [
+                BandMenuPick::MoveToTop,
+                BandMenuPick::MoveToBottom,
+                BandMenuPick::Hide,
+                BandMenuPick::NewTab,
+                BandMenuPick::PastedImages,
+                BandMenuPick::Settings,
+            ],
+            "six rows: the band's three, then the strip's doors"
+        );
+        assert_eq!(
+            menu_rows(BandEdge::Bottom),
+            [
+                ("Move to top".to_owned(), true, false),
+                ("Move to bottom".to_owned(), false, false),
+                ("Hide".to_owned(), true, false),
+                ("New Tab".to_owned(), true, true),
+                ("Pasted Images…".to_owned(), true, false),
+                ("Settings…".to_owned(), true, false),
+            ],
+            "a band at the bottom edge cannot move to the bottom: muted, the tab menu's rule"
+        );
+        assert_eq!(
+            menu_rows(BandEdge::Top),
+            [
+                ("Move to top".to_owned(), false, false),
+                ("Move to bottom".to_owned(), true, false),
+                ("Hide".to_owned(), true, false),
+                ("New Tab".to_owned(), true, true),
+                ("Pasted Images…".to_owned(), true, false),
+                ("Settings…".to_owned(), true, false),
+            ]
+        );
+    }
+
+    /// The height a drag asks for is the start's, moved by the
+    /// pointer's travel: toward the band's far edge it grows the band,
+    /// away it shrinks, and past that edge it asks for less than
+    /// nothing, which the band's clamp floors.
+    #[test]
+    fn a_drag_grows_the_band_by_the_pointer_s_travel_toward_its_far_edge() {
+        let began = |edge| BandDrag {
+            id: "test".to_owned(),
+            start_y: Cell::new(500.),
+            start_height: 28,
+            edge,
+        };
+        let bottom = began(BandEdge::Bottom);
+        assert_eq!(bottom.height_at(472.), 56., "the pointer 28 px up");
+        assert_eq!(bottom.height_at(528.), 0., "28 px down: the whole height");
+        assert_eq!(
+            bottom.height_at(600.),
+            -72.,
+            "72 px down: past the far edge"
+        );
+        let top = began(BandEdge::Top);
+        assert_eq!(top.height_at(528.), 56., "the pointer 28 px down");
+        assert_eq!(top.height_at(472.), 0., "28 px up: the whole height");
+    }
+
+    /// Press the band's handle, drag through `offsets` from the
+    /// press, a draw after each move, and release. The handle hugs
+    /// the band's top edge, its pane-facing one for a band at the
+    /// column's bottom, and its bottom edge for a band at the top:
+    /// the hairline and 4 px.
+    fn drag_the_handle(visual: &mut VisualTestContext, offsets: &[f32], at_bottom: bool) {
+        let band = visual.debug_bounds("band-test").expect("the band painted");
+        let y = if at_bottom {
+            band.origin.y + band.size.height - px(2.)
+        } else {
+            band.origin.y + px(2.)
+        };
+        let press = point(band.origin.x + px(100.), y);
+        visual.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw(visual);
+        for offset in offsets {
+            visual.simulate_mouse_move(
+                point(press.x, press.y + px(*offset)),
+                Some(gpui::MouseButton::Left),
+                gpui::Modifiers::default(),
+            );
+            draw(visual);
+        }
+        visual.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw(visual);
+    }
+
+    #[gpui::test]
+    fn a_drag_on_the_handle_asks_for_a_height_per_move_until_the_release(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        // A neighbor stands under the band: its root hears the drag
+        // as well, and keeps still, the drag not being its own.
+        let mut bottom = probe(vec![chip("v", "a", "alpha")]);
+        bottom.neighbor = true;
+        let resized = Rc::clone(&bottom.resized);
+        let neighbor = Rc::clone(&bottom.neighbor_resized);
+        let (mut visual, _, _) = open(cx, bottom, 600.0);
+        drag_the_handle(&mut visual, &[-20., -40., -60.], false);
+        assert_eq!(
+            *resized.borrow(),
+            vec![48., 68.],
+            "the band's 28 px grown by each move's travel: the move that begins the drag has none, and reports nothing"
+        );
+        assert!(
+            neighbor.borrow().is_empty(),
+            "another band's root hears the drag and reports nothing: {:?}",
+            neighbor.borrow()
+        );
+        // A press off the handle is a chip's business: no report.
+        let before = resized.borrow().len();
+        let on_chip = center(&mut visual, "band-chip-v-a");
+        visual.simulate_mouse_down(on_chip, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw(&mut visual);
+        visual.simulate_mouse_move(
+            point(on_chip.x, on_chip.y - px(30.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        draw(&mut visual);
+        visual.simulate_mouse_up(on_chip, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw(&mut visual);
+        assert_eq!(
+            resized.borrow().len(),
+            before,
+            "the chip's area is no handle"
+        );
+
+        // A band at the column's top keeps its handle at its bottom
+        // edge: a drag down grows it, and its top edge is no handle.
+        let mut top = probe(vec![chip("v", "a", "alpha")]);
+        top.edge = BandEdge::Top;
+        let resized = Rc::clone(&top.resized);
+        let (mut visual, _, _) = open(cx, top, 600.0);
+        drag_the_handle(&mut visual, &[-20., -40.], false);
+        assert!(
+            resized.borrow().is_empty(),
+            "the top edge of a band at the top is no handle"
+        );
+        drag_the_handle(&mut visual, &[20., 40., 60.], true);
+        assert_eq!(
+            *resized.borrow(),
+            vec![48., 68.],
+            "grown by the travel down"
         );
     }
 }
