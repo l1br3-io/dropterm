@@ -1789,7 +1789,7 @@ impl Shell {
     fn view_paints(&self, view: &str) -> bool {
         self.config.panel_rail_enabled
             && order_rail_sections(
-                &self.panel_views,
+                &self.panel_rail.rail_views(),
                 self.output_channels.sections(),
                 self.config.panel_rail_sections.as_deref(),
             )
@@ -6473,8 +6473,9 @@ impl Shell {
     /// Because the evaluation is per tick, any write to the list is
     /// seen at the next tick, through the config echo or not.
     fn note_rail_sections(&mut self) -> Vec<String> {
+        let views = self.panel_rail.rail_views();
         let order = order_rail_sections(
-            &self.panel_views,
+            &views,
             self.output_channels.sections(),
             self.config.panel_rail_sections.as_deref(),
         );
@@ -6486,9 +6487,10 @@ impl Shell {
     /// Nothing is stored: the page rebuilds the rows on every render
     /// and every press, so a second copy can never go stale.
     pub(crate) fn rail_setting_rows(&self) -> Vec<RailSettingRow> {
+        let views = self.panel_rail.rail_views();
         rail_setting_rows(
             self.config.panel_rail_sections.as_deref(),
-            &self.panel_views,
+            &views,
             self.output_channels.sections(),
         )
     }
@@ -7540,8 +7542,9 @@ impl Shell {
             inline: &[],
         });
         let sections = self.panel_rail.sections_laid(&engine);
+        let views = self.panel_rail.rail_views();
         let order = order_rail_sections(
-            &self.panel_views,
+            &views,
             self.output_channels.sections(),
             self.config.panel_rail_sections.as_deref(),
         );
@@ -14129,6 +14132,116 @@ deploy:line('deploy started')";
         }
     }
 
+    /// A Shell over one plugin that declares the band `build` and
+    /// seats a view in it beside two rail views, drained until every
+    /// view's answer lands: the ask names the band's view too.
+    fn shell_with_a_band_seated_view(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let dir = ScratchDir::new("band-seat");
+        let plugin = dir.0.join("plugins").join("toolkit");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{ "bands": [{ "id": "build" }], "activation": ["on_startup"] }"#,
+        )
+        .expect("the manifest");
+        let script = [
+            "local d = require('dropterm')",
+            "d.panel_view('rail', { container = 'right-rail', title = 'Rail' }, function()",
+            "  return { rows = { { text = 'in the rail' } } }",
+            "end)",
+            "d.panel_view('other', { container = 'right-rail', title = 'Other' }, function()",
+            "  return { rows = { { text = 'also in the rail' } } }",
+            "end)",
+            "d.panel_view('inband', { container = 'build', title = 'In band' }, function()",
+            "  return { rows = { { text = 'in the band' } } }",
+            "end)",
+            "d.output('",
+            OUTPUT_SENTINEL,
+            "')",
+        ]
+        .concat();
+        std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
+        let shell =
+            shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 3),
+            "the registry's report lands: three views, the band's among them"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                ["rail", "other", "inband"]
+                    .iter()
+                    .all(|id| shell.panel_rail.has_content(id))
+            }),
+            "every view answers the ask, the band's too"
+        );
+        shell
+    }
+
+    /// A view seated in a band is still asked, and is the rail's in no
+    /// way (panel-bands): it paints no rail section, stands in no Side
+    /// panel page row, and no gap line names it.
+    #[gpui::test]
+    fn a_band_seated_view_is_still_asked_and_is_never_the_rails(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_band_seated_view(cx);
+        let asked = cx.update(|cx| shell.read(cx).panel_rail.due_views());
+        assert_eq!(
+            asked,
+            ["rail", "other", "inband"],
+            "the ask names every view, one trip for all"
+        );
+        let mut visual = rail_on(&shell, cx);
+        assert!(
+            visual.debug_bounds("panel-view-rail").is_some(),
+            "a rail view paints its section"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-inband").is_none(),
+            "a band view paints no rail section"
+        );
+        let rows: Vec<String> = cx.update(|cx| {
+            shell
+                .read(cx)
+                .rail_setting_rows()
+                .into_iter()
+                .map(|row| row.address)
+                .collect()
+        });
+        assert_eq!(
+            rows,
+            ["rail", "other", "toolkit/zz-sentinel"],
+            "the page lists the rail's views and its channel, and the band's view never"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(section_list(&["rail"]));
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    ["dropterm: plugins: rail sections standing but not listed: \
+                         [\"other\", \"toolkit/zz-sentinel\"]"],
+                    "the gap line names the rail view left out, and the band's view never"
+                );
+            });
+        });
+    }
+
     #[gpui::test]
     fn the_drain_routes_real_host_events_into_the_band_state(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -18668,14 +18781,15 @@ end)";
         }
     }
 
-    /// The shell's resolved rail order, read the way the paint and
-    /// the log lines read it.
-    fn rail_order(shell: &Shell) -> crate::panels::RailOrder<'_> {
-        order_rail_sections(
-            &shell.panel_views,
+    /// The shell's resolved rail order, read the way the paint and the
+    /// log lines read it: over the rail's own rows, handed to `read`.
+    fn with_rail_order(shell: &Shell, read: impl FnOnce(&crate::panels::RailOrder<'_>)) {
+        let views = shell.panel_rail.rail_views();
+        read(&order_rail_sections(
+            &views,
             shell.output_channels.sections(),
             shell.config.panel_rail_sections.as_deref(),
-        )
+        ));
     }
 
     /// The ordered rail (rail-sections spec): a set list lays exactly
@@ -18938,21 +19052,22 @@ end)";
             "a listed view with no content paints nothing"
         );
         cx.update(|cx| {
-            let order = rail_order(shell.read(cx));
-            assert_eq!(
-                order.sections,
-                [RailSectionRef::View("quiet")],
-                "the registry lists the view, so it stands"
-            );
-            assert!(
-                order.absent.is_empty() && order.repeated.is_empty(),
-                "and it sits in neither gap list: {order:?}"
-            );
-            assert_eq!(
-                order.hidden,
-                ["toolkit/zz-sentinel"],
-                "the unlisted channel alone is hidden"
-            );
+            with_rail_order(shell.read(cx), |order| {
+                assert_eq!(
+                    order.sections,
+                    [RailSectionRef::View("quiet")],
+                    "the registry lists the view, so it stands"
+                );
+                assert!(
+                    order.absent.is_empty() && order.repeated.is_empty(),
+                    "and it sits in neither gap list: {order:?}"
+                );
+                assert_eq!(
+                    order.hidden,
+                    ["toolkit/zz-sentinel"],
+                    "the unlisted channel alone is hidden"
+                );
+            });
         });
     }
 

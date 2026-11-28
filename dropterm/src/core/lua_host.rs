@@ -239,12 +239,19 @@ const IDLE_POLL: Duration = Duration::from_millis(25);
 /// One observation out of the host thread. v1 carried only the log;
 /// the query surfaces' replies and reports join as new arms with the
 /// modules that ask for them (the same closed-extension rule).
+/// The right rail's container word, the one a view's `container`
+/// always had to be (panel-slot), now one of three.
+pub const RIGHT_RAIL: &str = "right-rail";
+
 /// One registered panel view's sync row (panel-slot spec): the
-/// view's id and its section title.
+/// view's id, its section title, and the container it is seated in
+/// (panel-bands): the rail's word, the strip's, or a band's id. One
+/// id holds one seat across them all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelViewRow {
     pub id: String,
     pub title: String,
+    pub container: String,
 }
 
 /// One panel view's answer off the host (panel-slot spec): the
@@ -1873,11 +1880,14 @@ fn install_port(
     let panel_events = events.clone();
     let panel_registry = panel_views.clone();
     let panel_owner = Rc::clone(current_plugin);
+    let panel_manifests = Rc::clone(manifests);
     let panel_view = lua.create_function(
         move |lua, (id, config, handler): (String, Table, Function)| {
-            // The port's own validation: the id's shape, the v1
-            // container word, the title — a bad shape costs one line
-            // and takes no seat.
+            // The port's own validation: the id's shape, the container
+            // (the rail's word, the strip's, or a band a scanned
+            // manifest declares, read off the shared manifests the
+            // load has already applied), the title — a bad shape costs
+            // one line and takes no seat.
             if id.is_empty() {
                 log(&panel_events, "panel_view rejected: the view id is empty");
                 return Ok(());
@@ -1889,11 +1899,19 @@ fn install_port(
                     return Ok(());
                 }
             };
-            if container != "right-rail" {
+            let declared_band = panel_manifests
+                .borrow()
+                .iter()
+                .any(|plugin| plugin.bands.iter().any(|band| band.id == container));
+            if container != RIGHT_RAIL
+                && container != plugins_manifest::SHELL_BAND_ID
+                && !declared_band
+            {
                 log(
                     &panel_events,
                     format!(
-                        "panel_view '{id}' rejected: the container '{container}' is not 'right-rail'"
+                        "panel_view '{id}' rejected: the container '{container}' is not \
+                         'right-rail', 'tab-strip', or a band a manifest declares"
                     ),
                 );
                 return Ok(());
@@ -1914,19 +1932,32 @@ fn install_port(
             }
             // One seat per id: a replacement takes the seat, logged
             // (the array registry scans by name — the segments'
-            // array shape, the sync's walk unchanged).
+            // array shape, the sync's walk unchanged), and the line
+            // says when the seat moved to another surface.
             let mut replaced = false;
+            let mut moved_from: Option<String> = None;
             for slot in 1..=panel_registry.raw_len() {
                 if let Ok(entry) = panel_registry.get::<Table>(slot)
-                    && entry
-                        .get::<String>("name")
-                        .is_ok_and(|name| name == id)
+                    && entry.get::<String>("name").is_ok_and(|name| name == id)
                 {
+                    moved_from = entry
+                        .get::<String>("container")
+                        .ok()
+                        .filter(|was| *was != container)
+                        .or(moved_from);
                     panel_registry.set(slot, lua.create_table()?)?;
                     replaced = true;
                 }
             }
-            if replaced {
+            if let Some(from) = moved_from {
+                log(
+                    &panel_events,
+                    format!(
+                        "panel_view '{id}' replaced (one live seat, \
+                         moved from '{from}' to '{container}')"
+                    ),
+                );
+            } else if replaced {
                 log(
                     &panel_events,
                     format!("panel_view '{id}' replaced (one live seat)"),
@@ -1935,6 +1966,7 @@ fn install_port(
             let entry = lua.create_table()?;
             entry.set("name", id.clone())?;
             entry.set("title", title.clone())?;
+            entry.set("container", container.clone())?;
             entry.set("handler", handler)?;
             entry.set("owner", panel_owner.borrow().clone())?;
             // Two keys, one table: the array slot the sync's walk
@@ -2901,11 +2933,18 @@ fn load_scripts(
 fn sync_panel_views(views: &Table, events: &Sender<HostEvent>) {
     let mut rows = Vec::new();
     for slot in 1..=views.raw_len() {
-        match views
-            .get::<Table>(slot)
-            .and_then(|entry| Ok((entry.get::<String>("name")?, entry.get::<String>("title")?)))
-        {
-            Ok((id, title)) => rows.push(PanelViewRow { id, title }),
+        match views.get::<Table>(slot).and_then(|entry| {
+            Ok((
+                entry.get::<String>("name")?,
+                entry.get::<String>("title")?,
+                entry.get::<String>("container")?,
+            ))
+        }) {
+            Ok((id, title, container)) => rows.push(PanelViewRow {
+                id,
+                title,
+                container,
+            }),
             Err(err) => log(events, format!("the panel registry would not read: {err}")),
         }
     }
@@ -4814,11 +4853,13 @@ mod tests {
             Some(vec![
                 PanelViewRow {
                     id: "tasks".to_owned(),
-                    title: "Tasks".to_owned()
+                    title: "Tasks".to_owned(),
+                    container: RIGHT_RAIL.to_owned(),
                 },
                 PanelViewRow {
                     id: "git".to_owned(),
-                    title: "Git".to_owned()
+                    title: "Git".to_owned(),
+                    container: RIGHT_RAIL.to_owned(),
                 },
             ]),
             "the load reports the views in registration order, titled: {events:?}"
@@ -4851,6 +4892,7 @@ mod tests {
             Some(vec![PanelViewRow {
                 id: "tasks".to_owned(),
                 title: "Tasks v2".to_owned(),
+                container: RIGHT_RAIL.to_owned(),
             }]),
             "the replacement takes the seat: {events:?}"
         );
@@ -4896,7 +4938,8 @@ mod tests {
             rows,
             Some(vec![PanelViewRow {
                 id: "ok".to_owned(),
-                title: "Fine".to_owned()
+                title: "Fine".to_owned(),
+                container: RIGHT_RAIL.to_owned(),
             }]),
             "only the good shape takes a seat: {events:?}"
         );
@@ -4918,6 +4961,200 @@ mod tests {
                 "'{shape}' costs exactly one line: {lines:?}"
             );
         }
+    }
+
+    // --- a view seats into a band (panel-bands, PB4) ---
+
+    /// One plugin declaring the band `build`, its script seating `w`
+    /// in the band and `s` in the strip.
+    fn banded_views(dir: &TempDir) {
+        manifest(
+            dir,
+            "bands",
+            r#"{ "bands": [{ "id": "build" }], "activation": ["on_startup"] }"#,
+        );
+        script(
+            dir,
+            "bands.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('w', {{ container = 'build', title = 'Build' }}, function() end)\n\
+                 d.panel_view('s', {{ container = 'tab-strip', title = 'Strip' }}, function() end)"
+            ),
+        );
+    }
+
+    /// A sync row as the pins compare one.
+    fn seated(id: &str, title: &str, container: &str) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            container: container.to_owned(),
+        }
+    }
+
+    /// The sync rows in one wake's events, the first report.
+    fn the_rows(events: &[HostEvent]) -> Option<Vec<PanelViewRow>> {
+        events.iter().find_map(|event| match event {
+            HostEvent::PanelViewsSync { views } => Some(views.clone()),
+            _ => None,
+        })
+    }
+
+    /// The log lines in one wake's events, in order, without the
+    /// `dropterm: plugins:` prefix.
+    fn the_lines(events: &[HostEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(
+                    line.strip_prefix("dropterm: plugins: ")
+                        .unwrap_or(line)
+                        .to_owned(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_declared_band_and_the_strip_take_seats_and_the_sync_row_names_the_container() {
+        let dir = TempDir::new("panel-band-seat");
+        banded_views(&dir);
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![
+                seated("w", "Build", "build"),
+                seated("s", "Strip", "tab-strip"),
+            ]),
+            "each takes its seat, and the row says where: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_container_no_rail_no_strip_and_no_declared_band_costs_one_line() {
+        let dir = TempDir::new("panel-band-none");
+        script(
+            &dir,
+            "nowhere.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('x', {{ container = 'nowhere', title = 't' }}, function() end)\n\
+                 d.panel_view('ok', {{ container = 'right-rail', title = 'Fine' }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![seated("ok", "Fine", RIGHT_RAIL)]),
+            "the word takes no seat: {events:?}"
+        );
+        let line = "panel_view 'x' rejected: the container 'nowhere' is not 'right-rail', \
+                    'tab-strip', or a band a manifest declares";
+        assert_eq!(
+            the_lines(&events)
+                .iter()
+                .filter(|kept| *kept == line)
+                .count(),
+            1,
+            "one line naming the rule: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_view_registered_again_on_another_surface_moves_and_the_line_says_so() {
+        let dir = TempDir::new("panel-band-move");
+        manifest(
+            &dir,
+            "bands",
+            r#"{ "bands": [{ "id": "build" }], "activation": ["on_startup"] }"#,
+        );
+        script(
+            &dir,
+            "bands.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('w', {{ container = 'build', title = 'Build' }}, function() end)\n\
+                 d.panel_view('w', {{ container = 'right-rail', title = 'W' }}, function() end)\n\
+                 d.panel_view('r', {{ container = 'right-rail', title = 'R' }}, function() end)\n\
+                 d.panel_view('r', {{ container = 'right-rail', title = 'R2' }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![
+                seated("w", "W", RIGHT_RAIL),
+                seated("r", "R2", RIGHT_RAIL)
+            ]),
+            "one seat per id, on its last surface: {events:?}"
+        );
+        let lines = the_lines(&events);
+        assert!(
+            lines.contains(
+                &"panel_view 'w' replaced (one live seat, moved from 'build' to 'right-rail')"
+                    .to_owned()
+            ),
+            "the move is said: {lines:?}"
+        );
+        assert!(
+            lines.contains(&"panel_view 'r' replaced (one live seat)".to_owned()),
+            "a replacement on the same surface keeps its line: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_rail_views_ask_ctx_is_exactly_its_settings() {
+        // The rail's contract, byte for byte: the mirror a band view
+        // receives is a later task's, and it must not reach a rail view.
+        let dir = TempDir::new("panel-ctx-keys");
+        script(
+            &dir,
+            "keys.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('v', {{ container = 'right-rail', title = 'T' }}, function(ctx)\n\
+                   local keys = {{}}\n\
+                   for key in pairs(ctx) do keys[#keys + 1] = key end\n\
+                   table.sort(keys)\n\
+                   return {{ rows = {{ {{ text = table.concat(keys, ',') }} }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        host.send(HostCommand::PanelAsk {
+            token: 7,
+            views: vec!["v".to_owned()],
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::PanelAnswer { token: 7, .. }),
+            LONG_WAIT,
+        );
+        let text = events.iter().find_map(|event| match event {
+            HostEvent::PanelAnswer { values, .. } => match &values[0].content {
+                Some(crate::core::slots::PanelContent::Rows { rows }) => match &rows[0] {
+                    crate::core::slots::PanelItem::Row(row) => Some(row.spans[0].text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(
+            text.as_deref(),
+            Some("settings"),
+            "a rail view's ctx is exactly its settings: {events:?}"
+        );
     }
 
     #[test]
