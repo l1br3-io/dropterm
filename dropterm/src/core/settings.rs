@@ -395,10 +395,9 @@ pub enum SettingsPage {
 
 /// The [`Section`] a page hosts: exactly one for the eight section
 /// pages, none for Profiles, Keybindings, Plugins, and Side panel.
-/// Every [`Section`] is
-/// exactly one page's — the exposed-key exactly-once pin is
-/// re-expressed over this partition, so regrouping can never drop
-/// or duplicate a card.
+/// Every [`Section`] is exactly one page's — the exposed-key
+/// exactly-once pin is re-expressed over this partition, so
+/// regrouping can never drop or duplicate a card.
 pub const fn page_section(page: SettingsPage) -> Option<Section> {
     match page {
         SettingsPage::Appearance => Some(Section::Appearance),
@@ -962,6 +961,24 @@ impl PlannedWrite {
             // Floor only — the cap needs the surface width the
             // render clamp owns; `None` (reset) passes through.
             other => other.clone(),
+        }
+    }
+
+    /// Land a rail key's planned value on a running config
+    /// (rail-settings spec). The write path calls this after the file
+    /// took the write, because the config echo drops the signal of a
+    /// write that lands inside its quiet window: without this step the
+    /// running config would stay behind the file until a later echo
+    /// landed. A rail variant answers `true`; every other key answers
+    /// `false` and keeps the echo's rule, so a drawer write and a hand
+    /// edit stay one event stream for every other key.
+    pub fn apply_live(&self, config: &mut DropTermConfig) -> bool {
+        match self {
+            PlannedWrite::PanelRailEnabled(value) => {
+                config.panel_rail_enabled = *value;
+                true
+            }
+            _ => false,
         }
     }
 
