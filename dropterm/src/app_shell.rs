@@ -12581,6 +12581,173 @@ mod tests {
         assert_no_hook(&mut page, &["settings-rail-list"], "no card without a row");
     }
 
+    // --- the walk fixture, verified headlessly (rail-settings RT7) ---
+
+    /// The owner's walk fixture: one plugin, `rail-settings-walk`, that
+    /// activates at startup (a manifest whose `activation` is empty
+    /// resolves to lazy). It registers the view `tasks` with two rows
+    /// and opens the channels `build` and `deploy`. Both consts are the
+    /// walk handoff's files, byte for byte.
+    const RAIL_SETTINGS_WALK_MANIFEST: &str =
+        r#"{ "name": "Rail settings walk", "activation": ["on_startup"] }"#;
+
+    const RAIL_SETTINGS_WALK_SCRIPT: &str = "local d = require('dropterm')\n\
+\n\
+d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+  return { rows = {\n\
+    { text = 'ship the review' },\n\
+    { text = 'water the plant' },\n\
+  } }\n\
+end)\n\
+\n\
+local build = d.output('build')\n\
+build:line('compile started')\n\
+build:line('compile done')\n\
+\n\
+local deploy = d.output('deploy')\n\
+deploy:line('deploy started')";
+
+    /// A Shell over the walk fixture with its load landed whole: both
+    /// channels open, the registry reported, and the view's answer in.
+    fn shell_over_rail_settings_walk(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let dir = ScratchDir::new("rail-settings-walk");
+        let plugins = dir.0.join("plugins");
+        let plugin = plugins.join("rail-settings-walk");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(plugin.join("plugin.json"), RAIL_SETTINGS_WALK_MANIFEST)
+            .expect("the manifest writes");
+        std::fs::write(plugin.join("plugin.lua"), RAIL_SETTINGS_WALK_SCRIPT)
+            .expect("the script writes");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                output_lines(shell, "rail-settings-walk", "deploy").is_some()
+                    && shell.panel_views.iter().any(|view| view.id == "tasks")
+            }),
+            "the load lands: both channels open and the registry reports"
+        );
+        // The view's content comes from the host's ask, which the
+        // paneless shell has no pump to send.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "tasks")
+            }),
+            "the view's answer lands"
+        );
+        shell
+    }
+
+    /// The walk's rows over the exact files the handoff shows
+    /// (rail-settings RT7). Row 1: with the list unset the page's rows
+    /// are today's order, every one ticked. Row 2: its two presses,
+    /// planned against the fixture's own rows, give the list the row
+    /// says `config.ron` carries. Row 3's page: a set list puts the
+    /// not-loaded row first, leaves `deploy` ticked, and `tasks` and
+    /// `build` unticked. Only the walk shows the painted page, the
+    /// click through to the file and the rail, the palette's row and
+    /// the bound chord, and the restart.
+    #[gpui::test]
+    fn the_walk_fixture_lists_its_sections_in_today_s_order(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_rail_settings_walk(cx);
+
+        // Row 1: the list is unset, so the page lists today's order.
+        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows());
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.address.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "tasks",
+                "rail-settings-walk/build",
+                "rail-settings-walk/deploy"
+            ],
+            "today's order: the view, then the channels in creation order"
+        );
+        assert!(
+            rows.iter().all(|row| row.ticked && row.loaded),
+            "with the list unset nothing is hidden and nothing is not loaded"
+        );
+
+        // Row 2: untick `tasks`, then press Up on `deploy` against the
+        // rows the first press leaves.
+        let untick = plan_rail_section_toggle(&rows, "tasks", false)
+            .expect("the first press writes the standing list without the row");
+        assert_eq!(
+            untick,
+            section_list(&["rail-settings-walk/build", "rail-settings-walk/deploy"]),
+            "the whole standing list, without the unticked row"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(untick);
+            });
+        });
+        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows());
+        let after_up = plan_rail_section_move(
+            &rows,
+            "rail-settings-walk/deploy",
+            dropterm::core::settings::ReorderDirection::Up,
+        )
+        .expect("a ticked row with a ticked row above it moves");
+        assert_eq!(
+            after_up,
+            section_list(&["rail-settings-walk/deploy", "rail-settings-walk/build"]),
+            "the list the walk row says config.ron carries"
+        );
+
+        // Row 3's page: the list names an id nothing stands behind.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["ghost/panel", "rail-settings-walk/deploy"]));
+            });
+        });
+        let mut page = side_panel_page_over(&shell, cx);
+        assert_stacked_in_order(
+            &mut page,
+            &[
+                "settings-rail-row-ghost/panel",
+                "settings-rail-row-rail-settings-walk/deploy",
+                "settings-rail-row-tasks",
+                "settings-rail-row-rail-settings-walk/build",
+            ],
+            "the list's order, then the unlisted sections in the rail's own order",
+        );
+        for hook in [
+            "settings-rail-not-loaded-ghost/panel",
+            "settings-rail-unticked-tasks",
+            "settings-rail-unticked-rail-settings-walk/build",
+        ] {
+            page.debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} rendered nothing"));
+        }
+        assert_no_hook(
+            &mut page,
+            &[
+                "settings-rail-unticked-rail-settings-walk/deploy",
+                "settings-rail-not-loaded-rail-settings-walk/deploy",
+            ],
+            "`deploy` is ticked and loaded",
+        );
+    }
+
     #[gpui::test]
     fn a_nav_click_swaps_the_page_and_writes_nothing(cx: &mut gpui::TestAppContext) {
         // The nav's contract (settings-window SW5): a click swaps the
