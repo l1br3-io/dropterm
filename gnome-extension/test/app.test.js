@@ -17,6 +17,8 @@ function fakeBus() {
         watchName(busName, callbacks) {
             watchers.set(busName, callbacks);
             bus.log.push(['watchName', busName]);
+            // The handle is whatever `watchName` returns; here the name.
+            return busName;
         },
         unwatchName(busName) {
             watchers.delete(busName);

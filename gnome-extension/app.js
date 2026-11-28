@@ -10,7 +10,8 @@
  * The bus object has four members:
  *
  * - `watchName(busName, { onAppeared, onVanished })` reports each change
- *   of the name's owner; `unwatchName(busName)` stops the reports.
+ *   of the name's owner. It answers with the id that `unwatchName(id)`
+ *   takes to stop the reports.
  * - `ownerPid(ownerName, callback)` asks the bus which process owns a
  *   unique name, and answers off the main thread's critical path.
  * - `watchProperties(busName, objectPath, onChange)` follows an object's
@@ -75,6 +76,8 @@ export class DropTermApp {
     #asked = new Map();
     #placement = { ...DEFAULT_PLACEMENT };
     #listeners = new Set();
+    /** The ids the name watches answered with, for `unwatchName`. */
+    #nameWatches = [];
     /** The property watches, each holding its handle: [{ busName, handle }]. */
     #propertyWatches = [];
     /** The bus names a placement word was accepted from. */
@@ -95,10 +98,12 @@ export class DropTermApp {
             { busName: contract.devAppId, objectPath: contract.devObjectPath },
         ];
         for (const { busName, objectPath } of this.#identities) {
-            this.#bus.watchName(busName, {
-                onAppeared: (owner) => this.#ownerAppeared(busName, owner),
-                onVanished: () => this.#ownerVanished(busName),
-            });
+            this.#nameWatches.push(
+                this.#bus.watchName(busName, {
+                    onAppeared: (owner) => this.#ownerAppeared(busName, owner),
+                    onVanished: () => this.#ownerVanished(busName),
+                }),
+            );
             const handle = this.#bus.watchProperties(busName, objectPath, (changed, invalidated) =>
                 this.#propertiesChanged(busName, changed, invalidated),
             );
@@ -144,9 +149,10 @@ export class DropTermApp {
 
     /** Stops every watch; no callback runs after it. */
     destroy() {
-        for (const { busName } of this.#identities) {
-            this.#bus.unwatchName(busName);
+        for (const watchId of this.#nameWatches) {
+            this.#bus.unwatchName(watchId);
         }
+        this.#nameWatches = [];
         for (const { handle } of this.#propertyWatches) {
             handle.destroy();
         }
