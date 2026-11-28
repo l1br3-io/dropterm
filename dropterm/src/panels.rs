@@ -222,6 +222,7 @@ mod tests {
 // --- the rail's ask/drain state (panel-slot, PS2) ---
 
 use dropterm::core::lua_host::{PanelAnswerRow, PanelViewRow};
+use dropterm::core::settings::ReorderDirection;
 use dropterm::core::slots::{PanelContent, PanelField, PanelItem};
 use std::collections::HashMap;
 
@@ -2452,6 +2453,79 @@ pub fn rail_setting_rows<'a>(
     rows
 }
 
+/// The list a toggle press writes (rail-settings spec). The list is
+/// the ticked rows in page order, so the plan is their addresses with
+/// this row's tick replaced: a tick appends the row, an untick removes
+/// it. `None` when the press would change nothing: it asks for the
+/// row's standing state, no row carries the address any more (the
+/// section left between the render and the click), or the address
+/// already stands in the list through another row.
+pub fn plan_rail_section_toggle(
+    rows: &[RailSettingRow],
+    address: &str,
+    ticked: bool,
+) -> Option<Vec<String>> {
+    // No row would change: the press asks for the row's standing
+    // state, or no row carries the address.
+    if !rows
+        .iter()
+        .any(|row| row.address == address && row.ticked != ticked)
+    {
+        return None;
+    }
+    let mut list = ticked_addresses(rows);
+    if ticked {
+        // Another row already carries the address into the list. The
+        // rail could show nothing more, and a write would only append
+        // a repeat.
+        if list.iter().any(|listed| listed == address) {
+            return None;
+        }
+        list.push(address.to_owned());
+    } else {
+        list.retain(|listed| listed != address);
+    }
+    Some(list)
+}
+
+/// The list an Up or Down press writes (rail-settings spec): a ticked
+/// row trades places with its neighbor in the list. `None` for an
+/// unticked row, at the list's ends, and when no row carries the
+/// address.
+pub fn plan_rail_section_move(
+    rows: &[RailSettingRow],
+    address: &str,
+    direction: ReorderDirection,
+) -> Option<Vec<String>> {
+    let mut list = ticked_addresses(rows);
+    let index = list.iter().position(|listed| listed == address)?;
+    let neighbor = match direction {
+        ReorderDirection::Up => index.checked_sub(1)?,
+        ReorderDirection::Down => Some(index + 1).filter(|neighbor| *neighbor < list.len())?,
+    };
+    list.swap(index, neighbor);
+    Some(list)
+}
+
+/// Whether a row's Up or Down would write a list: its press plans
+/// something. The page renders the other direction disabled.
+pub fn rail_row_can_move(
+    rows: &[RailSettingRow],
+    address: &str,
+    direction: ReorderDirection,
+) -> bool {
+    plan_rail_section_move(rows, address, direction).is_some()
+}
+
+/// The ticked rows' addresses in page order: the list as the page
+/// shows it.
+fn ticked_addresses(rows: &[RailSettingRow]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| row.ticked)
+        .map(|row| row.address.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod rail_setting_tests {
     use super::*;
@@ -2609,5 +2683,208 @@ mod rail_setting_tests {
                 .collect();
             assert_eq!(unticked, order.hidden, "the list {entries:?}");
         }
+    }
+
+    // --- the planners (rail-settings RT4) ---
+
+    /// The fixture the planner pins stand on: the views `tasks` and
+    /// `git`, the channels `ops/build` and `ops/test`, read through the
+    /// user's `list`.
+    fn rows_for(list: Option<&[String]>) -> Vec<RailSettingRow> {
+        let views = [view("tasks", "Tasks"), view("git", "Git")];
+        let mut store = OutputChannels::default();
+        store.open("ops", "build");
+        store.open("ops", "test");
+        rail_setting_rows(list, &views, store.sections())
+    }
+
+    /// The list a plan writes, or `None`.
+    fn written(plan: Option<&[String]>) -> Option<Vec<&str>> {
+        plan.map(|entries| entries.iter().map(String::as_str).collect())
+    }
+
+    /// Nothing is written before a press, so the first untick with the
+    /// list unset writes the whole standing list, without the row.
+    #[test]
+    fn the_first_untick_on_an_unset_list_writes_the_standing_list_without_the_row() {
+        let rows = rows_for(None);
+        assert_eq!(
+            written(plan_rail_section_toggle(&rows, "git", false).as_deref()),
+            Some(vec!["tasks", "ops/build", "ops/test"])
+        );
+    }
+
+    /// The first move with the list unset writes today's order with the
+    /// swap.
+    #[test]
+    fn the_first_move_on_an_unset_list_writes_todays_order_with_the_swap() {
+        let rows = rows_for(None);
+        assert_eq!(
+            written(plan_rail_section_move(&rows, "git", ReorderDirection::Up).as_deref()),
+            Some(vec!["git", "tasks", "ops/build", "ops/test"])
+        );
+    }
+
+    /// A move trades a ticked row with its neighbor in the list, and
+    /// leaves the unticked rows out of what it writes.
+    #[test]
+    fn a_move_trades_a_ticked_row_with_its_neighbor_in_the_list() {
+        let list = list(&["ops/build", "git", "tasks"]);
+        let rows = rows_for(Some(&list));
+        assert_eq!(
+            written(plan_rail_section_move(&rows, "git", ReorderDirection::Up).as_deref()),
+            Some(vec!["git", "ops/build", "tasks"])
+        );
+        assert_eq!(
+            written(plan_rail_section_move(&rows, "git", ReorderDirection::Down).as_deref()),
+            Some(vec!["ops/build", "tasks", "git"])
+        );
+    }
+
+    /// A tick appends the row: the page keeps no place for an unticked
+    /// row, so the row returns at the end of the list.
+    #[test]
+    fn a_tick_appends_the_row_to_the_list() {
+        let list = list(&["git"]);
+        let rows = rows_for(Some(&list));
+        assert_eq!(
+            written(plan_rail_section_toggle(&rows, "ops/build", true).as_deref()),
+            Some(vec!["git", "ops/build"])
+        );
+    }
+
+    /// An untick of a not-loaded row removes its entry: the row is how
+    /// the user drops an id nothing stands behind.
+    #[test]
+    fn an_untick_of_a_not_loaded_row_removes_it() {
+        let list = list(&["ghost/panel", "git"]);
+        let rows = rows_for(Some(&list));
+        assert_eq!(
+            written(plan_rail_section_toggle(&rows, "ghost/panel", false).as_deref()),
+            Some(vec!["git"])
+        );
+    }
+
+    /// A press asking for the row's standing state plans nothing: never
+    /// a same-value write.
+    #[test]
+    fn a_press_asking_for_the_row_s_standing_state_plans_nothing() {
+        let list = list(&["git"]);
+        let rows = rows_for(Some(&list));
+        assert_eq!(
+            plan_rail_section_toggle(&rows, "git", true),
+            None,
+            "ticking a ticked row"
+        );
+        assert_eq!(
+            plan_rail_section_toggle(&rows, "tasks", false),
+            None,
+            "unticking an unticked row"
+        );
+    }
+
+    /// A press on a row whose section left between the render and the
+    /// click plans nothing, whatever it asks.
+    #[test]
+    fn a_press_on_an_address_no_row_carries_plans_nothing() {
+        let rows = rows_for(None);
+        assert_eq!(plan_rail_section_toggle(&rows, "gone", true), None);
+        assert_eq!(plan_rail_section_toggle(&rows, "gone", false), None);
+        assert_eq!(
+            plan_rail_section_move(&rows, "gone", ReorderDirection::Up),
+            None
+        );
+    }
+
+    /// An unticked row has no place in the list, so its move plans
+    /// nothing.
+    #[test]
+    fn an_unticked_row_s_move_plans_nothing() {
+        let list = list(&["git"]);
+        let rows = rows_for(Some(&list));
+        assert_eq!(
+            plan_rail_section_move(&rows, "tasks", ReorderDirection::Up),
+            None
+        );
+        assert_eq!(
+            plan_rail_section_move(&rows, "tasks", ReorderDirection::Down),
+            None
+        );
+    }
+
+    /// A boundary press plans nothing: the first row has no row above
+    /// it, the last none below.
+    #[test]
+    fn a_boundary_press_plans_nothing() {
+        let rows = rows_for(None);
+        assert_eq!(
+            plan_rail_section_move(&rows, "tasks", ReorderDirection::Up),
+            None
+        );
+        assert_eq!(
+            plan_rail_section_move(&rows, "ops/test", ReorderDirection::Down),
+            None
+        );
+    }
+
+    /// Unticking the last standing row gives the empty list: the rail
+    /// stands and shows no section.
+    #[test]
+    fn unticking_every_row_gives_the_empty_list() {
+        let rows = [RailSettingRow {
+            address: "tasks".to_owned(),
+            label: "Tasks".to_owned(),
+            ticked: true,
+            loaded: true,
+        }];
+        assert_eq!(
+            written(plan_rail_section_toggle(&rows, "tasks", false).as_deref()),
+            Some(vec![])
+        );
+    }
+
+    /// The disabled rule: Up and Down would write nothing on an
+    /// unticked row and at the list's ends.
+    #[test]
+    fn up_and_down_are_disabled_on_an_unticked_row_and_at_the_ends() {
+        let rows = rows_for(None);
+        for (address, direction, can) in [
+            ("tasks", ReorderDirection::Up, false),
+            ("tasks", ReorderDirection::Down, true),
+            ("git", ReorderDirection::Up, true),
+            ("git", ReorderDirection::Down, true),
+            ("ops/test", ReorderDirection::Up, true),
+            ("ops/test", ReorderDirection::Down, false),
+        ] {
+            assert_eq!(
+                rail_row_can_move(&rows, address, direction),
+                can,
+                "{address} {direction:?}"
+            );
+        }
+        let list = list(&["git"]);
+        let rows = rows_for(Some(&list));
+        assert!(
+            !rail_row_can_move(&rows, "tasks", ReorderDirection::Down),
+            "an unticked row"
+        );
+    }
+
+    /// A tick whose address already stands in the list through another
+    /// row plans nothing: the rail could show nothing more, and a write
+    /// would only append a repeat.
+    #[test]
+    fn a_tick_whose_address_already_stands_in_the_list_plans_nothing() {
+        let views = [view("ops/build", "Build view")];
+        let mut store = OutputChannels::default();
+        store.open("ops", "build");
+        let list = list(&["ops/build"]);
+        let rows = rail_setting_rows(Some(&list), &views, store.sections());
+        assert_eq!(
+            rows.iter().map(|row| row.ticked).collect::<Vec<_>>(),
+            [true, false],
+            "the channel is listed; the view is its unticked twin"
+        );
+        assert_eq!(plan_rail_section_toggle(&rows, "ops/build", true), None);
     }
 }
