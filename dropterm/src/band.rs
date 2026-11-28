@@ -313,7 +313,7 @@ pub(crate) struct BandMenuRow {
 /// The band's menu rows for a band at `edge` (panel-bands ruling 30):
 /// the band's three doors, Move to top, Move to bottom, and Hide, then
 /// a divider and the strip's own three, New Tab, Pasted Images…, and
-/// Settings… — the pasted chip was the images panel's only mouse door.
+/// Settings…: the pasted chip was the images panel's only mouse door.
 /// A move to the edge the band stands at is muted, the tab menu's rule.
 pub(crate) fn band_menu_rows(edge: BandEdge) -> Vec<BandMenuRow> {
     let row = |label: &str, pick: BandMenuPick, enabled: bool, separated: bool| BandMenuRow {
