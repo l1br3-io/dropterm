@@ -16777,6 +16777,191 @@ end)";
         });
     }
 
+    // --- the walk fixture, verified headlessly (rail-sections) ---
+
+    /// The owner's walk fixture: one plugin, `rail-walk`, that
+    /// activates at startup (a manifest's empty `activation` is lazy,
+    /// and the view and both channels must stand at launch). It
+    /// registers the view `tasks` with two rows, opens the channels
+    /// `build` and `test`, and prints `press` with the row's
+    /// `element_id` on a `slot-event`. Both consts are the walk
+    /// handoff's files, byte for byte.
+    const RAIL_WALK_MANIFEST: &str = r#"{ "name": "Rail walk", "activation": ["on_startup"] }"#;
+
+    const RAIL_WALK_SCRIPT: &str = "local d = require('dropterm')\n\
+\n\
+d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+  return { rows = { { text = 'ship the review' }, { text = 'walk the rows' } } }\n\
+end)\n\
+\n\
+local build = d.output('build')\n\
+build:line('compile started')\n\
+local test = d.output('test')\n\
+test:line('42 passed')\n\
+\n\
+d.on('slot-event', function(p)\n\
+  if p.slot == 'tasks' then print('press', p.element_id) end\n\
+end)";
+
+    /// A Shell over the walk fixture with its load landed whole: both
+    /// channels open, the registry reported, and the view's answer in.
+    fn shell_over_rail_walk(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let dir = ScratchDir::new("rail-walk");
+        let plugins = dir.0.join("plugins");
+        let plugin = plugins.join("rail-walk");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(plugin.join("plugin.json"), RAIL_WALK_MANIFEST)
+            .expect("the manifest writes");
+        std::fs::write(plugin.join("plugin.lua"), RAIL_WALK_SCRIPT).expect("the script writes");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                output_lines(shell, "rail-walk", "test").is_some()
+                    && shell.panel_views.iter().any(|view| view.id == "tasks")
+            }),
+            "the load lands: both channels open and the registry reports"
+        );
+        // The view's content comes from the host's ask, which the
+        // paneless shell has no pump to send.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "tasks")
+            }),
+            "the view's answer lands"
+        );
+        shell
+    }
+
+    /// The walk's two rows, headless, over the exact files the handoff
+    /// shows (rail-sections spec). Row 1: the list lays `build` above
+    /// `tasks` with no `test`, the hidden line is said once, and a
+    /// press of the second row reaches the fixture's own handler. Row
+    /// 2: the hand-edited list lands through the config echo, repaints
+    /// the probe with `tasks` above `test`, and says its two lines
+    /// once. Only the walk shows the real screen, the pointer, the
+    /// watcher's signal, and the real log.
+    #[gpui::test]
+    fn the_walk_fixture_orders_the_rail_and_applies_a_hand_edited_list(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_rail_walk(cx);
+
+        // Row 1: the list orders and hides.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = true;
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["rail-walk/build", "tasks"]));
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        let build = visual
+            .debug_bounds("output-channel-build")
+            .expect("the build section painted");
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("the view section painted");
+        assert!(
+            tasks.origin.y >= build.origin.y + build.size.height,
+            "build above Tasks: {build:?} above {tasks:?}"
+        );
+        assert!(
+            visual.debug_bounds("output-channel-test").is_none(),
+            "no test section"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    ["dropterm: plugins: rail sections standing but not listed: [\"rail-walk/test\"]"],
+                    "the one hidden line"
+                );
+                assert!(
+                    shell.note_rail_sections().is_empty(),
+                    "and no second"
+                );
+            });
+        });
+        // The second row is the section's last child and the section
+        // carries no padding, so a click just inside the section's
+        // bottom edge lands on that row.
+        visual.simulate_click(
+            gpui::point(
+                tasks.origin.x + px(10.),
+                tasks.origin.y + tasks.size.height - px(4.),
+            ),
+            gpui::Modifiers::default(),
+        );
+        let lines = shell_lua_lines_until(&shell, &mut visual, |line| line.contains("press"));
+        assert!(
+            lines.iter().any(|line| line.contains("press\t1")),
+            "the press reaches the fixture's own handler with the second row's id: {lines:?}"
+        );
+
+        // Row 2: a hand-edited list, landed through the config echo.
+        let store = ScratchDir::new("rail-walk-reload");
+        let config = DropTermConfig {
+            panel_rail_enabled: true,
+            panel_rail_sections: Some(section_list(&["tasks", "rail-walk/test", "ghost"])),
+            ..DropTermConfig::default()
+        };
+        dropterm::core::config::store::save_atomic(&store.0.join("config.ron"), &config)
+            .expect("the editor saves the list");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.apply_config_reload(&store.0, &mut Vec::new());
+            });
+        });
+        draw_a_frame(&mut visual);
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("the view section painted");
+        let test = visual
+            .debug_bounds("output-channel-test")
+            .expect("the test section painted");
+        assert!(
+            test.origin.y >= tasks.origin.y + tasks.size.height,
+            "Tasks above test: {tasks:?} above {test:?}"
+        );
+        assert!(
+            visual.debug_bounds("output-channel-build").is_none(),
+            "build is gone"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    [
+                        "dropterm: plugins: rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: rail sections standing but not listed: [\"rail-walk/build\"]",
+                    ],
+                    "the two lines, once"
+                );
+                assert!(
+                    shell.note_rail_sections().is_empty(),
+                    "and not again"
+                );
+            });
+        });
+    }
+
     /// A channel opening while the rail is off costs one notice per
     /// session: the section stands where nothing shows it.
     #[gpui::test]
