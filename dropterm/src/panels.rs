@@ -850,6 +850,34 @@ impl PanelRail {
         self.views.iter().map(|row| row.id.clone()).collect()
     }
 
+    /// The registered views seated in the right rail, in registration
+    /// order (panel-bands): the registry carries the bands' views
+    /// too, and the rail's resolver and the Side panel page read these
+    /// alone.
+    pub fn rail_views(&self) -> Vec<PanelViewRow> {
+        self.views
+            .iter()
+            .filter(|view| view.container == dropterm::core::lua_host::RIGHT_RAIL)
+            .cloned()
+            .collect()
+    }
+
+    /// The registered views seated in the band `band`, in registration
+    /// order.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the column lays a band's views from the first chip"
+        )
+    )]
+    pub fn band_views(&self, band: &str) -> Vec<&PanelViewRow> {
+        self.views
+            .iter()
+            .filter(|view| view.container == band)
+            .collect()
+    }
+
     /// Apply a reply: a stale flag or a superseded token drops it
     /// whole; a nil clears that view's content this round (a fresh
     /// hide — the section renders nothing); an omitted id keeps its
@@ -1023,6 +1051,7 @@ mod rail_tests {
         PanelViewRow {
             id: id.to_owned(),
             title: id.to_owned(),
+            container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
         }
     }
 
@@ -1456,6 +1485,52 @@ mod rail_tests {
         );
     }
 
+    // --- the registry's two readers (panel-bands, PB4) ---
+
+    /// A registered view seated in `container`.
+    fn seated_view(id: &str, container: &str) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            container: container.to_owned(),
+        }
+    }
+
+    /// The registry carries every registered view, the rail's and the
+    /// bands': the two readers split them, and the ask still names
+    /// every view, one trip for all.
+    #[test]
+    fn the_split_readers_name_their_own_rows_and_the_ask_names_both() {
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![
+            view("rail-a"),
+            seated_view("in-band", "chips"),
+            view("rail-b"),
+            seated_view("strip", "tab-strip"),
+        ]);
+        let ids = |views: Vec<PanelViewRow>| {
+            views
+                .into_iter()
+                .map(|view| view.id)
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(ids(rail.rail_views()), ["rail-a", "rail-b"]);
+        let in_band = |band: &str| -> Vec<String> {
+            rail.band_views(band)
+                .into_iter()
+                .map(|view| view.id.clone())
+                .collect()
+        };
+        assert_eq!(in_band("chips"), ["in-band"]);
+        assert_eq!(in_band("tab-strip"), ["strip"]);
+        assert!(in_band("nowhere").is_empty());
+        assert_eq!(
+            rail.due_views(),
+            ["rail-a", "in-band", "rail-b", "strip"],
+            "the ask names both, in registration order"
+        );
+    }
+
     /// Tab's order and wrap (panel-controls): a view's fields in row
     /// order, next and previous, wrapping at both ends; a lone field
     /// is its own neighbour; an unknown id, or a view without content,
@@ -1690,6 +1765,7 @@ mod field_tests {
         PanelViewRow {
             id: id.to_owned(),
             title: id.to_owned(),
+            container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
         }
     }
 
@@ -2659,6 +2735,7 @@ mod rail_section_tests {
         PanelViewRow {
             id: id.to_owned(),
             title: id.to_owned(),
+            container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
         }
     }
 
@@ -3176,6 +3253,7 @@ mod rail_setting_tests {
         PanelViewRow {
             id: id.to_owned(),
             title: title.to_owned(),
+            container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
         }
     }
 
