@@ -1,5 +1,5 @@
 import { targetRect } from './geometry.js';
-import { DURATION_MS, offset, shouldSlide, start, translation } from './slide.js';
+import { DURATION_MS, offset, reverse, shouldSlide, start, translation } from './slide.js';
 
 /**
  * The match rule: a window is DropTerm's terminal when it carries one
@@ -60,8 +60,11 @@ export function isTerminalWindow(window, pids, contract) {
  * no opacity) with the resting one, stands the window a full height
  * beyond its edge, and plays the slide in on a timeline of its own; the
  * Shell's transitions then run flat and still carry its completion.
- * The window itself never moves or resizes: only its image is
- * translated, and clipped to its monitor while it travels.
+ * On `destroy` the Shell's own fade and shrink are flattened the same
+ * way, and the frozen actor slides out; a hide that lands while the
+ * show slide runs turns the window back from where it stood. The
+ * window itself never moves or resizes: only its image is translated,
+ * and clipped to its monitor while it travels.
  *
  * The Shell's objects (`global.display`, `Main.layoutManager`, the
  * windows, and the slide's own collaborators) are injected.
@@ -87,7 +90,7 @@ export class WindowManager {
      *   `window-created` and `workareas-changed`. `layoutManager` answers the
      *   work area of a monitor and signals `monitors-changed`. `slide` is the
      *   Shell as the slide needs it: `windowManager` (the compositor's `map`
-     *   and `destroy` signals, each with the window's actor),
+     *   and `destroy` signals, each handing the window's actor),
      *   `animationsEnabled()` and `overviewVisible()` (the Shell's own
      *   conditions for animating a window), `monitorRect(window)` (the
      *   window's monitor in stage coordinates, or null), `play(actor,
@@ -122,6 +125,10 @@ export class WindowManager {
         this.#shellHandlers.push([
             slide.windowManager,
             slide.windowManager.connect('map', (_shellWm, actor) => this.#onMap(actor)),
+        ]);
+        this.#shellHandlers.push([
+            slide.windowManager,
+            slide.windowManager.connect('destroy', (_shellWm, actor) => this.#onDestroy(actor)),
         ]);
     }
 
@@ -299,8 +306,10 @@ export class WindowManager {
             },
             done: () => {
                 live.stopped = true;
+                // The endpoint is written here too: the last frame can
+                // arrive a few milliseconds short of the duration.
+                actor.translation_y = translation(edge, offset(slide, DURATION_MS));
                 if (showing) {
-                    actor.translation_y = 0;
                     this.#slide.clip(actor, null);
                 }
                 if (entry.slide === live) {
@@ -310,6 +319,51 @@ export class WindowManager {
         });
         live.handle = handle;
         return live;
+    }
+
+    /**
+     * The compositor's `destroy` of a managed window's actor. The
+     * Shell has started its own close effect, a fade and a shrink, and
+     * hangs that effect's completion (which destroys the actor) on the
+     * first transition it created. Flattened, the transitions keep the
+     * completion and lose the motion. The actor is frozen from here
+     * and keeps its last frame, which is the image that slides out.
+     *
+     * When the map effect was still running, the compositor has
+     * already killed it, and the Shell's completion of it has reset
+     * the translation: a reversal therefore reads the show slide's own
+     * clock, never the actor.
+     */
+    #onDestroy(actor) {
+        // Nothing below reads the actor before this return. With
+        // GNOME's animations off, the Shell completes its effect inside
+        // its own handler and the actor is destroyed before this one
+        // runs.
+        const managed = this.#managedByActor(actor);
+        if (!managed || !this.#slideWanted()) {
+            return;
+        }
+        const { window, entry } = managed;
+        for (const [name, flat] of [
+            ['opacity', 255],
+            ['scale-x', 1],
+            ['scale-y', 1],
+        ]) {
+            const stock = actor.get_transition(name);
+            if (stock) {
+                stock.set_from(flat);
+                stock.set_to(flat);
+                stock.duration = DURATION_MS;
+            }
+        }
+        const showing = entry.slide;
+        const distance = window.get_frame_rect().height;
+        const slide = showing ? reverse(showing.slide, showing.elapsed) : start('Out', distance);
+        this.#stopSlide(entry);
+        entry.slide = this.#playSlide(entry, slide, this.#app.placement().edge);
+        this.#log.info(
+            `dropterm extension: sliding a DropTerm terminal window out (${this.#app.placement().edge})`,
+        );
     }
 
     /** Clips a managed window's actor to its monitor, in the actor's own coordinates. */
