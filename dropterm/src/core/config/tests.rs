@@ -1582,6 +1582,43 @@ fn status_script_segments_loads_absent_as_all_and_present_as_the_list() {
 }
 
 #[test]
+fn panel_rail_sections_loads_absent_as_all_and_present_as_the_list() {
+    // Absent (the default): `None` — every standing section shows, the
+    // views in registration order, then the channels in creation order.
+    let dir = TempDir::new("rail-sections-absent");
+    write_section(&dir, store::SETTINGS_FILE, "(status_bar_enabled: true)");
+    let absent = load_config(&dir);
+    assert_eq!(absent.panel_rail_sections, None);
+    // Present: exactly the listed addresses, order preserved — a view
+    // by its id, a channel by `plugin-id/name`, the two kinds
+    // interleaved as listed.
+    let dir = TempDir::new("rail-sections-present");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        r#"(panel_rail_sections: Some(["ops-helpers/build", "tasks", "ops-helpers/test"]))"#,
+    );
+    let present = load_config(&dir);
+    assert_eq!(
+        present.panel_rail_sections,
+        Some(vec![
+            "ops-helpers/build".to_owned(),
+            "tasks".to_owned(),
+            "ops-helpers/test".to_owned(),
+        ])
+    );
+    // An explicitly empty list is a valid state: the rail stands and
+    // shows no section.
+    let dir = TempDir::new("rail-sections-empty");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(panel_rail_sections: Some([]))",
+    );
+    assert_eq!(load_config(&dir).panel_rail_sections, Some(Vec::new()));
+}
+
+#[test]
 fn a_disabled_paths_toggle_round_trips_through_the_config_store() {
     // The off state persists — history-only behavior stays across a
     // write→load cycle (a present `false` key is honored, not

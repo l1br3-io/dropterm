@@ -105,7 +105,7 @@ A fresh install has no files here at all - each appears the first time something
 | `onboarding_autocomplete_settled` | `false` |
 | `shell_integration` | `true` |
 
-The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), and `status_script_segments` (unset - every registered script segment renders, in registration order). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
+The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `status_script_segments` (unset - every registered script segment renders, in registration order), and `panel_rail_sections` (unset - every standing section shows, in the rail's own order). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
 
 ## Geometry
 
