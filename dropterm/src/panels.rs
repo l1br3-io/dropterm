@@ -984,3 +984,379 @@ mod channel_tests {
         );
     }
 }
+
+// --- the rail's section list (rail-sections, RS2) ---
+
+/// One section of the rail as the user's list names it (rail-sections
+/// spec): a panel view by its view id, an output channel by its
+/// plugin and its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailSectionRef<'a> {
+    View(&'a str),
+    Channel { plugin: &'a str, name: &'a str },
+}
+
+impl RailSectionRef<'_> {
+    /// The section's address, the form the user's list and the log
+    /// lines share: a view's id, a channel's `plugin/name`.
+    pub fn address(&self) -> String {
+        match self {
+            RailSectionRef::View(id) => (*id).to_owned(),
+            RailSectionRef::Channel { plugin, name } => format!("{plugin}/{name}"),
+        }
+    }
+}
+
+/// The rail's order as the user's list resolves it (rail-sections
+/// spec). `sections` are the sections the rail lays; the other three
+/// lists name the gaps between the list and what stands, for the log
+/// lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RailOrder<'a> {
+    /// The sections to lay, in order: unset, every view in
+    /// registration order and then every channel in creation order;
+    /// set, each distinct listed entry that stands, in list order.
+    pub sections: Vec<RailSectionRef<'a>>,
+    /// The listed addresses nothing stands behind, each once, in
+    /// list order. Empty when the list is unset.
+    pub absent: Vec<String>,
+    /// The listed addresses that stand and are listed more than once,
+    /// each once, in list order. Empty when the list is unset.
+    pub repeated: Vec<String>,
+    /// The standing sections the list leaves out: views in
+    /// registration order, then channels in creation order. Empty
+    /// when the list is unset.
+    pub hidden: Vec<String>,
+}
+
+/// Resolve the rail's order (rail-sections spec). Unset, the order is
+/// today's: the registry's views in registration order, then the
+/// channels in the order they were opened. Set, exactly the listed
+/// entries that stand lay, in list order, and a repeated entry keeps
+/// its first place.
+///
+/// A view stands while the registry lists it, whatever its last
+/// answer was; a channel stands while its seat does. A listed view
+/// that stands without content paints nothing and sits in neither gap
+/// list.
+///
+/// An entry is a channel address only when it has exactly one slash
+/// and that channel stands; every other entry is a view id, matched
+/// exactly, with no trim and no case fold. So a view whose id carries
+/// a slash cannot be listed while a channel with that plugin and name
+/// stands: the entry names the channel, and `hidden` names the view.
+pub fn order_rail_sections<'a>(
+    views: &'a [PanelViewRow],
+    channels: impl Iterator<Item = OutputSection<'a>>,
+    order: Option<&[String]>,
+) -> RailOrder<'a> {
+    let channels: Vec<OutputSection<'a>> = channels.collect();
+    let Some(order) = order else {
+        return RailOrder {
+            sections: standing_rail_sections(views, &channels).collect(),
+            ..RailOrder::default()
+        };
+    };
+    let mut resolved = RailOrder::default();
+    for (index, entry) in order.iter().enumerate() {
+        // A repeated entry keeps its first place.
+        if order[..index].contains(entry) {
+            continue;
+        }
+        let Some(section) = resolve_rail_section(entry, views, &channels) else {
+            resolved.absent.push(entry.clone());
+            continue;
+        };
+        if order[index + 1..].contains(entry) {
+            resolved.repeated.push(entry.clone());
+        }
+        resolved.sections.push(section);
+    }
+    resolved.hidden = standing_rail_sections(views, &channels)
+        .filter(|section| !resolved.sections.contains(section))
+        .map(|section| section.address())
+        .collect();
+    resolved
+}
+
+/// Every standing section in the rail's own order: the registry's
+/// views in registration order, then the channels in creation order.
+/// The iterator holds the `channels` slice only while it lives and
+/// yields `'a` data alone, so a caller may collect it over a local.
+fn standing_rail_sections<'a, 'channels>(
+    views: &'a [PanelViewRow],
+    channels: &'channels [OutputSection<'a>],
+) -> impl Iterator<Item = RailSectionRef<'a>> + use<'a, 'channels> {
+    views
+        .iter()
+        .map(|view| RailSectionRef::View(view.id.as_str()))
+        .chain(channels.iter().map(|channel| RailSectionRef::Channel {
+            plugin: channel.plugin,
+            name: channel.name,
+        }))
+}
+
+/// The section one list entry names (rail-sections ruling 2): the
+/// channel whose plugin and name stand around the entry's one slash,
+/// else the view whose id is the whole entry. `None` when neither
+/// stands.
+fn resolve_rail_section<'a>(
+    entry: &str,
+    views: &'a [PanelViewRow],
+    channels: &[OutputSection<'a>],
+) -> Option<RailSectionRef<'a>> {
+    let channel = entry
+        .split_once('/')
+        .filter(|(_, name)| !name.contains('/'))
+        .and_then(|(plugin, name)| {
+            channels
+                .iter()
+                .find(|channel| channel.plugin == plugin && channel.name == name)
+        })
+        .map(|channel| RailSectionRef::Channel {
+            plugin: channel.plugin,
+            name: channel.name,
+        });
+    channel.or_else(|| {
+        views
+            .iter()
+            .find(|view| view.id == entry)
+            .map(|view| RailSectionRef::View(view.id.as_str()))
+    })
+}
+
+#[cfg(test)]
+mod rail_section_tests {
+    use super::*;
+
+    fn view(id: &str) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+        }
+    }
+
+    /// A store holding one channel per (plugin, name), opened in
+    /// order.
+    fn channels(seats: &[(&str, &str)]) -> OutputChannels {
+        let mut store = OutputChannels::default();
+        for (plugin, name) in seats {
+            store.open(plugin, name);
+        }
+        store
+    }
+
+    /// The user's list, set.
+    fn list(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|entry| (*entry).to_owned()).collect()
+    }
+
+    /// The addresses a resolved order lays, in order.
+    fn addresses(order: &RailOrder<'_>) -> Vec<String> {
+        order.sections.iter().map(RailSectionRef::address).collect()
+    }
+
+    /// Unset is today: every registry view in registration order,
+    /// then every channel in creation order, and no gap to name.
+    #[test]
+    fn an_unset_list_lays_the_views_then_the_channels_in_their_own_orders() {
+        let views = [view("tasks"), view("git")];
+        let store = channels(&[("ops", "test"), ("ops", "build")]);
+        let order = order_rail_sections(&views, store.sections(), None);
+        assert_eq!(addresses(&order), ["tasks", "git", "ops/test", "ops/build"]);
+        assert!(
+            order.absent.is_empty() && order.repeated.is_empty() && order.hidden.is_empty(),
+            "an unset list names no gap: {order:?}"
+        );
+    }
+
+    /// Set means exactly the list: each listed entry that stands lays
+    /// once, in list order, with the two kinds interleaved as listed.
+    #[test]
+    fn a_set_list_lays_exactly_the_standing_listed_sections_in_list_order() {
+        let views = [view("tasks"), view("git")];
+        let store = channels(&[("ops", "build"), ("ops", "test")]);
+        let order = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&["ops/build", "git", "tasks"])),
+        );
+        assert_eq!(
+            order.sections,
+            [
+                RailSectionRef::Channel {
+                    plugin: "ops",
+                    name: "build",
+                },
+                RailSectionRef::View("git"),
+                RailSectionRef::View("tasks"),
+            ],
+            "the list's order, a channel above a view"
+        );
+        assert!(
+            order.absent.is_empty() && order.repeated.is_empty(),
+            "every entry stands once: {order:?}"
+        );
+        assert_eq!(
+            order.hidden,
+            ["ops/test"],
+            "the channel the list leaves out is hidden"
+        );
+    }
+
+    /// A listed id nothing stands behind lays nothing and is
+    /// reported: a view id no plugin registered, a channel address
+    /// nothing opened, and an id that is neither.
+    #[test]
+    fn a_listed_id_nothing_stands_behind_is_reported_and_lays_nothing() {
+        let views = [view("tasks")];
+        let store = channels(&[("ops", "build")]);
+        let order = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&[
+                "ghost",
+                "tasks",
+                "ops/deploy",
+                "nobody/build",
+                "a/b/c",
+            ])),
+        );
+        assert_eq!(
+            order.sections,
+            [RailSectionRef::View("tasks")],
+            "the one standing entry lays alone"
+        );
+        assert_eq!(
+            order.absent,
+            ["ghost", "ops/deploy", "nobody/build", "a/b/c"],
+            "each absent id once, in list order"
+        );
+        assert!(order.repeated.is_empty());
+        assert_eq!(
+            order.hidden,
+            ["ops/build"],
+            "the channel the list leaves out is hidden, as in any set list"
+        );
+    }
+
+    /// A repeated entry keeps its first place and is named once; an
+    /// absent id is absent once and never also a repeat.
+    #[test]
+    fn a_repeated_entry_keeps_its_first_place_and_is_reported_once() {
+        let views = [view("tasks"), view("git")];
+        let store = channels(&[("ops", "build")]);
+        let order = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&[
+                "git",
+                "ops/build",
+                "tasks",
+                "git",
+                "ops/build",
+                "git",
+            ])),
+        );
+        assert_eq!(
+            addresses(&order),
+            ["git", "ops/build", "tasks"],
+            "each entry once, at its first place"
+        );
+        assert_eq!(
+            order.repeated,
+            ["git", "ops/build"],
+            "each repeated entry named once, in list order"
+        );
+        assert!(order.absent.is_empty());
+        assert!(order.hidden.is_empty());
+
+        let order = order_rail_sections(
+            &views,
+            store.sections(),
+            Some(&list(&["ghost", "tasks", "ghost"])),
+        );
+        assert_eq!(order.absent, ["ghost"], "an absent id is absent once");
+        assert!(
+            order.repeated.is_empty(),
+            "and never also a repeat: an id sits in one gap list alone"
+        );
+    }
+
+    /// An empty list lays nothing and names every standing section:
+    /// the rail stands and shows none of them.
+    #[test]
+    fn an_empty_list_lays_nothing_and_names_every_standing_section() {
+        let views = [view("tasks")];
+        let store = channels(&[("ops", "build"), ("ops", "test")]);
+        let order = order_rail_sections(&views, store.sections(), Some(&[]));
+        assert!(order.sections.is_empty());
+        assert!(order.absent.is_empty() && order.repeated.is_empty());
+        assert_eq!(
+            order.hidden,
+            ["tasks", "ops/build", "ops/test"],
+            "every standing section, in the rail's own order"
+        );
+    }
+
+    /// A slashed entry is the channel's address only while that
+    /// channel stands; otherwise it is a view id, matched exactly.
+    #[test]
+    fn a_slashed_entry_is_the_standing_channel_and_otherwise_a_view_id() {
+        let views = [view("ops/build")];
+        // No channel stands behind the address: the entry is the
+        // view's own id.
+        let store = OutputChannels::default();
+        let order = order_rail_sections(&views, store.sections(), Some(&list(&["ops/build"])));
+        assert_eq!(order.sections, [RailSectionRef::View("ops/build")]);
+        assert!(order.hidden.is_empty(), "the view is listed");
+
+        // The collision: the channel stands, the entry names it, and
+        // the view is hidden and named.
+        let store = channels(&[("ops", "build")]);
+        let order = order_rail_sections(&views, store.sections(), Some(&list(&["ops/build"])));
+        assert_eq!(
+            order.sections,
+            [RailSectionRef::Channel {
+                plugin: "ops",
+                name: "build",
+            }],
+            "the channel wins the address"
+        );
+        assert_eq!(order.hidden, ["ops/build"], "the view is hidden and named");
+
+        // Two slashes are never a channel address, whatever stands:
+        // the entry is a view id.
+        let views = [view("a/b/c")];
+        let store = channels(&[("a", "b/c")]);
+        let order = order_rail_sections(&views, store.sections(), Some(&list(&["a/b/c"])));
+        assert_eq!(
+            order.sections,
+            [RailSectionRef::View("a/b/c")],
+            "the view takes an entry that is not a channel address"
+        );
+    }
+
+    /// A standing section the list leaves out is hidden and named, in
+    /// the rail's own order; an unset list hides nothing.
+    #[test]
+    fn a_standing_section_the_list_leaves_out_is_hidden_and_named() {
+        let views = [view("tasks"), view("git"), view("notes")];
+        let store = channels(&[("ops", "build"), ("ops", "test")]);
+        let order =
+            order_rail_sections(&views, store.sections(), Some(&list(&["git", "ops/test"])));
+        assert_eq!(
+            addresses(&order),
+            ["git", "ops/test"],
+            "the listed two lay alone"
+        );
+        assert_eq!(
+            order.hidden,
+            ["tasks", "notes", "ops/build"],
+            "the unlisted views in registration order, then the unlisted channels in creation order"
+        );
+
+        let order = order_rail_sections(&views, store.sections(), None);
+        assert!(order.hidden.is_empty(), "an unset list hides nothing");
+    }
+}

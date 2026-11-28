@@ -50,7 +50,10 @@ use notify::Watcher as _;
 
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
-use crate::panels::{DEFAULT_RAIL_WIDTH, OutputChannels, OverlayPanel, PanelContainer, PanelRail};
+use crate::panels::{
+    DEFAULT_RAIL_WIDTH, OutputChannels, OutputSection, OverlayPanel, PanelContainer, PanelRail,
+    PanelSectionVm, RailSectionRef, order_rail_sections,
+};
 use crate::status_bar;
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
@@ -7172,7 +7175,10 @@ impl Shell {
     /// passes the column through byte-identically (the composition
     /// pin's law); gate-on lays the column beside the empty rail at
     /// the rail's remembered width. The rail is shell chrome — the
-    /// hairline the column already carries stays on the column.
+    /// hairline the column already carries stays on the column. The
+    /// rail's sections lay in the order [`order_rail_sections`]
+    /// resolves (rail-sections spec): this paints what it returns and
+    /// builds no order of its own.
     #[expect(
         clippy::too_many_lines,
         reason = "the rail's whole mount: the roots' resolves, the sections, the row painter's flip — one column"
@@ -7212,21 +7218,17 @@ impl Shell {
             inline: &[],
         });
         let sections = self.panel_rail.sections_laid(&engine);
-        let rail = div()
-            .id("panel-rail")
-            .h_full()
-            .overflow_y_scroll()
-            .w(gpui::px(rail.width_px()))
-            .border_l_1()
-            .border_color(theme.border)
-            .bg(paint(panel.background.as_ref()).unwrap_or(theme.background))
-            .text_color(paint(panel.color.as_ref()).unwrap_or(theme.foreground))
-            .text_size(gpui::px(13.))
-            .p(gpui::px(8.))
-            .flex()
-            .flex_col()
-            .gap(gpui::px(8.))
-            .children(sections.iter().map(|section| {
+        let order = order_rail_sections(
+            &self.panel_views,
+            self.output_channels.sections(),
+            self.config.panel_rail_sections.as_deref(),
+        );
+        // One painter per tenant. The list decides which sections lay
+        // and in what order (rail-sections spec); neither painter
+        // sorts, and a section the list leaves out is never painted,
+        // though its seat and its content stand.
+        let paint_view =
+            |section: &PanelSectionVm| {
                 // The section is one `panel-view` node: its id the
                 // view's registration id, its resolved values on the
                 // section container.
@@ -7336,54 +7338,81 @@ impl Shell {
                     section_div = section_div.text_color(color);
                 }
                 section_div
-            }))
-            // The output channels follow the views (output-channels
-            // spec): one titled section per channel.
-            .children(self.output_channels.sections().map(|section| {
-                // The section is one `output-channel` node: its id the
-                // channel's name, its resolved values on the container.
-                let node = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                    element: "output-channel",
-                    classes: &[],
-                    id: Some(section.name),
-                    inline: &[],
-                });
-                let title = gpui::div()
-                    .text_size(gpui::px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(section.name.to_owned());
-                let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
-                    section.lines.iter().enumerate().map(|(index, line)| {
-                        // Each line is one `output-line` row of plain
-                        // wrapping text.
-                        let name = section.name;
-                        let mut row = gpui::div()
-                            .debug_selector(move || format!("output-line-{name}-{index}"))
-                            .child(line.clone());
-                        if let Some(background) = paint(line_style.background.as_ref()) {
-                            row = row.bg(background);
-                        }
-                        if let Some(color) = paint(line_style.color.as_ref()) {
-                            row = row.text_color(color);
-                        }
-                        row
-                    }),
-                );
-                let section_name = section.name;
-                let mut section_div = gpui::div()
-                    .debug_selector(move || format!("output-channel-{section_name}"))
-                    .flex()
-                    .flex_col()
-                    .gap(gpui::px(4.))
-                    .child(title)
-                    .child(rows);
-                if let Some(background) = paint(node.background.as_ref()) {
-                    section_div = section_div.bg(background);
+            };
+        let paint_channel = |section: OutputSection<'_>| {
+            // The section is one `output-channel` node: its id the
+            // channel's name, its resolved values on the container.
+            let node = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                element: "output-channel",
+                classes: &[],
+                id: Some(section.name),
+                inline: &[],
+            });
+            let title = gpui::div()
+                .text_size(gpui::px(11.))
+                .text_color(theme.muted_foreground)
+                .child(section.name.to_owned());
+            let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
+                section.lines.iter().enumerate().map(|(index, line)| {
+                    // Each line is one `output-line` row of plain
+                    // wrapping text.
+                    let name = section.name;
+                    let mut row = gpui::div()
+                        .debug_selector(move || format!("output-line-{name}-{index}"))
+                        .child(line.clone());
+                    if let Some(background) = paint(line_style.background.as_ref()) {
+                        row = row.bg(background);
+                    }
+                    if let Some(color) = paint(line_style.color.as_ref()) {
+                        row = row.text_color(color);
+                    }
+                    row
+                }),
+            );
+            let section_name = section.name;
+            let mut section_div = gpui::div()
+                .debug_selector(move || format!("output-channel-{section_name}"))
+                .flex()
+                .flex_col()
+                .gap(gpui::px(4.))
+                .child(title)
+                .child(rows);
+            if let Some(background) = paint(node.background.as_ref()) {
+                section_div = section_div.bg(background);
+            }
+            if let Some(color) = paint(node.color.as_ref()) {
+                section_div = section_div.text_color(color);
+            }
+            section_div
+        };
+        let rail = div()
+            .id("panel-rail")
+            .h_full()
+            .overflow_y_scroll()
+            .w(gpui::px(rail.width_px()))
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(paint(panel.background.as_ref()).unwrap_or(theme.background))
+            .text_color(paint(panel.color.as_ref()).unwrap_or(theme.foreground))
+            .text_size(gpui::px(13.))
+            .p(gpui::px(8.))
+            .flex()
+            .flex_col()
+            .gap(gpui::px(8.))
+            .children(order.sections.iter().filter_map(|section| match *section {
+                // A listed view that stands without content this round
+                // has no laid section, so it paints nothing.
+                RailSectionRef::View(id) => {
+                    let section = sections.iter().find(|laid| laid.id == id)?;
+                    Some(paint_view(section))
                 }
-                if let Some(color) = paint(node.color.as_ref()) {
-                    section_div = section_div.text_color(color);
+                RailSectionRef::Channel { plugin, name } => {
+                    let section = self
+                        .output_channels
+                        .sections()
+                        .find(|channel| channel.plugin == plugin && channel.name == name)?;
+                    Some(paint_channel(section))
                 }
-                section_div
             }));
         drop(engine);
         div()
@@ -16210,6 +16239,300 @@ end)";
                     "compile done in 12.4s".to_owned()
                 ]),
                 "the lines accumulated host-side anyway"
+            );
+        });
+    }
+
+    // --- the rail's section list (rail-sections, RS2) ---
+
+    /// The user's section list, set.
+    fn section_list(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|entry| (*entry).to_owned()).collect()
+    }
+
+    /// The shell's resolved rail order, read the way the paint and
+    /// the log lines read it.
+    fn rail_order(shell: &Shell) -> crate::panels::RailOrder<'_> {
+        order_rail_sections(
+            &shell.panel_views,
+            shell.output_channels.sections(),
+            shell.config.panel_rail_sections.as_deref(),
+        )
+    }
+
+    /// The ordered rail (rail-sections spec): a set list lays exactly
+    /// the listed standing sections, in list order, a channel above a
+    /// view when the list says so.
+    #[gpui::test]
+    fn a_set_list_lays_the_rail_in_list_order_with_a_channel_above_a_view(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = true;
+                shell.config.panel_rail_sections = Some(section_list(&[
+                    "toolkit/build",
+                    "tasks",
+                    "toolkit/zz-sentinel",
+                ]));
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        let build = visual
+            .debug_bounds("output-channel-build")
+            .expect("the build section painted");
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("the view section painted");
+        let sentinel = visual
+            .debug_bounds("output-channel-zz-sentinel")
+            .expect("the sentinel section painted");
+        assert!(
+            column.size.width < root.size.width,
+            "the rail takes its width from the column: {column:?} inside {root:?}"
+        );
+        let rail_left = column.origin.x + column.size.width;
+        for section in [build, tasks, sentinel] {
+            assert!(
+                section.origin.x >= rail_left,
+                "the section stands in the rail, right of the column: {section:?} {column:?}"
+            );
+        }
+        assert!(
+            tasks.origin.y >= build.origin.y + build.size.height,
+            "the list's order, the channel above the view: {build:?} above {tasks:?}"
+        );
+        assert!(
+            sentinel.origin.y >= tasks.origin.y + tasks.size.height,
+            "the list's order, the view above the sentinel: {tasks:?} above {sentinel:?}"
+        );
+    }
+
+    /// Hiding is on the paint side (rail-sections spec): an unlisted
+    /// view paints no section while its seat, its content, and the
+    /// ask that refreshes it stand, and an unlisted channel keeps its
+    /// lines; listing them again paints them, in list order.
+    #[gpui::test]
+    fn an_unlisted_view_paints_no_section_and_keeps_its_seat_and_content(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = true;
+                shell.config.panel_rail_sections = Some(section_list(&["toolkit/build"]));
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        assert!(
+            visual.debug_bounds("output-channel-build").is_some(),
+            "the listed channel paints"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-tasks").is_none(),
+            "the unlisted view paints no section"
+        );
+        assert!(
+            visual.debug_bounds("output-channel-zz-sentinel").is_none(),
+            "the unlisted channel paints no section"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let laid = shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default());
+                assert_eq!(
+                    laid.len(),
+                    1,
+                    "the unlisted view keeps its seat and its content: {laid:?}"
+                );
+                assert_eq!(laid[0].id, "tasks");
+                assert_eq!(
+                    laid[0].rows[0].runs[0].text, "ship the review",
+                    "the content it keeps"
+                );
+                assert_eq!(
+                    shell.panel_rail.due_views(),
+                    vec!["tasks".to_owned()],
+                    "the ask still names the hidden view"
+                );
+                // The store takes the line the drain would hand an
+                // unlisted channel.
+                shell.output_channels.line(
+                    "toolkit",
+                    OUTPUT_SENTINEL,
+                    "a line written while hidden".to_owned(),
+                );
+                shell.config.panel_rail_sections = Some(section_list(&[
+                    "toolkit/zz-sentinel",
+                    "tasks",
+                    "toolkit/build",
+                ]));
+            });
+        });
+        draw_a_frame(&mut visual);
+        let sentinel = visual
+            .debug_bounds("output-channel-zz-sentinel")
+            .expect("listed again, the sentinel paints");
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("listed again, the view paints");
+        let build = visual
+            .debug_bounds("output-channel-build")
+            .expect("the listed channel paints");
+        assert!(
+            visual.debug_bounds("output-line-zz-sentinel-0").is_some(),
+            "the line written while hidden shows"
+        );
+        assert!(
+            tasks.origin.y >= sentinel.origin.y + sentinel.size.height,
+            "the list's order, the sentinel above the view: {sentinel:?} above {tasks:?}"
+        );
+        assert!(
+            build.origin.y >= tasks.origin.y + tasks.size.height,
+            "the list's order, the view above the build channel: {tasks:?} above {build:?}"
+        );
+    }
+
+    /// The gate stands above the list (rail-sections spec): with the
+    /// rail off, a set list changes nothing in the composition. The
+    /// column is the whole root and no section paints.
+    #[gpui::test]
+    fn with_the_rail_off_a_set_list_changes_nothing_in_the_composition(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["toolkit/zz-sentinel", "tasks"]));
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(
+            column, root,
+            "gate off: the column comes back as the whole root, whatever the list says"
+        );
+        for selector in [
+            "panel-view-tasks",
+            "output-channel-build",
+            "output-channel-zz-sentinel",
+        ] {
+            assert!(
+                visual.debug_bounds(selector).is_none(),
+                "no section paints: {selector}"
+            );
+        }
+    }
+
+    /// A listed view that stands without content paints nothing and
+    /// sits in neither gap list (rail-sections spec): the registry
+    /// says what stands, never the laid sections, so a nil answer
+    /// hides a section for a round without a line.
+    #[gpui::test]
+    fn a_listed_view_without_content_paints_nothing_and_sits_in_neither_gap_list(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "local asked = false\n\
+                 d.panel_view('quiet', { container = 'right-rail', title = 'Quiet' }, function()\n\
+                   if asked then return nil end\n\
+                   asked = true\n\
+                   return { rows = { { text = 'once' } } }\n\
+                 end)\n\
+                 d.output('zz-sentinel')",
+            )],
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the sentinel's open lands once the load ran"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "quiet")
+            }),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "quiet")
+            }),
+            "the first answer lands, with its row"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = true;
+                shell.config.panel_rail_sections = Some(section_list(&["quiet"]));
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        assert!(
+            visual.debug_bounds("panel-view-quiet").is_some(),
+            "the listed view paints while it has content"
+        );
+        // The second ask rides the status-refresh pull, so no real
+        // interval has to pass.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.panel_rail.note_dirty();
+                shell.panel_ask_tick();
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .all(|section| section.id != "quiet")
+            }),
+            "the nil answer lands: the content is gone"
+        );
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("panel-view-quiet").is_none(),
+            "a listed view with no content paints nothing"
+        );
+        cx.update(|cx| {
+            let order = rail_order(shell.read(cx));
+            assert_eq!(
+                order.sections,
+                [RailSectionRef::View("quiet")],
+                "the registry lists the view, so it stands"
+            );
+            assert!(
+                order.absent.is_empty() && order.repeated.is_empty(),
+                "and it sits in neither gap list: {order:?}"
+            );
+            assert_eq!(
+                order.hidden,
+                ["toolkit/zz-sentinel"],
+                "the unlisted channel alone is hidden"
             );
         });
     }
