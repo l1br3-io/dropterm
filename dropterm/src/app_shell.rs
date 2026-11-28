@@ -3580,6 +3580,7 @@ impl Shell {
             crate::terminal::input::TermAction::ToggleStatusBar => {
                 self.toggle_status_bar_setting(cx);
             }
+            crate::terminal::input::TermAction::TogglePanelRail => self.toggle_panel_rail(cx),
             // A script-registered command (script-commands spec):
             // fire-and-forget into the host — the handler runs there
             // under the soft/hard bounds with `{ tab }`, and the
@@ -3621,6 +3622,17 @@ impl Shell {
     fn toggle_status_bar_setting(&mut self, cx: &mut Context<Self>) {
         let next = !self.config.status_bar_enabled;
         self.write_settings(&dropterm::core::settings::PlannedWrite::StatusBarEnabled(
+            next,
+        ));
+        cx.notify();
+    }
+
+    /// The side panel's toggle as one funnel (rail-settings spec): a
+    /// bound chord and the palette's row write through the same planned
+    /// setting as the Side panel page's switch.
+    fn toggle_panel_rail(&mut self, cx: &mut Context<Self>) {
+        let next = !self.config.panel_rail_enabled;
+        self.write_settings(&dropterm::core::settings::PlannedWrite::PanelRailEnabled(
             next,
         ));
         cx.notify();
@@ -11446,6 +11458,61 @@ mod tests {
                     "{method} must write through `Shell::write_settings` alone; found {other}:\n{body}"
                 );
             }
+        }
+    }
+
+    /// The side panel's toggle verb (rail-settings RT5), against the
+    /// source: the verb handoff routes the action to one funnel, and the
+    /// funnel reads the live gate before it writes through
+    /// `Shell::write_settings` and nothing else. No pin picks the row or
+    /// presses the chord, because both write through the real store.
+    #[test]
+    fn the_side_panel_toggle_verb_reads_the_live_gate_and_writes_through_write_settings_alone() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find("pub(crate) fn shell_verb(")
+            .expect("the verb handoff beside its doc");
+        let end = start
+            + source[start..]
+                .find("\n    }\n")
+                .expect("the handoff's closing brace");
+        let handoff = &source[start..end];
+        assert!(
+            handoff.contains("TermAction::TogglePanelRail =>")
+                && handoff.contains("self.toggle_panel_rail(cx)"),
+            "the handoff routes the side panel's toggle to its funnel:\n{handoff}"
+        );
+
+        let start = source
+            .find("fn toggle_panel_rail(")
+            .expect("the funnel beside its doc");
+        let end = start
+            + source[start..]
+                .find("\n    }\n")
+                .expect("the funnel's closing brace");
+        let body = &source[start..end];
+        let gate_at = body
+            .find("self.config.panel_rail_enabled")
+            .unwrap_or_else(|| panic!("the funnel does not read the live gate:\n{body}"));
+        let first_write = body.find("self.write_settings(").unwrap_or_else(|| {
+            panic!("the funnel does not write through the one settings write path:\n{body}")
+        });
+        assert!(
+            gate_at < first_write,
+            "the live gate is read before the write:\n{body}"
+        );
+        assert_eq!(
+            body.matches("self.write_settings(").count(),
+            1,
+            "one write, and no second:\n{body}"
+        );
+        for other in ["store_dir", ".persist(", "write_profile", "store::save"] {
+            assert!(
+                !body.contains(other),
+                "the funnel must write through `Shell::write_settings` alone; found {other}:\n{body}"
+            );
         }
     }
 
