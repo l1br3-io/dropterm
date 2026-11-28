@@ -311,7 +311,7 @@ test('the three words in one change announce once, carrying each group that chan
 
 test('an invalidated slide toggle is read again through the watch that reported it', () => {
     const bus = fakeBus();
-    const app = new DropTermApp({ bus, log: fakeLog() }, CONTRACT);
+    new DropTermApp({ bus, log: fakeLog() }, CONTRACT);
     bus.serve(CONTRACT.appId, { SlideAnimationEnabled: false }, []);
 
     bus.serve(CONTRACT.appId, {}, ['SlideAnimationEnabled']);
