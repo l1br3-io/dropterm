@@ -227,6 +227,14 @@ pub enum HostCommand {
         /// An Enter's text; `None` for a change's wake.
         submit: Option<String>,
     },
+    /// A chip's press (panel-bands): delivered to the view's owning
+    /// plugin alone, as the contract's five-key `slot-event`.
+    PanelChip {
+        /// The view the chip paints in.
+        view: String,
+        /// The chip's own id, the event's `element_id`.
+        chip: String,
+    },
 }
 
 /// The startup budget the `on_startup_finished` ruling measures
@@ -514,6 +522,15 @@ impl LuaHost {
                 submit: None,
             });
         }
+    }
+
+    /// A chip's press in a band (panel-bands): reaches the view's
+    /// owning plugin alone, as `chip:press`.
+    pub fn panel_chip(&self, view: &str, chip: &str) {
+        self.send(HostCommand::PanelChip {
+            view: view.to_owned(),
+            chip: chip.to_owned(),
+        });
     }
 
     /// Deliver one command, spawning the host first if it has never
@@ -1346,6 +1363,68 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::PanelChip { view, chip } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The registry is the truth about who answers: the
+                    // view's owner, read as the ask reads it. The
+                    // press is the owner's alone, the fields' rule
+                    // and not the rows' bus-wide one.
+                    let owner = generation
+                        .panel_views
+                        .get::<Table>(view.clone())
+                        .ok()
+                        .and_then(|entry| entry.get::<Option<String>>("owner").ok().flatten());
+                    let Some(owner) = owner else {
+                        log(
+                            events,
+                            format!(
+                                "panel chip press on view '{view}' reached nobody: \
+                                 the view is not registered"
+                            ),
+                        );
+                        continue;
+                    };
+                    // The contract's SlotEvent, five keys. No ctx tab
+                    // is ever set on this dispatch, so a handler's
+                    // send_text keeps its standing drop.
+                    let payload = slots::SlotEvent {
+                        surface: "panel".to_owned(),
+                        slot: view.clone(),
+                        element_id: chip.clone(),
+                        kind: "chip:press".to_owned(),
+                        request_id: None,
+                        value: None,
+                    };
+                    let Ok(value) = generation.lua.to_value(&payload) else {
+                        log(
+                            events,
+                            format!("a panel chip press on '{view}' would not convert"),
+                        );
+                        continue;
+                    };
+                    frame.begin(true, format_args!("a handler for '{}'", slots::SLOT_EVENT));
+                    let audience = BTreeSet::from([owner]);
+                    dispatch(
+                        &generation.lua,
+                        events,
+                        &generation.registry,
+                        slots::SLOT_EVENT,
+                        &value,
+                        &frame,
+                        &generation.settings,
+                        &generation.manifests,
+                        Audience::Plugins(&audience),
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::Reload => {
                     // One edit lands as a burst of events (a
                     // truncate-write is two Modifys on inotify): fold
@@ -1370,14 +1449,15 @@ fn host_thread(
                                 held = Some(query);
                                 break;
                             }
-                            // A command press, a rail field's event,
-                            // or a startup mark riding a reload burst is
-                            // held the same way — served on the reloaded
-                            // generation, whose registry is the truth
-                            // about who answers.
+                            // A command press, a rail field's event, a
+                            // chip's press, or a startup mark riding a
+                            // reload burst is held the same way — served
+                            // on the reloaded generation, whose registry
+                            // is the truth about who answers.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::PanelInput { .. }
+                                | HostCommand::PanelChip { .. }
                                 | HostCommand::StartupMark { .. }
                                 | HostCommand::SettingsSync { .. }),
                             ) => {
@@ -5187,24 +5267,27 @@ mod tests {
         );
     }
 
-    /// Ask `views` carrying `mirror`; each answer's first row's text,
-    /// by view id.
-    fn asked_texts(
+    /// Ask `views` carrying `mirror`; the events up to the answer.
+    fn ask(
         host: &LuaHost,
         token: u64,
         views: &[&str],
         mirror: serde_json::Value,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<HostEvent> {
         host.send(HostCommand::PanelAsk {
             token,
             views: views.iter().map(|view| (*view).to_owned()).collect(),
             mirror,
         });
-        let events = events_until(
+        events_until(
             host,
             |event| matches!(event, HostEvent::PanelAnswer { token: asked, .. } if *asked == token),
             LONG_WAIT,
-        );
+        )
+    }
+
+    /// Each answer's first row's text in `events`, by view id.
+    fn answer_texts(events: Vec<HostEvent>) -> Vec<(String, String)> {
         events
             .into_iter()
             .filter_map(|event| match event {
@@ -5227,6 +5310,153 @@ mod tests {
                 (row.id, text)
             })
             .collect()
+    }
+
+    /// Ask `views` carrying `mirror`; each answer's first row's text,
+    /// by view id.
+    fn asked_texts(
+        host: &LuaHost,
+        token: u64,
+        views: &[&str],
+        mirror: serde_json::Value,
+    ) -> Vec<(String, String)> {
+        answer_texts(ask(host, token, views, mirror))
+    }
+
+    /// The channels `events` saw opened, as `(plugin, name)`.
+    fn opened_channels(events: &[HostEvent]) -> Vec<(String, String)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputOpen { plugin, name } => Some((plugin.clone(), name.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // --- the chip press (panel-bands, PB6) ---
+
+    /// Two plugins: `owner`, declaring the band `chips` and seating
+    /// in it a view that answers what its `slot-event` handler has
+    /// seen, and `neighbor`, which opens a channel for every
+    /// `slot-event` it hears.
+    fn chip_press_plugins(dir: &TempDir) {
+        manifest(
+            dir,
+            "owner",
+            r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
+        );
+        script(
+            dir,
+            "owner.lua",
+            &format!(
+                "{PORT}\n{}",
+                r"local seen = {}
+d.on('slot-event', function(p)
+  local keys = {}
+  for key in pairs(p) do keys[#keys + 1] = key end
+  table.sort(keys)
+  seen[#seen + 1] = table.concat(keys, ',') .. '|' .. p.kind .. '|' .. p.element_id
+end)
+d.panel_view('w', { container = 'chips', title = 'W' }, function()
+  return { rows = { { text = table.concat(seen, ';') } } }
+end)"
+            ),
+        );
+        script(
+            dir,
+            "neighbor.lua",
+            &format!(
+                "{PORT}\n{}",
+                r"d.on('slot-event', function(p)
+  d.output('neighbor-saw-' .. string.gsub(p.kind, ':', '-'))
+end)"
+            ),
+        );
+    }
+
+    const CHIP_PRESS_KEYS: &str = "element_id,kind,slot,surface|chip:press|clock";
+
+    #[test]
+    fn a_chip_press_reaches_the_owning_plugin_alone_with_exactly_four_keys() {
+        let dir = TempDir::new("chip-press");
+        chip_press_plugins(&dir);
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        host.panel_chip("w", "clock");
+        let events = ask(&host, 3, &["w"], serde_json::Value::Null);
+        assert!(
+            opened_channels(&events)
+                .iter()
+                .all(|(_, name)| !name.starts_with("neighbor-saw")),
+            "the neighbor heard nothing of the chip press: {events:?}"
+        );
+        assert_eq!(
+            answer_texts(events),
+            [("w".to_owned(), CHIP_PRESS_KEYS.to_owned())],
+            "the owner's handler saw exactly the four keys"
+        );
+        // A row press of the same view is bus-wide, as it always was.
+        host.send(HostCommand::Emit {
+            event: "slot-event".to_owned(),
+            payload: serde_json::json!({
+                "surface": "panel", "slot": "w", "element_id": "1", "kind": "press"
+            }),
+        });
+        let events = ask(&host, 4, &["w"], serde_json::Value::Null);
+        assert!(
+            opened_channels(&events)
+                .contains(&("neighbor".to_owned(), "neighbor-saw-press".to_owned())),
+            "the neighbor hears the row press: {events:?}"
+        );
+        assert_eq!(
+            answer_texts(events),
+            [(
+                "w".to_owned(),
+                format!("{CHIP_PRESS_KEYS};element_id,kind,slot,surface|press|1")
+            )],
+            "the owner saw both"
+        );
+    }
+
+    #[test]
+    fn a_chip_press_on_a_view_nobody_registered_costs_one_line() {
+        let dir = TempDir::new("chip-press-gone");
+        script(&dir, "quiet.lua", &format!("{PORT}\n"));
+        let host = LuaHost::new(&dir.0);
+        host.panel_chip("nope", "clock");
+        emit(&host, "wake");
+        let lines = the_lines(&events_until_quiet(&host));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| *line
+                    == "panel chip press on view 'nope' reached nobody: the view is not registered")
+                .count(),
+            1,
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_chip_press_held_across_a_reload_is_served_on_the_reloaded_generation() {
+        let dir = TempDir::new("chip-press-reload");
+        chip_press_plugins(&dir);
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        host.send(HostCommand::Reload);
+        host.panel_chip("w", "clock");
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        let events = ask(&host, 5, &["w"], serde_json::Value::Null);
+        let seen = format!("{events:?}");
+        assert_eq!(
+            answer_texts(events),
+            [("w".to_owned(), CHIP_PRESS_KEYS.to_owned())],
+            "the press queued behind the reload reached the owner once, on the new generation: {seen}"
+        );
     }
 
     #[test]

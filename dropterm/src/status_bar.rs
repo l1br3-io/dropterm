@@ -160,6 +160,7 @@ impl ScriptPalette {
 /// its resolved color, and the rest of the resolved cascade in
 /// engine words — the view maps them onto the gpui styled-text
 /// methods.
+#[derive(Debug, Clone)]
 pub(crate) struct StyledRun {
     pub text: String,
     pub color: gpui::Hsla,
