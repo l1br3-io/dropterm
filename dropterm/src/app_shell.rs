@@ -53,7 +53,8 @@ use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
     DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, LaidItem, LaidRow, OutputChannels, OutputSection,
     OverlayPanel, PanelContainer, PanelFields, PanelRail, PanelSectionVm, RailSectionNotices,
-    RailSectionRef, RailSettingRow, order_rail_sections, rail_setting_rows,
+    RailSectionRef, RailSettingRow, order_rail_sections, plan_rail_section_move,
+    plan_rail_section_toggle, rail_setting_rows,
 };
 use crate::status_bar;
 use crate::tab_bar;
@@ -6466,6 +6467,42 @@ impl Shell {
         )
     }
 
+    /// One press of a row's toggle on the Side panel page
+    /// (rail-settings spec): the plan is drawn against the live rows,
+    /// by address, and written through the one settings write path,
+    /// which lands it on the running config at once. A press that
+    /// changes nothing writes nothing.
+    pub(crate) fn rail_section_toggle(
+        &mut self,
+        address: &str,
+        ticked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(list) = plan_rail_section_toggle(&self.rail_setting_rows(), address, ticked) {
+            self.write_settings(&dropterm::core::settings::PlannedWrite::PanelRailSections(
+                list,
+            ));
+        }
+        cx.notify();
+    }
+
+    /// One press of a row's Up or Down on the Side panel page
+    /// (rail-settings spec): the toggle's own shape over the move
+    /// planner.
+    pub(crate) fn rail_section_move(
+        &mut self,
+        address: &str,
+        direction: dropterm::core::settings::ReorderDirection,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(list) = plan_rail_section_move(&self.rail_setting_rows(), address, direction) {
+            self.write_settings(&dropterm::core::settings::PlannedWrite::PanelRailSections(
+                list,
+            ));
+        }
+        cx.notify();
+    }
+
     /// One channel's open (output-channels spec): the seat is taken
     /// — idempotent, the store's own rule — and the log lines the
     /// open costs come back for the drain to print: the creation
@@ -11367,6 +11404,49 @@ mod tests {
             1,
             "one landing step, in the one write path:\n{body}"
         );
+    }
+
+    /// The two press methods, against the source the way the accept
+    /// gesture's pin is (rail-settings RT4): each plans against the
+    /// live rows before anything else, and writes through
+    /// `Shell::write_settings` and nothing else. No pin clicks a row,
+    /// because a click writes through the real store.
+    #[test]
+    fn the_rail_presses_plan_against_the_live_rows_and_write_through_write_settings_alone() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        for method in ["fn rail_section_toggle(", "fn rail_section_move("] {
+            let start = source
+                .find(method)
+                .unwrap_or_else(|| panic!("{method} is gone from the shell"));
+            let end = start
+                + source[start..]
+                    .find("\n    }\n")
+                    .unwrap_or_else(|| panic!("{method} has no closing brace"));
+            let body = &source[start..end];
+            let planned_at = body
+                .find("self.rail_setting_rows()")
+                .unwrap_or_else(|| panic!("{method} does not plan against the live rows:\n{body}"));
+            let first_write = body.find("self.write_settings(").unwrap_or_else(|| {
+                panic!("{method} does not write through the one settings write path:\n{body}")
+            });
+            assert!(
+                planned_at < first_write,
+                "{method}: the plan against the live rows comes before any write:\n{body}"
+            );
+            assert_eq!(
+                body.matches("self.write_settings(").count(),
+                1,
+                "{method}: one write, and no second:\n{body}"
+            );
+            for other in ["store_dir", ".persist(", "write_profile", "store::save"] {
+                assert!(
+                    !body.contains(other),
+                    "{method} must write through `Shell::write_settings` alone; found {other}:\n{body}"
+                );
+            }
+        }
     }
 
     #[test]

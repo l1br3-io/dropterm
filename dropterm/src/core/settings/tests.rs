@@ -133,8 +133,8 @@ fn page_titles_are_the_strip_labels() {
 
 /// The Side panel page (rail-settings spec) carries a switch and a
 /// list that are no section card's keys: it hosts no `Section`, and
-/// no `Section` lists its key, so its arrival leaves the section
-/// partition (the exactly-once pins below) untouched.
+/// no `Section` lists either of its keys, so its arrival leaves the
+/// section partition (the exactly-once pins below) untouched.
 #[test]
 fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
     assert_eq!(page_section(SettingsPage::SidePanel), None);
@@ -142,8 +142,11 @@ fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
         !Section::ALL
             .iter()
             .flat_map(|section| section.keys())
-            .any(|key| *key == ConfigKey::PanelRailEnabled),
-        "the rail's gate sits outside the section map, like `onboarding_dismissed`"
+            .any(|key| matches!(
+                key,
+                ConfigKey::PanelRailEnabled | ConfigKey::PanelRailSections
+            )),
+        "the rail's two keys sit outside the section map, like `onboarding_dismissed`"
     );
 }
 
@@ -362,6 +365,7 @@ fn key_names_match_the_config_file_fields() {
             "onboarding_autocomplete_settled",
         ),
         (ConfigKey::PanelRailEnabled, "panel_rail_enabled"),
+        (ConfigKey::PanelRailSections, "panel_rail_sections"),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -632,6 +636,9 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // The rail's gate (rail-settings spec): the rail stands or
         // leaves on the next frame.
         ConfigKey::PanelRailEnabled,
+        // The rail's section list (rail-settings spec): the rail lays
+        // its sections in the new order on the next frame.
+        ConfigKey::PanelRailSections,
     ] {
         assert_eq!(apply_timing(key), ApplyTiming::Live, "{key:?}");
     }
@@ -1234,6 +1241,28 @@ fn the_rail_gate_s_switch_plans_its_write_under_its_own_spelling() {
             .expect("a toggle key always plans a write")
             .key(),
         ConfigKey::PanelRailEnabled
+    );
+}
+
+/// The Side panel page's list key (rail-settings RT4): it spells the
+/// config field, applies live, and is no toggle, since a whole list is
+/// not a switch. `toggle_write` answers `None` for a key it does not
+/// name, and here that silence is the right answer, so it is pinned.
+#[test]
+fn the_rail_list_s_key_is_no_toggle_and_reads_as_the_page_s_list() {
+    assert_eq!(
+        ConfigKey::PanelRailSections.key_name(),
+        "panel_rail_sections"
+    );
+    assert_eq!(ConfigKey::PanelRailSections.label(), "Side panel sections");
+    assert_eq!(
+        apply_timing(ConfigKey::PanelRailSections),
+        ApplyTiming::Live
+    );
+    assert_eq!(toggle_write(ConfigKey::PanelRailSections, true), None);
+    assert_eq!(
+        PlannedWrite::PanelRailSections(Vec::new()).key(),
+        ConfigKey::PanelRailSections
     );
 }
 
@@ -3188,6 +3217,30 @@ fn apply_live_leaves_every_other_key_to_the_echo() {
         "the status band's gate is no rail key"
     );
     assert_eq!(config, before, "the running config is untouched");
+}
+
+/// A list write lands under its own field as the whole list, and lands
+/// on the running config through the at-once step, like the gate's
+/// (rail-settings RT4).
+#[test]
+fn a_rail_list_write_persists_its_list_and_lands_on_a_running_config() {
+    let list = vec!["ops/build".to_owned(), "tasks".to_owned()];
+    let dir = TempDir::new("rail-list-write");
+    PlannedWrite::PanelRailSections(list.clone())
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the rail list");
+    assert_eq!(
+        DropTermConfig::load_from(&dir.0).panel_rail_sections,
+        Some(list.clone()),
+        "the file holds the whole list"
+    );
+
+    let mut config = DropTermConfig::default();
+    assert!(
+        PlannedWrite::PanelRailSections(list.clone()).apply_live(&mut config),
+        "the rail list is a rail key"
+    );
+    assert_eq!(config.panel_rail_sections, Some(list));
 }
 
 #[test]

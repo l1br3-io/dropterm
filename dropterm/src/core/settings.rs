@@ -353,6 +353,9 @@ pub enum ConfigKey {
     /// page's switch writes it, and the rail stands or leaves on the
     /// config echo's next view pass.
     PanelRailEnabled,
+    /// The side panel's section list (rail-settings spec): the Side
+    /// panel page's rows write it, one whole list per press.
+    PanelRailSections,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -725,6 +728,7 @@ impl ConfigKey {
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
+            ConfigKey::PanelRailSections => "panel_rail_sections",
         }
     }
 }
@@ -860,6 +864,9 @@ pub enum PlannedWrite {
     /// The side panel's gate write (rail-settings spec): the rail
     /// stands or leaves on the config echo's next view pass.
     PanelRailEnabled(bool),
+    /// The side panel's section list write (rail-settings spec): the
+    /// whole list, the ticked rows in page order.
+    PanelRailSections(Vec<String>),
 }
 
 impl PlannedWrite {
@@ -942,6 +949,7 @@ impl PlannedWrite {
                 ConfigKey::OnboardingAutocompleteSettled
             }
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
+            PlannedWrite::PanelRailSections(_) => ConfigKey::PanelRailSections,
         }
     }
 
@@ -976,6 +984,10 @@ impl PlannedWrite {
         match self {
             PlannedWrite::PanelRailEnabled(value) => {
                 config.panel_rail_enabled = *value;
+                true
+            }
+            PlannedWrite::PanelRailSections(value) => {
+                config.panel_rail_sections = Some(value.clone());
                 true
             }
             _ => false,
@@ -1120,6 +1132,9 @@ impl PlannedWrite {
                 section.onboarding_autocomplete_settled = *value;
             }
             PlannedWrite::PanelRailEnabled(value) => section.panel_rail_enabled = *value,
+            PlannedWrite::PanelRailSections(value) => {
+                section.panel_rail_sections = Some(value.clone());
+            }
         }
         store::save_atomic(&path, &section)
     }
@@ -1401,9 +1416,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // standing); a hidden surface picks the zone up at its next
         // show — live either way.
         | ConfigKey::RespectPanel
-        // The side panel's gate (rail-settings spec): the rail stands
-        // or leaves on the next frame.
+        // The side panel's keys (rail-settings spec): the rail stands
+        // or leaves, or lays its sections in a new order, on the next
+        // frame.
         | ConfigKey::PanelRailEnabled
+        | ConfigKey::PanelRailSections
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -3043,6 +3060,7 @@ impl ConfigKey {
             ConfigKey::StatusBarBorder => "Show the status band border",
             ConfigKey::StatusBarActivityMark => "Show the missed-activity halo",
             ConfigKey::PanelRailEnabled => "Show the side panel",
+            ConfigKey::PanelRailSections => "Side panel sections",
         }
     }
 }

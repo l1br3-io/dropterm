@@ -51,7 +51,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 use crate::app_shell::Shell;
-use crate::panels::RailSettingRow;
+use crate::panels::{RailSettingRow, rail_row_can_move};
 use crate::pickers::{self, FontPickerHandle, SchemePickerHandle};
 
 // --- the control map's rendering face ---
@@ -1720,7 +1720,7 @@ impl SettingsWindow {
                     cx,
                 )),
             )
-            .child(rail_sections(&rows, cx))
+            .child(rail_sections(&self.shell, &rows, cx))
             .into_any_element()
     }
 }
@@ -1744,7 +1744,7 @@ fn side_panel_card(cx: &App, hook: &'static str) -> gpui::Div {
 /// nothing stands behind is marked "not loaded"; a section the list
 /// leaves out is unticked and marked "hidden". With nothing to list,
 /// one muted line and no card.
-fn rail_sections(rows: &[RailSettingRow], cx: &App) -> gpui::AnyElement {
+fn rail_sections(shell: &Entity<Shell>, rows: &[RailSettingRow], cx: &App) -> gpui::AnyElement {
     if rows.is_empty() {
         return gpui::div()
             .min_w_0()
@@ -1770,7 +1770,7 @@ fn rail_sections(rows: &[RailSettingRow], cx: &App) -> gpui::AnyElement {
                     cell.border_b_1().border_color(cx.theme().border)
                 })
                 .debug_selector(move || hook.clone())
-                .child(rail_row(index, row, cx)),
+                .child(rail_row(shell, rows, row, index, cx)),
         );
     }
     v_flex()
@@ -1791,9 +1791,17 @@ fn rail_sections(rows: &[RailSettingRow], cx: &App) -> gpui::AnyElement {
 /// One row of the rail's section list: the rail's title over its
 /// address and mark in muted text, then the toggle and the move pair.
 /// The element ids carry the row's position, because two sections can
-/// share one address (a view whose id is a channel's address); the
-/// hooks carry the address, which is what a press hands back.
-fn rail_row(index: usize, row: &RailSettingRow, cx: &App) -> impl IntoElement {
+/// share one address (a view whose id is a channel's address). The
+/// presses carry the address, never the position: the list changes
+/// under the window, so a position can go stale between the render
+/// and the click.
+fn rail_row(
+    shell: &Entity<Shell>,
+    rows: &[RailSettingRow],
+    row: &RailSettingRow,
+    index: usize,
+    cx: &App,
+) -> impl IntoElement {
     let address = row.address.as_str();
     let shows_address = row.label != row.address;
     let mark = (!row.loaded)
@@ -1821,21 +1829,62 @@ fn rail_row(index: usize, row: &RailSettingRow, cx: &App) -> impl IntoElement {
         }
         text = text.child(marks);
     }
-    let up_hook = format!("settings-rail-up-{address}");
-    let down_hook = format!("settings-rail-down-{address}");
+    let toggle = Switch::new(("settings-rail-toggle", index))
+        .checked(row.ticked)
+        .on_click({
+            let shell = shell.clone();
+            let address = row.address.clone();
+            move |next: &bool, _window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.rail_section_toggle(&address, *next, cx);
+                });
+            }
+        });
     h_flex()
         .gap_3()
         .min_w_0()
         .child(text)
-        .child(Switch::new(("settings-rail-toggle", index)).checked(row.ticked))
-        .child(
-            small_button(("settings-rail-up", index), "Up", |_, _| {})
-                .debug_selector(move || up_hook.clone()),
-        )
-        .child(
-            small_button(("settings-rail-down", index), "Down", |_, _| {})
-                .debug_selector(move || down_hook.clone()),
-        )
+        .child(toggle)
+        .child(rail_row_button(
+            shell,
+            rows,
+            row,
+            index,
+            settings::ReorderDirection::Up,
+        ))
+        .child(rail_row_button(
+            shell,
+            rows,
+            row,
+            index,
+            settings::ReorderDirection::Down,
+        ))
+}
+
+/// One of a row's two move buttons, Up or Down (rail-settings spec):
+/// its press plans against the live rows by address, and it renders
+/// disabled when that press would write nothing.
+fn rail_row_button(
+    shell: &Entity<Shell>,
+    rows: &[RailSettingRow],
+    row: &RailSettingRow,
+    index: usize,
+    direction: settings::ReorderDirection,
+) -> Button {
+    let (word, id) = match direction {
+        settings::ReorderDirection::Up => ("Up", "settings-rail-up"),
+        settings::ReorderDirection::Down => ("Down", "settings-rail-down"),
+    };
+    let hook = format!("{id}-{}", row.address);
+    let address = row.address.clone();
+    let target = shell.clone();
+    small_button((id, index), word, move |_, cx| {
+        target.update(cx, |shell, cx| {
+            shell.rail_section_move(&address, direction, cx);
+        });
+    })
+    .disabled(!rail_row_can_move(rows, &row.address, direction))
+    .debug_selector(move || hook.clone())
 }
 
 /// The toggle keys' file state — the libcosmic `toggle_state`'s table
@@ -3525,6 +3574,35 @@ mod tests {
         assert_eq!(RAIL_EMPTY_LEAD, "No plugin has a side panel section yet.");
         assert_eq!(RAIL_NOT_LOADED_MARK, "not loaded");
         assert_eq!(RAIL_HIDDEN_MARK, "hidden");
+    }
+
+    /// The move buttons take their disabled state from the disabled
+    /// rule (rail-settings RT4), so a press that would write nothing
+    /// cannot be made. A disabled button shows nothing a render pin can
+    /// read, so the wiring is read from the source.
+    #[test]
+    fn the_rail_row_buttons_take_their_disabled_state_from_the_disabled_rule() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+                .expect("the window's source beside the crate root");
+        let start = source
+            .find("fn rail_row_button(")
+            .expect("the move button beside its doc");
+        let end = start
+            + source[start..]
+                .find("\n}\n")
+                .expect("the move button's closing brace");
+        let body = &source[start..end];
+        assert_eq!(
+            body.matches(".disabled(").count(),
+            1,
+            "one disabled state, on the button:\n{body}"
+        );
+        assert_eq!(
+            body.matches("rail_row_can_move(").count(),
+            1,
+            "the disabled state reads the rule:\n{body}"
+        );
     }
 
     /// A profile with a name and a command and nothing else.
