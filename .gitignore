@@ -15,3 +15,6 @@ docs/_site/
 
 # The standalone test seat build output (SI-3)
 carried/alacritty-terminal/target/
+
+# The extension gate's dev tool, installed from its lockfile (gnome-extension F11)
+/gnome-extension/node_modules/
