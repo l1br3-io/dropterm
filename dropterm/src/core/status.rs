@@ -29,7 +29,7 @@ pub const BAND_HEIGHT: f32 = 28.0;
 /// column match delegates to it instead of re-deriving the orders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strip {
-    /// The tab strip (`tab_bar::BAR_HEIGHT`).
+    /// The tab strip (the strip band, `panels::STRIP_BAND_HEIGHT`).
     Tabs,
     /// The status band ([`BAND_HEIGHT`]).
     StatusBand,

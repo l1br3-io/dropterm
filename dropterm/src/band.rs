@@ -65,7 +65,7 @@ type Measure<'a> = &'a dyn Fn(&str, f32) -> f32;
 
 /// Every chip's click: the chip's address, what it does, and the
 /// window and app the click landed in.
-type ChipPressFn = dyn Fn(&ChipKey, &ChipClick, &mut Window, &mut App);
+pub(crate) type ChipPressFn = dyn Fn(&ChipKey, &ChipClick, &mut Window, &mut App);
 
 /// A callback from the band to the shell, with the band's id: `A` is
 /// what the band reports.
@@ -360,6 +360,33 @@ pub(crate) fn band_menu_rows(edge: BandEdge) -> Vec<BandMenuRow> {
     ]
 }
 
+/// The text measurer the chips are sized with: one run in the band's
+/// font, laid at `size`.
+fn chip_measure(
+    font: gpui::Font,
+    fg: gpui::Hsla,
+    window: &Window,
+) -> impl Fn(&str, f32) -> f32 + use<> {
+    let text_system = window.text_system().clone();
+    move |text: &str, size: f32| -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: fg,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        text_system
+            .shape_line(text.to_owned().into(), px(size), &[run], None)
+            .width
+            .as_f32()
+    }
+}
+
 /// One chip as an element: the Kit Tag carrying the label, in a box
 /// the fit sized when it elided the chip; the small Tag carrying the
 /// badge; and the wrapper that takes the click and the hover, since
@@ -441,10 +468,6 @@ fn paint_chip(
 }
 
 impl gpui::RenderOnce for BandView {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one frame's whole paint: measure, fit, and one element per chip"
-    )]
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let Self {
             id,
@@ -462,25 +485,7 @@ impl gpui::RenderOnce for BandView {
             on_resize,
             on_menu_pick,
         } = self;
-        let text_system = window.text_system().clone();
-        let measure_font = font.clone();
-        let measure = move |text: &str, size: f32| -> f32 {
-            if text.is_empty() {
-                return 0.0;
-            }
-            let run = TextRun {
-                len: text.len(),
-                font: measure_font.clone(),
-                color: fg,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            text_system
-                .shape_line(text.to_owned().into(), px(size), &[run], None)
-                .width
-                .as_f32()
-        };
+        let measure = chip_measure(font.clone(), fg, window);
         // No Kit component lays "the longest chip elides first, then
         // chips drop from the end": the fit is the module's own, in
         // panels.rs.
@@ -488,11 +493,6 @@ impl gpui::RenderOnce for BandView {
             .iter()
             .map(|chip| chip_width(chip, copied.as_ref() == Some(&chip.key), &measure))
             .collect();
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a px height from a u32 memory: f32's mantissa is exact for any band height"
-        )]
-        let height = height_px as f32;
         let rows = fit_chips_leading(
             width - 2.0 * BAND_PAD,
             band_rows(height_px),
@@ -501,42 +501,7 @@ impl gpui::RenderOnce for BandView {
             |&width| width,
             drops_first,
         );
-        let band_id = id.clone();
-        // The root has no padding, so the recorder's overlay below is
-        // the band's own width. The rows live in a padded child,
-        // which keeps the handle its room at the band's edge.
-        let mut band = div()
-            .id(ElementId::Name(format!("band-{id}").into()))
-            .debug_selector(move || format!("band-{band_id}"))
-            .relative()
-            .w_full()
-            .h(px(height))
-            .flex_none()
-            .overflow_hidden()
-            .bg(strip)
-            .font(font.clone());
-        // The hairline always draws on the edge facing the pane: the
-        // band's top when it sits at the column's bottom, its bottom
-        // otherwise, the tab strip's own rule. The Kit's standalone
-        // resize handle hugs that same edge from inside, so the rows
-        // keep it its room there.
-        let hairline = gpui::Hsla {
-            a: tab_bar::BORDER_ALPHA,
-            ..fg
-        };
         let mut content = div().flex().flex_col().size_full();
-        let handle_edge = match edge {
-            BandEdge::Bottom => {
-                band = band.border_t(px(1.)).border_color(hairline);
-                content = content.pt(px(HANDLE_ROOM));
-                HandleEdge::Leading
-            }
-            BandEdge::Top => {
-                band = band.border_b(px(1.)).border_color(hairline);
-                content = content.pb(px(HANDLE_ROOM));
-                HandleEdge::Trailing
-            }
-        };
         for row in rows {
             let mut line = div()
                 .flex()
@@ -559,7 +524,222 @@ impl gpui::RenderOnce for BandView {
             }
             content = content.child(line);
         }
-        let band = band.child(content);
+        // The recorder: an overlay the band's own size. It writes the
+        // width it was laid at, and asks for one more frame only when
+        // that width moved since the frame before, so the next
+        // frame's fit reads the new width and then this stops. Asking
+        // whenever the fit's width differed would never stop: an
+        // update that redraws its windows would repaint, ask, and
+        // repaint again for as long as the reader lags a frame.
+        let content = content.child(
+            canvas(
+                move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                    let laid = f32::from(bounds.size.width);
+                    if laid > 0.0 && (laid - laid_width.replace(laid)).abs() > 0.5 {
+                        cx.refresh_windows();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+        BandFrame::new(
+            &id,
+            edge,
+            height_px,
+            strip,
+            fg,
+            font,
+            content.into_any_element(),
+        )
+        .callbacks(on_resize, on_menu_pick)
+    }
+}
+
+/// A plugin view's chip standing in the strip band (panel-bands
+/// decision 12): a view docked there lays its chips beside the tab
+/// rows, each at the width it is written. The strip is one row with
+/// no fit of its own, so a docked chip neither elides nor drops.
+#[derive(IntoElement)]
+pub(crate) struct DockedChip {
+    chip: ChipVm,
+    /// Whether the chip flashes its `✓`, the copy's confirm.
+    flashing: bool,
+    font: gpui::Font,
+    fg: gpui::Hsla,
+    on_press: Rc<ChipPressFn>,
+}
+
+impl DockedChip {
+    pub(crate) fn new(
+        chip: ChipVm,
+        flashing: bool,
+        font: gpui::Font,
+        fg: gpui::Hsla,
+        on_press: Rc<ChipPressFn>,
+    ) -> Self {
+        Self {
+            chip,
+            flashing,
+            font,
+            fg,
+            on_press,
+        }
+    }
+}
+
+impl gpui::RenderOnce for DockedChip {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let measure = chip_measure(self.font, self.fg, window);
+        let width = chip_width(&self.chip, self.flashing, &measure);
+        paint_chip(
+            &self.chip,
+            width,
+            false,
+            self.flashing,
+            &measure,
+            &self.on_press,
+        )
+    }
+}
+
+/// A band's frame (panel-bands): the root every band's content paints
+/// in. The hairline draws on the edge facing the pane, the Kit's
+/// resize handle rides that edge inside a lane no content lays in,
+/// and a right press anywhere opens the band's menu. The content is
+/// the band's own: the chips' rows, or the strip's section.
+#[derive(IntoElement)]
+pub(crate) struct BandFrame {
+    id: String,
+    edge: BandEdge,
+    height_px: u32,
+    strip: gpui::Hsla,
+    fg: gpui::Hsla,
+    font: gpui::Font,
+    content: AnyElement,
+    /// Every move of the handle's drag: the band's id and the height
+    /// the pointer's travel asks for, unclamped.
+    on_resize: BandFn<f32>,
+    /// A press on a row of the band's menu: the band's id and the
+    /// pick.
+    on_menu_pick: BandFn<BandMenuPick>,
+}
+
+impl BandFrame {
+    pub(crate) fn new(
+        id: &str,
+        edge: BandEdge,
+        height_px: u32,
+        strip: gpui::Hsla,
+        fg: gpui::Hsla,
+        font: gpui::Font,
+        content: AnyElement,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            edge,
+            height_px,
+            strip,
+            fg,
+            font,
+            content,
+            on_resize: Rc::new(|_, _, _, _: &mut gpui::App| {}),
+            on_menu_pick: Rc::new(|_, _, _, _: &mut gpui::App| {}),
+        }
+    }
+
+    /// Every move of the handle's drag, with the band's id and the
+    /// height the pointer's travel asks for, unclamped.
+    pub(crate) fn on_resize(
+        mut self,
+        on_resize: impl Fn(&str, f32, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_resize = Rc::new(on_resize);
+        self
+    }
+
+    /// A press on a row of the band's menu, with the band's id and
+    /// the pick.
+    pub(crate) fn on_menu_pick(
+        mut self,
+        on_menu_pick: impl Fn(&str, BandMenuPick, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu_pick = Rc::new(on_menu_pick);
+        self
+    }
+
+    /// Both callbacks as a band view holds them, shared.
+    pub(crate) fn callbacks(
+        mut self,
+        on_resize: BandFn<f32>,
+        on_menu_pick: BandFn<BandMenuPick>,
+    ) -> Self {
+        self.on_resize = on_resize;
+        self.on_menu_pick = on_menu_pick;
+        self
+    }
+}
+
+impl gpui::RenderOnce for BandFrame {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            edge,
+            height_px,
+            strip,
+            fg,
+            font,
+            content,
+            on_resize,
+            on_menu_pick,
+        } = self;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a px height from a u32 memory: f32's mantissa is exact for any band height"
+        )]
+        let height = height_px as f32;
+        let band_id = id.clone();
+        // The root has no padding, so an overlay the size of it (the
+        // chips' recorder) is the band's own width.
+        let mut band = div()
+            .id(ElementId::Name(format!("band-{id}").into()))
+            .debug_selector(move || format!("band-{band_id}"))
+            .relative()
+            .w_full()
+            .h(px(height))
+            .flex_none()
+            .overflow_hidden()
+            .bg(strip)
+            .font(font.clone());
+        // The hairline always draws on the edge facing the pane: the
+        // band's top when it sits at the column's bottom, its bottom
+        // otherwise, the tab strip's own rule. The Kit's standalone
+        // resize handle hugs that same edge from inside.
+        let hairline = gpui::Hsla {
+            a: tab_bar::BORDER_ALPHA,
+            ..fg
+        };
+        let handle_edge = match edge {
+            BandEdge::Bottom => {
+                band = band.border_t(px(1.)).border_color(hairline);
+                HandleEdge::Leading
+            }
+            BandEdge::Top => {
+                band = band.border_b(px(1.)).border_color(hairline);
+                HandleEdge::Trailing
+            }
+        };
+        // Every content lays inside the handle's lane (panel-bands
+        // decision 25): the Kit's handle rides the pane-facing edge
+        // from inside and takes the press there, so a chip or a tab
+        // row never lays under it.
+        let mut lane = div().flex().flex_col().size_full();
+        match edge {
+            BandEdge::Bottom => lane = lane.pt(px(HANDLE_ROOM)),
+            BandEdge::Top => lane = lane.pb(px(HANDLE_ROOM)),
+        }
+        let band = band.child(lane.child(content));
         // The handle's drag: the band's root hears the `BandDrag` the
         // handle carries, and each move reaches the shell with the
         // height the pointer's travel asks for. What a drag resizes is
@@ -601,26 +781,6 @@ impl gpui::RenderOnce for BandView {
                     },
                 ),
             );
-        // The recorder: an overlay the band's own size. It writes the
-        // width it was laid at, and asks for one more frame only when
-        // that width moved since the frame before, so the next
-        // frame's fit reads the new width and then this stops. Asking
-        // whenever the fit's width differed would never stop: an
-        // update that redraws its windows would repaint, ask, and
-        // repaint again for as long as the reader lags a frame.
-        let band = band.child(
-            canvas(
-                move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                    let laid = f32::from(bounds.size.width);
-                    if laid > 0.0 && (laid - laid_width.replace(laid)).abs() > 0.5 {
-                        cx.refresh_windows();
-                    }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
         // The band's menu hangs on the band's root, so a right press
         // anywhere in the band opens it; a chip takes no menu of its
         // own. Nothing here stands it down: a pick dismisses it, the

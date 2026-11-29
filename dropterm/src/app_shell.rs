@@ -34,7 +34,7 @@ use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
-use dropterm::core::status::{self, StatusInputs, Strip};
+use dropterm::core::status::{self, StatusInputs};
 use dropterm::core::surface_lifecycle::{
     SurfaceInputs, SurfaceMachine, SurfaceState, shown_keyboard_mode,
 };
@@ -4215,14 +4215,10 @@ impl Shell {
     /// input seeds from the tab's current title, selects its value,
     /// and takes the keyboard (the pane's cooperative claim defers);
     /// Enter commits, Escape cancels, a blur cancels (the reference
-    /// bar's own routing). Below the configured row floor
-    /// (`tab_bar_min_tabs`) there is no row to host the input: a
-    /// swallowed no-op (the reference rule).
+    /// bar's own routing). Below two tabs there is no row to host
+    /// the input (panel-bands ruling 23): a swallowed no-op.
     fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if !tab_bar::shows_tab_buttons(
-            self.tabs.records().len(),
-            usize::from(self.config.tab_bar_min_tabs),
-        ) {
+        if !crate::panels::strip_shows_chrome(self.tabs.records().len()) {
             return;
         }
         let Some(tab) = self.tabs.records().iter().find(|tab| tab.id == id) else {
@@ -4296,10 +4292,8 @@ impl Shell {
     /// tab-state pass.
     fn prune_rename(&mut self, cx: &mut Context<Self>) {
         let hosted = self.rename.as_ref().is_some_and(|edit| {
-            tab_bar::shows_tab_buttons(
-                self.tabs.records().len(),
-                usize::from(self.config.tab_bar_min_tabs),
-            ) && self.tabs.records().iter().any(|tab| tab.id == edit.tab)
+            crate::panels::strip_shows_chrome(self.tabs.records().len())
+                && self.tabs.records().iter().any(|tab| tab.id == edit.tab)
         });
         if !hosted {
             self.cancel_open_rename(cx);
@@ -5739,18 +5733,58 @@ impl Shell {
         );
     }
 
-    /// The bands that stand (panel-bands): a band with content, at
-    /// its edge. In the chips band the shell's own chips lead, then
-    /// its seated views' chips in registration order. The column
-    /// lays the bands in the status band's slot, and the probe paints
-    /// them as a root. A band's fit width is its own laid width as
-    /// its last frame recorded it; until a frame lands the window's
-    /// bounds stand in.
+    /// The bands the column lays (panel-bands): the set's bands that
+    /// stand, each at its resolved edge. A band stands on content:
+    /// the strip band by its own rule, two tabs or one docked view
+    /// (decision 2); the chips band on the shell's own chips or a
+    /// seated view (decision 8); every other band on a seated view.
+    /// A band the user hid stands in no list.
+    fn standing(
+        &self,
+        anchor: Edge,
+    ) -> Vec<(&crate::panels::BandContainer, crate::panels::BandEdge)> {
+        self.bands.standing(anchor, |id| self.band_stands(id))
+    }
+
+    /// Whether the band `id` has content to lay, the rule `standing`
+    /// reads: what stands is what the column builds an element for.
+    fn band_stands(&self, id: &str) -> bool {
+        let views = self.panel_rail.band_views(id);
+        if id == dropterm::core::plugins_manifest::SHELL_BAND_ID {
+            return crate::panels::strip_stands(self.tabs.records().len(), views.len());
+        }
+        !views.is_empty()
+            || (id == dropterm::core::plugins_manifest::CHIPS_BAND_ID && self.has_native_chips())
+    }
+
+    /// The chip flashing its `✓`, the copy's confirm, when it is one
+    /// of `chips`: a band paints the flash only on a chip it lays.
+    fn copied_among(&self, chips: &[ChipVm]) -> Option<ChipKey> {
+        self.chip_copied
+            .as_ref()
+            .filter(|(key, _)| chips.iter().any(|chip| chip.key == *key))
+            .map(|(key, _)| key.clone())
+    }
+
+    /// Whether the shell holds a chip of its own, so `native_chips`
+    /// lays one and the chips band stands on it (panel-bands decision
+    /// 8): a progress item, or a paste's refusal still in its window.
+    fn has_native_chips(&self) -> bool {
+        self.script_progress.is_some() || self.paste_refusal.is_some()
+    }
+
+    /// The standing bands' elements (panel-bands), in declaration
+    /// order, each under its band's id: the column's rows take theirs
+    /// by name. A chips band is the chips of the shell's own and of
+    /// its seated views in registration order; the strip band is the
+    /// band's frame around the tab section. A band's fit width is its
+    /// own laid width as its last frame recorded it; until a frame
+    /// lands the window's bounds stand in.
     fn standing_bands(
         &mut self,
         pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
+    ) -> Vec<(String, gpui::AnyElement)> {
         let colors = resolve_theme(&self.config, &self.user_schemes).colors;
         let (strip, fg) = tab_bar::strip_pair(pane_background);
         let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
@@ -5768,11 +5802,7 @@ impl Shell {
         // plugin view answers.
         let mut own = self.native_chips(attention, fg);
         let standing: Vec<(String, crate::panels::BandEdge, u32)> = self
-            .bands
-            .standing(anchor, |band| {
-                !own.is_empty() && band == dropterm::core::plugins_manifest::CHIPS_BAND_ID
-                    || !self.panel_rail.band_views(band).is_empty()
-            })
+            .standing(anchor)
             .into_iter()
             .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
             .collect();
@@ -5787,6 +5817,32 @@ impl Shell {
         standing
             .into_iter()
             .map(|(id, edge, height_px)| {
+                // The band's controls, the same for every band: the
+                // handle's drag and the menu's picks.
+                let shell_for_resize = shell.clone();
+                let on_resize = move |id: &str, height: f32, _window: &mut Window, cx: &mut App| {
+                    shell_for_resize.update(cx, |shell, cx| shell.band_resized(id, height, cx));
+                };
+                let shell_for_menu = shell.clone();
+                let on_menu_pick =
+                    move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
+                        Self::band_menu_pick(&shell_for_menu, id, pick, cx);
+                    };
+                if id == dropterm::core::plugins_manifest::SHELL_BAND_ID {
+                    let section = self.strip_section(strip, fg, &engine, &palette, cx);
+                    let frame = crate::band::BandFrame::new(
+                        &id,
+                        edge,
+                        height_px,
+                        strip,
+                        fg,
+                        self.band_font.clone(),
+                        section,
+                    )
+                    .on_resize(on_resize)
+                    .on_menu_pick(on_menu_pick);
+                    return (id, frame.into_any_element());
+                }
                 // The shell's own chips lead the chips band, and are
                 // the chips that drop first (panel-bands decision 8).
                 let (chips, drops_first) = if id == dropterm::core::plugins_manifest::CHIPS_BAND_ID
@@ -5808,15 +5864,9 @@ impl Shell {
                 } else {
                     window_width
                 };
-                let copied = self
-                    .chip_copied
-                    .as_ref()
-                    .filter(|(key, _)| chips.iter().any(|chip| chip.key == *key))
-                    .map(|(key, _)| key.clone());
-                let shell = shell.clone();
-                let shell_for_menu = shell.clone();
+                let copied = self.copied_among(&chips);
                 let shell_for_press = shell.clone();
-                BandView::new(
+                let band = BandView::new(
                     &id,
                     edge,
                     height_px,
@@ -5829,18 +5879,56 @@ impl Shell {
                 )
                 .copied(copied)
                 .drops_first(drops_first)
-                .on_resize(move |id, height, _window, cx| {
-                    shell.update(cx, |shell, cx| shell.band_resized(id, height, cx));
-                })
-                .on_menu_pick(move |id, pick, _window, cx| {
-                    Self::band_menu_pick(&shell_for_menu, id, pick, cx);
-                })
+                .on_resize(on_resize)
+                .on_menu_pick(on_menu_pick)
                 .on_press(move |key, click, _window, cx| {
                     shell_for_press.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
-                })
-                .into_any_element()
+                });
+                (id, band.into_any_element())
             })
             .collect()
+    }
+
+    /// The strip band's section (panel-bands decision 12): the tab
+    /// strip, with the chips of the views docked in the band in its
+    /// slot after the last tab row. The band's frame around it is the
+    /// caller's: the section owns its rows alone.
+    fn strip_section(
+        &self,
+        strip: gpui::Hsla,
+        fg: gpui::Hsla,
+        engine: &dropterm::core::style_engine::StyleSet,
+        palette: &crate::band::ScriptPalette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let chips = self.band_chips(
+            dropterm::core::plugins_manifest::SHELL_BAND_ID,
+            engine,
+            palette,
+            fg,
+        );
+        let copied = self.copied_among(&chips);
+        let shell_for_press = cx.entity();
+        let on_press: Rc<crate::band::ChipPressFn> = Rc::new(move |key, click, _window, cx| {
+            shell_for_press.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
+        });
+        let docked: Vec<gpui::AnyElement> = chips
+            .into_iter()
+            .map(|chip| {
+                let flashing = copied.as_ref() == Some(&chip.key);
+                crate::band::DockedChip::new(
+                    chip,
+                    flashing,
+                    self.band_font.clone(),
+                    fg,
+                    Rc::clone(&on_press),
+                )
+                .into_any_element()
+            })
+            .collect();
+        self.tab_strip(cx, strip, fg)
+            .docked(docked)
+            .into_any_element()
     }
 
     /// The shell's own chips (panel-bands decision 8): the progress
@@ -7029,7 +7117,6 @@ impl Shell {
     fn tab_strip(
         &self,
         cx: &mut Context<Self>,
-        at_bottom: bool,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
     ) -> tab_bar::TabBarView {
@@ -7043,9 +7130,6 @@ impl Shell {
         let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
-            .show_border(self.config.tab_bar_border)
-            .min_tabs(usize::from(self.config.tab_bar_min_tabs))
-            .at_bottom(at_bottom)
             .on_select({
                 let shell = shell.clone();
                 move |id, _window, cx: &mut App| {
@@ -7643,44 +7727,66 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The column's children, top to bottom (panel-bands decision 4):
+    /// the top rows above the pane and the bottom rows under it, each
+    /// row taking its own band's element and the strip row the
+    /// strip's. Every row's band stands among `bands`: both read one
+    /// stand rule.
+    fn column_children(
+        rows: &crate::panels::ColumnRows,
+        pane: gpui::AnyElement,
+        mut bands: Vec<(String, gpui::AnyElement)>,
+    ) -> Vec<gpui::AnyElement> {
+        let mut children = Vec::with_capacity(rows.top.len() + rows.bottom.len() + 1);
+        for row in &rows.top {
+            children.push(Self::take_band(&mut bands, row));
+        }
+        children.push(pane);
+        for row in &rows.bottom {
+            children.push(Self::take_band(&mut bands, row));
+        }
+        children
+    }
+
+    /// The element of the band one column `row` names, taken out of
+    /// the standing `bands`: a row's element is laid once.
+    fn take_band(
+        bands: &mut Vec<(String, gpui::AnyElement)>,
+        row: &crate::panels::ColumnRow,
+    ) -> gpui::AnyElement {
+        let id = match row {
+            crate::panels::ColumnRow::Strip => dropterm::core::plugins_manifest::SHELL_BAND_ID,
+            crate::panels::ColumnRow::Band(id) => id.as_str(),
+        };
+        let at = bands
+            .iter()
+            .position(|(band, _)| band == id)
+            .unwrap_or_else(|| {
+                panic!("the band `{id}` stands in the column but no element was built for it")
+            });
+        bands.swap_remove(at).1
+    }
+
     fn sliding_band(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        // The drawer's content is the strip plus the active pane
-        // (gpui-tabs Task 1): the strip at the config's side of the
-        // surface, the pane yielding the strip's height — and the
-        // same slide translation carries the whole column.
-        let at_bottom = tab_bar::bar_at_bottom(self.inputs.geometry.edge, self.config.tab_position);
+        // The drawer's content is the column: the active pane, the
+        // strip band beside it, and the other bands beyond (panel-
+        // bands decision 4) — and the same slide translation carries
+        // the whole column.
         let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
             [alacritty_terminal::vte::ansi::NamedColor::Background];
-        let (strip, fg) = tab_bar::strip_pair(pane_background);
+        let (strip, _) = tab_bar::strip_pair(pane_background);
         let Some(pane) = self.active_pane() else {
             return div().size_full().into_any_element();
         };
-        let bar = self.tab_strip(cx, at_bottom, strip, fg).into_any_element();
         let pane_area = self.pane_area(pane, cx);
-
-        // The column through core's own stacking rule (gpui-status
-        // Task 1, plus the pin ruling): the status band's slot is the
-        // one adjacent to the grab bar under `Auto`, the
-        // free-edge-most slot, and it yields one slot inward when a
-        // `Top`/`Bottom` pin claims the grab side. This drawer has no
-        // grab bar element (the layer surface's edges are its own),
-        // so the bands take that slot directly.
-        let mut bar = Some(bar);
-        let mut pane_area = Some(pane_area);
-        // The bands that stand (panel-bands) take the status band's
-        // slot: each stands by its own content.
-        let mut bands = self.standing_bands(pane_background, cx);
-        let mut children: Vec<gpui::AnyElement> = Vec::new();
-        for strip in status::column_stacking(self.inputs.geometry.edge, self.config.tab_position) {
-            match strip {
-                Strip::Tabs => children.extend(bar.take()),
-                Strip::Terminal => children.extend(pane_area.take()),
-                Strip::StatusBand => {
-                    children.append(&mut bands);
-                }
-                Strip::GrabBar => {}
-            }
-        }
+        // The column's rows are read from the band state before the
+        // bands' elements are built: a row names what stands, and
+        // takes the element built for it. This drawer has no grab bar
+        // element (the layer surface's edges are its own), so the
+        // bands take the slot beside the pane directly.
+        let rows = crate::panels::column_rows(&self.standing(self.inputs.geometry.edge));
+        let bands = self.standing_bands(pane_background, cx);
+        let mut children = Self::column_children(&rows, pane_area, bands);
         // The drag edge (the grab bar's port, sr-2's funnel fed real
         // input): a thin grab strip at the drawer's free edge, the
         // press arming the machine's drag; the live move and release
@@ -8497,23 +8603,17 @@ fn boot_tab_fleet(
             panes.insert(id, pane);
         }
     }
+    // The strip band's edge is the band set's own state, read at the
+    // lay, so the boot line says none: it names the tabs alone.
     println!(
-        "dropterm: tab bar: {} tab(s) ([{}]), strip at {} (tab_position {}, edge {:?}), \
-         border {}",
+        "dropterm: tab bar: {} tab(s) ([{}]), edge {:?}",
         tabs.records().len(),
         tabs.records()
             .iter()
             .map(|tab| tab.title.as_str())
             .collect::<Vec<_>>()
             .join(", "),
-        if tab_bar::bar_at_bottom(edge, config.tab_position) {
-            "bottom"
-        } else {
-            "top"
-        },
-        config.tab_position,
         edge,
-        if config.tab_bar_border { "on" } else { "off" },
     );
     Some(TabFleet {
         tabs,
@@ -13724,12 +13824,27 @@ deploy:line('deploy started')";
         .expect("the manifest");
     }
 
-    /// The shell's bands as they stand for a shown drop-down with
-    /// every band seated: `(id, edge, height)`.
-    fn standing_bands(shell: &Shell) -> Vec<(String, crate::panels::BandEdge, u32)> {
+    /// The bands the shell lays for a shown drop-down with every
+    /// view's answer landed, at `anchor`: `(id, edge, height)`, read
+    /// through the shell's own stand rule, the strip band's included.
+    fn standing_bands(shell: &Shell, anchor: Edge) -> Vec<(String, crate::panels::BandEdge, u32)> {
+        shell
+            .standing(anchor)
+            .into_iter()
+            .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
+            .collect()
+    }
+
+    /// The scan's bands the set holds, hidden ones left out, as
+    /// `(id, edge, height)`: what a file or a rescan made of the
+    /// declarations, whatever stands. The strip band, the set's own,
+    /// is left out: it has its own pins.
+    fn held_bands(shell: &Shell) -> Vec<(String, crate::panels::BandEdge, u32)> {
         shell
             .bands
-            .standing(dropterm::core::config::Edge::Top, |_| true)
+            .standing(Edge::Top, |id| {
+                id != dropterm::core::plugins_manifest::SHELL_BAND_ID
+            })
             .into_iter()
             .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
             .collect()
@@ -13766,7 +13881,7 @@ deploy:line('deploy started')";
         .expect("the state file");
         keep_scratch(dir);
         let shell = shell_over_plugins_with_state(plugins, &state, cx);
-        let standing = cx.update(|cx| standing_bands(shell.read(cx)));
+        let standing = cx.update(|cx| held_bands(shell.read(cx)));
         assert_eq!(
             standing
                 .iter()
@@ -13815,7 +13930,7 @@ deploy:line('deploy started')";
         )
         .expect("the edited manifest");
         cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
-        let standing = cx.update(|cx| standing_bands(shell.read(cx)));
+        let standing = cx.update(|cx| held_bands(shell.read(cx)));
         assert_eq!(
             standing
                 .iter()
@@ -14256,7 +14371,7 @@ deploy:line('deploy started')";
             let column = div()
                 .size_full()
                 .debug_selector(|| "probe-column".to_owned())
-                .children(bands);
+                .children(bands.into_iter().map(|(_, band)| band));
             let column: gpui::AnyElement = match self.column {
                 Some(width) => div().w(px(width)).child(column).into_any_element(),
                 None => column.into_any_element(),
@@ -14605,10 +14720,11 @@ deploy:line('deploy started')";
         );
     }
 
-    /// Over the boot host the chips band stands at the free edge with
-    /// the core chips under their own selectors in the script's order,
-    /// the activity chip absent without a mark, and a fresh tab reads
-    /// `Terminal 1` (panel-bands).
+    /// A first launch, headless (panel-bands, the spec's success
+    /// criterion 2): over the boot host the chips band stands at the
+    /// free edge with the core chips under their own selectors in the
+    /// script's order, no strip stands at one tab, the activity chip
+    /// is absent without a mark, and a fresh tab reads `Terminal 1`.
     #[gpui::test]
     fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -14618,19 +14734,15 @@ deploy:line('deploy started')";
                 shell.tabs.spawn(false);
             });
         });
-        let standing: Vec<(String, crate::panels::BandEdge)> = cx.update(|cx| {
-            shell
-                .read(cx)
-                .bands
-                .standing(Edge::Top, |_| true)
-                .into_iter()
-                .map(|(band, edge)| (band.id.clone(), edge))
-                .collect()
-        });
+        let standing: Vec<(String, crate::panels::BandEdge)> = cx
+            .update(|cx| standing_bands(shell.read(cx), Edge::Top))
+            .into_iter()
+            .map(|(id, edge, _)| (id, edge))
+            .collect();
         assert_eq!(
             standing,
             [("chips".to_owned(), crate::panels::BandEdge::Bottom)],
-            "the free edge of a top-anchored drawer"
+            "the free edge of a top-anchored drawer, and no strip at one tab"
         );
         assert_eq!(
             cx.update(|cx| { shell.read(cx).tabs.records()[0].title.clone() }),
@@ -14638,6 +14750,12 @@ deploy:line('deploy started')";
             "a tab no plugin has named"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
+        for selector in ["band-tab-strip", "strip-plus", "strip-gear"] {
+            assert!(
+                visual.debug_bounds(selector).is_none(),
+                "one tab: no strip band, no `+`, no gear (ruling 23): {selector}"
+            );
+        }
         let band = visual.debug_bounds("band-chips").expect("the band painted");
         let mut right_edge = band.origin.x;
         for selector in CORE_CHIP_SELECTORS {
@@ -14895,15 +15013,11 @@ deploy:line('deploy started')";
             (DeclaredEdge::Top, false, 44),
             "moved, taller, and shown: as it was left"
         );
-        let standing: Vec<String> = cx.update(|cx| {
-            fresh
-                .read(cx)
-                .bands
-                .standing(Edge::Top, |_| true)
-                .into_iter()
-                .map(|(band, _)| band.id.clone())
-                .collect()
-        });
+        let standing: Vec<String> = cx
+            .update(|cx| standing_bands(fresh.read(cx), Edge::Top))
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
         assert_eq!(standing, ["chips"], "a band at the top edge still stands");
     }
 
@@ -14955,7 +15069,7 @@ deploy:line('deploy started')";
         let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
         let mut visual = draw_band_probe(&shell, None, cx);
         let band = visual.debug_bounds("band-chips").expect("the band painted");
-        let standing = cx.update(|cx| standing_bands(shell.read(cx)));
+        let standing = cx.update(|cx| standing_bands(shell.read(cx), Edge::Top));
         let (_, edge, height) = standing[0];
         // The handle hugs the band's pane-facing edge: its top for a
         // band at the column's bottom, its bottom for one at the top,
@@ -15143,6 +15257,877 @@ deploy:line('deploy started')";
 
     use dropterm::core::palette::{Command, Section, Verb};
     use dropterm::core::plugins_manifest::CHIPS_BAND_ID;
+    use dropterm::core::plugins_manifest::SHELL_BAND_ID;
+    // --- the strip band in the shell (panel-bands, PB12) ---
+
+    /// A paneless Shell over no plugin, with `tabs` tab records: the
+    /// strip band's own stand rule with nothing docked in it, and no
+    /// other band to stand.
+    fn shell_with_tabs(cx: &mut gpui::TestAppContext, tag: &str, tabs: usize) -> Entity<Shell> {
+        let dir = ScratchDir::new(tag);
+        std::fs::create_dir_all(dir.0.join("plugins")).expect("the plugins dir");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                for _ in 0..tabs {
+                    shell.tabs.spawn(false);
+                }
+            });
+        });
+        shell
+    }
+
+    /// A Shell over one plugin that seats in the strip band the view
+    /// `docked`, whose answer is one plain press chip: a plugin's
+    /// view docked beside the tab rows (panel-bands decision 12).
+    /// Drained until the view's answer lands.
+    fn shell_with_a_docked_view(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        let dir = ScratchDir::new(tag);
+        let plugin = dir.0.join("plugins").join("toolkit");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{ "activation": ["on_startup"] }"#,
+        )
+        .expect("the manifest");
+        let script = [
+            "local d = require('dropterm')",
+            "d.panel_view('docked', { container = 'tab-strip', title = 'Docked' }, function()",
+            "  return { rows = { { chip = 'doc', text = 'main.rs', tip = 'The docked view' } } }",
+            "end)",
+        ]
+        .join("\n")
+            + &format!("\nd.output('{OUTPUT_SENTINEL}')");
+        std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
+        let shell =
+            shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 1),
+            "the registry's report lands: the docked view"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_rail.has_content("docked")),
+            "the view answers the ask"
+        );
+        shell
+    }
+
+    /// Close a probe window over a shell's bands, so the next one
+    /// over the same shell is the only one: two at once fight over a
+    /// recorder cell and repaint without end.
+    fn close_probe(mut visual: gpui::VisualTestContext) {
+        visual.update(|window, _cx| window.remove_window());
+    }
+
+    /// A painted selector's bounds.
+    fn bounds_of(
+        visual: &mut gpui::VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"))
+    }
+
+    /// Set the drawer's anchor the column resolves its edges
+    /// against.
+    fn set_anchor(shell: &Entity<Shell>, anchor: Edge, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.inputs.geometry.edge = anchor);
+        });
+    }
+
+    /// The column the shell would lay at `anchor`, top to bottom:
+    /// each row's name, `strip` for the strip band, and `pane` where
+    /// the pane stands.
+    fn column_of(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        anchor: Edge,
+    ) -> Vec<String> {
+        cx.update(|cx| {
+            let rows = crate::panels::column_rows(&shell.read(cx).standing(anchor));
+            let name = |row: &crate::panels::ColumnRow| match row {
+                crate::panels::ColumnRow::Strip => "strip".to_owned(),
+                crate::panels::ColumnRow::Band(id) => id.clone(),
+            };
+            let mut names: Vec<String> = rows.top.iter().map(name).collect();
+            names.push("pane".to_owned());
+            names.extend(rows.bottom.iter().map(name));
+            names
+        })
+    }
+
+    /// The strip band's stand rule in the shell (panel-bands decision
+    /// 2 and ruling 23): one tab and nothing docked lays no strip, and
+    /// no `+` or gear with it; the second tab stands the band with its
+    /// two rows, the `+`, and the gear; closing back to one tab lays
+    /// none again.
+    #[gpui::test]
+    fn a_second_tab_stands_the_strip_band_and_closing_back_to_one_tab_lays_none(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "strip-stand", 1);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        for selector in [
+            "band-tab-strip",
+            "strip-section",
+            "tab-row-0",
+            "strip-plus",
+            "strip-gear",
+        ] {
+            assert!(
+                visual.debug_bounds(selector).is_none(),
+                "one tab: {selector} lays nothing"
+            );
+        }
+        close_probe(visual);
+        assert_eq!(
+            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
+            Vec::<(String, crate::panels::BandEdge, u32)>::new(),
+            "one tab and nothing docked: no band stands"
+        );
+
+        // The second tab.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
+        assert_eq!(
+            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
+            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            "the second tab stands the strip band at the free edge, at its default height"
+        );
+        let mut visual = draw_band_probe(&shell, None, cx);
+        for selector in [
+            "band-tab-strip",
+            "strip-section",
+            "tab-row-0",
+            "tab-row-1",
+            "strip-plus",
+            "strip-gear",
+        ] {
+            assert!(
+                visual.debug_bounds(selector).is_some(),
+                "two tabs: {selector} paints"
+            );
+        }
+        close_probe(visual);
+
+        // Back to one tab.
+        let first = cx.update(|cx| shell.read(cx).tabs.records()[0].id);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.close(first)));
+        let mut visual = draw_band_probe(&shell, None, cx);
+        for selector in [
+            "band-tab-strip",
+            "strip-section",
+            "tab-row-1",
+            "strip-plus",
+            "strip-gear",
+        ] {
+            assert!(
+                visual.debug_bounds(selector).is_none(),
+                "back at one tab: {selector} lays nothing"
+            );
+        }
+    }
+
+    /// One tab and a docked view stands the strip band with the view
+    /// alone (panel-bands decision 12 and ruling 23): the view's chip
+    /// paints in the band, and no tab row, `+`, or gear does.
+    #[gpui::test]
+    fn one_tab_and_a_docked_view_stands_the_strip_band_with_the_view_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_docked_view(cx, "strip-docked-one");
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
+        assert_eq!(
+            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
+            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            "a docked view stands the band at one tab"
+        );
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("band-tab-strip").is_some(),
+            "the strip band paints"
+        );
+        assert!(
+            visual.debug_bounds("strip-section").is_some(),
+            "in the strip's own section, not a chips band under its id"
+        );
+        assert!(
+            visual.debug_bounds("strip-docked").is_some(),
+            "the section's slot for the docked views stands"
+        );
+        assert!(
+            visual.debug_bounds("band-chip-docked-doc").is_some(),
+            "the docked view's chip stands in the band"
+        );
+        for selector in ["tab-row-0", "strip-plus", "strip-gear"] {
+            assert!(
+                visual.debug_bounds(selector).is_none(),
+                "the view alone: {selector} lays nothing at one tab"
+            );
+        }
+    }
+
+    /// A docked view's chip lays after the last tab row and before
+    /// the `+` beside two tabs (panel-bands open question 14).
+    #[gpui::test]
+    fn a_docked_view_s_chip_lays_after_the_last_tab_row_and_before_the_plus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_docked_view(cx, "strip-docked-two");
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let row = bounds_of(&mut visual, "tab-row-1");
+        let chip = bounds_of(&mut visual, "band-chip-docked-doc");
+        let plus = bounds_of(&mut visual, "strip-plus");
+        assert!(
+            row.origin.x + row.size.width <= chip.origin.x
+                && chip.origin.x + chip.size.width <= plus.origin.x,
+            "the last row, then the docked chip, then the `+`: {row:?} {chip:?} {plus:?}"
+        );
+    }
+
+    /// The shell's column keeps today's order on both anchors and
+    /// both band edges (panel-bands decision 4), read through the
+    /// shell's own stand rule: at one tab the strip lays no row; from
+    /// the second, all free is `(Top, Auto)`, the pane then the strip
+    /// then the bands, and its mirror on a bottom anchor; a band the
+    /// user moved takes its edge over the anchor's, and a hidden
+    /// strip lays no row.
+    #[gpui::test]
+    fn the_shell_s_column_keeps_today_s_order_on_both_anchors_and_band_edges(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let free = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        let (_dir, state) = band_state_scratch("strip-column");
+        std::fs::write(
+            &state,
+            crate::panels::PanelsFile {
+                version: crate::panels::PANELS_VERSION,
+                bands: std::collections::BTreeMap::from([(
+                    "chips".to_owned(),
+                    crate::panels::BandState {
+                        edge: DeclaredEdge::Top,
+                        hidden: false,
+                        height_px: 28,
+                    },
+                )]),
+            }
+            .encode(),
+        )
+        .expect("the state file");
+        let pinned = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        for shell in [&free, &pinned] {
+            cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
+        }
+        // One tab: the strip lays no row, and the bands keep theirs.
+        assert_eq!(
+            column_of(&free, cx, Edge::Top),
+            ["pane", "chips"],
+            "one tab: the pane, then the bands"
+        );
+        assert_eq!(
+            column_of(&pinned, cx, Edge::Top),
+            ["chips", "pane"],
+            "one tab: a moved band keeps its edge"
+        );
+        for shell in [&free, &pinned] {
+            cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
+        }
+        // Today's default, the pinned case: all bands free.
+        assert_eq!(
+            column_of(&free, cx, Edge::Top),
+            ["pane", "strip", "chips"],
+            "(Top, Auto): the pane, the strip beside it, the bands beyond"
+        );
+        set_anchor(&free, Edge::Bottom, cx);
+        assert_eq!(
+            column_of(&free, cx, Edge::Bottom),
+            ["chips", "strip", "pane"],
+            "(Bottom, Auto): the bands, the strip, the pane"
+        );
+        // The chips band moved to the top edge: the anchor's flip
+        // moves the free strip alone.
+        set_anchor(&pinned, Edge::Top, cx);
+        assert_eq!(
+            column_of(&pinned, cx, Edge::Top),
+            ["chips", "pane", "strip"],
+            "a moved band keeps its edge over the free one"
+        );
+        cx.update(|cx| {
+            pinned.update(cx, |shell, _| {
+                shell
+                    .bands
+                    .get_mut(SHELL_BAND_ID)
+                    .expect("the strip band")
+                    .move_to(crate::panels::BandEdge::Top);
+            });
+        });
+        assert_eq!(
+            column_of(&pinned, cx, Edge::Top),
+            ["chips", "strip", "pane"],
+            "the strip moved to the top edge lays nearest the pane, the first declared above it"
+        );
+        // The strip hidden: no row, and the other band keeps its slot.
+        cx.update(|cx| {
+            pinned.update(cx, |shell, _| {
+                shell
+                    .bands
+                    .get_mut(SHELL_BAND_ID)
+                    .expect("the strip band")
+                    .hide();
+            });
+        });
+        assert_eq!(
+            column_of(&pinned, cx, Edge::Top),
+            ["chips", "pane"],
+            "a hidden strip lays no row"
+        );
+    }
+
+    /// A window root that composes the column around marker rows on
+    /// every render: elements are laid once, so a host that kept them
+    /// would paint a frame of nothing after the first.
+    struct ColumnHost {
+        rows: crate::panels::ColumnRows,
+    }
+
+    impl gpui::Render for ColumnHost {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            // The elements stand in no row's order: a composer that
+            // took the i-th element for the i-th row would lay the
+            // wrong bands.
+            let marker = |name: &'static str| {
+                div()
+                    .h(px(10.))
+                    .flex_none()
+                    .debug_selector(move || name.to_owned())
+                    .into_any_element()
+            };
+            let bands = Vec::from([
+                ("build".to_owned(), marker("row-build")),
+                ("tab-strip".to_owned(), marker("row-strip")),
+                ("chips".to_owned(), marker("row-chips")),
+                ("logs".to_owned(), marker("row-logs")),
+            ]);
+            let pane = div()
+                .h(px(100.))
+                .debug_selector(|| "pane".to_owned())
+                .into_any_element();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(Shell::column_children(&self.rows, pane, bands))
+        }
+    }
+
+    /// A band's height and edge as the shell lays it, read through
+    /// the shell's own stand rule: `None` when it stands no row.
+    fn laid_band(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        id: &str,
+    ) -> Option<(crate::panels::BandEdge, u32)> {
+        cx.update(|cx| {
+            standing_bands(shell.read(cx), Edge::Top)
+                .into_iter()
+                .find(|(band, _, _)| band == id)
+                .map(|(_, edge, height)| (edge, height))
+        })
+    }
+
+    /// The strip band's written entry, `None` while no file stands.
+    fn written_strip(state: &std::path::Path) -> Option<crate::panels::BandState> {
+        let text = std::fs::read_to_string(state).ok()?;
+        let mut file = crate::panels::PanelsFile::parse(&text).expect("the file parses");
+        file.bands.remove(SHELL_BAND_ID)
+    }
+
+    /// Whether `inner` lays inside `band` and clear of the lane the
+    /// frame keeps for its handle at the pane-facing edge: under the
+    /// lane for a band below the pane, above it for a band above.
+    fn clear_of_the_lane(
+        band: gpui::Bounds<gpui::Pixels>,
+        inner: gpui::Bounds<gpui::Pixels>,
+        edge: crate::panels::BandEdge,
+    ) -> bool {
+        let lane = px(crate::band::HANDLE_ROOM);
+        let (top, bottom) = (band.origin.y, band.origin.y + band.size.height);
+        let (inner_top, inner_bottom) = (inner.origin.y, inner.origin.y + inner.size.height);
+        match edge {
+            crate::panels::BandEdge::Bottom => inner_top >= top + lane && inner_bottom <= bottom,
+            crate::panels::BandEdge::Top => inner_top >= top && inner_bottom <= bottom - lane,
+        }
+    }
+
+    /// The strip band's handle is the band's own (panel-bands decision
+    /// 15): a drag on it reaches the shell and resizes the strip band
+    /// there, and no write lands inside the debounce.
+    #[gpui::test]
+    fn a_drag_on_the_strip_band_s_handle_resizes_it_in_the_shell(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let state = absent_panels_state();
+        let shell = shell_with_tabs(cx, "strip-drag", 2);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let band = bounds_of(&mut visual, "band-tab-strip");
+        let (edge, height) = laid_band(&shell, cx, SHELL_BAND_ID).expect("the strip stands");
+        // The handle hugs the band's pane-facing edge: its top for a
+        // band below the pane, its bottom for one above. The handle is
+        // the boundary with the pane, so the pointer grows the band by
+        // travelling toward the pane's far side.
+        let handle_at_bottom = edge == crate::panels::BandEdge::Top;
+        let y = if handle_at_bottom {
+            band.origin.y + band.size.height - px(2.)
+        } else {
+            band.origin.y + px(2.)
+        };
+        let press = gpui::Point {
+            x: band.origin.x + px(100.),
+            y,
+        };
+        let way = if handle_at_bottom { 1.0_f32 } else { -1.0 };
+        visual.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        for travel in [30.0_f32, 60.0] {
+            let to = gpui::Point {
+                x: press.x,
+                y: press.y + px(way * travel),
+            };
+            visual.simulate_mouse_move(
+                to,
+                Some(gpui::MouseButton::Left),
+                gpui::Modifiers::default(),
+            );
+            draw_a_frame(&mut visual);
+        }
+        visual.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            laid_band(&shell, cx, SHELL_BAND_ID),
+            Some((edge, height + 30)),
+            "the strip band's height grown by the travel past the move that began the drag"
+        );
+        assert!(!state.exists(), "a drag's moves wait for the debounce");
+    }
+
+    /// The strip band is under the user's control like every band
+    /// (panel-bands decision 5): its menu's move and hide, and its
+    /// palette row's toggle, each change the band and reach the state
+    /// file, never the config.
+    #[gpui::test]
+    fn the_strip_band_s_menu_and_palette_row_move_hide_and_show_it_through_the_state_file(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("strip-controls");
+        let plugin_dir = ScratchDir::new("strip-controls-plugins");
+        std::fs::create_dir_all(plugin_dir.0.join("plugins")).expect("the plugins dir");
+        let shell = shell_over_plugins_with_state(plugin_dir.0.join("plugins"), &state, cx);
+        keep_scratch(plugin_dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.tabs.spawn(false);
+                shell.tabs.spawn(false);
+            });
+        });
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+
+        // The menu's move: the strip takes the top edge.
+        cx.update(|cx| Shell::band_menu_pick(&shell, SHELL_BAND_ID, BandMenuPick::MoveToTop, cx));
+        pump_bands(&shell, cx);
+        assert_eq!(
+            laid_band(&shell, cx, SHELL_BAND_ID),
+            Some((crate::panels::BandEdge::Top, 32)),
+            "moved above the pane"
+        );
+        assert_eq!(
+            written_strip(&state),
+            Some(crate::panels::BandState {
+                edge: dropterm::core::plugins_manifest::DeclaredEdge::Top,
+                hidden: false,
+                height_px: 32,
+            }),
+            "the move is written"
+        );
+
+        // The menu's hide: the strip lays no row, and its entry says so.
+        cx.update(|cx| Shell::band_menu_pick(&shell, SHELL_BAND_ID, BandMenuPick::Hide, cx));
+        pump_bands(&shell, cx);
+        assert_eq!(laid_band(&shell, cx, SHELL_BAND_ID), None, "hidden");
+        assert_eq!(
+            written_strip(&state).map(|entry| entry.hidden),
+            Some(true),
+            "the hide is written"
+        );
+
+        // Its palette row brings it back, as it was left.
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_band(SHELL_BAND_ID, cx)));
+        pump_bands(&shell, cx);
+        assert_eq!(
+            laid_band(&shell, cx, SHELL_BAND_ID),
+            Some((crate::panels::BandEdge::Top, 32)),
+            "shown again, where it was left"
+        );
+        assert_eq!(
+            written_strip(&state),
+            Some(crate::panels::BandState {
+                edge: dropterm::core::plugins_manifest::DeclaredEdge::Top,
+                hidden: false,
+                height_px: 32,
+            }),
+            "the show is written"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.clone()),
+            config,
+            "never the config"
+        );
+    }
+
+    /// No content lays under the handle (panel-bands decision 25): a
+    /// band's chips and the strip's tab rows stay clear of the lane
+    /// the frame keeps at the pane-facing edge, on both band edges. A
+    /// chip or a row under the lane would hand its press to a resize.
+    #[gpui::test]
+    fn chips_and_tab_rows_lay_clear_of_the_handle_s_lane_on_both_band_edges(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.tabs.spawn(false);
+                shell.tabs.spawn(false);
+            });
+        });
+        // Both bands free, a top-anchored drawer: below the pane, the
+        // lane at the top of each.
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let (chips, chip) = (
+            bounds_of(&mut visual, "band-chips"),
+            bounds_of(&mut visual, "band-chip-chips-cwd"),
+        );
+        let (strip, row) = (
+            bounds_of(&mut visual, "band-tab-strip"),
+            bounds_of(&mut visual, "tab-row-0"),
+        );
+        assert!(
+            clear_of_the_lane(chips, chip, crate::panels::BandEdge::Bottom),
+            "a chip clear of the lane under it: {chip:?} in {chips:?}"
+        );
+        assert!(
+            clear_of_the_lane(strip, row, crate::panels::BandEdge::Bottom),
+            "a tab row clear of the lane under it: {row:?} in {strip:?}"
+        );
+        close_probe(visual);
+
+        // Both moved to the top edge, the band menu's door: above the
+        // pane, the lane at the bottom of each.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                for id in [CHIPS_BAND_ID, SHELL_BAND_ID] {
+                    shell
+                        .bands
+                        .get_mut(id)
+                        .expect("the band")
+                        .move_to(crate::panels::BandEdge::Top);
+                }
+            });
+        });
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let (chips, chip) = (
+            bounds_of(&mut visual, "band-chips"),
+            bounds_of(&mut visual, "band-chip-chips-cwd"),
+        );
+        let (strip, row) = (
+            bounds_of(&mut visual, "band-tab-strip"),
+            bounds_of(&mut visual, "tab-row-0"),
+        );
+        assert!(
+            clear_of_the_lane(chips, chip, crate::panels::BandEdge::Top),
+            "a chip clear of the lane over it: {chip:?} in {chips:?}"
+        );
+        assert!(
+            clear_of_the_lane(strip, row, crate::panels::BandEdge::Top),
+            "a tab row clear of the lane over it: {row:?} in {strip:?}"
+        );
+    }
+
+    /// The shell's own chip alone stands the chips band (panel-bands
+    /// decision 8): with the band declared and no view seated in it,
+    /// nothing stands until a progress item or a paste's refusal is
+    /// held, and nothing stands again once both are gone. The band's
+    /// stand rule reads the state its chips are built from.
+    #[gpui::test]
+    fn a_native_chip_alone_stands_the_chips_band(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_declared_bands(cx, &["chips"]);
+        let standing = |cx: &mut gpui::TestAppContext| -> Vec<String> {
+            cx.update(|cx| {
+                standing_bands(shell.read(cx), Edge::Top)
+                    .into_iter()
+                    .map(|(id, _, _)| id)
+                    .collect()
+            })
+        };
+        assert_eq!(
+            standing(cx),
+            Vec::<String>::new(),
+            "declared, with no view seated and no chip held: nothing stands"
+        );
+
+        // A progress item alone.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.script_progress = Some(dropterm::core::status::ProgressItem {
+                    id: "deploy".to_owned(),
+                    title: "deploy".to_owned(),
+                    total: Some(10),
+                    done: 4,
+                    cancellable: true,
+                });
+            });
+        });
+        assert_eq!(
+            standing(cx),
+            ["chips"],
+            "a progress item alone stands the band"
+        );
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("band-chips").is_some(),
+            "the band paints"
+        );
+        assert!(
+            visual.debug_bounds("band-chip-shell-progress").is_some(),
+            "with its own chip"
+        );
+        close_probe(visual);
+
+        // A paste's refusal alone, the progress item gone.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.script_progress = None;
+                shell.paste_refusal = Some((
+                    dropterm::core::status::PasteRefusal::OverCap,
+                    Instant::now() + STATUS_REFUSAL_FLASH,
+                ));
+            });
+        });
+        assert_eq!(standing(cx), ["chips"], "a refusal alone stands the band");
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("band-chip-shell-refusal").is_some(),
+            "with its verdict chip"
+        );
+        close_probe(visual);
+
+        // Both gone.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.paste_refusal = None));
+        assert_eq!(
+            standing(cx),
+            Vec::<String>::new(),
+            "and nothing stands again"
+        );
+    }
+
+    /// Every band's element hands the shell its two controls, the
+    /// handle's drag and the menu's picks: the strip band's frame and
+    /// every other band's view take the same two callbacks, and each
+    /// routes into the shell. The Kit's menu is reachable by no
+    /// headless pin (PB8), so the tie is held by its source, the way
+    /// the New Tab row's is.
+    #[test]
+    fn every_band_s_element_reports_its_controls_to_the_shell() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        let bands = production
+            .split("fn standing_bands(")
+            .nth(1)
+            .expect("the bands stand")
+            .split("\n    }\n")
+            .next()
+            .expect("standing_bands' body");
+        assert_eq!(
+            bands.matches(".on_resize(on_resize)").count(),
+            2,
+            "the strip band's frame and every other band's view report the drag:\n{bands}"
+        );
+        assert_eq!(
+            bands.matches(".on_menu_pick(on_menu_pick)").count(),
+            2,
+            "and the menu's picks:\n{bands}"
+        );
+        assert!(
+            bands.contains("shell.band_resized(id, height, cx)")
+                && bands.contains("Self::band_menu_pick(&shell_for_menu, id, pick, cx)"),
+            "and each callback lands in the shell's own door:\n{bands}"
+        );
+    }
+
+    /// The column composes through the one composer: no headless test
+    /// renders the real column, since it needs a live pane, so the tie
+    /// from `sliding_band` to the composer is held by its source, and
+    /// the old stacking rule has no caller left in the shell.
+    #[test]
+    fn sliding_band_composes_its_column_through_the_one_composer() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        let band = production
+            .split("fn sliding_band(")
+            .nth(1)
+            .expect("the band stands")
+            .split("\n    }\n")
+            .next()
+            .expect("sliding_band's body");
+        assert!(
+            band.contains("crate::panels::column_rows(&self.standing(self.inputs.geometry.edge))")
+                && band.contains("Self::column_children(&rows, pane_area, bands)"),
+            "the rows come from the band state, and the composer lays them:\n{band}"
+        );
+        assert!(
+            !production.contains("column_stacking"),
+            "the old stacking rule has no caller left in the shell"
+        );
+    }
+
+    /// The column composes its rows around the pane (panel-bands
+    /// decision 4): the top rows in their order, the pane, then the
+    /// bottom rows, each row taking its own band's element and the
+    /// strip row the strip's.
+    #[gpui::test]
+    fn the_column_lays_the_top_rows_then_the_pane_then_the_bottom_rows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let rows = crate::panels::ColumnRows {
+            top: vec![
+                crate::panels::ColumnRow::Band("logs".to_owned()),
+                crate::panels::ColumnRow::Strip,
+            ],
+            bottom: vec![
+                crate::panels::ColumnRow::Band("chips".to_owned()),
+                crate::panels::ColumnRow::Band("build".to_owned()),
+            ],
+        };
+        let (_, cx) = cx.add_window_view(|_window, _cx| ColumnHost { rows });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let mut under = px(0.);
+        for selector in ["row-logs", "row-strip", "pane", "row-chips", "row-build"] {
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} lays"));
+            assert!(
+                bounds.origin.y >= under,
+                "{selector} lays under the row before it: {bounds:?}"
+            );
+            under = bounds.origin.y + bounds.size.height;
+        }
+    }
+
+    /// The distinct `(top, bottom)` border widths, in px, of the
+    /// quads painted in the hairline's color, and how many quads the
+    /// frame painted in all. The probe draws several frames and the
+    /// scene keeps a quad for each, so one frame's hairline comes back
+    /// more than once.
+    fn hairline_widths(
+        visual: &mut gpui::VisualTestContext,
+        hairline: gpui::Hsla,
+    ) -> (Vec<(f32, f32)>, usize) {
+        visual.update(|window, _cx| {
+            let painted = window.painted_quads();
+            let mut widths: Vec<(f32, f32)> = Vec::new();
+            for quad in painted.iter().filter(|quad| quad.border_color == hairline) {
+                let width = (
+                    quad.border_widths.top.as_f32(),
+                    quad.border_widths.bottom.as_f32(),
+                );
+                if !widths.contains(&width) {
+                    widths.push(width);
+                }
+            }
+            (widths, painted.len())
+        })
+    }
+
+    /// The strip band's hairline stands on the edge facing the pane on
+    /// both band edges (panel-bands open question 7): on the band's
+    /// top when it sits below the pane, on its bottom when moved
+    /// above it.
+    #[gpui::test]
+    fn the_strip_band_s_hairline_stands_on_the_edge_facing_the_pane_on_both_band_edges(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_, fg) = tab_bar::strip_pair(None);
+        let hairline = gpui::Hsla {
+            a: tab_bar::BORDER_ALPHA,
+            ..fg
+        };
+        // The free edge of a top-anchored drawer: below the pane.
+        let shell = shell_with_tabs(cx, "strip-hairline", 2);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let (widths, painted) = hairline_widths(&mut visual, hairline);
+        assert!(
+            widths.len() == 1 && widths[0].0 > 0. && widths[0].1 == 0.,
+            "below the pane the hairline is the band's top edge, and the only one in its color: {widths:?} of {painted} quads"
+        );
+        close_probe(visual);
+
+        // Moved to the top edge, the band menu's door: above the pane.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .bands
+                    .get_mut(SHELL_BAND_ID)
+                    .expect("the strip band")
+                    .move_to(crate::panels::BandEdge::Top);
+            });
+        });
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let (widths, painted) = hairline_widths(&mut visual, hairline);
+        assert!(
+            widths.len() == 1 && widths[0].0 == 0. && widths[0].1 > 0.,
+            "above the pane the hairline is the band's bottom edge, and the only one in its color: {widths:?} of {painted} quads"
+        );
+    }
 
     /// A paneless Shell over a plugin dir whose one manifest declares
     /// `bands` and nothing else: no activation, so no script ever
@@ -15213,10 +16198,16 @@ deploy:line('deploy started')";
     }
 
     /// The catalog lists one `Bands` row per band, in declaration
-    /// order: the chips band's is the registry's `toggle_status_bar`
-    /// row under its chord, the others are `toggle_band_<id>` and
-    /// unbound until bound. No id stands twice in the catalog, and a
-    /// hidden band keeps its row, since it needs it to come back.
+    /// order, the strip band's first since it is a band too
+    /// (panel-bands PB12): the chips band's is the registry's
+    /// `toggle_status_bar` row under its chord, the others are
+    /// `toggle_band_<id>` and unbound until bound. No id stands twice
+    /// in the catalog, and a hidden band keeps its row, since it
+    /// needs it to come back.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the catalog's one walk: ids, chords, labels, verbs, a bound chord, the script rows' order, and a hidden band's row"
+    )]
     #[gpui::test]
     fn the_palette_s_catalog_lists_one_row_per_band_under_bands(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -15224,17 +16215,28 @@ deploy:line('deploy started')";
         let unbound = catalog(&shell, cx);
         assert_eq!(
             band_row_ids(&unbound),
-            ["toggle_status_bar", "toggle_band_build", "toggle_band_logs"],
+            [
+                "toggle_band_tab-strip",
+                "toggle_status_bar",
+                "toggle_band_build",
+                "toggle_band_logs",
+            ],
             "one row per band, in declaration order"
         );
         assert_eq!(
             band_row_chords(&unbound),
-            [Some("Ctrl + Shift + B".to_owned()), None, None],
+            [None, Some("Ctrl + Shift + B".to_owned()), None, None],
             "the chips band's chord, and no other"
         );
-        assert_eq!(band_row(&unbound, 0).label, "Toggle the chips band");
+        assert_eq!(band_row(&unbound, 0).label, "Toggle the tab-strip band");
+        assert_eq!(band_row(&unbound, 1).label, "Toggle the chips band");
         assert_eq!(
-            band_row(&unbound, 1).verb,
+            band_row(&unbound, 0).verb,
+            Verb::ToggleBand("tab-strip".to_owned()),
+            "the strip's row carries its own id"
+        );
+        assert_eq!(
+            band_row(&unbound, 2).verb,
             Verb::ToggleBand("build".to_owned()),
             "the verb carries the band's own id"
         );
@@ -15271,7 +16273,12 @@ deploy:line('deploy started')";
         });
         assert_eq!(
             band_row_chords(&catalog(&shell, cx)),
-            [Some("Alt + J".to_owned()), Some("Alt + G".to_owned()), None],
+            [
+                None,
+                Some("Alt + J".to_owned()),
+                Some("Alt + G".to_owned()),
+                None
+            ],
             "a customized binding survives on the kept id, and a band's own id is keybindable"
         );
 
@@ -15318,7 +16325,7 @@ deploy:line('deploy started')";
         });
         assert_eq!(
             band_row_ids(&catalog(&shell, cx)).len(),
-            3,
+            4,
             "a hidden band still lists: it needs its row to come back"
         );
     }
