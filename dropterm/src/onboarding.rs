@@ -901,9 +901,15 @@ impl Render for WizardView {
         } else {
             match self.session.current() {
                 Some(Page::GnomeExtension) => Self::render_extension(cx),
-                // R8 (onboarding-autocomplete): the replay page while
-                // the mode is already on says so and offers no button.
-                Some(Page::Suggestions) if self.session.suggestions_on() => {
+                // R8 (onboarding-autocomplete) and the Never list's
+                // letter: no Turn on button while the mode is already
+                // on — at entry, and equally after this session's own
+                // press (Back shows the answered page saying so).
+                Some(Page::Suggestions)
+                    if self.session.suggestions_on()
+                        || self.session.state_of(Page::Suggestions)
+                            == Some(&PageState::Answered(Answer::SuggestionsOn)) =>
+                {
                     Self::render_suggestions_on(cx)
                 }
                 Some(Page::Suggestions) => self.render_suggestions(cx),

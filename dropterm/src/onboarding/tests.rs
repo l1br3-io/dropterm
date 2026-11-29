@@ -816,6 +816,42 @@ fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
+    // The Never list's letter: no Turn on button while the mode is
+    // already on — including the instant after this session's own
+    // press. Back from the final page shows the answered page saying
+    // so, with no button; Next there writes nothing (PW1).
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-suggestions-turn-on");
+    cx.run_until_parked();
+    assert_eq!(requests(&log).len(), 2, "the press's two writes stand");
+    click(&mut wizard, "onboarding-back");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-suggestions-on").is_some(),
+        "the answered page says the mode is on"
+    );
+    assert!(
+        wizard
+            .debug_bounds("onboarding-suggestions-turn-on")
+            .is_none(),
+        "no Turn on button while the mode is already on"
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log).len(),
+        2,
+        "Next over the answered page writes nothing (PW1)"
+    );
+}
+
+#[gpui::test]
 fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext) {
     // R6: the answer that lands on the final page joins the page
     // before it and shows it — the page is current and its forward
