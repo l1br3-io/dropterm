@@ -995,6 +995,95 @@ No key hides the chip: `Ctrl+Shift+B` hides and shows the whole
 chips band, and the plugin's item stands meanwhile, so showing it
 again shows whatever still stands.
 
+## Clipboard
+
+A plugin can read the clipboard's text and put text on it: a command
+that reformats what you copied, or a selection you want to keep.
+`dropterm.clipboard` has two plain calls, and each answers at once.
+
+```lua
+local dropterm = require('dropterm')
+
+dropterm.command('upper-case', 'Upper-case what the clipboard holds', function()
+  local text = dropterm.clipboard.read()  -- the text, or nil when the clipboard holds none
+  if text then
+    dropterm.clipboard.write(text:upper())  -- true, or false
+  end
+end)
+
+-- the primary selection, either way
+local selection = dropterm.clipboard.read({ primary = true })
+dropterm.clipboard.write('chosen', { primary = true })
+```
+
+The command's handler reads the clipboard and puts its upper-cased text
+back. The last two lines run when the script loads, so in a real plugin
+they belong inside a handler.
+
+`clipboard` is the table's name on the port, and it has two calls:
+
+| Call | Does |
+|---|---|
+| `read` | `clipboard.read(opts)` returns the clipboard's text as a string, or `nil` when it holds none |
+| `write` | `clipboard.write(text, opts)` puts `text` on the clipboard and returns `true`, or `false` when it did not land |
+
+The options are one key:
+
+| Option | Holds |
+|---|---|
+| `primary` | `true` or `false`; `false` when absent. `true` addresses the primary selection instead of the clipboard |
+
+Text only, as UTF-8: an image is neither read nor written. An empty
+clipboard, or one holding only an image, reads `nil` and costs no line,
+because an empty clipboard is a state, not a failure. An empty string is
+text - `write('')` returns `true`, and an empty offer reads back as
+`''`, where `nil` means no text was offered.
+
+One cap bounds both calls: 1 MiB, 1,048,576 bytes. A `write` over it is
+refused before anything reaches the compositor and answers `false`. A
+`read` stops one byte past it, so a larger offer never waits for the
+rest, and answers `nil`. At exactly the cap both pass.
+
+A wrong argument, a refused call, and a failed one each cost one
+`dropterm:` line and answer `nil` or `false`. The handler runs on past
+the call, and nothing raises into the terminal. No line carries
+clipboard text: a line names a size or a reason.
+
+| The call | The line says |
+|---|---|
+| `write()`, `write(nil)` | clipboard write rejected: the text is of type nil, not string |
+| `write(7)` | clipboard write rejected: the text is of type integer, not string |
+| `write('\xff')` | clipboard write rejected: the text is not UTF-8 text |
+| `write('x', 'regular')` | clipboard write rejected: the options are a string, not a table |
+| `write('x', { [1] = 'y' })` | clipboard write rejected: an option key is of type integer, not string |
+| `write('x', { regular = true })` | clipboard write rejected: unknown option 'regular' (primary) |
+| `write('x', { primary = 'yes' })` | clipboard write rejected: primary is of type string, not boolean |
+| a `write` of 1,048,577 bytes | clipboard write refused: 1048577 bytes is over the 1048576-byte clipboard cap |
+| `write('x', { primary = true })` where the compositor has no primary selection | clipboard write failed: The compositor does not support primary selection |
+| `read('regular')` | clipboard read rejected: the options are a string, not a table |
+| `read({ primary = 1 })` | clipboard read rejected: primary is of type integer, not boolean |
+| `read()` where the compositor has no data-control | clipboard read failed: A required Wayland protocol (ext-data-control, or wlr-data-control version 1) is not supported by the compositor |
+| a `read` past the cap | clipboard read refused: the offer is over the 1048576-byte clipboard cap |
+| a `read` whose bytes are not UTF-8 | clipboard read failed: the offer is not UTF-8 text |
+
+Three words sort the lines: `rejected` for an argument, `refused` for
+the cap, `failed` for the compositor.
+
+**A `write` is an ordinary copy.** A clipboard manager and other apps
+see the text, as with any copy.
+
+**Both calls run on the host thread, and every other plugin waits
+behind them.** A `read` waits on the app that holds the clipboard: one
+that never answers parks every plugin until it does, and [the timeout
+machinery](#timeouts-and-reloads) cannot cut the call short. Keep the
+calls in a command handler or an event handler. A segment or view
+handler shares one 100 ms round trip with every other plugin's, and
+one slow round drops them all.
+
+**Where the compositor offers no data-control protocol, both calls
+answer empty**: `nil` and `false`, at one line each, and nothing else
+changes. The terminal's own paste still works there.
+
 ## Timeouts and reloads
 
 Every unit of Lua work runs under a soft bound (100 ms) and a hard cap

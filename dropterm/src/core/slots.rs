@@ -3052,7 +3052,7 @@ end)";
     /// satisfy the check. The words from [`BANDS_PAGE_KEYS_FROM`] on
     /// are the bands page's (panel-bands); the rest are the
     /// typed-answers section's.
-    const DOCUMENTED_KEYS: [&str; 65] = [
+    const DOCUMENTED_KEYS: [&str; 69] = [
         // the answer table's words
         "kind",
         "spans",
@@ -3111,6 +3111,12 @@ end)";
         "finish",
         "total",
         "cancellable",
+        // the clipboard's words (clipboard-verb): the table, its two
+        // verbs, and the option both take
+        "clipboard",
+        "read",
+        "write",
+        "primary",
         // the chip's words (panel-bands): the row's keys beside `text`
         // and `class` above, and the press its plain form sends
         "chip",
@@ -3143,7 +3149,7 @@ end)";
     /// Where the bands page's words start in [`DOCUMENTED_KEYS`]: the
     /// words before it are documented in the typed-answers section,
     /// the words from it in the bands page, each in its own page.
-    const BANDS_PAGE_KEYS_FROM: usize = 44;
+    const BANDS_PAGE_KEYS_FROM: usize = 48;
 
     /// The typed-answers section of docs/plugins.md, split to its own
     /// H2 — a key named like prose elsewhere in the file cannot
@@ -3680,6 +3686,29 @@ end)";
         assert!(
             typed_answers_section().contains(PROGRESS_EXAMPLE),
             "the progress-slot spec's Lua example must appear verbatim in the docs"
+        );
+    }
+
+    /// The clipboard-verb spec's Lua example, verbatim.
+    const CLIPBOARD_EXAMPLE: &str = "\
+local dropterm = require('dropterm')
+
+dropterm.command('upper-case', 'Upper-case what the clipboard holds', function()
+  local text = dropterm.clipboard.read()  -- the text, or nil when the clipboard holds none
+  if text then
+    dropterm.clipboard.write(text:upper())  -- true, or false
+  end
+end)
+
+-- the primary selection, either way
+local selection = dropterm.clipboard.read({ primary = true })
+dropterm.clipboard.write('chosen', { primary = true })";
+
+    #[test]
+    fn the_docs_carry_the_clipboard_example_verbatim() {
+        assert!(
+            typed_answers_section().contains(CLIPBOARD_EXAMPLE),
+            "the clipboard-verb spec's Lua example must appear verbatim in the docs"
         );
     }
 

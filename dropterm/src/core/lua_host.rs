@@ -11887,6 +11887,52 @@ end)
         }
     }
 
+    /// The docs' Clipboard example, lifted from docs/plugins.md: the
+    /// first fenced Lua block of its Clipboard section, so the pin runs
+    /// what the docs teach and not a copy that could drift.
+    fn docs_clipboard_example() -> &'static str {
+        let docs = include_str!("../../../docs/plugins.md");
+        let (_, rest) = docs
+            .split_once("\n## Clipboard\n")
+            .expect("the docs carry the Clipboard section");
+        let (_, block) = rest
+            .split_once("```lua\n")
+            .expect("the section opens with its example");
+        block
+            .split_once("```")
+            .expect("the example's fence closes")
+            .0
+            .trim_end()
+    }
+
+    /// A `command` stand-in for a bare interpreter: it runs the
+    /// handler at once, where the host's registers it for a later run.
+    const COMMAND_STUB: &str = "local dropterm = require('dropterm')\ndropterm.command = function(_, _, handler) handler() end";
+
+    #[test]
+    fn the_docs_clipboard_example_runs_as_written() {
+        let recorder = Rc::new(ClipboardRecorder::reading(Ok(Some("hello".to_owned()))));
+        let transport: Rc<dyn ClipboardTransport> = recorder.clone();
+        let lines = clipboard_lines(
+            transport,
+            &format!("{COMMAND_STUB}\n{}", docs_clipboard_example()),
+        );
+        assert_eq!(
+            *recorder.reads.borrow(),
+            [false, true],
+            "the example reads the clipboard, then the primary selection"
+        );
+        assert_eq!(
+            *recorder.calls.borrow(),
+            [("HELLO".to_owned(), false), ("chosen".to_owned(), true)],
+            "the example writes the upper-cased text, then its choice to the primary selection"
+        );
+        assert!(
+            lines.is_empty(),
+            "the example's good calls log nothing: {lines:?}"
+        );
+    }
+
     /// Through the real host the port's table carries `clipboard`,
     /// and the table its two verbs. The pin calls no verb: the live
     /// transport stands behind it, in a session that may be the
