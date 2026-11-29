@@ -834,11 +834,18 @@ pub(crate) struct Shell {
     /// change detector).
     command_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
     /// The tab-title asks' live state (tab-titles spec): the provider
-    /// gate, the seen-id spawn detection, the outbound token, and the
-    /// arrival arm — `sync_tab_titles` asks through it and the tick's
-    /// drain lands replies through it. Idle by construction with no
-    /// plugin (no provider ever reports, no ask ever fires).
+    /// gate, the diff of each row against the last ask's, the outbound
+    /// token, and the arrival arm — `sync_tab_titles` asks through it
+    /// and the tick's drain lands replies through it. Idle by
+    /// construction with no plugin (no provider ever reports, no ask
+    /// ever fires).
     tab_titles: dropterm::core::tabs::TabTitleAsks,
+    /// The strip's decoration ask state (panel-bands decision 13):
+    /// `tab_titles`' shape behind the decoration seat's own provider
+    /// truth, since a plugin may decorate tabs without naming them.
+    /// `sync_tab_titles` asks through it and the tick's drain lands
+    /// replies through it.
+    tab_chips: dropterm::core::tabs::TabTitleAsks,
     /// The live script-command set (script-commands spec): the
     /// declared + runtime merge, one seat per slug (plugin-manifest
     /// advertising) — the keybind editor's rows and the palette's
@@ -1328,6 +1335,7 @@ impl Shell {
             was_hidden: true,
             command_timer_logged: (false, None, None),
             tab_titles,
+            tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
             script_commands,
             hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
                 .ok()
@@ -5522,13 +5530,14 @@ impl Shell {
     /// report is the ask's material and never a title's (panel-bands
     /// ruling 33: a tab is `Terminal N` unless a plugin names it), so
     /// the pass retitles nothing itself. The same pass gathers the
-    /// ask material (each tab's latched report and whether it moved)
-    /// and sends one batched query through the Lua host for the tabs
-    /// due one — change-gated, never a per-tick ask, and nobody asked
-    /// with no provider known (tab-titles spec).
+    /// ask material, every tab's row (its latched report, folder, and
+    /// profile name), and asks through the Lua host for each provider
+    /// with tabs due: the title provider's for the due rows, the
+    /// strip's decoration source's for the whole list (panel-bands
+    /// decision 13). Change-gated, never a per-tick ask, and nobody
+    /// is asked with no provider known (tab-titles spec).
     fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
-        let mut titles_moved: Vec<TabId> = Vec::new();
         for id in ids {
             let Some(pane) = self.panes.get(&id) else {
                 continue;
@@ -5537,41 +5546,17 @@ impl Shell {
                 let pane = pane.read(cx);
                 (pane.shell_title(), pane.working_directory())
             };
-            // The ask gate's title-move signal: whether the poll moved
-            // the latched report — a cwd-only move re-asks nobody (the
-            // ctx carries no cwd).
-            let stored = self
-                .tabs
-                .records()
-                .iter()
-                .find(|tab| tab.id == id)
-                .and_then(|tab| tab.shell_title.clone());
             self.tabs.sync_title(id, report, cwd);
-            let latched = self
-                .tabs
-                .records()
-                .iter()
-                .find(|tab| tab.id == id)
-                .and_then(|tab| tab.shell_title.clone());
-            if latched != stored {
-                titles_moved.push(id);
-            }
         }
-        // The ask material: every record's latched report — pane or
-        // none, the record is the truth — with the poll's move flags.
-        let ask_rows: Vec<(TabId, Option<String>, bool)> = self
-            .tabs
-            .records()
-            .iter()
-            .map(|tab| {
-                (
-                    tab.id,
-                    tab.shell_title.clone(),
-                    titles_moved.contains(&tab.id),
-                )
-            })
-            .collect();
-        if let Some((token, tabs)) = self.tab_titles.ask_due(&ask_rows) {
+        let rows = self.tabs.ask_rows();
+        let titles = self.tab_titles.ask_due(&rows);
+        // The decoration source receives the whole list whenever its
+        // gate fires, so the due rows are the gate's word alone.
+        if let Some((token, _)) = self.tab_chips.ask_due(&rows) {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: rows });
+        }
+        if let Some((token, tabs)) = titles {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::QueryTabTitles { token, tabs });
         }
@@ -6735,6 +6720,12 @@ impl Shell {
         self.remerge_script_commands(cx);
     }
 
+    /// The tick's drain: every event off the Lua host lands here, one
+    /// arm per event.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the host's whole out-arm in one walk: every event's own arm, the pump's shape"
+    )]
     fn drain_lua_host(&mut self, cx: &mut Context<Self>) {
         while let Some(event) = self.lua_host.try_event() {
             match event {
@@ -6785,6 +6776,14 @@ impl Shell {
                     self.panel_rail.apply_reply(token, stale, values);
                     cx.notify();
                 }
+                dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
+                    self.tab_chips.note_provider(present);
+                }
+                dropterm::core::lua_host::HostEvent::TabChips {
+                    token,
+                    stale,
+                    values,
+                } => self.land_tab_chips(token, stale, values, cx),
                 dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
                     self.tab_titles.note_provider(present);
                     self.close_dialog(cx);
@@ -6858,6 +6857,27 @@ impl Shell {
                     }
                 }
             }
+        }
+    }
+
+    /// The tab-chips reply's landing step (panel-bands decision 13),
+    /// the titles' own shape: a matched reply writes each tab's
+    /// decoration (`None` clears it), a tab the source malformed is
+    /// absent and keeps its prior, and a stale or superseded reply
+    /// drops whole.
+    fn land_tab_chips(
+        &mut self,
+        token: u64,
+        stale: bool,
+        values: Vec<dropterm::core::tabs::TabChipValue>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(values) = self.tab_chips.apply_reply(token, stale, values) {
+            for value in values {
+                self.tabs
+                    .note_decoration(TabId(value.tab), value.decoration);
+            }
+            cx.notify();
         }
     }
 
@@ -17042,6 +17062,284 @@ deploy:line('deploy started')";
             Some("work".to_owned()),
             "a manual rename after an answer still wins"
         );
+    }
+
+    /// The title ask rows carry each tab's folder and profile name
+    /// (panel-bands decision 14): a provider reads both in its ctx,
+    /// and a tab with neither reads nil for both.
+    #[gpui::test]
+    fn the_title_ask_rows_carry_each_tab_s_folder_and_profile_name(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("titlerows");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.tab_title(function(p)\n\
+               return (p.profile or 'none') .. '@' .. (p.cwd or 'none')\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let (plain, profiled) = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let plain = shell.tabs.spawn(false);
+                let profiled = shell.tabs.spawn(false);
+                assert!(shell.tabs.sync_title(
+                    profiled,
+                    None,
+                    Some(std::path::PathBuf::from("/tmp/rows"))
+                ));
+                shell
+                    .tabs
+                    .note_spawn_facts(profiled, Some("work".to_owned()), false);
+                Shell::sync_tab_titles(shell, cx);
+                (plain, profiled)
+            })
+        });
+        let title_of = |id: TabId| {
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .tabs
+                    .records()
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| (tab.title.clone(), tab.script_title.clone()))
+            })
+        };
+        cx.update(|cx| shell.update(cx, Shell::pump));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let answered = loop {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    Shell::sync_tab_titles(shell, cx);
+                });
+            });
+            let landed = title_of(plain).is_some_and(|(_, answer)| answer.is_some())
+                && title_of(profiled).is_some_and(|(_, answer)| answer.is_some());
+            if landed || Instant::now() >= deadline {
+                break landed;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(
+            answered,
+            "the provider's arrival asks both tabs and the answers land"
+        );
+        assert_eq!(
+            title_of(plain),
+            Some(("none@none".to_owned(), Some("none@none".to_owned()))),
+            "a plain tab carries neither, and the provider reads nil for both"
+        );
+        assert_eq!(
+            title_of(profiled),
+            Some((
+                "work@/tmp/rows".to_owned(),
+                Some("work@/tmp/rows".to_owned())
+            )),
+            "the folder and the profile name ride the tab's row"
+        );
+    }
+
+    /// One tab's state as the records hold it: the display title and
+    /// the decoration.
+    fn tab_state(
+        cx: &gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        id: TabId,
+    ) -> Option<(String, Option<dropterm::core::tabs::TabDecoration>)> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .map(|tab| (tab.title.clone(), tab.decoration.clone()))
+        })
+    }
+
+    /// Drain the host and re-ask until `until` holds or its deadline
+    /// passes, the pump's startup mark waking the host first.
+    fn settle_tab_asks(
+        cx: &gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        until: impl Fn() -> bool,
+        what: &str,
+    ) {
+        cx.update(|cx| shell.update(cx, Shell::pump));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !until() && Instant::now() < deadline {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    Shell::sync_tab_titles(shell, cx);
+                });
+            });
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(until(), "{what}");
+    }
+
+    /// A Shell over one strip decoration source on a real host
+    /// (panel-bands decision 13), with no title provider standing.
+    /// The fixture answers a `remote` decoration for a tab whose
+    /// report starts `ssh `, and a malformed `text` entry for one that
+    /// starts `bad`. Three tabs stand when it returns, in order: the
+    /// plain one (no report), `ssh web-prod`, and `ssh once`, the two
+    /// named ones decorated by the source's first answer.
+    fn shell_over_a_tab_chips_source(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 3]) {
+        let dir = ScratchDir::new("tabchips");
+        std::fs::create_dir_all(dir.0.join("plugins").join("chips")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("chips").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.tab_chips(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { badge = 'remote', class = 'ssh', tip = 'A remote shell' }\n\
+                 elseif tab.title:match('^bad') then\n\
+                   out[tab.id] = { text = 'HACKED' }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let plain = shell.tabs.spawn(false);
+                let remote = shell.tabs.spawn(false);
+                let flips = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(remote, Some("ssh web-prod".to_owned()), None)
+                );
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(flips, Some("ssh once".to_owned()), None)
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [plain, remote, flips]
+            })
+        });
+        assert_eq!(
+            tab_state(cx, &shell, tabs[1]),
+            Some(("Terminal 2".to_owned(), None)),
+            "no source is known yet: nothing is decorated"
+        );
+        let flips = tabs[2];
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_state(cx, &shell, flips).is_some_and(|(_, decoration)| decoration.is_some()),
+            "the source's arrival asks every tab and its answers land",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// The strip's decoration round trip (panel-bands decision 13):
+    /// the pump's startup mark wakes the host, its load delivers the
+    /// source, the arrival asks every tab, and the answer lands on the
+    /// tabs it names alone. No title provider stands: the two seats
+    /// gate apart. The label is the record's title whatever the source
+    /// returned.
+    #[gpui::test]
+    fn the_tab_chips_round_trip_decorates_the_named_tab_and_never_a_label(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [plain, remote, flips]) = shell_over_a_tab_chips_source(cx);
+        let decoration = dropterm::core::tabs::TabDecoration {
+            badge: Some("remote".to_owned()),
+            class: Some("ssh".to_owned()),
+            tip: Some("A remote shell".to_owned()),
+        };
+        assert_eq!(
+            tab_state(cx, &shell, remote),
+            Some(("Terminal 2".to_owned(), Some(decoration.clone()))),
+            "the named tab wears its decoration, and its label is the record's title"
+        );
+        assert_eq!(
+            tab_state(cx, &shell, flips),
+            Some(("Terminal 3".to_owned(), Some(decoration.clone()))),
+            "a second named tab wears the same"
+        );
+        assert_eq!(
+            tab_state(cx, &shell, plain),
+            Some(("Terminal 1".to_owned(), None)),
+            "a tab the answer leaves out has none"
+        );
+    }
+
+    /// A later answer rewrites what it covers (panel-bands decision
+    /// 13): a moved report re-asks, a tab the new answer leaves out
+    /// loses its decoration, a refused entry keeps the prior one, and
+    /// no label moves whatever the source returned.
+    #[gpui::test]
+    fn a_later_tab_chips_answer_clears_a_left_out_tab_and_a_refused_entry_keeps_its_prior(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [plain, remote, flips]) = shell_over_a_tab_chips_source(cx);
+        let decoration = dropterm::core::tabs::TabDecoration {
+            badge: Some("remote".to_owned()),
+            class: Some("ssh".to_owned()),
+            tip: Some("A remote shell".to_owned()),
+        };
+        // The reports move: one tab stops matching, so the answer
+        // leaves it out; the other's entry turns malformed, which is
+        // refused.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(remote, Some("vim main.rs".to_owned()), None)
+                );
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(flips, Some("bad news".to_owned()), None)
+                );
+                Shell::sync_tab_titles(shell, cx);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_state(cx, &shell, remote).is_some_and(|(_, decoration)| decoration.is_none()),
+            "a moved report re-asks, and the new answer lands",
+        );
+        assert_eq!(
+            tab_state(cx, &shell, remote),
+            Some(("Terminal 2".to_owned(), None)),
+            "a tab the new answer leaves out loses its decoration"
+        );
+        assert_eq!(
+            tab_state(cx, &shell, flips),
+            Some(("Terminal 3".to_owned(), Some(decoration))),
+            "a refused entry keeps the prior decoration"
+        );
+        for (id, title) in [
+            (plain, "Terminal 1"),
+            (remote, "Terminal 2"),
+            (flips, "Terminal 3"),
+        ] {
+            assert_eq!(
+                tab_state(cx, &shell, id).map(|(title, _)| title),
+                Some(title.to_owned()),
+                "the label is the record's title whatever the source returned"
+            );
+        }
     }
 
     #[gpui::test]

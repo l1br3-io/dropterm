@@ -8,7 +8,7 @@
 //! headless, without a live [`Terminal`] PTY. The app instantiates them
 //! with [`Tab`].
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -569,16 +569,24 @@ pub fn shell_title_from_report(report: String) -> Option<String> {
     (!report.is_empty()).then_some(report)
 }
 
-/// One entry of a tab-title ask (tab-titles spec): the wire form the
-/// shell sends the Lua host — the tab's id and its raw OSC 0/2
-/// report, the empty string when unset (assumption 2: the provider
-/// decides what an empty title means).
+/// One entry of a tab ask (tab-titles spec; panel-bands decision 14):
+/// the wire form the shell sends the Lua host for a tab: its id, its
+/// raw OSC 0/2 report, and the folder and the profile name beside
+/// them. The report is the empty string when unset (assumption 2: the
+/// provider decides what an empty title means). The title provider's
+/// ctx is one of these; the decoration source's tab list is all of
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabTitleAsk {
     /// The tab's id — the ctx's `tab` and the reply's match key.
     pub tab: u32,
     /// The raw report, `""` when none ever landed.
     pub title: String,
+    /// The tab's working directory, when the engine reported one.
+    pub cwd: Option<String>,
+    /// The profile's name (a profile's name is its id), when the tab
+    /// launched under one.
+    pub profile: Option<String>,
 }
 
 /// One tab's answer off the host (tab-titles spec): `Some` is the
@@ -594,19 +602,116 @@ pub struct TabTitleValue {
     pub title: Option<String>,
 }
 
-/// The shell's tab-title ask state (tab-titles spec): provider
-/// presence (the sync report's truth — the only source), spawn
-/// detection (a seen-id set; ids never repeat within a run, so a
-/// closed tab's entry lingering is inert), the outbound token, and
-/// the arrival arm. Pure state the shell's tick drives, so the ask
-/// gating — change-gated, never per-tick — is headless-testable
-/// beside the drain it feeds.
+/// One tab's decoration (panel-bands decision 13): what one
+/// `dropterm.tab_chips` entry carries. A label is never among the
+/// keys: a tab's title is the record's, whatever the source answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabDecoration {
+    /// A small label beside the tab's own (a state word, a count).
+    pub badge: Option<String>,
+    /// The style hook: the row's `tab` node wears it as a class, so a
+    /// `tab.<class>` rule reaches that row.
+    pub class: Option<String>,
+    /// The hover tip.
+    pub tip: Option<String>,
+}
+
+impl TabDecoration {
+    /// Whether no key stands: an entry that carries none decorates
+    /// nothing.
+    fn is_empty(&self) -> bool {
+        self.badge.is_none() && self.class.is_none() && self.tip.is_none()
+    }
+}
+
+/// One tab's answer off one tab-chips ask (panel-bands decision 13),
+/// matched by token: `None` is no decoration (the entry was absent,
+/// nil, or empty). A tab whose entry the source malformed is absent
+/// from the reply, keeping its prior decoration. `stale` on the reply
+/// marks a trip that outlived the soft bound, dropped whole at the
+/// drain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabChipValue {
+    /// The asked tab's id.
+    pub tab: u32,
+    /// The source's decoration, or `None` for none.
+    pub decoration: Option<TabDecoration>,
+}
+
+/// One tab decoration entry's failure, typed: the source's bug, one
+/// line, and the tab keeps its prior decoration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabDecorationError {
+    /// The entry was not a table.
+    NotATable,
+    /// A key outside the three.
+    UnknownKey(String),
+    /// A known key held a value that is not a string.
+    WrongType(String),
+}
+
+impl std::fmt::Display for TabDecorationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotATable => write!(f, "the entry is not a table"),
+            Self::UnknownKey(key) => write!(
+                f,
+                "unknown key '{key}'; the keys are 'badge', 'class', and 'tip'"
+            ),
+            Self::WrongType(key) => write!(f, "the '{key}' key is not a string"),
+        }
+    }
+}
+
+/// Parse one tab's decoration entry (panel-bands decision 13): a
+/// table whose keys are `badge`, `class`, and `tip`, each a string
+/// when it stands; `None` is an entry carrying no key. Any other key
+/// (a `text` among them, since the label is never the source's) or a
+/// value that is not a string is refused.
+pub fn parse_tab_decoration(
+    entry: &serde_json::Value,
+) -> Result<Option<TabDecoration>, TabDecorationError> {
+    let Some(map) = entry.as_object() else {
+        return Err(TabDecorationError::NotATable);
+    };
+    let mut decoration = TabDecoration {
+        badge: None,
+        class: None,
+        tip: None,
+    };
+    for (key, value) in map {
+        let slot = match key.as_str() {
+            "badge" => &mut decoration.badge,
+            "class" => &mut decoration.class,
+            "tip" => &mut decoration.tip,
+            other => return Err(TabDecorationError::UnknownKey(other.to_owned())),
+        };
+        let Some(text) = value.as_str() else {
+            return Err(TabDecorationError::WrongType(key.clone()));
+        };
+        *slot = Some(text.to_owned());
+    }
+    Ok((!decoration.is_empty()).then_some(decoration))
+}
+
+/// The ask state of one tab provider (tab-titles spec): the shell
+/// holds one for the title provider and one for the strip's
+/// decoration source (panel-bands decision 13), each behind its own
+/// provider truth, since a plugin may name tabs, decorate them, or
+/// both. Provider presence (the sync report's truth, the only
+/// source), the rows its last ask sent, the outbound token, and the
+/// arrival arm. Pure state the shell's tick drives, so the ask
+/// gating (change-gated, never per-tick) is headless-testable beside
+/// the drain it feeds.
 #[derive(Debug, Default)]
 pub struct TabTitleAsks {
     /// Whether a provider is registered, per the last sync report.
     provider: bool,
-    /// The ids already covered by an ask: an absent id is a spawn.
-    seen: HashSet<TabId>,
+    /// The rows the last ask sent, by tab: a row that differs from
+    /// its entry is a change, and a tab with no entry is a spawn (ids
+    /// never repeat within a run, so a closed tab's entry lingering
+    /// is inert).
+    asked: HashMap<TabId, TabTitleAsk>,
     /// The outbound match key; replies carry it back, bumped per
     /// dispatch so a superseded reply cannot apply.
     token: u64,
@@ -634,43 +739,33 @@ impl TabTitleAsks {
     /// boot ask, since every session boots the host off the pump's
     /// startup mark (panel-bands decision 11). Otherwise one batched
     /// dispatch covers every due tab — every tab on a provider's
-    /// arrival, any tab whose report moved this tick (`changed`), or
-    /// one the shell has never asked (a spawn). Change-gated, never
+    /// arrival, or one whose row differs from the one its last ask
+    /// sent (a spawn is a tab with no entry). Change-gated, never
     /// per-tick.
-    pub fn ask_due(
-        &mut self,
-        tabs: &[(TabId, Option<String>, bool)],
-    ) -> Option<(u64, Vec<TabTitleAsk>)> {
+    pub fn ask_due(&mut self, tabs: &[TabTitleAsk]) -> Option<(u64, Vec<TabTitleAsk>)> {
         if !self.provider {
             return None;
         }
         let arrived = std::mem::take(&mut self.arrived);
         let due: Vec<TabTitleAsk> = tabs
             .iter()
-            .filter(|(id, _, changed)| arrived || *changed || !self.seen.contains(id))
-            .map(|(id, title, _)| TabTitleAsk {
-                tab: id.0,
-                title: title.clone().unwrap_or_default(),
-            })
+            .filter(|ask| arrived || self.asked.get(&TabId(ask.tab)) != Some(*ask))
+            .cloned()
             .collect();
         if due.is_empty() {
             return None;
         }
-        self.seen.extend(tabs.iter().map(|(id, _, _)| *id));
+        self.asked
+            .extend(tabs.iter().map(|ask| (TabId(ask.tab), ask.clone())));
         self.token += 1;
         Some((self.token, due))
     }
 
     /// Apply a query reply: a stale flag or a superseded token drops
     /// it whole (the stale ladder's keep — every asked tab keeps its
-    /// prior title); otherwise the values pass to the caller to land
-    /// per tab.
-    pub fn apply_reply(
-        &mut self,
-        token: u64,
-        stale: bool,
-        values: Vec<TabTitleValue>,
-    ) -> Option<Vec<TabTitleValue>> {
+    /// prior); otherwise the values pass to the caller to land per
+    /// tab, whichever provider replied.
+    pub fn apply_reply<T>(&mut self, token: u64, stale: bool, values: Vec<T>) -> Option<Vec<T>> {
         (token == self.token && !stale).then_some(values)
     }
 }

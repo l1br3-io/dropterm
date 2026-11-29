@@ -14,17 +14,23 @@
 //! the side (`band.rs`); the rows, the `+`, and the gear lay from two
 //! tabs on (ruling 23), so at one tab the section lays nothing of its
 //! own; and the chips of the views docked in the band lay after the
-//! last row.
+//! last row. A row wears the decoration the strip's source answered
+//! for its tab (panel-bands decision 13): a badge, a class its style
+//! node carries, and a hover tip. The label is always the record's
+//! title.
 
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_component::{
+    menu::{ContextMenuExt as _, PopupMenuItem},
+    tooltip::Tooltip,
+};
 
 use crate::panels::strip_shows_chrome;
 use dropterm::core::tabs::{
-    Attention, CloseDecision, CloseSweep, MoveDirection, TabId, close_tab, commit_rename,
-    insert_new_tab, move_target, next_default_title, reorder_tabs, resolve_title,
+    Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, close_tab,
+    commit_rename, insert_new_tab, move_target, next_default_title, reorder_tabs, resolve_title,
     shell_title_from_report, sweep_targets, title_prefix,
 };
 
@@ -131,6 +137,10 @@ pub(crate) struct RowVm {
     pub(crate) is_active: bool,
     pub(crate) is_pinned: bool,
     pub(crate) attention: Attention,
+    /// The strip's decoration (panel-bands decision 13): the badge,
+    /// the class, and the tip the decoration source answered for this
+    /// tab.
+    pub(crate) decoration: Option<TabDecoration>,
 }
 
 /// One tab's plain state — the GPUI-side record the shell's tab list
@@ -154,6 +164,11 @@ pub(crate) struct TabRecord {
     /// `Terminal N` unless a plugin names it), reset with the
     /// terminal on respawn.
     pub(crate) script_title: Option<String>,
+    /// The decoration source's answer for this tab (panel-bands
+    /// decision 13), landed by the shell's drain: a badge, a class,
+    /// and a tip, never a label. The session saves none of it; the
+    /// source answers again at the next launch.
+    pub(crate) decoration: Option<TabDecoration>,
     /// The tab's working directory (the engine's `/proc` cwd read,
     /// the same input the libcosmic retitle path caches) — the cwd
     /// title modes' input.
@@ -218,6 +233,7 @@ impl TabList {
             title: next_default_title(id),
             shell_title: None,
             script_title: None,
+            decoration: None,
             cwd: None,
             title_override: None,
             pinned: false,
@@ -371,6 +387,42 @@ impl TabList {
         true
     }
 
+    /// Lands one tab's decoration, the tab-chips drain's write path
+    /// (panel-bands decision 13): the field takes the answer (`None`
+    /// clears it), and the display title never moves, since a
+    /// decoration is a badge, a class, and a tip, and never a label.
+    /// Returns whether the decoration moved; an unknown id lands
+    /// nothing.
+    pub(crate) fn note_decoration(&mut self, id: TabId, decoration: Option<TabDecoration>) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return false;
+        };
+        if tab.decoration == decoration {
+            return false;
+        }
+        tab.decoration = decoration;
+        true
+    }
+
+    /// The ask material: one row per tab in strip order (the raw
+    /// report, the folder, and the profile name), what the title
+    /// provider's ctx and the decoration source's tab list are made
+    /// of. The ask states diff each row against what they last sent.
+    pub(crate) fn ask_rows(&self) -> Vec<dropterm::core::tabs::TabTitleAsk> {
+        self.tabs
+            .iter()
+            .map(|tab| dropterm::core::tabs::TabTitleAsk {
+                tab: tab.id.0,
+                title: tab.shell_title.clone().unwrap_or_default(),
+                cwd: tab
+                    .cwd
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+                profile: tab.profile.clone(),
+            })
+            .collect()
+    }
+
     /// The bar's view model: one row per tab, active flagged, labels
     /// composed through core's `title_prefix`.
     pub(crate) fn rows(&self) -> Vec<RowVm> {
@@ -384,6 +436,7 @@ impl TabList {
                 is_active: index == active,
                 is_pinned: tab.pinned,
                 attention: tab.attention,
+                decoration: tab.decoration.clone(),
             })
             .collect()
     }
@@ -498,6 +551,7 @@ impl TabList {
             title: next_default_title(id),
             shell_title: None,
             script_title: None,
+            decoration: None,
             cwd,
             last_running_comm: None,
             pasted_images: Vec::new(),
@@ -573,6 +627,7 @@ impl TabList {
             title,
             shell_title: None,
             script_title: None,
+            decoration: None,
             cwd,
             title_override,
             pinned,
@@ -929,10 +984,23 @@ fn resolve_strip_styles(
     let tab_styles = rows
         .iter()
         .map(|row| {
-            let classes: &[&str] = if row.is_active { &["active"] } else { &[] };
+            // The active row's class and the decoration's class
+            // (panel-bands decision 13) both ride the node, so a
+            // `tab.<class>` rule reaches that row alone.
+            let mut classes: Vec<&str> = Vec::with_capacity(2);
+            if row.is_active {
+                classes.push("active");
+            }
+            if let Some(class) = row
+                .decoration
+                .as_ref()
+                .and_then(|decoration| decoration.class.as_deref())
+            {
+                classes.push(class);
+            }
             let resolved = engine.resolve(&dropterm::core::style_engine::StyleNode {
                 element: "tab",
-                classes,
+                classes: &classes,
                 id: None,
                 inline: &[],
             });
@@ -1192,6 +1260,19 @@ impl TabBarView {
         let row_number = id.0;
         let on_close_middle = std::rc::Rc::clone(&on_close);
         let row_label = row.label.clone();
+        // The strip's decoration (panel-bands decision 13): the badge
+        // after the label, the hover tip on the row. The label is the
+        // record's title, never the source's.
+        let badge = row
+            .decoration
+            .as_ref()
+            .and_then(|decoration| decoration.badge.as_deref())
+            .map(crate::band::badge_tag);
+        let tip: Option<std::rc::Rc<str>> = row
+            .decoration
+            .as_ref()
+            .and_then(|decoration| decoration.tip.clone())
+            .map(Into::into);
         // The pill: the plain row keeps its composed label while the
         // renamed row hosts the Kit input in the same slot.
         let label_slot = if let Some(state) = rename {
@@ -1247,6 +1328,14 @@ impl TabBarView {
             .text_color(text)
             .overflow_hidden()
             .child(label_slot)
+            .when_some(badge, |button, badge| {
+                button.child(
+                    gpui::div()
+                        .debug_selector(move || format!("tab-badge-{row_number}"))
+                        .flex_none()
+                        .child(badge),
+                )
+            })
             .child(
                 gpui::div()
                     .size(gpui::px(GLYPH_SIZE))
@@ -1314,6 +1403,19 @@ impl TabBarView {
                             on_move(dragged.0, index, window, cx);
                         },
                     )
+            })
+            // The decoration's hover tip is the Kit Tooltip, through
+            // gpui's own (panel-bands decision 13).
+            .when_some(tip, |button, tip| {
+                button.tooltip(move |window, cx| {
+                    let tip = std::rc::Rc::clone(&tip);
+                    Tooltip::element(move |_, _| {
+                        gpui::div()
+                            .debug_selector(|| format!("tab-tip-{row_number}"))
+                            .child(tip.as_ref().to_owned())
+                    })
+                    .build(window, cx)
+                })
             })
             // The per-tab menu, on the Kit's popover path: rows
             // composed at open time from the clicked row's own state
