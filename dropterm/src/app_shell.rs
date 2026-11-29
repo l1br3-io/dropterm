@@ -1318,7 +1318,7 @@ impl Shell {
     /// The two facts the wizard's landing asks about the summon page
     /// (onboarding-wizard spec): whether a COSMIC binding summons this
     /// binary, and whether the page was answered on an earlier run.
-    fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
+    pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
             summon_settled: self.config.onboarding_dismissed,
