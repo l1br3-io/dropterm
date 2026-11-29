@@ -42,6 +42,11 @@ pub const SHELL_BAND_ID: &str = "tab-strip";
 /// shadows it whole.
 pub const CORE_CHIPS_ID: &str = "core-chips";
 
+/// The band the core chips fill (panel-bands ruling 32): the embedded
+/// manifest declares it, and the `Ctrl+Shift+B` chord's arm and the
+/// palette's row name it.
+pub const CHIPS_BAND_ID: &str = "chips";
+
 /// One plugin shipped inside the binary (panel-bands spec). Its
 /// manifest and its script are text in the binary, never files on the
 /// user's disk.
@@ -3639,7 +3644,7 @@ mod tests {
         let [core] = core_plugins() else {
             panic!("one embedded plugin: {:?}", core_plugins())
         };
-        assert_eq!(core.id, "core-chips");
+        assert_eq!(core.id, CORE_CHIPS_ID);
         let (data, logs) = parse_manifest(core.id, core.manifest);
         assert!(logs.is_empty(), "{logs:?}");
         let data = data.expect("the embedded manifest parses");
@@ -3647,9 +3652,10 @@ mod tests {
         assert_eq!(
             data.bands,
             vec![DeclaredBand {
-                id: "chips".to_owned(),
+                id: CHIPS_BAND_ID.to_owned(),
                 edge: DeclaredEdge::Free
-            }]
+            }],
+            "the band the chord and the palette row name"
         );
         assert!(
             data.commands.is_empty()

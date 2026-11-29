@@ -411,6 +411,11 @@ impl BandSet {
         self.bands.iter_mut().find(|band| band.id == id)
     }
 
+    /// Every band's id, shown or hidden alike, in declaration order.
+    pub fn ids(&self) -> impl Iterator<Item = &str> + '_ {
+        self.bands.iter().map(|band| band.id.as_str())
+    }
+
     /// The state file as the set would write it (panel-bands spec):
     /// every declared band as it stands, and the entries nothing
     /// declares, kept for the scan that declares them again.
