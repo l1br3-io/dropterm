@@ -3148,24 +3148,6 @@ end)";
         );
     }
 
-    /// The spec's own Lua example, verbatim — the docs teach the
-    /// shape the contract parses, and the pin holds the two together.
-    const SPEC_EXAMPLE: &str = "\
-dropterm.status_segment('net', function(ctx)
-  return { kind = 'styled', spans = {
-    { text = ' 1.2 MB/s', class = 'net metric', id = 'rx',
-      style = { ['font-weight'] = 'bold', color = 'accent', icon = '↓' } },
-  } }
-end)";
-
-    #[test]
-    fn the_docs_carry_the_spec_example_verbatim() {
-        assert!(
-            typed_answers_section().contains(SPEC_EXAMPLE),
-            "the spec's Lua example must appear verbatim in the typed-answers section"
-        );
-    }
-
     /// The dialog spec's Lua example, verbatim — the dialog-slot
     /// spec's own shape, the docs teaching what the port parses.
     const DIALOG_EXAMPLE: &str = "dropterm.dialog({

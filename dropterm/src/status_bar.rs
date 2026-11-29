@@ -244,6 +244,13 @@ pub(crate) fn parse_hex(hex: &str) -> Option<gpui::Hsla> {
 /// spans' resolved-cascade color words (the inline declarations and
 /// the rules both land here resolved). The drain prints them; the
 /// painter renders unstyled.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "its caller was the segment replies' drain arm, which died with dropterm.status_segment; panel-bands task PB11 decides whether a chip painter takes this drain or the function dies with the old band"
+    )
+)]
 pub(crate) fn unknown_token_lines(
     answers: &[dropterm::core::status::SegmentAnswer],
 ) -> Vec<String> {
