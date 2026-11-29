@@ -74,7 +74,7 @@ use crate::core::status::{
     ItemMissing, ItemStanding, ProgressItem, ProgressOpen, ProgressOptions, ProgressSeat,
     StatusInputs,
 };
-use crate::core::tabs::{TabChipValue, TabDecoration, TabTitleAsk, TabTitleValue};
+use crate::core::tabs::{TabChipValue, TabDecoration, TabTitleAsk, TabTitleValue, TabVerb};
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
 };
@@ -213,6 +213,15 @@ pub enum HostCommand {
         /// The whole store's values, keyed by plugin id.
         values: StoreValues,
     },
+    /// The tab mirror's push (panel-bands decision 16): the fleet's
+    /// tab ids in strip order, the carry the `dropterm.tabs` verbs
+    /// check their arguments against. Passive as
+    /// [`HostCommand::SettingsSync`]: the carry replaces, no load
+    /// rides it, and the shell pushes it at every fleet change.
+    TabsSync {
+        /// The tab ids, in strip order.
+        tabs: Vec<u32>,
+    },
     /// One rail field's event (panel-controls spec), delivered to the
     /// view's owning plugin alone. A change sends a wake with
     /// `submit: None`, its newest text waiting in the shared slot;
@@ -319,6 +328,12 @@ pub enum HostEvent {
     /// decision 13): `true` when a `dropterm.tab_chips` handler
     /// stands, `false` after a reload into none.
     TabChipsProvider { present: bool },
+    /// One `dropterm.tabs` verb the port took (panel-bands decision
+    /// 16): the call answered `true`, and the shell applies it
+    /// through the path the strip's own callback takes. A refusal
+    /// only the shell can know (a tab gone since the mirror's last
+    /// push, a pinned tab's move) is said there, at one line.
+    TabVerb(TabVerb),
     /// The live script-command set, in registration order, at every
     /// load/reload (script-commands spec), one report at every
     /// registry change, for the keybind editor's runtime rows: name + description
@@ -813,6 +828,11 @@ type SharedState = std::rc::Rc<std::cell::RefCell<ResidentState>>;
 /// dies, and its port's three verbs.
 type SharedProgress = std::rc::Rc<std::cell::RefCell<ProgressSeat>>;
 
+/// The tab mirror (panel-bands decision 16): the fleet's tab ids
+/// as the shell last pushed them, shared between the host thread
+/// and every generation's port closures the settings carry's way.
+type SharedTabs = std::rc::Rc<std::cell::RefCell<Vec<u32>>>;
+
 /// Write the resident state back if a write marked it (plugin-storage
 /// spec): the one flush, called wherever a unit of work ends. A clean
 /// store costs nothing. A failed write costs one line and keeps the
@@ -1044,6 +1064,10 @@ fn host_thread(
     let current_plugin = Rc::new(std::cell::RefCell::new(None));
     let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
     let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The tab mirror (panel-bands decision 16) is the same kind of
+    // carry: the shell pushes it, every generation's port reads it,
+    // and it starts empty, before the first fleet crosses.
+    let tab_mirror: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
     // The resident state (plugin-storage spec): loaded once, before
     // the first generation, its lines sent out here and never again —
     // every generation's port closures share this one cell, so no
@@ -1088,6 +1112,7 @@ fn host_thread(
             &settings,
             &manifests,
             &shared_state,
+            &tab_mirror,
         ) else {
             return;
         };
@@ -1303,6 +1328,11 @@ fn host_thread(
                     // it. The next dispatch resolves against it.
                     *state.settings.borrow_mut() = values;
                 }
+                HostCommand::TabsSync { tabs } => {
+                    // Passive data, as the settings push: the carry
+                    // replaces, and no load rides it.
+                    *tab_mirror.borrow_mut() = tabs;
+                }
                 HostCommand::StartupMark { elapsed_ms } => {
                     if elapsed_ms <= STARTUP_WINDOW_MS {
                         // At or under the window: the AfterStartup
@@ -1489,16 +1519,18 @@ fn host_thread(
                                 break;
                             }
                             // A command press, a rail field's event, a
-                            // chip's press, or a startup mark riding a
-                            // reload burst is held the same way — served
-                            // on the reloaded generation, whose registry
-                            // is the truth about who answers.
+                            // chip's press, a startup mark, or a passive
+                            // push riding a reload burst is held the same
+                            // way — served on the reloaded generation,
+                            // whose registry is the truth about who
+                            // answers and whose carry the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
                                 | HostCommand::StartupMark { .. }
-                                | HostCommand::SettingsSync { .. }),
+                                | HostCommand::SettingsSync { .. }
+                                | HostCommand::TabsSync { .. }),
                             ) => {
                                 held = Some(run);
                                 break;
@@ -1671,6 +1703,7 @@ impl Generation {
         settings: &SharedSettings,
         manifests: &SharedManifests,
         state: &SharedState,
+        tabs: &SharedTabs,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
         // That is the spec's ratified trust model (assumption 2):
@@ -1689,6 +1722,7 @@ impl Generation {
             settings,
             manifests,
             state,
+            tabs,
             &progress,
         ) {
             Ok(registries) => registries,
@@ -1789,10 +1823,11 @@ fn install_bounds(
 /// registered it. The state store's verbs ride the same stamp
 /// (plugin-storage spec): `dropterm.state` below. The progress
 /// table behind `dropterm.progress` (progress-slot spec) is built by
-/// [`install_progress`].
+/// [`install_progress`], and the tab verbs behind `dropterm.tabs`
+/// (panel-bands decision 16) by [`install_tabs`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "one param over: the port's shared carries, one per cell its closures read, the progress seat the fifth"
+    reason = "two params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
 )]
 fn install_port(
     lua: &Lua,
@@ -1802,6 +1837,7 @@ fn install_port(
     settings: &SharedSettings,
     manifests: &SharedManifests,
     state: &SharedState,
+    tabs: &SharedTabs,
     progress: &SharedProgress,
 ) -> mlua::Result<(Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
@@ -2406,6 +2442,7 @@ fn install_port(
     state_table.set("set", set)?;
 
     let progress = install_progress(lua, events, progress)?;
+    let tabs = install_tabs(lua, events, tabs)?;
 
     let module = lua.create_table()?;
     module.set("on", on)?;
@@ -2421,6 +2458,7 @@ fn install_port(
     module.set("output", output)?;
     module.set("state", state_table)?;
     module.set("progress", progress)?;
+    module.set("tabs", tabs)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;
@@ -2553,6 +2591,142 @@ fn install_progress(
     progress.set("advance", advance)?;
     progress.set("finish", finish)?;
     Ok(progress)
+}
+
+/// Install the `dropterm.tabs` table (panel-bands decision 16): the
+/// seven tab verbs, each argument checked at the port against the tab
+/// mirror the shell pushed. A wrong-shaped argument, an id the mirror
+/// does not hold, or a `move` index outside the row costs one line and
+/// answers `false`, never a raise. A good call answers `true` and
+/// rides one outbound [`HostEvent::TabVerb`]; the shell applies it
+/// through the path the strip's own callback takes, and a refusal only
+/// the shell can know is said there. None is gated. A `move` index is
+/// counted from 1, as Lua counts, and crosses as the 0-based row.
+fn install_tabs(lua: &Lua, events: &Sender<HostEvent>, mirror: &SharedTabs) -> mlua::Result<Table> {
+    let new_events = events.clone();
+    let new = lua.create_function(move |_, (profile,): (mlua::Value,)| {
+        let checked = match profile {
+            mlua::Value::Nil => Ok(TabVerb::New { profile: None }),
+            mlua::Value::String(name) => name
+                .to_str()
+                .map(|name| TabVerb::New {
+                    profile: Some(name.to_owned()),
+                })
+                .map_err(|err| format!("rejected: the profile is not UTF-8: {err}")),
+            _ => Err("rejected: the profile must be a name or nil".to_owned()),
+        };
+        Ok(tab_verb(&new_events, "new", checked))
+    })?;
+
+    let select_events = events.clone();
+    let select_mirror = Rc::clone(mirror);
+    let select = lua.create_function(move |_, (id,): (mlua::Value,)| {
+        let checked = tab_id(&id, &select_mirror.borrow()).map(|tab| TabVerb::Select { tab });
+        Ok(tab_verb(&select_events, "select", checked))
+    })?;
+
+    let close_events = events.clone();
+    let close_mirror = Rc::clone(mirror);
+    let close = lua.create_function(move |_, (id,): (mlua::Value,)| {
+        let checked = tab_id(&id, &close_mirror.borrow()).map(|tab| TabVerb::Close { tab });
+        Ok(tab_verb(&close_events, "close", checked))
+    })?;
+
+    let rename_events = events.clone();
+    let rename_mirror = Rc::clone(mirror);
+    let rename = lua.create_function(move |_, (id, title): (mlua::Value, mlua::Value)| {
+        let checked = tab_id(&id, &rename_mirror.borrow()).and_then(|tab| {
+            let mlua::Value::String(title) = title else {
+                return Err("rejected: the title must be a string".to_owned());
+            };
+            title
+                .to_str()
+                .map(|title| TabVerb::Rename {
+                    tab,
+                    title: title.to_owned(),
+                })
+                .map_err(|err| format!("rejected: the title is not UTF-8: {err}"))
+        });
+        Ok(tab_verb(&rename_events, "rename", checked))
+    })?;
+
+    let duplicate_events = events.clone();
+    let duplicate_mirror = Rc::clone(mirror);
+    let duplicate = lua.create_function(move |_, (id,): (mlua::Value,)| {
+        let checked = tab_id(&id, &duplicate_mirror.borrow()).map(|tab| TabVerb::Duplicate { tab });
+        Ok(tab_verb(&duplicate_events, "duplicate", checked))
+    })?;
+
+    let move_events = events.clone();
+    let move_mirror = Rc::clone(mirror);
+    let move_tab = lua.create_function(move |_, (id, index): (mlua::Value, mlua::Value)| {
+        let mirror = move_mirror.borrow();
+        let checked = tab_id(&id, &mirror).and_then(|tab| {
+            let mlua::Value::Integer(index) = index else {
+                return Err("rejected: the index must be a whole number".to_owned());
+            };
+            match usize::try_from(index)
+                .ok()
+                .filter(|index| (1..=mirror.len()).contains(index))
+            {
+                Some(index) => Ok(TabVerb::Move { tab, to: index - 1 }),
+                None => Err(format!(
+                    "dropped: tab {tab} cannot move to index {index} of {}",
+                    mirror.len()
+                )),
+            }
+        });
+        Ok(tab_verb(&move_events, "move", checked))
+    })?;
+
+    let pin_events = events.clone();
+    let pin_mirror = Rc::clone(mirror);
+    let pin = lua.create_function(move |_, (id,): (mlua::Value,)| {
+        let checked = tab_id(&id, &pin_mirror.borrow()).map(|tab| TabVerb::Pin { tab });
+        Ok(tab_verb(&pin_events, "pin", checked))
+    })?;
+
+    let table = lua.create_table()?;
+    table.set("new", new)?;
+    table.set("select", select)?;
+    table.set("close", close)?;
+    table.set("rename", rename)?;
+    table.set("duplicate", duplicate)?;
+    table.set("move", move_tab)?;
+    table.set("pin", pin)?;
+    Ok(table)
+}
+
+/// One tab id argument: a whole number the mirror holds. `Err` is the
+/// refusal's line, after the verb's name.
+fn tab_id(arg: &mlua::Value, mirror: &[u32]) -> Result<u32, String> {
+    let mlua::Value::Integer(id) = arg else {
+        return Err("rejected: the tab id must be a whole number".to_owned());
+    };
+    let Ok(id) = u32::try_from(*id) else {
+        return Err(format!("dropped: no tab has the id {id}"));
+    };
+    if mirror.contains(&id) {
+        Ok(id)
+    } else {
+        Err(format!("dropped: no tab has the id {id}"))
+    }
+}
+
+/// One verb's answer: a good call rides its event and answers `true`;
+/// a refusal costs one line, the verb's name first, and answers
+/// `false`.
+fn tab_verb(events: &Sender<HostEvent>, verb: &str, checked: Result<TabVerb, String>) -> bool {
+    match checked {
+        Ok(verb_out) => {
+            let _ = events.send(HostEvent::TabVerb(verb_out));
+            true
+        }
+        Err(reason) => {
+            log(events, format!("dropterm.tabs.{verb} {reason}"));
+            false
+        }
+    }
 }
 
 /// One whole-item report to the shell (progress-slot spec): the seat
@@ -7645,6 +7819,228 @@ end)"
         );
     }
 
+    // --- the tab verbs (panel-bands decision 16) ---
+
+    /// The `TabVerb` events of a collected run, in arrival order.
+    fn tab_verbs_of(events: &[HostEvent]) -> Vec<TabVerb> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::TabVerb(verb) => Some(verb.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// One line of a collected run containing `text`, without the
+    /// host's prefix.
+    fn line_with<'a>(events: &'a [HostEvent], text: &str) -> Option<&'a str> {
+        log_lines(events)
+            .into_iter()
+            .find_map(|line| bare(line).contains(text).then_some(bare(line)))
+    }
+
+    /// The seven verbs answer `true` for a good call and each rides
+    /// its event, in call order. The mirror's push is passive: the
+    /// first work item loads nothing.
+    #[test]
+    fn the_seven_tabs_verbs_answer_true_and_ride_their_events() {
+        let dir = TempDir::new("tabs-verbs");
+        script(
+            &dir,
+            "tabs.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('seven', d.tabs.new(), d.tabs.select(1), d.tabs.close(2),\n\
+                     d.tabs.rename(0, 'work'), d.tabs.duplicate(1), d.tabs.move(0, 3), d.tabs.pin(1))\n\
+                   print('profile', d.tabs.new('work'))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::TabsSync {
+            tabs: vec![0, 1, 2],
+        });
+        let passive = events_until_quiet(&host);
+        assert!(
+            line_with(&passive, "host thread up").is_some(),
+            "the first work item spawns the host: {passive:?}"
+        );
+        assert!(
+            line_with(&passive, "loaded tabs").is_none(),
+            "no load rides the push: {passive:?}"
+        );
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "seven"),
+            Some("seven\ttrue\ttrue\ttrue\ttrue\ttrue\ttrue\ttrue"),
+            "each good call answers true: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "profile"),
+            Some("profile\ttrue"),
+            "a named profile is a good call: {events:?}"
+        );
+        assert_eq!(
+            tab_verbs_of(&events),
+            vec![
+                TabVerb::New { profile: None },
+                TabVerb::Select { tab: 1 },
+                TabVerb::Close { tab: 2 },
+                TabVerb::Rename {
+                    tab: 0,
+                    title: "work".to_owned(),
+                },
+                TabVerb::Duplicate { tab: 1 },
+                TabVerb::Move { tab: 0, to: 2 },
+                TabVerb::Pin { tab: 1 },
+                TabVerb::New {
+                    profile: Some("work".to_owned())
+                },
+            ],
+            "each good call rides its event, in call order: {events:?}"
+        );
+    }
+
+    /// A bad call answers `false` with one line naming the verb and
+    /// the reason, and nothing raises: the handler runs on to its
+    /// print. No event rides a refusal.
+    #[test]
+    fn a_bad_tabs_call_answers_false_with_one_line_and_nothing_raises() {
+        let dir = TempDir::new("tabs-bad");
+        script(
+            &dir,
+            "tabs.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('bad', d.tabs.select(9), d.tabs.move(0, 4), d.tabs.move(0, 0),\n\
+                     d.tabs.rename('x', 't'), d.tabs.rename(0, 7), d.tabs.pin(),\n\
+                     d.tabs.close({{}}, nil), d.tabs.move(0, 'two'), d.tabs.new(7))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::TabsSync {
+            tabs: vec![0, 1, 2],
+        });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "bad"),
+            Some("bad\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse"),
+            "each bad call answers false, and the handler runs on: {events:?}"
+        );
+        let refusals: Vec<&str> = log_lines(&events)
+            .into_iter()
+            .map(|line| bare(line))
+            .filter(|line| line.starts_with("dropterm.tabs."))
+            .collect();
+        assert_eq!(
+            refusals,
+            vec![
+                "dropterm.tabs.select dropped: no tab has the id 9",
+                "dropterm.tabs.move dropped: tab 0 cannot move to index 4 of 3",
+                "dropterm.tabs.move dropped: tab 0 cannot move to index 0 of 3",
+                "dropterm.tabs.rename rejected: the tab id must be a whole number",
+                "dropterm.tabs.rename rejected: the title must be a string",
+                "dropterm.tabs.pin rejected: the tab id must be a whole number",
+                "dropterm.tabs.close rejected: the tab id must be a whole number",
+                "dropterm.tabs.move rejected: the index must be a whole number",
+                "dropterm.tabs.new rejected: the profile must be a name or nil",
+            ],
+            "one line per refusal, naming the verb and the reason: {events:?}"
+        );
+        assert!(
+            tab_verbs_of(&events).is_empty(),
+            "no event rides a refusal: {events:?}"
+        );
+    }
+
+    /// The mirror is the pushed list, in order, and each push
+    /// replaces it: an id it holds answers however the ids run, a
+    /// `move` index counts from 1 over the pushed row, and an id the
+    /// last push left out is refused.
+    #[test]
+    fn the_tabs_mirror_is_the_pushed_list_in_order() {
+        let dir = TempDir::new("tabs-mirror");
+        script(
+            &dir,
+            "tabs.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('mirror', d.tabs.select(7), d.tabs.select(0), d.tabs.move(2, 3), d.tabs.move(2, 4))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::TabsSync {
+            tabs: vec![4, 2, 7],
+        });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let first = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&first, "mirror"),
+            Some("mirror\ttrue\tfalse\ttrue\tfalse"),
+            "the pushed ids, as they run: {first:?}"
+        );
+        assert_eq!(
+            tab_verbs_of(&first),
+            vec![TabVerb::Select { tab: 7 }, TabVerb::Move { tab: 2, to: 2 }],
+            "the third row of the pushed list is index 3, the 0-based row 2: {first:?}"
+        );
+        host.send(HostCommand::TabsSync { tabs: vec![4] });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let second = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&second, "mirror"),
+            Some("mirror\tfalse\tfalse\tfalse\tfalse"),
+            "the carry replaces: the ids the last push left out are refused: {second:?}"
+        );
+    }
+
+    /// A push riding a reload burst is held, as the settings push is,
+    /// and served on the reloaded generation: the mirror is the
+    /// pushed list once the burst is over.
+    #[test]
+    fn a_tabs_push_riding_a_reload_burst_is_held() {
+        let dir = TempDir::new("tabs-reload");
+        script(
+            &dir,
+            "tabs.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function() print('five', d.tabs.select(5)) end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::TabsSync { tabs: vec![0] });
+        emit(&host, "go");
+        let first = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&first, "five"),
+            Some("five\tfalse"),
+            "the mirror holds one tab, and the generation is live: {first:?}"
+        );
+        // The burst: the reload, then the push right behind it.
+        host.send(HostCommand::Reload);
+        host.send(HostCommand::TabsSync { tabs: vec![0, 5] });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let after = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&after, "five"),
+            Some("five\ttrue"),
+            "the push behind the reload lands on the reloaded generation: {after:?}"
+        );
+    }
+
     #[test]
     fn settings_ride_the_panel_ask_ctx() {
         let dir = TempDir::new("carry-panel");
@@ -8543,6 +8939,7 @@ end)
         let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
         let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
+        let tabs: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -8550,6 +8947,7 @@ end)
             &settings,
             &manifests,
             &state,
+            &tabs,
         ) else {
             panic!("the port installs");
         };
@@ -9015,6 +9413,7 @@ end)
         let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
         let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
+        let tabs: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -9022,6 +9421,7 @@ end)
             &settings,
             &manifests,
             &state,
+            &tabs,
         ) else {
             panic!("the port installs");
         };
