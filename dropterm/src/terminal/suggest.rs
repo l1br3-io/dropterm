@@ -148,8 +148,8 @@ pub(crate) fn opener_claims_tab(keystroke: &Keystroke) -> bool {
 
 /// The list's chord gate: plain Ctrl+Space alone shows or hides the
 /// list (owner ruling 2026-11-29). A fixed key of rich mode's overlay
-/// lane, like Tab and Right - never a binding - so the Shift, Alt and
-/// Super variants stay the shell's own NUL press.
+/// lane, like Tab and Right - never a binding - so Ctrl+Shift+Space,
+/// Ctrl+Alt+Space and Ctrl+Super+Space stay the shell's own NUL press.
 pub(crate) fn menu_chord(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     keystroke.key == "space"
@@ -1048,9 +1048,10 @@ mod tests {
         // Plain Ctrl+Space is the list's toggle while the menu is
         // closed and while it shows...
         assert!(menu_chord(&key(ctrl(), "space", Some(" "))));
-        // ...and nothing else claims: the Shift, Alt and Super
-        // variants stay the shell's own NUL press, and so does every
-        // other key under control.
+        // ...and nothing else claims: the chord's Shift, Alt and
+        // Super variants stay the shell's own NUL press, and Space
+        // under those modifiers alone, every other key under control,
+        // and Tab stay the shell's own bytes.
         assert!(!menu_chord(&key(bare(), "space", Some(" "))));
         assert!(!menu_chord(&key(shift(), "space", Some(" "))));
         assert!(!menu_chord(&key(alt(), "space", Some(" "))));
@@ -1068,6 +1069,15 @@ mod tests {
             Modifiers {
                 control: true,
                 alt: true,
+                ..Modifiers::default()
+            },
+            "space",
+            None
+        )));
+        assert!(!menu_chord(&key(
+            Modifiers {
+                control: true,
+                platform: true,
                 ..Modifiers::default()
             },
             "space",
