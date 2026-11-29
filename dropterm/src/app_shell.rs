@@ -3339,6 +3339,22 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     }
 }
 
+/// What one paint of a section has in hand (panel-float spec): the
+/// `rail_column` pieces the two section painters read, borrowed, so
+/// the rail and a floating Panel build a section the same way. The
+/// two styles are resolved once in the rail for every section.
+struct SectionPaint<'a> {
+    engine: &'a dropterm::core::style_engine::StyleSet,
+    palette: &'a crate::band::ScriptPalette,
+    paint: &'a dyn Fn(Option<&dropterm::core::slots::SlotColor>) -> Option<gpui::Hsla>,
+    theme: &'a gpui_component::Theme,
+    /// The `panel-input` node, every field's.
+    input_style: &'a dropterm::core::style_engine::ResolvedStyle,
+    /// The `output-line` node, every channel line's.
+    line_style: &'a dropterm::core::style_engine::ResolvedStyle,
+    shell: Entity<Shell>,
+}
+
 impl Shell {
     /// The render poll's activation transition (event-hooks spec,
     /// EH2, rides it): the keyboard/focus-loss wiring the render
@@ -7585,10 +7601,6 @@ impl Shell {
     /// rail's sections lay in the order [`order_rail_sections`]
     /// resolves (rail-sections spec): this paints what it returns and
     /// builds no order of its own.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the rail's whole mount: the roots' resolves, the sections, the row painter's flip — one column"
-    )]
     fn rail_column(&self, column: impl gpui::IntoElement, cx: &Context<Self>) -> gpui::AnyElement {
         if !self.config.panel_rail_enabled {
             return column.into_any_element();
@@ -7642,257 +7654,14 @@ impl Shell {
         // and in what order (rail-sections spec); neither painter
         // sorts, and a section the list leaves out is never painted,
         // though its seat and its content stand.
-        let paint_view = |section: &PanelSectionVm| {
-            // The section is one `panel-view` node: its id the
-            // view's registration id, its resolved values on the
-            // section container.
-            let view = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                element: "panel-view",
-                classes: &[],
-                id: Some(&section.id),
-                inline: &[],
-            });
-            let title = gpui::div()
-                .text_size(gpui::px(11.))
-                .text_color(theme.muted_foreground)
-                .child(section.title.clone());
-            let shell = cx.entity();
-            let view_id = section.id.clone();
-            let paint_row = |row: &LaidRow| {
-                // The row resolves its own `row` node (SE4):
-                // the class hooks, the numeric id's string
-                // form, the inline declarations — the runs
-                // paint through the band's composer.
-                let classes: Vec<&str> = row
-                    .class
-                    .as_deref()
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .collect();
-                let id_string = row.id.map(|id| id.to_string());
-                let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                    element: "row",
-                    classes: &classes,
-                    id: id_string.as_deref(),
-                    inline: &row.style,
-                });
-                let runs = crate::band::paint_script_segment(&row.runs, &palette);
-                // The row is the press target (panel-slot
-                // PS3): the hand gets the pointer and the
-                // hover, the press routes the slot-event
-                // through the shell's one emit.
-                let shell = shell.clone();
-                let view_id = view_id.clone();
-                let press_id = row.press_id.clone();
-                let mut div = gpui::div()
-                    .id(gpui::ElementId::Name(
-                        format!("panel-row-{view_id}-{press_id}").into(),
-                    ))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.secondary))
-                    .on_click(move |_: &gpui::ClickEvent, _window, cx| {
-                        shell.update(cx, |shell, _cx| {
-                            shell.panel_row_pressed(&view_id, &press_id);
-                        });
-                    });
-                if let Some(background) = paint(style.background.as_ref()) {
-                    div = div.bg(background);
-                }
-                if let Some(color) = paint(style.color.as_ref()) {
-                    div = div.text_color(color);
-                }
-                div.children(runs.iter().map(|run| {
-                    let mut child = gpui::div().child(run.text.clone()).text_color(run.color);
-                    if let Some(background) = run.background {
-                        child = child.bg(background);
-                    }
-                    if let Some(weight) = run.weight {
-                        child = child.font_weight(match weight {
-                            dropterm::core::style_engine::FontWeight::Bold => {
-                                gpui::FontWeight::BOLD
-                            }
-                            dropterm::core::style_engine::FontWeight::Normal => {
-                                gpui::FontWeight::NORMAL
-                            }
-                        });
-                    }
-                    if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
-                        child = child.italic();
-                    }
-                    match run.decoration {
-                        Some(dropterm::core::style_engine::TextDecoration::Underline) => {
-                            child = child.underline();
-                        }
-                        Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
-                            child = child.line_through();
-                        }
-                        Some(dropterm::core::style_engine::TextDecoration::None) => {
-                            child = child.text_decoration_none();
-                        }
-                        None => {}
-                    }
-                    child
-                }))
-            };
-            // In a rail view a chip is a text row with no press target
-            // and no tip: the chip's own painting, its press and its
-            // tip belong to a band.
-            let paint_chip = |chip: &dropterm::core::slots::PanelChip| {
-                let name = format!("panel-chip-{view_id}-{}", chip.chip);
-                let text = match (&chip.text, &chip.spans) {
-                    (Some(text), _) => text.clone(),
-                    (None, spans) => spans
-                        .iter()
-                        .flatten()
-                        .map(|span| span.text.as_str())
-                        .collect(),
-                };
-                gpui::div().debug_selector(move || name).child(text)
-            };
-            // A field is one `panel-input` node (panel-controls):
-            // the Kit's input in a frame of its own, under the
-            // field's selector, with no press target since a field
-            // is no button. A resolved `color` rides the frame the
-            // `dialog-input` way: the typed text inherits it, and
-            // the background stays the Kit field's own.
-            let paint_field = |field: &dropterm::core::slots::PanelField| {
-                let name = format!("panel-input-{view_id}-{}", field.field);
-                let mut frame = gpui::div().debug_selector(move || name).w_full();
-                if let Some(color) = paint(input_style.color.as_ref()) {
-                    frame = frame.text_color(color);
-                }
-                let key = FieldKey {
-                    view: view_id.clone(),
-                    field: field.field.clone(),
-                };
-                // The field's key context (panel-controls spec):
-                // its frame claims Tab, Shift-Tab, and Escape deeper
-                // than every ancestor, and handles each here
-                // without propagating, so the Kit Root's traversal
-                // never sees the key (`bind_panel_input_keys`).
-                frame = frame
-                    .key_context("panel-input")
-                    .on_action({
-                        let shell = shell.clone();
-                        let key = key.clone();
-                        move |_: &PanelFieldTab, window, cx| {
-                            shell.update(cx, |shell, cx| {
-                                shell.move_panel_field_focus(&key, false, window, cx);
-                            });
-                        }
-                    })
-                    .on_action({
-                        let shell = shell.clone();
-                        let key = key.clone();
-                        move |_: &PanelFieldBackTab, window, cx| {
-                            shell.update(cx, |shell, cx| {
-                                shell.move_panel_field_focus(&key, true, window, cx);
-                            });
-                        }
-                    })
-                    .on_action({
-                        let shell = shell.clone();
-                        move |_: &LeavePanelField, window, cx| {
-                            shell.update(cx, |shell, cx| shell.release_field_keyboard(window, cx));
-                        }
-                    });
-                match self.panel_inputs.get(&key) {
-                    Some(input) => {
-                        let state = input.state.clone();
-                        frame
-                            // A click anywhere in the frame gives the
-                            // field the keyboard. The Kit's frame
-                            // tracks a focus handle of its own, so a
-                            // press on its padding would focus that
-                            // one: the field would look focused and
-                            // take no text, since the state registers
-                            // text input only under its own handle.
-                            // This frame is the field's outermost
-                            // element, so its listener runs after the
-                            // toolkit's own focus rule.
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                                state.read(cx).focus_handle(cx).focus(window, cx);
-                            })
-                            .child(Input::new(&input.state).w_full())
-                            .into_any_element()
-                    }
-                    // The pass at the render's head builds every
-                    // input before the paint; a caller that paints
-                    // without it still gets the bare frame.
-                    None => frame.into_any_element(),
-                }
-            };
-            let rows =
-                gpui::div()
-                    .flex()
-                    .flex_col()
-                    .gap(gpui::px(2.))
-                    .children(section.rows.iter().map(|item| match item {
-                        LaidItem::Row(row) => paint_row(row).into_any_element(),
-                        LaidItem::Field(field) => paint_field(field),
-                        LaidItem::Chip(chip) => paint_chip(chip).into_any_element(),
-                    }));
-            let section_id = section.id.clone();
-            let mut section_div = gpui::div()
-                .debug_selector(move || format!("panel-view-{section_id}"))
-                .flex()
-                .flex_col()
-                .gap(gpui::px(4.))
-                .child(title)
-                .child(rows);
-            if let Some(background) = paint(view.background.as_ref()) {
-                section_div = section_div.bg(background);
-            }
-            if let Some(color) = paint(view.color.as_ref()) {
-                section_div = section_div.text_color(color);
-            }
-            section_div
-        };
-        let paint_channel = |section: OutputSection<'_>| {
-            // The section is one `output-channel` node: its id the
-            // channel's name, its resolved values on the container.
-            let node = engine.resolve(&dropterm::core::style_engine::StyleNode {
-                element: "output-channel",
-                classes: &[],
-                id: Some(section.name),
-                inline: &[],
-            });
-            let title = gpui::div()
-                .text_size(gpui::px(11.))
-                .text_color(theme.muted_foreground)
-                .child(section.name.to_owned());
-            let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
-                section.lines.iter().enumerate().map(|(index, line)| {
-                    // Each line is one `output-line` row of plain
-                    // wrapping text.
-                    let name = section.name;
-                    let mut row = gpui::div()
-                        .debug_selector(move || format!("output-line-{name}-{index}"))
-                        .child(line.clone());
-                    if let Some(background) = paint(line_style.background.as_ref()) {
-                        row = row.bg(background);
-                    }
-                    if let Some(color) = paint(line_style.color.as_ref()) {
-                        row = row.text_color(color);
-                    }
-                    row
-                }),
-            );
-            let section_name = section.name;
-            let mut section_div = gpui::div()
-                .debug_selector(move || format!("output-channel-{section_name}"))
-                .flex()
-                .flex_col()
-                .gap(gpui::px(4.))
-                .child(title)
-                .child(rows);
-            if let Some(background) = paint(node.background.as_ref()) {
-                section_div = section_div.bg(background);
-            }
-            if let Some(color) = paint(node.color.as_ref()) {
-                section_div = section_div.text_color(color);
-            }
-            section_div
+        let shared = SectionPaint {
+            engine: &engine,
+            palette: &palette,
+            paint: &paint,
+            theme,
+            input_style: &input_style,
+            line_style: &line_style,
+            shell: cx.entity(),
         };
         let rail = div()
             .id("panel-rail")
@@ -7913,14 +7682,14 @@ impl Shell {
                 // has no laid section, so it paints nothing.
                 RailSectionRef::View(id) => {
                     let section = sections.iter().find(|laid| laid.id == id)?;
-                    Some(paint_view(section))
+                    Some(self.paint_panel_view(&shared, section))
                 }
                 RailSectionRef::Channel { plugin, name } => {
                     let section = self
                         .output_channels
                         .sections()
                         .find(|channel| channel.plugin == plugin && channel.name == name)?;
-                    Some(paint_channel(section))
+                    Some(Self::paint_output_section(&shared, section))
                 }
             }));
         drop(engine);
@@ -7931,6 +7700,280 @@ impl Shell {
             .child(column.into_any_element())
             .child(rail)
             .into_any_element()
+    }
+
+    /// One rail view's section (panel-float spec): the `rail_column`
+    /// painter as a `Shell` method, so a floating Panel builds the
+    /// same section. `shared` carries what the rail's paint had in
+    /// hand: the engine, the standing palette, the color resolve, the
+    /// theme, and the shell entity.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one view's whole section: its node's resolve, the rows, the fields, the chips, each with its own painter"
+    )]
+    fn paint_panel_view(&self, shared: &SectionPaint<'_>, section: &PanelSectionVm) -> gpui::Div {
+        let engine = shared.engine;
+        let palette = shared.palette;
+        let paint = shared.paint;
+        let theme = shared.theme;
+        let input_style = shared.input_style;
+        let shell = &shared.shell;
+        // The section is one `panel-view` node: its id the
+        // view's registration id, its resolved values on the
+        // section container.
+        let view = engine.resolve(&dropterm::core::style_engine::StyleNode {
+            element: "panel-view",
+            classes: &[],
+            id: Some(&section.id),
+            inline: &[],
+        });
+        let title = gpui::div()
+            .text_size(gpui::px(11.))
+            .text_color(theme.muted_foreground)
+            .child(section.title.clone());
+        let view_id = section.id.clone();
+        let paint_row = |row: &LaidRow| {
+            // The row resolves its own `row` node (SE4):
+            // the class hooks, the numeric id's string
+            // form, the inline declarations — the runs
+            // paint through the band's composer.
+            let classes: Vec<&str> = row
+                .class
+                .as_deref()
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect();
+            let id_string = row.id.map(|id| id.to_string());
+            let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                element: "row",
+                classes: &classes,
+                id: id_string.as_deref(),
+                inline: &row.style,
+            });
+            let runs = crate::band::paint_script_segment(&row.runs, palette);
+            // The row is the press target (panel-slot
+            // PS3): the hand gets the pointer and the
+            // hover, the press routes the slot-event
+            // through the shell's one emit.
+            let shell = shell.clone();
+            let view_id = view_id.clone();
+            let press_id = row.press_id.clone();
+            let mut div = gpui::div()
+                .id(gpui::ElementId::Name(
+                    format!("panel-row-{view_id}-{press_id}").into(),
+                ))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.secondary))
+                .on_click(move |_: &gpui::ClickEvent, _window, cx| {
+                    shell.update(cx, |shell, _cx| {
+                        shell.panel_row_pressed(&view_id, &press_id);
+                    });
+                });
+            if let Some(background) = paint(style.background.as_ref()) {
+                div = div.bg(background);
+            }
+            if let Some(color) = paint(style.color.as_ref()) {
+                div = div.text_color(color);
+            }
+            div.children(runs.iter().map(|run| {
+                let mut child = gpui::div().child(run.text.clone()).text_color(run.color);
+                if let Some(background) = run.background {
+                    child = child.bg(background);
+                }
+                if let Some(weight) = run.weight {
+                    child = child.font_weight(match weight {
+                        dropterm::core::style_engine::FontWeight::Bold => gpui::FontWeight::BOLD,
+                        dropterm::core::style_engine::FontWeight::Normal => {
+                            gpui::FontWeight::NORMAL
+                        }
+                    });
+                }
+                if run.slant == Some(dropterm::core::style_engine::FontSlant::Italic) {
+                    child = child.italic();
+                }
+                match run.decoration {
+                    Some(dropterm::core::style_engine::TextDecoration::Underline) => {
+                        child = child.underline();
+                    }
+                    Some(dropterm::core::style_engine::TextDecoration::LineThrough) => {
+                        child = child.line_through();
+                    }
+                    Some(dropterm::core::style_engine::TextDecoration::None) => {
+                        child = child.text_decoration_none();
+                    }
+                    None => {}
+                }
+                child
+            }))
+        };
+        // In a rail view a chip is a text row with no press target
+        // and no tip: the chip's own painting, its press and its
+        // tip belong to a band.
+        let paint_chip = |chip: &dropterm::core::slots::PanelChip| {
+            let name = format!("panel-chip-{view_id}-{}", chip.chip);
+            let text = match (&chip.text, &chip.spans) {
+                (Some(text), _) => text.clone(),
+                (None, spans) => spans
+                    .iter()
+                    .flatten()
+                    .map(|span| span.text.as_str())
+                    .collect(),
+            };
+            gpui::div().debug_selector(move || name).child(text)
+        };
+        // A field is one `panel-input` node (panel-controls):
+        // the Kit's input in a frame of its own, under the
+        // field's selector, with no press target since a field
+        // is no button. A resolved `color` rides the frame the
+        // `dialog-input` way: the typed text inherits it, and
+        // the background stays the Kit field's own.
+        let paint_field = |field: &dropterm::core::slots::PanelField| {
+            let name = format!("panel-input-{view_id}-{}", field.field);
+            let mut frame = gpui::div().debug_selector(move || name).w_full();
+            if let Some(color) = paint(input_style.color.as_ref()) {
+                frame = frame.text_color(color);
+            }
+            let key = FieldKey {
+                view: view_id.clone(),
+                field: field.field.clone(),
+            };
+            // The field's key context (panel-controls spec):
+            // its frame claims Tab, Shift-Tab, and Escape deeper
+            // than every ancestor, and handles each here
+            // without propagating, so the Kit Root's traversal
+            // never sees the key (`bind_panel_input_keys`).
+            frame = frame
+                .key_context("panel-input")
+                .on_action({
+                    let shell = shell.clone();
+                    let key = key.clone();
+                    move |_: &PanelFieldTab, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.move_panel_field_focus(&key, false, window, cx);
+                        });
+                    }
+                })
+                .on_action({
+                    let shell = shell.clone();
+                    let key = key.clone();
+                    move |_: &PanelFieldBackTab, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.move_panel_field_focus(&key, true, window, cx);
+                        });
+                    }
+                })
+                .on_action({
+                    let shell = shell.clone();
+                    move |_: &LeavePanelField, window, cx| {
+                        shell.update(cx, |shell, cx| shell.release_field_keyboard(window, cx));
+                    }
+                });
+            match self.panel_inputs.get(&key) {
+                Some(input) => {
+                    let state = input.state.clone();
+                    frame
+                        // A click anywhere in the frame gives the
+                        // field the keyboard. The Kit's frame
+                        // tracks a focus handle of its own, so a
+                        // press on its padding would focus that
+                        // one: the field would look focused and
+                        // take no text, since the state registers
+                        // text input only under its own handle.
+                        // This frame is the field's outermost
+                        // element, so its listener runs after the
+                        // toolkit's own focus rule.
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                            state.read(cx).focus_handle(cx).focus(window, cx);
+                        })
+                        .child(Input::new(&input.state).w_full())
+                        .into_any_element()
+                }
+                // The pass at the render's head builds every
+                // input before the paint; a caller that paints
+                // without it still gets the bare frame.
+                None => frame.into_any_element(),
+            }
+        };
+        let rows =
+            gpui::div()
+                .flex()
+                .flex_col()
+                .gap(gpui::px(2.))
+                .children(section.rows.iter().map(|item| match item {
+                    LaidItem::Row(row) => paint_row(row).into_any_element(),
+                    LaidItem::Field(field) => paint_field(field),
+                    LaidItem::Chip(chip) => paint_chip(chip).into_any_element(),
+                }));
+        let section_id = section.id.clone();
+        let mut section_div = gpui::div()
+            .debug_selector(move || format!("panel-view-{section_id}"))
+            .flex()
+            .flex_col()
+            .gap(gpui::px(4.))
+            .child(title)
+            .child(rows);
+        if let Some(background) = paint(view.background.as_ref()) {
+            section_div = section_div.bg(background);
+        }
+        if let Some(color) = paint(view.color.as_ref()) {
+            section_div = section_div.text_color(color);
+        }
+        section_div
+    }
+
+    /// One output channel's section (panel-float spec): the
+    /// `rail_column` painter as a `Shell` function, the view painter's
+    /// sibling, so a floating Panel builds the same section. An
+    /// associated function: nothing of the shell's is read here.
+    fn paint_output_section(shared: &SectionPaint<'_>, section: OutputSection<'_>) -> gpui::Div {
+        let engine = shared.engine;
+        let paint = shared.paint;
+        let theme = shared.theme;
+        let line_style = shared.line_style;
+        // The section is one `output-channel` node: its id the
+        // channel's name, its resolved values on the container.
+        let node = engine.resolve(&dropterm::core::style_engine::StyleNode {
+            element: "output-channel",
+            classes: &[],
+            id: Some(section.name),
+            inline: &[],
+        });
+        let title = gpui::div()
+            .text_size(gpui::px(11.))
+            .text_color(theme.muted_foreground)
+            .child(section.name.to_owned());
+        let rows = gpui::div().flex().flex_col().gap(gpui::px(2.)).children(
+            section.lines.iter().enumerate().map(|(index, line)| {
+                // Each line is one `output-line` row of plain
+                // wrapping text.
+                let name = section.name;
+                let mut row = gpui::div()
+                    .debug_selector(move || format!("output-line-{name}-{index}"))
+                    .child(line.clone());
+                if let Some(background) = paint(line_style.background.as_ref()) {
+                    row = row.bg(background);
+                }
+                if let Some(color) = paint(line_style.color.as_ref()) {
+                    row = row.text_color(color);
+                }
+                row
+            }),
+        );
+        let section_name = section.name;
+        let mut section_div = gpui::div()
+            .debug_selector(move || format!("output-channel-{section_name}"))
+            .flex()
+            .flex_col()
+            .gap(gpui::px(4.))
+            .child(title)
+            .child(rows);
+        if let Some(background) = paint(node.background.as_ref()) {
+            section_div = section_div.bg(background);
+        }
+        if let Some(color) = paint(node.color.as_ref()) {
+            section_div = section_div.text_color(color);
+        }
+        section_div
     }
 
     /// The column's children, top to bottom (panel-bands decision 4):
@@ -9195,6 +9238,59 @@ pub(crate) fn boot(
 mod tests {
     use super::*;
 
+    /// One section painter, two callers (panel-float spec): the rail's
+    /// view painter is a `Shell` method and its channel painter a
+    /// `Shell` function, which a floating Panel calls too, and every
+    /// section selector is built in exactly one place, so a second
+    /// painter cannot creep in.
+    #[test]
+    fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        for painter in ["fn paint_panel_view(", "fn paint_output_section("] {
+            assert_eq!(
+                production.matches(painter).count(),
+                1,
+                "{painter} is defined once"
+            );
+        }
+        assert_eq!(
+            production
+                .matches("self.paint_panel_view(&shared, ")
+                .count(),
+            1,
+            "one caller of the view painter today: the rail"
+        );
+        assert_eq!(
+            production
+                .matches("Self::paint_output_section(&shared, ")
+                .count(),
+            1,
+            "one caller of the channel painter today: the rail"
+        );
+        for selector in [
+            "panel-view-{",
+            "panel-row-{",
+            "panel-input-{",
+            "panel-chip-{",
+            "output-channel-{",
+            "output-line-{",
+        ] {
+            assert_eq!(
+                production.matches(&format!("format!(\"{selector}")).count(),
+                1,
+                "'{selector}' is built in one place, the section painters"
+            );
+        }
+        assert_eq!(
+            production.matches("\"panel-rail\"").count(),
+            1,
+            "the rail's own id is built in one place"
+        );
+    }
     #[test]
     fn the_slide_exits_through_the_anchored_edge() {
         // The bounce walk's regression pin: the window-space top sign
