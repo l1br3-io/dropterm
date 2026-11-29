@@ -1,0 +1,34 @@
+name: Feature proposal
+description: Propose a behavior for DropTerm. Implementation starts after a maintainer confirms the issue.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The feature gate: new features need a maintainer-confirmed issue before a PR - see [CONTRIBUTING.md](https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md). A confirmed issue is a design DropTerm intends to accept.
+        Before proposing, check the scope rules in CONTRIBUTING.md: capabilities the [plugin system](https://github.com/l1br3-io/dropterm/blob/main/docs/plugins.md) provides - script commands, tab titles, status segments, terminal events, dialogs, panel views - will not be merged into core.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: The behavior you want
+      description: What DropTerm should do, concretely - the interaction, the keys, the output.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: The use case. What you cannot do today, and what the alternatives cost you.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched for existing issues and proposals covering this
+          required: true
+        - label: I checked the scope rules and this is not a plugin-providable capability
+          required: true
+        - label: I understand implementation starts only after a maintainer confirms this issue
+          required: true

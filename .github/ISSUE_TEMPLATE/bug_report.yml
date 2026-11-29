@@ -1,0 +1,37 @@
+name: Bug report
+description: Something is broken. Search the tracker and known issues first.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/l1br3-io/dropterm/issues) and [known issues](https://github.com/l1br3-io/dropterm/blob/main/docs/known-issues.md) first - what you found may already be documented with a workaround.
+        Anything you believe is exploitable goes through [SECURITY.md](https://github.com/l1br3-io/dropterm/blob/main/SECURITY.md), not this tracker.
+  - type: input
+    id: version
+    attributes:
+      label: DropTerm version
+      description: "`dropterm --version`"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Desktop environment and compositor
+      description: The desktop session and compositor, and whether this is a layer-shell Wayland session, a GNOME/X11 window-mode session, or X11.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: How to reproduce, from a fresh start. Terminal-content cases (escape sequences, shell integration) ideally name the sequence emitted.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Expected vs observed
+      description: What should happen, and what actually happens.
+    validations:
+      required: true
