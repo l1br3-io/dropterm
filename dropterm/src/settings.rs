@@ -2607,14 +2607,7 @@ impl SettingsWindow {
                 || command.description.to_lowercase().contains(&query)
         };
         if commands.iter().any(&matches) {
-            page = page.child(
-                gpui::div()
-                    .px_2()
-                    .pt_2()
-                    .text_size(gpui::px(12.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Script commands"),
-            );
+            page = page.child(live_section_heading("Script commands", cx));
             for command in &commands {
                 if !matches(command) {
                     continue;
@@ -2629,7 +2622,110 @@ impl SettingsWindow {
                 row_ix += 1;
             }
         }
+        // The Panels (panel-float decision 13) follow the script
+        // commands.
+        if let Some(section) =
+            self.panel_section(shell, &custom, &search, armed.as_deref(), &mut row_ix, cx)
+        {
+            page = page.child(section);
+        }
         page.into_any_element()
+    }
+
+    /// The Panels' live section (panel-float decision 13): the heading
+    /// and one row per standing Panel, titled with the Panel's title
+    /// and bound under `panel/<id>`. `None` while no Panel stands, so
+    /// the page is as it was with none.
+    fn panel_section(
+        &self,
+        shell: &Shell,
+        custom: &std::collections::BTreeMap<String, dropterm::core::keybinds::Binding>,
+        search: &str,
+        armed: Option<&str>,
+        row_ix: &mut usize,
+        cx: &App,
+    ) -> Option<gpui::AnyElement> {
+        let rows = panel_keybind_rows(shell.panels.rows(), custom, search);
+        if rows.is_empty() {
+            return None;
+        }
+        let mut section = v_flex().child(live_section_heading("Plugin panels", cx));
+        for row in &rows {
+            section =
+                section.child(self.panel_row(row, *row_ix, armed == Some(row.id.as_str()), cx));
+            *row_ix += 1;
+        }
+        Some(section.into_any_element())
+    }
+
+    /// One Panel's row (panel-float decision 13): a single label, the
+    /// Panel's title, with the binding chip beside it. The capture and
+    /// revert affordances are [`Self::keybind_row`]'s and
+    /// [`Self::command_row`]'s, over the owned `panel/<id>`; a Panel
+    /// has one label, so nothing stacks under it.
+    fn panel_row(
+        &self,
+        row: &PanelKeybindRow,
+        row_ix: usize,
+        is_armed: bool,
+        cx: &App,
+    ) -> impl IntoElement {
+        let target = self.shell.clone();
+        let capture_id = row.id.clone();
+        let mut element = h_flex()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .rounded_sm()
+            .min_w_0()
+            .bg(cx.theme().popover)
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(gpui::px(13.))
+                    .child(row.label.clone()),
+            )
+            .child(
+                gpui::div()
+                    .id(("keybind-bind", row_ix))
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(cx.theme().accent)
+                    .text_color(cx.theme().accent_foreground)
+                    .text_size(gpui::px(12.))
+                    .child(row.chord.clone())
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
+                            target.update(cx, |shell, cx| {
+                                shell.keybind_capture_start(capture_id.clone(), window, cx);
+                            });
+                        },
+                    ),
+            );
+        if row.customized {
+            let target = self.shell.clone();
+            let revert_id = row.id.clone();
+            element = element.child(small_button(
+                ("keybind-revert", row_ix),
+                "Revert",
+                move |_, cx| {
+                    target.update(cx, |shell, cx| shell.keybind_revert(&revert_id, cx));
+                },
+            ));
+        }
+        if is_armed {
+            element = element.child(
+                gpui::div()
+                    .text_size(gpui::px(12.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("capturing…"),
+            );
+        }
+        element
     }
 
     /// One script-command row (script-commands spec): the command's
@@ -3323,6 +3419,57 @@ fn offer_lines(declared: &dropterm::core::plugins_manifest::DeclaredProfile) -> 
     lines
 }
 
+/// A live section's heading on the Keybindings page: the muted
+/// small-caps line above a dynamic family's rows.
+fn live_section_heading(title: &'static str, cx: &App) -> gpui::Div {
+    gpui::div()
+        .px_2()
+        .pt_2()
+        .text_size(gpui::px(12.))
+        .text_color(cx.theme().muted_foreground)
+        .child(title)
+}
+
+/// One Panel's row in the Keybindings editor (panel-float decision
+/// 13): what the row paints, decided off the registry and the custom
+/// map alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PanelKeybindRow {
+    /// The capture's id: `panel/<id>`, the palette row's own.
+    pub id: String,
+    /// The Panel's title.
+    pub label: String,
+    /// The chip's text: the effective chord, or `None` unbound.
+    pub chord: String,
+    /// Whether a custom entry stands, so the row shows its Revert.
+    pub customized: bool,
+}
+
+/// The Panels' rows for the Keybindings editor (panel-float decision
+/// 13): one per standing Panel, in the registry's order, narrowed by
+/// the search over the title as the builtin rows' search narrows
+/// theirs; none while no Panel stands.
+pub(crate) fn panel_keybind_rows(
+    panels: &[crate::panels::PanelRow],
+    custom: &std::collections::BTreeMap<String, dropterm::core::keybinds::Binding>,
+    search: &str,
+) -> Vec<PanelKeybindRow> {
+    let query = search.to_lowercase();
+    panels
+        .iter()
+        .filter(|panel| query.is_empty() || panel.title.to_lowercase().contains(&query))
+        .map(|panel| {
+            let id = dropterm::core::keybinds::panel_id(&panel.id);
+            PanelKeybindRow {
+                chord: dropterm::core::keybinds::effective_binding_display(&id, custom),
+                customized: custom.contains_key(&id),
+                id,
+                label: panel.title.clone(),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3590,5 +3737,146 @@ mod tests {
             scrollback_lines: None,
             input_mode: None,
         }
+    }
+
+    // --- the Panels' rows in the Keybindings editor (panel-float, PF7) ---
+
+    /// A standing Panel `id` titled `title`, memberless.
+    fn panel(id: &str, title: &str) -> crate::panels::PanelRow {
+        crate::panels::PanelRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            on_summon: dropterm::core::plugins_manifest::SummonAct::Reveal,
+            declared: true,
+            members: Vec::new(),
+        }
+    }
+
+    /// One editor row as the pins compare it.
+    fn editor_row(id: &str, label: &str, chord: &str, customized: bool) -> PanelKeybindRow {
+        PanelKeybindRow {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            chord: chord.to_owned(),
+            customized,
+        }
+    }
+
+    #[test]
+    fn the_editor_lists_one_row_per_standing_panel_in_registry_order() {
+        let rows = panel_keybind_rows(
+            &[panel("walk", "Walk"), panel("review", "Review")],
+            &std::collections::BTreeMap::new(),
+            "",
+        );
+        assert_eq!(
+            rows,
+            vec![
+                editor_row("panel/walk", "Walk", "None", false),
+                editor_row("panel/review", "Review", "None", false),
+            ],
+            "the registry's order, the title the label, `panel/<id>` the id, unbound"
+        );
+    }
+
+    #[test]
+    fn a_bound_panel_row_shows_its_chord_and_its_revert() {
+        let custom = std::collections::BTreeMap::from([(
+            "panel/review".to_owned(),
+            dropterm::core::keybinds::Binding {
+                modifiers: vec![
+                    dropterm::core::keybinds::ModifierName::Ctrl,
+                    dropterm::core::keybinds::ModifierName::Alt,
+                ],
+                key: "R".to_owned(),
+            },
+        )]);
+        let rows = panel_keybind_rows(
+            &[panel("walk", "Walk"), panel("review", "Review")],
+            &custom,
+            "",
+        );
+        assert_eq!(rows[0], editor_row("panel/walk", "Walk", "None", false));
+        assert_eq!(
+            rows[1],
+            editor_row("panel/review", "Review", "Ctrl + Alt + R", true),
+            "the chip reads the effective chord, and the Revert stands on a custom entry"
+        );
+    }
+
+    #[test]
+    fn the_editor_s_search_narrows_the_panel_rows_by_title() {
+        let panels = [panel("walk", "Walk"), panel("review", "Review")];
+        let none = std::collections::BTreeMap::new();
+        let titles = |search: &str| {
+            panel_keybind_rows(&panels, &none, search)
+                .into_iter()
+                .map(|row| row.label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles("rev"), vec!["Review".to_owned()], "by the title");
+        assert_eq!(titles("WALK"), vec!["Walk".to_owned()], "case-blind");
+        assert_eq!(titles("zzz"), Vec::<String>::new());
+        assert_eq!(titles("").len(), 2, "an empty query shows every row");
+    }
+
+    #[test]
+    fn with_no_panel_standing_the_editor_s_section_is_empty() {
+        assert!(
+            panel_keybind_rows(&[], &std::collections::BTreeMap::new(), "").is_empty(),
+            "the section stands only while a Panel does"
+        );
+    }
+
+    /// The section's place and guard in the page's source (panel-float
+    /// decision 13): after "Script commands", only while a row stands,
+    /// and the row's capture arms the row's own `panel/<id>`.
+    #[test]
+    fn the_editor_s_panel_section_follows_the_script_commands_under_its_guard() {
+        let source = include_str!("settings.rs");
+        let page = source
+            .split("    fn keybindings_page(&self, cx: &App) -> gpui::AnyElement {")
+            .nth(1)
+            .expect("the page stands")
+            .split("\n    fn panel_section(")
+            .next()
+            .expect("the page's own body");
+        let script = page
+            .find("live_section_heading(\"Script commands\", cx)")
+            .expect("the script commands");
+        let panels = page
+            .find("self.panel_section(shell,")
+            .expect("the Panels' section");
+        assert!(script < panels, "after the script commands");
+        let section = source
+            .split("    fn panel_section(")
+            .nth(1)
+            .expect("the section stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the section's own body");
+        assert!(
+            section.contains("if rows.is_empty() {"),
+            "the section stands only while a Panel does: {section}"
+        );
+        assert!(
+            section.contains("live_section_heading(\"Plugin panels\", cx)"),
+            "under its own heading"
+        );
+        let row = source
+            .split("    fn panel_row(")
+            .nth(1)
+            .expect("the Panel row stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the row's own body");
+        assert!(
+            row.contains("shell.keybind_capture_start(capture_id.clone(), window, cx)"),
+            "the row's chip arms a capture on the row's own id: {row}"
+        );
+        assert!(
+            row.contains(".child(row.chord.clone())"),
+            "and shows the chip the row data names: {row}"
+        );
     }
 }
