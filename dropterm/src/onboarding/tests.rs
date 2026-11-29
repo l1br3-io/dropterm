@@ -419,3 +419,56 @@ fn the_window_carries_a_title_bar_named_set_up() {
         .expect("the window carries a title bar");
     assert_eq!(&*title, "Set up - DropTerm", "the title names the window");
 }
+
+#[gpui::test]
+fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::TestAppContext) {
+    // Criterion 11: the indicator reports position and never
+    // navigates — the Kit's Stepper is built disabled, so no item
+    // carries a working click handler (the chunk's mechanism facts:
+    // the Stepper installs on_click on every item otherwise).
+    cx.update(gpui_component::init);
+    let (_window, log, mut wizard) = opened(
+        cx,
+        Origin::FirstRun,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-indicator").is_some(),
+        "the indicator renders on the summon page"
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    let bounds = wizard
+        .debug_bounds("onboarding-indicator")
+        .expect("the indicator still renders on the final page");
+    wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some()
+            && wizard.debug_bounds("onboarding-finish").is_some(),
+        "the click navigates nowhere"
+    );
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
+        "the click writes nothing"
+    );
+}
+
+#[gpui::test]
+fn no_indicator_renders_in_the_summon_only_origin(cx: &mut gpui::TestAppContext) {
+    // PW4: one item reports nothing, so the summon-only origin
+    // renders no indicator at all.
+    cx.update(gpui_component::init);
+    let (_window, _log, mut wizard) = opened(
+        cx,
+        Origin::SummonKey,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-indicator").is_none(),
+        "no indicator in the summon-only origin"
+    );
+}
