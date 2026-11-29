@@ -10,10 +10,12 @@
 //! tab menu's rows already use. The profile folders (py-5) ride the
 //! Kit's submenu item: the New Tab slot becomes a submenu — plain New
 //! Tab first, then one row per profile in config order — exactly
-//! while ≥1 profile exists, core's own flat-otherwise ruling.
+//! while ≥1 profile exists, core's own flat-otherwise ruling. Plugin
+//! rows (context-menu-rows) join the composed list at each open: always
+//! enabled, each carrying the site it was composed over into its pick.
 
 pub(crate) use dropterm::core::context_menu::Item;
-use dropterm::core::context_menu::Row;
+use dropterm::core::context_menu::{MenuEntry, MenuSite, PluginMenuRow, Row};
 use dropterm::core::profile::Profile;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
@@ -55,11 +57,30 @@ pub(crate) fn route(item: Item) -> PickRoute {
     }
 }
 
+/// A plugin row's pick (context-menu-rows): the row's address and the
+/// site the open read, frozen into the pick so output that scrolls
+/// between the open and the pick changes nothing.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct CommandPick {
+    pub(crate) plugin: String,
+    pub(crate) command: String,
+    pub(crate) site: MenuSite,
+}
+
+/// The address alone: the pick's log line prints every pick, and a
+/// selection can be anything on screen.
+impl std::fmt::Debug for CommandPick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CommandPick({}/{})", self.plugin, self.command)
+    }
+}
+
 /// What a composed row publishes on a press (py-5): a static item, or
 /// one of the two profile-folder picks — the New Tab submenu's
 /// profile row (launch the preset) and the Switch Profile submenu's
-/// row (respawn the active tab under it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// row (respawn the active tab under it) — or a plugin's menu row
+/// (context-menu-rows).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pick {
     Item(Item),
     /// Launch the profile at the config index as a new tab.
@@ -67,6 +88,9 @@ pub(crate) enum Pick {
     /// Respawn the active tab in place under the profile at the
     /// config index.
     SwitchProfile(usize),
+    /// A plugin's menu row: its command runs as a palette pick does,
+    /// with the site beside the tab.
+    Command(CommandPick),
 }
 
 /// The pick callback's shape: the row's pick, with the window and app
@@ -125,38 +149,72 @@ fn switch_profile_folder(profiles: &[Profile], pick: &PickFn, menu: PopupMenu) -
     menu
 }
 
-/// Compose core's rows into the Kit's popup menu (py-5: the profile
-/// folders whole) — one clickable row per [`Item`], the divider
-/// between the terminal actions and Settings…, every click routed
-/// through `pick`; with ≥1 profile configured the New Tab slot
-/// becomes the launch submenu and the Switch Profile submenu takes
-/// its seat (core's own row composition — zero profiles keep the flat
-/// menu byte-identical).
+/// One host row (py-5): an item, the divider, or one of the two
+/// profile folders — the match the composition walked before plugin
+/// rows joined the list, its arms unchanged.
+fn host_row(
+    menu: PopupMenu,
+    row: Row,
+    profiles: &[Profile],
+    pick: &PickFn,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> PopupMenu {
+    match row {
+        Row::Item(item) => item_row(menu, item, pick),
+        Row::Divider => menu.separator(),
+        Row::ProfilesFolder => {
+            let folder = PopupMenu::build(window, cx, |menu, _window, _cx| {
+                new_tab_folder(profiles, pick, menu)
+            });
+            menu.item(PopupMenuItem::submenu("New Tab", folder))
+        }
+        Row::SwitchProfileFolder => {
+            let folder = PopupMenu::build(window, cx, |menu, _window, _cx| {
+                switch_profile_folder(profiles, pick, menu)
+            });
+            menu.item(PopupMenuItem::submenu("Switch Profile", folder))
+        }
+    }
+}
+
+/// One plugin row (context-menu-rows): always enabled, and its pick
+/// carries the site the open read, so output that scrolls before the
+/// pick changes nothing.
+fn command_row(menu: PopupMenu, row: PluginMenuRow, site: &MenuSite, pick: &PickFn) -> PopupMenu {
+    let pick = std::rc::Rc::clone(pick);
+    let command_pick = Pick::Command(CommandPick {
+        plugin: row.plugin,
+        command: row.row.command,
+        site: site.clone(),
+    });
+    menu.item(
+        PopupMenuItem::new(row.row.label).on_click(move |_event, window, cx| {
+            pick(command_pick.clone(), window, cx);
+        }),
+    )
+}
+
+/// Compose one open's menu (py-5: the profile folders whole;
+/// context-menu-rows: the plugin rows): every entry in order — the host
+/// rows through their own match, each plugin row with the site frozen
+/// into its pick — and every click routed through `pick`. Core composed
+/// the list; this only renders and routes it.
 pub(crate) fn build_menu(
     menu: PopupMenu,
+    entries: &[MenuEntry],
+    site: &MenuSite,
     profiles: &[Profile],
     pick: &PickFn,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> PopupMenu {
     let mut menu = menu;
-    for row in dropterm::core::context_menu::rows(profiles) {
-        match row {
-            Row::Item(item) => menu = item_row(menu, item, pick),
-            Row::Divider => menu = menu.separator(),
-            Row::ProfilesFolder => {
-                let folder = PopupMenu::build(window, cx, |menu, _window, _cx| {
-                    new_tab_folder(profiles, pick, menu)
-                });
-                menu = menu.item(PopupMenuItem::submenu("New Tab", folder));
-            }
-            Row::SwitchProfileFolder => {
-                let folder = PopupMenu::build(window, cx, |menu, _window, _cx| {
-                    switch_profile_folder(profiles, pick, menu)
-                });
-                menu = menu.item(PopupMenuItem::submenu("Switch Profile", folder));
-            }
-        }
+    for entry in entries {
+        menu = match entry {
+            MenuEntry::Host(row) => host_row(menu, *row, profiles, pick, window, cx),
+            MenuEntry::Plugin(row) => command_row(menu, row.clone(), site, pick),
+        };
     }
     menu
 }
@@ -228,5 +286,23 @@ mod tests {
         let rows = dropterm::core::context_menu::rows(&profiles);
         assert!(rows.contains(&Row::ProfilesFolder));
         assert!(rows.contains(&Row::SwitchProfileFolder));
+    }
+
+    // --- the plugin row's pick (context-menu-rows, CM4) ---
+
+    #[test]
+    fn a_plugin_pick_s_debug_names_the_address_and_never_the_site() {
+        // The pick's log line prints every pick, and a selection can
+        // be anything on screen: `Debug` gives the address alone.
+        let pick = Pick::Command(CommandPick {
+            plugin: "ops".to_owned(),
+            command: "upper".to_owned(),
+            site: MenuSite {
+                selection: Some("hunter2".to_owned()),
+                word: Some("hunter2".to_owned()),
+                cwd: Some("/secret/hunter2".to_owned()),
+            },
+        });
+        assert_eq!(format!("{pick:?}"), "Command(CommandPick(ops/upper))");
     }
 }
