@@ -3445,7 +3445,7 @@ end)";
             loaded |= matches!(event, HostEvent::PanelViewsSync { .. });
             ran |= sent && matches!(event, HostEvent::OutputLine { .. });
             match event {
-                HostEvent::OutputOpen { plugin, name } => {
+                HostEvent::OutputOpen { plugin, name, .. } => {
                     traffic.push(format!("open {name} by {plugin}"));
                 }
                 HostEvent::OutputLine { name, text, .. } => {

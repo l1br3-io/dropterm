@@ -316,6 +316,13 @@ pub struct PanelViewRow {
     pub id: String,
     pub title: String,
     pub container: String,
+    /// The Panel the view named at its registration (panel-float
+    /// spec): `None` when it named none, or sits outside the rail.
+    pub panel: Option<String>,
+    /// The plugin that registered the view: the dispatching plugin
+    /// on the frame, which is the load stamp while a script loads.
+    /// `None` for a view registered under no plugin.
+    pub plugin: Option<String>,
 }
 
 /// One panel view's answer off the host (panel-slot spec): the
@@ -445,6 +452,10 @@ pub enum HostEvent {
         plugin: String,
         /// The channel's slug — its section's title.
         name: String,
+        /// The Panel the call named for the channel (panel-float
+        /// spec): `None` when the call named none. Sent on every
+        /// successful call, so the latest call sets the channel's Panel.
+        panel: Option<String>,
     },
     /// One `:line(text)` call on a channel handle (output-channels
     /// spec): a line for the named channel, already capped at the
@@ -2234,15 +2245,15 @@ fn install_port(
     let panel_views = lua.create_table()?;
     let panel_events = events.clone();
     let panel_registry = panel_views.clone();
-    let panel_owner = Rc::clone(current_plugin);
+    let panel_frame = frame.clone();
     let panel_manifests = Rc::clone(manifests);
     let panel_view = lua.create_function(
         move |lua, (id, config, handler): (String, Table, Function)| {
             // The port's own validation: the id's shape, the container
             // (the rail's word, the strip's, or a band a scanned
             // manifest declares, read off the shared manifests the
-            // load has already applied), the title — a bad shape costs
-            // one line and takes no seat.
+            // load has already applied), the title, and the Panel it
+            // joins — a bad shape costs one line and takes no seat.
             if id.is_empty() {
                 log(&panel_events, "panel_view rejected: the view id is empty");
                 return Ok(());
@@ -2285,6 +2296,55 @@ fn install_port(
                 );
                 return Ok(());
             }
+            // The Panel the view joins (panel-float spec). The value is
+            // matched as a string itself: mlua's typed `String` read
+            // coerces a number, and `7` would pass as the slug "7".
+            let mut panel = match config.get::<Value>("panel") {
+                Ok(Value::Nil) => None,
+                Ok(Value::String(text)) => {
+                    let Ok(text) = text.to_str() else {
+                        log(
+                            &panel_events,
+                            format!("panel_view '{id}' rejected: the panel is not UTF-8 text"),
+                        );
+                        return Ok(());
+                    };
+                    let text: &str = &text;
+                    if !valid_command_name(text) {
+                        log(
+                            &panel_events,
+                            format!(
+                                "panel_view '{id}' rejected: the panel '{text}' {}",
+                                not_a_slug()
+                            ),
+                        );
+                        return Ok(());
+                    }
+                    Some(text.to_owned())
+                }
+                Ok(_) => {
+                    log(
+                        &panel_events,
+                        format!("panel_view '{id}' rejected: the panel key is not a string"),
+                    );
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            };
+            // Membership is read on a right-rail view alone (the
+            // owner's ruling of 2026-11-30): a view seated in the
+            // strip or a band joins no Panel whatever its `panel` says.
+            // Said once, and the seat stands.
+            if let Some(named) = panel.clone().filter(|_| container != RIGHT_RAIL) {
+                log(
+                    &panel_events,
+                    format!(
+                        "panel_view '{id}' carries the panel '{named}' but is seated in \
+                         '{container}': that view joins no panel"
+                    ),
+                );
+                panel = None;
+            }
             // One seat per id: a replacement takes the seat, logged
             // (the array registry scans by name — the segments'
             // array shape, the sync's walk unchanged), and the line
@@ -2323,7 +2383,12 @@ fn install_port(
             entry.set("title", title.clone())?;
             entry.set("container", container.clone())?;
             entry.set("handler", handler)?;
-            entry.set("owner", panel_owner.borrow().clone())?;
+            entry.set("panel", panel)?;
+            // The owner is the frame's stamp, the `output` port's own
+            // read: the load stamp while a script loads (the load
+            // stamps the frame beside the cell), the dispatching plugin
+            // inside a handler, where the load-stamp cell reads nothing.
+            entry.set("owner", panel_frame.dispatching_plugin())?;
             // Two keys, one table: the array slot the sync's walk
             // reads, and the id key the ask reads (the array's
             // replacement hole above keeps the sync skipping the dead
@@ -2395,11 +2460,13 @@ fn install_port(
     // plugin is read off the frame, so a handler's channel is the
     // handler's own and a nested emit's is the nested handler's. The
     // name is a command slug — it becomes the section's `#id` in the
-    // style tree — so it validates here; a bad name, or a call no
-    // plugin owns, costs one line and returns nil.
+    // style tree — so it validates here; a bad name, a call no plugin
+    // owns, and a bad options table each cost one line and return nil.
+    // The optional second argument `{ panel = '<id>' }` names the
+    // Panel the channel joins (panel-float spec).
     let output_events = events.clone();
     let output_frame = frame.clone();
-    let output = lua.create_function(move |lua, name: Value| {
+    let output = lua.create_function(move |lua, (name, options): (Value, Value)| {
         let kind = name.type_name();
         let text = match lua.coerce_string(name) {
             Ok(Some(text)) => text,
@@ -2430,6 +2497,13 @@ fn install_port(
             );
             return Ok(Value::Nil);
         }
+        let panel = match output_panel(lua, options) {
+            Ok(panel) => panel,
+            Err(reason) => {
+                log(&output_events, format!("output channel '{name}' {reason}"));
+                return Ok(Value::Nil);
+            }
+        };
         let Some(plugin) = output_frame.dispatching_plugin() else {
             log(
                 &output_events,
@@ -2501,6 +2575,7 @@ fn install_port(
         let _ = output_events.send(HostEvent::OutputOpen {
             plugin,
             name: name.to_owned(),
+            panel,
         });
         Ok(Value::Table(handle))
     })?;
@@ -2986,6 +3061,76 @@ fn clipboard_text(text: &Value) -> Result<String, String> {
             other.type_name()
         )),
     }
+}
+
+/// The rest of a "not a slug" line, in the manifest's own words: the
+/// rule a Panel id shares with command and channel names.
+fn not_a_slug() -> String {
+    format!(
+        "is not a lowercase slug (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
+    )
+}
+
+/// `dropterm.output`'s options (panel-float spec): the one-key table
+/// `{ panel }`, the Panel the channel joins, read off the Lua table
+/// itself as [`clipboard_options`] reads its own. An absent table is a
+/// channel of the plugin's auto-Panel. The value is matched as a
+/// string itself, since mlua's typed `String` read coerces a number.
+/// The error is the rest of the call's one log line, after
+/// `output channel '{name}' `.
+fn output_panel(lua: &Lua, opts: Value) -> Result<Option<String>, String> {
+    if matches!(opts, Value::Nil) {
+        return Ok(None);
+    }
+    let Value::Table(table) = opts else {
+        return Err(format!(
+            "rejected: the options are a {}, not a table",
+            opts.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: the options would not read: {err}"))?;
+    let mut panel = None;
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            return Err(format!(
+                "rejected: an option key is of type {}, not string",
+                key.type_name()
+            ));
+        };
+        let Ok(key) = key.to_str() else {
+            return Err("rejected: an option key is not UTF-8 text".to_owned());
+        };
+        let key: &str = &key;
+        match key {
+            "panel" => {
+                let slug = match &value {
+                    Value::String(text) => match text.to_str() {
+                        Ok(text) => {
+                            let text: &str = &text;
+                            valid_command_name(text).then(|| text.to_owned())
+                        }
+                        Err(_) => return Err("rejected: the panel is not UTF-8 text".to_owned()),
+                    },
+                    _ => None,
+                };
+                let Some(slug) = slug else {
+                    return Err(format!(
+                        "rejected: the panel '{}' {}",
+                        display_value(lua, value.clone()),
+                        not_a_slug()
+                    ));
+                };
+                panel = Some(slug);
+            }
+            other => {
+                return Err(format!("rejected: unknown option '{other}' (panel)"));
+            }
+        }
+    }
+    Ok(panel)
 }
 
 /// `dropterm.clipboard`'s options (clipboard-verb spec): the one-key
@@ -3581,7 +3726,9 @@ fn load_scripts(
 /// Report the live panel-view registry — the id+title rows in
 /// registration order — at every load/reload (panel-slot spec), the
 /// rail's titled sections' source of truth, empty after a reload
-/// into an empty dir.
+/// into an empty dir. Each row carries the Panel the view joins and
+/// the plugin that registered it (panel-float spec), so a membership
+/// change is a changed report.
 fn sync_panel_views(views: &Table, events: &Sender<HostEvent>) {
     let mut rows = Vec::new();
     for slot in 1..=views.raw_len() {
@@ -3590,12 +3737,16 @@ fn sync_panel_views(views: &Table, events: &Sender<HostEvent>) {
                 entry.get::<String>("name")?,
                 entry.get::<String>("title")?,
                 entry.get::<String>("container")?,
+                entry.get::<Option<String>>("panel")?,
+                entry.get::<Option<String>>("owner")?,
             ))
         }) {
-            Ok((id, title, container)) => rows.push(PanelViewRow {
+            Ok((id, title, container, panel, plugin)) => rows.push(PanelViewRow {
                 id,
                 title,
                 container,
+                panel,
+                plugin,
             }),
             Err(err) => log(events, format!("the panel registry would not read: {err}")),
         }
@@ -5353,11 +5504,15 @@ mod tests {
                     id: "tasks".to_owned(),
                     title: "Tasks".to_owned(),
                     container: RIGHT_RAIL.to_owned(),
+                    panel: None,
+                    plugin: Some("views".to_owned()),
                 },
                 PanelViewRow {
                     id: "git".to_owned(),
                     title: "Git".to_owned(),
                     container: RIGHT_RAIL.to_owned(),
+                    panel: None,
+                    plugin: Some("views".to_owned()),
                 },
             ]),
             "the load reports the views in registration order, titled: {events:?}"
@@ -5391,6 +5546,8 @@ mod tests {
                 id: "tasks".to_owned(),
                 title: "Tasks v2".to_owned(),
                 container: RIGHT_RAIL.to_owned(),
+                panel: None,
+                plugin: Some("views".to_owned()),
             }]),
             "the replacement takes the seat: {events:?}"
         );
@@ -5438,6 +5595,8 @@ mod tests {
                 id: "ok".to_owned(),
                 title: "Fine".to_owned(),
                 container: RIGHT_RAIL.to_owned(),
+                panel: None,
+                plugin: Some("views".to_owned()),
             }]),
             "only the good shape takes a seat: {events:?}"
         );
@@ -5483,11 +5642,13 @@ mod tests {
     }
 
     /// A sync row as the pins compare one.
-    fn seated(id: &str, title: &str, container: &str) -> PanelViewRow {
+    fn seated(id: &str, title: &str, container: &str, plugin: &str) -> PanelViewRow {
         PanelViewRow {
             id: id.to_owned(),
             title: title.to_owned(),
             container: container.to_owned(),
+            panel: None,
+            plugin: Some(plugin.to_owned()),
         }
     }
 
@@ -5525,8 +5686,8 @@ mod tests {
         assert_eq!(
             the_rows(&events),
             Some(vec![
-                seated("w", "Build", "build"),
-                seated("s", "Strip", "tab-strip"),
+                seated("w", "Build", "build", "bands"),
+                seated("s", "Strip", "tab-strip", "bands"),
             ]),
             "each takes its seat, and the row says where: {events:?}"
         );
@@ -5549,7 +5710,7 @@ mod tests {
         let events = events_until_quiet(&host);
         assert_eq!(
             the_rows(&events),
-            Some(vec![seated("ok", "Fine", RIGHT_RAIL)]),
+            Some(vec![seated("ok", "Fine", RIGHT_RAIL, "nowhere")]),
             "the word takes no seat: {events:?}"
         );
         let line = "panel_view 'x' rejected: the container 'nowhere' is not 'right-rail', \
@@ -5589,8 +5750,8 @@ mod tests {
         assert_eq!(
             the_rows(&events),
             Some(vec![
-                seated("w", "W", RIGHT_RAIL),
-                seated("r", "R2", RIGHT_RAIL)
+                seated("w", "W", RIGHT_RAIL, "bands"),
+                seated("r", "R2", RIGHT_RAIL, "bands")
             ]),
             "one seat per id, on its last surface: {events:?}"
         );
@@ -5717,12 +5878,340 @@ mod tests {
         events
             .iter()
             .filter_map(|event| match event {
-                HostEvent::OutputOpen { plugin, name } => Some((plugin.clone(), name.clone())),
+                HostEvent::OutputOpen { plugin, name, .. } => Some((plugin.clone(), name.clone())),
                 _ => None,
             })
             .collect()
     }
 
+    // --- a view's and a channel's `panel` (panel-float, PF2) ---
+
+    /// A sync row as the membership pins compare one: seated in the
+    /// rail, under `plugin`, a member of `panel` when it names one.
+    fn member(id: &str, title: &str, plugin: &str, panel: Option<&str>) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            container: RIGHT_RAIL.to_owned(),
+            panel: panel.map(str::to_owned),
+            plugin: Some(plugin.to_owned()),
+        }
+    }
+
+    /// The lines `events` carry that mention `panel_view`, in order:
+    /// every line the port says about a view, rejections and quiet
+    /// notes alike.
+    fn panel_view_lines(events: &[HostEvent]) -> Vec<String> {
+        the_lines(events)
+            .into_iter()
+            .filter(|line| line.starts_with("panel_view "))
+            .collect()
+    }
+
+    #[test]
+    fn a_view_with_a_panel_syncs_a_row_carrying_it_and_its_plugin() {
+        // A view with no `panel` key, and one with an explicit `nil`,
+        // both register as before: the row's two new fields are `None`.
+        let dir = TempDir::new("panel-member");
+        script(
+            &dir,
+            "views.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks', panel = 'review' }}, function() end)\n\
+                 d.panel_view('loose', {{ container = 'right-rail', title = 'Loose' }}, function() end)\n\
+                 d.panel_view('blank', {{ container = 'right-rail', title = 'Blank', panel = nil }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![
+                member("tasks", "Tasks", "views", Some("review")),
+                member("loose", "Loose", "views", None),
+                member("blank", "Blank", "views", None),
+            ]),
+            "the row carries the Panel a view names, and its plugin: {events:?}"
+        );
+        assert!(
+            panel_view_lines(&events).is_empty(),
+            "a good shape costs no line: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_panel_that_is_not_a_string_and_one_that_is_not_a_slug_each_cost_one_line_and_take_no_seat()
+    {
+        let dir = TempDir::new("panel-bad-value");
+        let long = "x".repeat(65);
+        script(
+            &dir,
+            "views.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('num', {{ container = 'right-rail', title = 'Number', panel = 7 }}, function() end)\n\
+                 d.panel_view('spaced', {{ container = 'right-rail', title = 'Spaced', panel = 'Web Prod' }}, function() end)\n\
+                 d.panel_view('long', {{ container = 'right-rail', title = 'Long', panel = '{long}' }}, function() end)\n\
+                 d.panel_view('bin', {{ container = 'right-rail', title = 'Binary', panel = string.char(255) }}, function() end)\n\
+                 d.panel_view('ok', {{ container = 'right-rail', title = 'Fine', panel = 'build' }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![member("ok", "Fine", "views", Some("build"))]),
+            "a bad panel takes no seat, and its siblings stand: {events:?}"
+        );
+        let slug = "is not a lowercase slug (letters, digits, hyphens) up to 64 characters";
+        assert_eq!(
+            panel_view_lines(&events),
+            vec![
+                "panel_view 'num' rejected: the panel key is not a string".to_owned(),
+                format!("panel_view 'spaced' rejected: the panel 'Web Prod' {slug}"),
+                format!("panel_view 'long' rejected: the panel '{long}' {slug}"),
+                "panel_view 'bin' rejected: the panel is not UTF-8 text".to_owned(),
+            ],
+            "one line per bad value, in registration order: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_view_registered_inside_a_handler_syncs_its_plugin() {
+        // `a-late` registers its view from a handler that `b-emits`'s
+        // load calls into (scripts load in id order, so the handler
+        // stands first). The view's plugin is the handler's owner,
+        // read off the frame, never the load under way.
+        let dir = TempDir::new("panel-in-handler");
+        script(
+            &dir,
+            "a-late.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('cross', function()\n\
+                   d.panel_view('late-view', {{ container = 'right-rail', title = 'Late', panel = 'review' }}, function() end)\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b-emits.lua",
+            &format!("{PORT}\nd.emit('cross', {{}})"),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![member("late-view", "Late", "a-late", Some("review"))]),
+            "the view belongs to the plugin whose handler registered it: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_panel_on_a_view_seated_outside_the_rail_costs_one_line_and_the_seat_stands_without_it() {
+        // A band-seated view and a strip-seated view join no Panel
+        // whatever their `panel` says (the owner's ruling of
+        // 2026-11-30): the note is said once, and the seat stands.
+        let dir = TempDir::new("panel-seated-elsewhere");
+        manifest(
+            &dir,
+            "bands",
+            r#"{ "bands": [{ "id": "build" }], "activation": ["on_startup"] }"#,
+        );
+        script(
+            &dir,
+            "bands.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('w', {{ container = 'build', title = 'Build', panel = 'review' }}, function() end)\n\
+                 d.panel_view('s', {{ container = 'tab-strip', title = 'Strip', panel = 'review' }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let seated_under = |id: &str, title: &str, container: &str| PanelViewRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            container: container.to_owned(),
+            panel: None,
+            plugin: Some("bands".to_owned()),
+        };
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![
+                seated_under("w", "Build", "build"),
+                seated_under("s", "Strip", "tab-strip"),
+            ]),
+            "each keeps its seat, and joins no Panel: {events:?}"
+        );
+        assert_eq!(
+            panel_view_lines(&events),
+            vec![
+                "panel_view 'w' carries the panel 'review' but is seated in 'build': \
+                 that view joins no panel"
+                    .to_owned(),
+                "panel_view 's' carries the panel 'review' but is seated in 'tab-strip': \
+                 that view joins no panel"
+                    .to_owned(),
+            ],
+            "one quiet line each: {events:?}"
+        );
+    }
+
+    /// The channel opens the events carry, with their Panel: the
+    /// `(plugin, name, panel)` triple off every `OutputOpen`.
+    fn output_opens_with_panel(events: &[HostEvent]) -> Vec<(String, String, Option<String>)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputOpen {
+                    plugin,
+                    name,
+                    panel,
+                } => Some((plugin.clone(), name.clone(), panel.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log lines `events` carry about an output channel, without
+    /// the `dropterm: plugins:` prefix.
+    fn output_lines(events: &[HostEvent]) -> Vec<String> {
+        the_lines(events)
+            .into_iter()
+            .filter(|line| line.contains("output channel '"))
+            .collect()
+    }
+
+    #[test]
+    fn an_output_call_naming_a_panel_opens_the_channel_and_the_event_carries_it() {
+        let dir = TempDir::new("output-panel");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 assert(d.output('review-log', {{ panel = 'review' }}) ~= nil, 'a handle comes back')\n\
+                 assert(d.output('loose-log') ~= nil, 'the one-argument call stands')"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens_with_panel(&events),
+            vec![
+                (
+                    "toolkit".to_owned(),
+                    "review-log".to_owned(),
+                    Some("review".to_owned()),
+                ),
+                ("toolkit".to_owned(), "loose-log".to_owned(), None),
+            ],
+            "each call opens its channel, and the event carries the Panel: {events:?}"
+        );
+        assert!(
+            output_lines(&events).is_empty(),
+            "a good shape costs no line: {events:?}"
+        );
+    }
+
+    #[test]
+    fn the_latest_output_call_for_a_channel_sets_its_panel() {
+        let dir = TempDir::new("output-panel-latest");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 d.output('log')\n\
+                 d.output('log', {{ panel = 'review' }})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            output_opens_with_panel(&events),
+            vec![
+                ("toolkit".to_owned(), "log".to_owned(), None),
+                (
+                    "toolkit".to_owned(),
+                    "log".to_owned(),
+                    Some("review".to_owned()),
+                ),
+            ],
+            "every successful call sends its event, so the last one stands: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_bad_panel_on_an_output_call_costs_one_line_and_returns_nil() {
+        let dir = TempDir::new("output-panel-bad");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 assert(d.output('spaced', {{ panel = 'Web Prod' }}) == nil, 'a bad panel answers nil')\n\
+                 assert(d.output('numbered', {{ panel = 7 }}) == nil, 'a number is no slug')\n\
+                 assert(d.output('binary', {{ panel = string.char(255) }}) == nil, 'a panel is UTF-8 text')\n\
+                 assert(d.output('keyed', {{ [7] = 'review' }}) == nil, 'an option key is a string')\n\
+                 assert(d.output('plain-opts', 'review') == nil, 'the options are a table')"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert!(
+            output_opens_with_panel(&events).is_empty(),
+            "nothing opens: {events:?}"
+        );
+        let slug = "is not a lowercase slug (letters, digits, hyphens) up to 64 characters";
+        assert_eq!(
+            output_lines(&events),
+            vec![
+                format!("output channel 'spaced' rejected: the panel 'Web Prod' {slug}"),
+                format!("output channel 'numbered' rejected: the panel '7' {slug}"),
+                "output channel 'binary' rejected: the panel is not UTF-8 text".to_owned(),
+                "output channel 'keyed' rejected: an option key is of type integer, not string"
+                    .to_owned(),
+                "output channel 'plain-opts' rejected: the options are a string, not a table"
+                    .to_owned(),
+            ],
+            "one line per bad call, and no raise into the script: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_output_option_costs_one_line_and_returns_nil() {
+        let dir = TempDir::new("output-panel-unknown");
+        script(
+            &dir,
+            "toolkit.lua",
+            &format!(
+                "{PORT}\n\
+                 assert(d.output('log', {{ panel = 'review', window = true }}) == nil, 'an unknown option answers nil')"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert!(
+            output_opens_with_panel(&events).is_empty(),
+            "nothing opens: {events:?}"
+        );
+        assert_eq!(
+            output_lines(&events),
+            vec!["output channel 'log' rejected: unknown option 'window' (panel)".to_owned()],
+            "one line, the clipboard options' rule: {events:?}"
+        );
+    }
     // --- the chip press (panel-bands, PB6) ---
 
     /// Two plugins: `owner`, declaring the band `chips` and seating
@@ -5865,13 +6354,13 @@ end)"
     /// The core chips' seven views, in the script's order.
     fn core_views() -> Vec<PanelViewRow> {
         [
-            seated("process", "Process", "chips"),
-            seated("cwd", "Directory", "chips"),
-            seated("branch", "Branch", "chips"),
-            seated("command", "Command", "chips"),
-            seated("scrolled", "Scrolled", "chips"),
-            seated("clock", "Clock", "chips"),
-            seated("activity", "Activity", "chips"),
+            seated("process", "Process", "chips", "core-chips"),
+            seated("cwd", "Directory", "chips", "core-chips"),
+            seated("branch", "Branch", "chips", "core-chips"),
+            seated("command", "Command", "chips", "core-chips"),
+            seated("scrolled", "Scrolled", "chips", "core-chips"),
+            seated("clock", "Clock", "chips", "core-chips"),
+            seated("activity", "Activity", "chips", "core-chips"),
         ]
         .to_vec()
     }
@@ -5893,8 +6382,8 @@ end)"
         let events = woken(&booted_host(&dir));
         let mut rows = core_views();
         rows.extend([
-            seated("user-a", "U", RIGHT_RAIL),
-            seated("user-z", "U", RIGHT_RAIL),
+            seated("user-a", "U", RIGHT_RAIL, "aaa"),
+            seated("user-z", "U", RIGHT_RAIL, "zzz"),
         ]);
         assert_eq!(the_rows(&events), Some(rows), "the core chips lead");
         let loads: Vec<String> = the_lines(&events)
@@ -5927,7 +6416,7 @@ end)"
         // not where the core's did.
         let mut rows = core_views();
         rows.remove(5);
-        rows.push(seated("clock", "Mine", RIGHT_RAIL));
+        rows.push(seated("clock", "Mine", RIGHT_RAIL, "aaa"));
         assert_eq!(
             the_rows(&events),
             Some(rows),
@@ -9219,7 +9708,7 @@ end)
         events
             .iter()
             .filter_map(|event| match event {
-                HostEvent::OutputOpen { plugin, name } => Some((plugin.clone(), name.clone())),
+                HostEvent::OutputOpen { plugin, name, .. } => Some((plugin.clone(), name.clone())),
                 _ => None,
             })
             .collect()
