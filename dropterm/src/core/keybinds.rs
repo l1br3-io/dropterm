@@ -246,6 +246,10 @@ const BINDING_ROWS: &[BindingRow] = &[
     // None until the user binds one.
     BindingRow { id: "toggle_panel_rail", label: "Toggle the side panel", group: "Other",
         defaults: &[] },
+    // The left side panel's toggle (left-rail spec), the right rail's
+    // shape: no chord was ruled for it, so it ships unbound too.
+    BindingRow { id: "toggle_left_rail", label: "Toggle the left side panel", group: "Other",
+        defaults: &[] },
 ];
 
 /// The human form of one chord — `Ctrl + Shift + C` — over the
@@ -572,6 +576,32 @@ mod registry_tests {
         )]);
         assert_eq!(
             effective_binding("toggle_panel_rail", &map),
+            Some("Ctrl + Alt + R".to_string())
+        );
+    }
+
+    /// The left side panel's toggle (left-rail spec) ships unbound, the
+    /// right rail's shape: a default chord was declined, so the row
+    /// reads `None` until the user binds one, and a custom chord is its
+    /// effective binding.
+    #[test]
+    fn the_left_side_panel_toggle_row_ships_unbound_and_takes_a_custom_chord() {
+        let row = binding_rows()
+            .iter()
+            .find(|row| row.id == "toggle_left_rail")
+            .expect("the registry carries the left side panel's toggle");
+        assert_eq!(row.label, "Toggle the left side panel");
+        assert_eq!(row.group, "Other");
+        assert!(row.defaults.is_empty());
+        let empty = std::collections::BTreeMap::default();
+        assert_eq!(effective_binding("toggle_left_rail", &empty), None);
+        let map = custom(&[(
+            "toggle_left_rail",
+            &[ModifierName::Ctrl, ModifierName::Alt],
+            "R",
+        )]);
+        assert_eq!(
+            effective_binding("toggle_left_rail", &map),
             Some("Ctrl + Alt + R".to_string())
         );
     }

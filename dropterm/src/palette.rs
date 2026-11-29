@@ -709,6 +709,11 @@ mod tests {
             route(Verb::Action("toggle_panel_rail"), &[], 0),
             Some(Route::ShellVerb(TermAction::TogglePanelRail))
         );
+        // The left side panel's toggle (left-rail spec) lands there too.
+        assert_eq!(
+            route(Verb::Action("toggle_left_rail"), &[], 0),
+            Some(Route::ShellVerb(TermAction::ToggleLeftRail))
+        );
     }
 
     /// A band's row lands in the keyboard's own handoff (panel-bands
