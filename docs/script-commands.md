@@ -28,7 +28,7 @@ Scripts never bind chords themselves: the user binds, in settings, only. There i
 
 ## `send_text` - the one verb
 
-`dropterm.send_text(text)` is v1's one and only host-side verb (a larger verb set was deliberately declined - each verb is a permanent API commitment). It is bus-global: every handler holds it, not only command handlers - an [event](plugins.md#terminal-events) handler or a [segment](status-segments.md) handler can call it too, though only a dispatch that knows a tab can send anywhere:
+`dropterm.send_text(text)` was v1's one and only host-side verb (a larger verb set was deliberately declined - each verb is a permanent API commitment); the [plugins page](plugins.md) carries the verbs added since, among them `dropterm.tabs`, a table of tab verbs rather than a command (see [bands](bands.md)). It is bus-global: every handler holds it, not only command handlers - an [event](plugins.md#terminal-events) handler or a [segment](status-segments.md) handler can call it too, though only a dispatch that knows a tab can send anywhere:
 
 - from a command handler, the write lands on the pane the command was invoked on;
 - from a terminal-event handler, on the event's own tab;

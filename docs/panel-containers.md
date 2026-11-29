@@ -1,7 +1,7 @@
 # Panel containers
 
 The host-owned panel containers are shell-side chrome the plugins
-dock into - never a plugin surface themselves. Two kinds:
+dock into - never a plugin surface themselves. Three kinds:
 
 - The **right edge rail** (`panel_rail_enabled`, default off): the
   declared container plugin views dock into through
@@ -18,6 +18,15 @@ dock into - never a plugin surface themselves. Two kinds:
   until a tenant needs to). The rail is display + click only, except
   its text fields - the terminal keeps the keyboard, and a field holds
   it while it has focus ([panel fields](plugins.md#panel-fields)).
+- **Bands** (the top and bottom edges of the drawer's column): slim
+  strips a plugin's views lay chips into, behind the same container
+  model (`src/panels.rs`). A band is declared by the shell (the tab
+  strip's own, `tab-strip`, a reserved id) or by a plugin's manifest
+  (`bands`, one row per band), and a view seats in one with
+  `container = '<band id>'` - [bands](bands.md) is the author's page.
+  A band hides, shows, moves between the edges, and drag-resizes; the
+  user's arrangement is remembered in `panels.ron`, and no config key
+  governs a band.
 - **Overlay panels** (the images panel's genus): shell chrome behind
   the same container model (`src/panels.rs`), no plugin surface.
 
