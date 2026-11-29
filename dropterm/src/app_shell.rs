@@ -3783,6 +3783,7 @@ impl Shell {
             }
             crate::terminal::input::TermAction::ToggleBand(id) => self.toggle_band(id, cx),
             crate::terminal::input::TermAction::TogglePanelRail => self.toggle_panel_rail(cx),
+            crate::terminal::input::TermAction::ToggleLeftRail => self.toggle_left_rail_setting(cx),
             crate::terminal::input::TermAction::PanelSummon(id) => {
                 if let Some(line) = self.summon_panel(id, cx) {
                     println!("{line}");
@@ -3838,10 +3839,6 @@ impl Shell {
     /// the right rail's shape: a bound chord and the palette's row
     /// write through the same planned setting as the Side panel
     /// page's second switch.
-    #[expect(
-        dead_code,
-        reason = "the palette entry that routes to it is not landed yet"
-    )]
     fn toggle_left_rail_setting(&mut self, cx: &mut Context<Self>) {
         let next = !self.config.left_rail_enabled;
         self.write_settings(&dropterm::core::settings::PlannedWrite::LeftRailEnabled(
@@ -12657,6 +12654,32 @@ mod tests {
                 "the funnel must write through `Shell::write_settings` alone; found {other}:\n{body}"
             );
         }
+    }
+
+    /// The left side panel's toggle verb (left-rail spec), against the
+    /// source: the verb handoff routes the action to its funnel, which
+    /// the funnel's own pin ties to the live gate and the one write
+    /// path. `shell_verb`'s catch-all swallows an action without an
+    /// arm, so the arm is pinned. No pin presses the chord or picks
+    /// the row, because both write through the real store.
+    #[test]
+    fn the_left_side_panel_toggle_verb_routes_to_its_funnel() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find("pub(crate) fn shell_verb(")
+            .expect("the verb handoff beside its doc");
+        let end = start
+            + source[start..]
+                .find("\n    }\n")
+                .expect("the handoff's closing brace");
+        let handoff = &source[start..end];
+        assert!(
+            handoff.contains("TermAction::ToggleLeftRail =>")
+                && handoff.contains("self.toggle_left_rail_setting(cx)"),
+            "the handoff routes the left side panel's toggle to its funnel:\n{handoff}"
+        );
     }
 
     #[test]

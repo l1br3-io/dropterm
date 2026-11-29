@@ -486,6 +486,17 @@ mod tests {
         assert_eq!(toggle.verb, Verb::Action("toggle_panel_rail"));
     }
 
+    /// The left side panel's toggle (left-rail spec) is a registry row,
+    /// so the palette lists it with no chord at the default config.
+    #[test]
+    fn the_left_side_panel_toggle_lists_with_no_chord() {
+        let catalog = catalog();
+        let toggle = &catalog[index_of(&catalog, "toggle_left_rail")];
+        assert_eq!(toggle.label, "Toggle the left side panel");
+        assert_eq!(toggle.chord, None);
+        assert_eq!(toggle.verb, Verb::Action("toggle_left_rail"));
+    }
+
     #[test]
     fn dynamic_families_track_their_sources() {
         let catalog = catalog();

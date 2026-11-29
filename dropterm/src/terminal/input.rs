@@ -69,6 +69,9 @@ pub(crate) enum TermAction {
     /// Stand or remove the side panel (rail-settings spec): a shell
     /// verb like the band's toggle, shipped unbound.
     TogglePanelRail,
+    /// Stand or remove the left side panel (left-rail spec): the right
+    /// rail's toggle's shape, a shell verb shipped unbound.
+    ToggleLeftRail,
     /// A script-registered command, dispatched by id through the same
     /// pane action path as every builtin verb (the `script/<name>`
     /// namespace in `action_id`, script-commands spec). Execution is
@@ -106,6 +109,7 @@ impl TermAction {
                 | TermAction::ToggleBand(_)
                 | TermAction::PanelSummon(_)
                 | TermAction::TogglePanelRail
+                | TermAction::ToggleLeftRail
                 | TermAction::ScriptCommand(_)
                 | TermAction::CommandPalette
         )
@@ -154,6 +158,7 @@ pub(crate) fn action_id(action: &TermAction) -> Option<String> {
         TermAction::ToggleBand(band) => Some(dropterm::core::keybinds::band_toggle_id(band)),
         TermAction::PanelSummon(panel) => Some(dropterm::core::keybinds::panel_id(panel)),
         TermAction::TogglePanelRail => Some("toggle_panel_rail".into()),
+        TermAction::ToggleLeftRail => Some("toggle_left_rail".into()),
         TermAction::ScriptCommand(name) => Some(dropterm::core::keybinds::script_command_id(name)),
         TermAction::CommandPalette => Some("command_palette".into()),
     }
@@ -198,6 +203,7 @@ pub(crate) fn action_from_id(id: &str) -> Option<TermAction> {
         "images_panel" => Some(TermAction::ImagesPanel),
         "toggle_status_bar" => Some(TermAction::ToggleStatusBar),
         "toggle_panel_rail" => Some(TermAction::TogglePanelRail),
+        "toggle_left_rail" => Some(TermAction::ToggleLeftRail),
         "command_palette" => Some(TermAction::CommandPalette),
         // The numbered seats (`activate_tab_1` … `activate_tab_8`);
         // a seat past 8 is not this table's (9 is activate_last_tab).
@@ -821,6 +827,7 @@ mod tests {
             TermAction::ImagesPanel,
             TermAction::ToggleStatusBar,
             TermAction::TogglePanelRail,
+            TermAction::ToggleLeftRail,
             TermAction::CommandPalette,
         ] {
             let id = action_id(&action).expect("the payload-less verbs carry ids");
@@ -919,6 +926,48 @@ mod tests {
         assert_eq!(
             matched_action(&binds, &pressed),
             Some(TermAction::TogglePanelRail)
+        );
+    }
+
+    /// The left side panel's toggle (left-rail spec), the right rail's
+    /// shape: a shell verb with its own id that matches no chord by
+    /// default, so the default map stays at its count, and matches a
+    /// custom chord through the overlay.
+    #[test]
+    fn the_left_side_panel_toggle_is_a_shell_verb_that_matches_only_a_custom_chord() {
+        assert!(TermAction::ToggleLeftRail.is_shell_verb());
+        assert_eq!(
+            action_id(&TermAction::ToggleLeftRail).as_deref(),
+            Some("toggle_left_rail")
+        );
+        assert_eq!(
+            action_from_id("toggle_left_rail"),
+            Some(TermAction::ToggleLeftRail)
+        );
+
+        let defaults = default_key_binds();
+        assert!(
+            !defaults
+                .values()
+                .any(|action| *action == TermAction::ToggleLeftRail),
+            "no default chord fires it"
+        );
+
+        let mut custom = BTreeMap::new();
+        custom.insert(
+            "toggle_left_rail".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Ctrl, ModifierName::Alt],
+                key: "L".to_owned(),
+            },
+        );
+        let binds = effective_key_binds(&custom);
+        let mut mods = ctrl();
+        mods.alt = true;
+        let pressed = key(mods, "l", None);
+        assert_eq!(
+            matched_action(&binds, &pressed),
+            Some(TermAction::ToggleLeftRail)
         );
     }
 
