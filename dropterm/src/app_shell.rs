@@ -595,8 +595,9 @@ pub(crate) struct Shell {
     /// last said, and whether the registry has reported at all.
     rail_section_notices: RailSectionNotices,
     /// The Panels that stand (panel-float): derived whenever the
-    /// manifests, the views' report, or the open channels change.
-    panels: PanelRegistry,
+    /// manifests, the views' report, or the open channels change. The
+    /// Keybindings editor lists them.
+    pub(crate) panels: PanelRegistry,
     /// The floating Panels (panel-float): which float, last to front,
     /// and each one's bounds. The shell owns the transitions.
     floating: FloatingPanels,

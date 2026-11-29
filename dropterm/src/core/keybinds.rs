@@ -885,4 +885,36 @@ mod registry_tests {
             CaptureVerdict::Own
         );
     }
+
+    /// A Panel's row is captured like any other (panel-float decision
+    /// 13): a free chord commits under `panel/<id>`, a chord a
+    /// registry row holds conflicts with that row, and the write
+    /// carries the Panel's id.
+    #[test]
+    fn a_captured_chord_commits_under_a_panel_s_id() {
+        let empty = std::collections::BTreeMap::default();
+        let chord = Binding {
+            modifiers: vec![ModifierName::Ctrl, ModifierName::Alt],
+            key: "R".into(),
+        };
+        assert_eq!(
+            capture_verdict("panel/review", &chord, &empty, &[]),
+            CaptureVerdict::Commit
+        );
+        assert_eq!(
+            capture_verdict(
+                "panel/review",
+                &Binding {
+                    modifiers: vec![ModifierName::Ctrl, ModifierName::Shift],
+                    key: "P".into()
+                },
+                &empty,
+                &[],
+            ),
+            CaptureVerdict::Conflict("command_palette".to_string()),
+            "a registry row's chord is still held"
+        );
+        let written = with_custom_binding(&empty, "panel/review", chord);
+        assert_eq!(written.keys().collect::<Vec<_>>(), vec!["panel/review"]);
+    }
 }
