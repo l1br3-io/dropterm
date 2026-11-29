@@ -70,6 +70,7 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | bin | `settings.rs` | The Settings window: the plain toplevel under the Kit Root, the nine pages write-through over core's control map, the profile manager form, the keybind editor |
 | bin | `context_menu.rs` | The terminal context menu: core's rows through the Kit popover, the profile folders as Kit submenus, and a plugin's rows, each pick carrying the site its open read |
 | bin | `images_panel.rs` | The pasted-images panel: the band menu's Pasted Images… row, newest-first rows, the labeled delete pair |
+| bin | `panel_float.rs` | The floating [Panel](plugins.md#panels) window: the Kit's dock button, title label, resize handles, and empty state over the theme's tokens, the header's press that begins a drag, and the pointer capture the shell's float, dock, drag, resize, and raise ride |
 | bin | `pickers.rs` | The Kit Select font/scheme pickers (the libcosmic fidelity) |
 | bin | `notify.rs` | Bell → freedesktop desktop notification (direct D-Bus) |
 | bin | `theme_gen.rs` | The carried C4 generator: Alacritty scheme → Kit ThemeConfig (the spike's file, verbatim-plus-compile) |
