@@ -241,10 +241,11 @@ pub struct Session {
     origin: Origin,
     slots: Vec<Slot>,
     cursor: usize,
-    /// The suggestions fact at open (onboarding-autocomplete PA3):
-    /// the final page's line reads the mode at open, because a
-    /// settled-earlier flag says only that the page was answered,
-    /// never which way the mode itself went.
+    /// The suggestions fact at open, or at a late join
+    /// (onboarding-autocomplete PA3): the final page's line reads the
+    /// mode at open — a settled-earlier flag says only that the page
+    /// was answered, never which way the mode itself went — and the
+    /// view's R8 arm reads it too.
     suggestions_on: bool,
 }
 
