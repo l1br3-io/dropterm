@@ -3566,6 +3566,44 @@ impl PanelRegistry {
     }
 }
 
+/// What one summon does, decided before anything moves (panel-float
+/// spec).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Summon {
+    /// The Panel floats: its row docks it back.
+    Float(String),
+    /// The Panel docks back: its row found it floating (ruling 16).
+    Dock(String),
+    /// Flash these members where they stand in the rail.
+    Flash(Vec<String>),
+}
+
+/// Ruling 16 first (a floating Panel docks back, whatever its act),
+/// then the declared act, with `reveal`'s fallback when no member
+/// would paint (ruling 24). `paintable` names the members that would
+/// paint in the rail as things stand: the rail's gate on, the user's
+/// list not hiding them, and content to show (a channel always
+/// shows). The flash carries the paintable members in the order given,
+/// and an address that is no member of the Panel is no flash.
+pub fn resolve_summon(panel: &PanelRow, floating: bool, paintable: &[String]) -> Summon {
+    if floating {
+        return Summon::Dock(panel.id.clone());
+    }
+    let flashing: Vec<String> = {
+        let members: Vec<String> = panel.members.iter().map(PanelMember::address).collect();
+        paintable
+            .iter()
+            .filter(|address| members.contains(address))
+            .cloned()
+            .collect()
+    };
+    match panel.on_summon {
+        SummonAct::Float => Summon::Float(panel.id.clone()),
+        SummonAct::Reveal if flashing.is_empty() => Summon::Float(panel.id.clone()),
+        SummonAct::Reveal => Summon::Flash(flashing),
+    }
+}
+
 /// The members of `panel` that paint in its window (ruling 17): those
 /// the resolver lays, in the resolver's order, then those the user's
 /// list hides, in the rail's own order. A listed view that stands
@@ -6105,5 +6143,112 @@ mod panel_tests {
             .expect("a file written before the key parses");
         assert!(hand.panels.is_empty(), "as empty: {:?}", hand.panels);
         assert_eq!(PANELS_VERSION, 1, "the map rides version 1; nothing bumps");
+    }
+
+    // --- the summon (panel-float, PF6) ---
+
+    /// A Panel with the two views `tasks` and `notes` and the channel
+    /// `walk/log` as members, its act `act`.
+    fn panel_with_members(act: SummonAct) -> PanelRow {
+        PanelRow {
+            id: "review".to_owned(),
+            title: "Review".to_owned(),
+            on_summon: act,
+            declared: true,
+            members: vec![
+                PanelMember::View("tasks".to_owned()),
+                PanelMember::View("notes".to_owned()),
+                PanelMember::Channel {
+                    plugin: "walk".to_owned(),
+                    name: "log".to_owned(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn resolve_summon_docks_a_floating_panel_whatever_its_act() {
+        for act in [SummonAct::Reveal, SummonAct::Float] {
+            assert_eq!(
+                resolve_summon(&panel_with_members(act), true, &["tasks".to_owned()]),
+                Summon::Dock("review".to_owned()),
+                "ruling 16: a floating Panel docks back, {act:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_summon_floats_a_float_panel_whether_or_not_the_rail_could_show_it() {
+        assert_eq!(
+            resolve_summon(
+                &panel_with_members(SummonAct::Float),
+                false,
+                &[
+                    "tasks".to_owned(),
+                    "notes".to_owned(),
+                    "walk/log".to_owned()
+                ]
+            ),
+            Summon::Float("review".to_owned())
+        );
+        assert_eq!(
+            resolve_summon(&panel_with_members(SummonAct::Float), false, &[]),
+            Summon::Float("review".to_owned())
+        );
+    }
+
+    #[test]
+    fn resolve_summon_flashes_the_members_that_would_paint() {
+        // Ruling 17: the rail's gate on and nothing hidden, every
+        // member flashes; the addresses are the resolver's.
+        assert_eq!(
+            resolve_summon(
+                &panel_with_members(SummonAct::Reveal),
+                false,
+                &[
+                    "notes".to_owned(),
+                    "walk/log".to_owned(),
+                    "tasks".to_owned()
+                ]
+            ),
+            Summon::Flash(vec![
+                "notes".to_owned(),
+                "walk/log".to_owned(),
+                "tasks".to_owned()
+            ]),
+            "the members that paint, in the order given"
+        );
+        // The user's list hides two: the one left still flashes.
+        assert_eq!(
+            resolve_summon(
+                &panel_with_members(SummonAct::Reveal),
+                false,
+                &["notes".to_owned(), "loose".to_owned()]
+            ),
+            Summon::Flash(vec!["notes".to_owned()]),
+            "a member that is no member of the Panel is no flash"
+        );
+    }
+
+    #[test]
+    fn resolve_summon_floats_a_reveal_panel_when_no_member_would_paint() {
+        // Ruling 24: the rail off, the list hiding every member, and
+        // no member with content all read as nothing to paint.
+        for paintable in [&[][..], &["loose".to_owned()][..]] {
+            assert_eq!(
+                resolve_summon(&panel_with_members(SummonAct::Reveal), false, paintable),
+                Summon::Float("review".to_owned()),
+                "with {paintable:?} paintable"
+            );
+        }
+        // A declared Panel with no member floats too.
+        let memberless = PanelRow {
+            members: Vec::new(),
+            ..panel_with_members(SummonAct::Reveal)
+        };
+        assert_eq!(
+            resolve_summon(&memberless, false, &[]),
+            Summon::Float("review".to_owned())
+        );
     }
 }

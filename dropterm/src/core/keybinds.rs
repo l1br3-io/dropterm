@@ -69,6 +69,26 @@ pub fn command_name_from_id(id: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
+/// The `custom_key_binds` namespace the Panels' summons bind under:
+/// `panel/<id>`, the Panel's own id under the prefix (panel-float
+/// decision 15). No registry row carries the prefix (pinned by test),
+/// so the namespace cannot collide; nor can a script command's, since
+/// the two prefixes differ.
+pub const PANEL_ID_PREFIX: &str = "panel/";
+
+/// The persisted id a Panel's summon binds under: `panel/<id>`.
+pub fn panel_id(panel: &str) -> String {
+    format!("{PANEL_ID_PREFIX}{panel}")
+}
+
+/// The Panel id an id carries, or `None` when the id is not in the
+/// panel namespace, or carries no slug (a Panel's id is one, so a
+/// slash inside the name is nobody's).
+pub fn panel_from_id(id: &str) -> Option<&str> {
+    id.strip_prefix(PANEL_ID_PREFIX)
+        .filter(|panel| valid_command_name(panel))
+}
+
 /// The `custom_key_binds` namespace the bands' toggles bind under:
 /// `toggle_band_<id>`, the band's own id under the prefix (panel-bands
 /// ruling 15). No registry row carries the prefix (pinned by test), so
@@ -731,6 +751,35 @@ mod registry_tests {
             assert!(
                 !row.id.starts_with(SCRIPT_ID_PREFIX),
                 "{} carries the script namespace",
+                row.id
+            );
+            assert!(
+                !row.id.starts_with(PANEL_ID_PREFIX),
+                "{} carries the panel namespace",
+                row.id
+            );
+        }
+    }
+
+    /// The id namespace of the Panels' summons (panel-float decision
+    /// 15): `panel/<id>`, the Panel's id under the prefix, both ways,
+    /// and uncollidable with every registry row. A Panel's id is a
+    /// slug, so an id with a slash inside its name is nobody's.
+    #[test]
+    fn a_panel_s_id_round_trips_and_no_builtin_id_carries_the_namespace() {
+        assert_eq!(panel_id("review"), "panel/review");
+        assert_eq!(panel_from_id("panel/review"), Some("review"));
+        assert_eq!(panel_from_id("review"), None);
+        assert_eq!(panel_from_id("panel/"), None, "no Panel is nobody's");
+        assert_eq!(
+            panel_from_id("panel/a/b"),
+            None,
+            "a Panel's id is a slug: one slash, and none inside"
+        );
+        for row in binding_rows() {
+            assert!(
+                !row.id.starts_with(PANEL_ID_PREFIX),
+                "{} carries the panel namespace",
                 row.id
             );
         }

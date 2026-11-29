@@ -44,6 +44,11 @@ pub enum Section {
     /// composed by the caller through [`band_rows`] and appended
     /// through the same `extra` seam.
     Bands,
+    /// The Panels (panel-float decision 15): one row per standing
+    /// Panel, composed by the caller through [`panel_rows`] and
+    /// appended through the same `extra` seam, after the script
+    /// commands.
+    PluginPanels,
 }
 
 impl Section {
@@ -57,6 +62,7 @@ impl Section {
             Section::ColorSchemes => "Color schemes",
             Section::ScriptCommands => "Script commands",
             Section::Bands => "Bands",
+            Section::PluginPanels => "Plugin panels",
         }
     }
 }
@@ -105,6 +111,10 @@ pub enum Verb {
     /// own id, routed into the shell's `ToggleBand` verb, where the
     /// band's chord lands too.
     ToggleBand(String),
+    /// Summon the Panel (panel-float decision 15): the Panel's own id,
+    /// routed into the shell's `PanelSummon` verb, where the Panel's
+    /// chord lands too.
+    PanelSummon(String),
 }
 
 /// One palette row: pure data the bin renders and routes — the
@@ -249,6 +259,29 @@ pub fn compose(
     // 7. The caller's rows last — the plugins seam, append-by-id.
     commands.extend_from_slice(extra);
     commands
+}
+
+/// The Panels' palette rows (panel-float decision 15): one per
+/// standing Panel, in the order given (by id, the plugins' own
+/// ordering, stable when a title is edited), titled with the Panel's
+/// title, unbound until the user binds `panel/<id>`.
+pub fn panel_rows<'a>(
+    panels: impl IntoIterator<Item = (&'a str, &'a str)>,
+    custom_binds: &std::collections::BTreeMap<String, Binding>,
+) -> Vec<Command> {
+    panels
+        .into_iter()
+        .map(|(panel, title)| {
+            let id = crate::core::keybinds::panel_id(panel);
+            Command {
+                chord: effective_binding(&id, custom_binds),
+                verb: Verb::PanelSummon(panel.to_owned()),
+                id,
+                label: title.to_owned(),
+                section: Section::PluginPanels,
+            }
+        })
+        .collect()
 }
 
 /// The registry row a band's palette row is, when it is one: the
@@ -756,5 +789,105 @@ mod tests {
                 .collect::<Vec<_>>(),
             "every row scores zero in composition order"
         );
+    }
+
+    // --- the Panels' rows (panel-float, PF6) ---
+
+    /// One row per standing Panel, in the order given, under the
+    /// `Plugin panels` header (decision 15): `panel/<id>`, titled with
+    /// the Panel's title, unbound, the verb carrying the Panel's own
+    /// id.
+    #[test]
+    fn every_standing_panel_gets_an_unbound_row_of_its_own() {
+        assert_eq!(Section::PluginPanels.title(), "Plugin panels");
+        let rows = panel_rows([("review", "Review"), ("walk", "Walk")], &no_binds());
+        assert_eq!(
+            rows,
+            vec![
+                Command {
+                    id: "panel/review".to_owned(),
+                    label: "Review".to_owned(),
+                    section: Section::PluginPanels,
+                    chord: None,
+                    verb: Verb::PanelSummon("review".to_owned()),
+                },
+                Command {
+                    id: "panel/walk".to_owned(),
+                    label: "Walk".to_owned(),
+                    section: Section::PluginPanels,
+                    chord: None,
+                    verb: Verb::PanelSummon("walk".to_owned()),
+                },
+            ]
+        );
+    }
+
+    /// A Panel's row is keybindable: a custom chord on `panel/<id>`
+    /// shows on the row.
+    #[test]
+    fn a_custom_chord_on_a_panel_s_id_shows_on_its_row() {
+        let custom = std::collections::BTreeMap::from([(
+            "panel/review".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Ctrl, ModifierName::Alt],
+                key: "R".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            panel_rows([("review", "Review")], &custom)[0]
+                .chord
+                .as_deref(),
+            Some("Ctrl + Alt + R")
+        );
+    }
+
+    /// With the rows present the catalog's sections stay contiguous
+    /// and its ids unique, and the rows stand after the script
+    /// commands, at the end of the extras.
+    #[test]
+    fn the_panel_rows_keep_the_catalog_contiguous_and_unique_after_the_script_commands() {
+        let script = Command {
+            id: "script/greet".to_owned(),
+            label: "Greet".to_owned(),
+            section: Section::ScriptCommands,
+            chord: None,
+            verb: Verb::ScriptCommand("greet".to_owned()),
+        };
+        let mut extra = vec![script];
+        extra.extend(panel_rows(
+            [("review", "Review"), ("walk", "Walk")],
+            &no_binds(),
+        ));
+        let catalog = compose(&no_binds(), &[], &[], &[], &extra);
+        let mut seen: Vec<Section> = Vec::new();
+        for command in &catalog {
+            if seen.last() != Some(&command.section) {
+                assert!(
+                    !seen.contains(&command.section),
+                    "section {:?} is not contiguous",
+                    command.section
+                );
+                seen.push(command.section);
+            }
+        }
+        let mut ids: Vec<&str> = catalog.iter().map(|command| command.id.as_str()).collect();
+        ids.sort_unstable();
+        let before = ids.len();
+        ids.dedup();
+        assert_eq!(before, ids.len(), "duplicate palette ids");
+        let last_script = catalog
+            .iter()
+            .rposition(|command| command.section == Section::ScriptCommands)
+            .expect("the script row stands");
+        let first_panel = catalog
+            .iter()
+            .position(|command| command.section == Section::PluginPanels)
+            .expect("the Panel rows stand");
+        assert_eq!(
+            first_panel,
+            last_script + 1,
+            "right after the script commands"
+        );
+        assert_eq!(catalog.len(), first_panel + 2, "and last of all");
     }
 }

@@ -56,8 +56,9 @@ use crate::panels::{
     BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow,
     OutputChannels, OutputSection, OverlayPanel, PanelBounds, PanelContainer, PanelFields,
     PanelMember, PanelRail, PanelRegistry, PanelSectionVm, PanelSize, RailOrder,
-    RailSectionNotices, RailSectionRef, RailSettingRow, floating_members, order_rail_sections,
-    plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
+    RailSectionNotices, RailSectionRef, RailSettingRow, Summon, floating_members,
+    order_rail_sections, plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
+    resolve_summon,
 };
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
@@ -191,6 +192,11 @@ fn viewport_px(size: gpui::Size<Pixels>) -> (u32, u32) {
 /// A copied chip's `✓` window: 800 ms, owned by the shell, which
 /// clears the seat on the tick.
 const STATUS_COPY_FLASH: Duration = Duration::from_millis(800);
+
+/// How long a reveal's ring stands (panel-float, the spec's open
+/// question 11): long enough to be seen, short enough not to read as
+/// a selection.
+const REVEAL_FLASH: Duration = Duration::from_millis(1500);
 
 /// The shell's own chips' view id (panel-bands decision 8): the
 /// progress chip and the paste-refusal verdict are the shell's, so
@@ -600,6 +606,13 @@ pub(crate) struct Shell {
     /// The window a resize handle is dragging (panel-float), from its
     /// first move to its release; `None` when none is.
     resizing: Option<String>,
+    /// The reveal's flash seat (panel-float): the Panel whose members
+    /// wear the ring, and the instant it ends. `None` when none
+    /// flashes; the tick clears it, the `chip_copied` shape.
+    reveal_flash: Option<(String, Instant)>,
+    /// The rail's scroll container's handle (panel-float): the reveal
+    /// scrolls the first flashing member into view through it.
+    reveal_scroll: gpui::ScrollHandle,
     /// The rail's field ledger (panel-controls spec): per field the
     /// typed text and the last `set` applied. Pure state; the pass at
     /// the head of `Shell::render` plans over it.
@@ -1322,6 +1335,8 @@ impl Shell {
             floating,
             section_hovered: None,
             resizing: None,
+            reveal_flash: None,
+            reveal_scroll: gpui::ScrollHandle::new(),
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -3384,6 +3399,23 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
 /// What one paint of the rail's sections has in hand (panel-float
 /// spec): the standing palette, the theme, and the two style nodes
 /// every section shares, resolved once per paint.
+/// A reveal's ring (panel-float default 5): a box shadow of one
+/// pixel's spread and no blur in the theme's primary, with no border
+/// and no child, so no section's size moves. gpui-pre 0.3.12 has no
+/// outline style beyond the red debugging one.
+fn reveal_ring(theme: &gpui_component::Theme) -> gpui::BoxShadow {
+    gpui::BoxShadow {
+        color: theme.primary,
+        offset: gpui::Point::default(),
+        blur_radius: gpui::px(0.),
+        spread_radius: gpui::px(1.),
+        inset: false,
+    }
+}
+
+/// What one paint of the rail's sections has in hand (panel-float
+/// spec): the standing palette, the theme, and the two style nodes
+/// every section shares, resolved once per paint.
 /// [`Shell::section_paint`] builds it; the rail and the floating
 /// Panels both read it, so a section builds the same way in either.
 struct SectionPaint<'a> {
@@ -3394,6 +3426,9 @@ struct SectionPaint<'a> {
     input_style: dropterm::core::style_engine::ResolvedStyle,
     /// The `output-line` node, every channel line's.
     line_style: dropterm::core::style_engine::ResolvedStyle,
+    /// The members wearing the reveal ring (panel-float), by address;
+    /// empty when nothing flashes.
+    flashing: Vec<String>,
     shell: Entity<Shell>,
 }
 
@@ -3711,6 +3746,11 @@ impl Shell {
             }
             crate::terminal::input::TermAction::ToggleBand(id) => self.toggle_band(id, cx),
             crate::terminal::input::TermAction::TogglePanelRail => self.toggle_panel_rail(cx),
+            crate::terminal::input::TermAction::PanelSummon(id) => {
+                if let Some(line) = self.summon_panel(id, cx) {
+                    println!("{line}");
+                }
+            }
             // A script-registered command (script-commands spec):
             // fire-and-forget into the host — the handler runs there
             // under the soft/hard bounds with `{ tab }`, and the
@@ -3792,6 +3832,16 @@ impl Shell {
                     verb: dropterm::core::palette::Verb::ScriptCommand(row.name.clone()),
                 }),
         );
+        // The Panels' rows (panel-float decision 15): one per standing
+        // Panel, by id, after the script commands. A declared Panel's
+        // row stands from its manifest alone.
+        extra.extend(dropterm::core::palette::panel_rows(
+            self.panels
+                .rows()
+                .iter()
+                .map(|row| (row.id.as_str(), row.title.as_str())),
+            custom_binds,
+        ));
         dropterm::core::palette::compose(
             custom_binds,
             &self.config.profiles,
@@ -7698,6 +7748,7 @@ impl Shell {
             // `output-line` node: each resolved once for them all.
             input_style: engine.resolve(&node("panel-input")),
             line_style: engine.resolve(&node("output-line")),
+            flashing: self.flash_addresses(),
             shell: cx.entity(),
         }
     }
@@ -7740,6 +7791,7 @@ impl Shell {
         // ([`Shell::rail_sections`]).
         let rail = div()
             .id("panel-rail")
+            .track_scroll(&self.reveal_scroll)
             .h_full()
             .overflow_y_scroll()
             .w(gpui::px(rail.width_px()))
@@ -8013,6 +8065,9 @@ impl Shell {
         if let Some(color) = paint(view.color.as_ref()) {
             section_div = section_div.text_color(color);
         }
+        if shared.flashing.iter().any(|address| address == &section.id) {
+            section_div = section_div.shadow(vec![reveal_ring(theme)]);
+        }
         section_div
     }
 
@@ -8067,6 +8122,14 @@ impl Shell {
         }
         if let Some(color) = paint(node.color.as_ref()) {
             section_div = section_div.text_color(color);
+        }
+        let address = RailSectionRef::Channel {
+            plugin: section.plugin,
+            name: section.name,
+        }
+        .address();
+        if shared.flashing.iter().any(|flashing| flashing == &address) {
+            section_div = section_div.shadow(vec![reveal_ring(theme)]);
         }
         section_div
     }
@@ -8604,6 +8667,115 @@ impl Shell {
             .iter()
             .copied()
             .filter(move |section| !self.section_floats(section))
+    }
+
+    /// Summon the Panel `id`, from its row or from its chord
+    /// (panel-float): [`resolve_summon`] decides before anything
+    /// moves, and nothing is written to the user's config. A Panel
+    /// that does not stand costs one line and moves nothing; the
+    /// answer is that line.
+    fn summon_panel(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
+        let Some(panel) = self.panels.row(id) else {
+            return Some(format!("dropterm: panels: no panel '{id}' stands"));
+        };
+        let views = self.panel_rail.rail_views();
+        let order = order_rail_sections(
+            &views,
+            self.output_channels.sections(),
+            self.config.panel_rail_sections.as_deref(),
+        );
+        // What would paint in the rail as things stand: nothing while
+        // the gate is off (ruling 24).
+        let paintable: Vec<String> = if self.config.panel_rail_enabled {
+            self.rail_paintable(&order)
+                .iter()
+                .map(RailSectionRef::address)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        match resolve_summon(panel, self.floating.floats(id), &paintable) {
+            Summon::Dock(id) => self.dock_panel(&id, cx),
+            Summon::Float(id) => self.pop_out(&id, cx),
+            Summon::Flash(_) => self.reveal_panel(id, cx),
+        }
+        None
+    }
+
+    /// The reveal (panel-float, the spec's open question 11): the
+    /// seat names the Panel for [`REVEAL_FLASH`], so its members wear
+    /// the ring where they stand in the rail, and the rail scrolls the
+    /// first of them into view.
+    fn reveal_panel(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.reveal_flash = Some((id.to_owned(), Instant::now() + REVEAL_FLASH));
+        if let Some(ix) = self.reveal_scroll_index(id) {
+            self.reveal_scroll.scroll_to_item(ix);
+        }
+        println!(
+            "dropterm: panels: revealing panel '{id}' at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        cx.notify();
+    }
+
+    /// The reveal's expiry (panel-float): the tick clears the seat
+    /// once its instant passes, with one notify, as the status band
+    /// clears its own two flashes.
+    fn refresh_reveal_flash(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, until)) = self.reveal_flash
+            && Instant::now() >= until
+        {
+            self.reveal_flash = None;
+            cx.notify();
+        }
+    }
+
+    /// The rail's painted children, in the order it paints them
+    /// (panel-float): the resolver's order minus every member of a
+    /// floating Panel, and minus a view that stands without content
+    /// this round, which paints nothing.
+    fn rail_paintable<'a>(&'a self, order: &'a RailOrder<'a>) -> Vec<RailSectionRef<'a>> {
+        self.rail_sections(order)
+            .filter(|section| match section {
+                RailSectionRef::View(id) => self.panel_rail.has_content(id),
+                RailSectionRef::Channel { .. } => true,
+            })
+            .collect()
+    }
+
+    /// The first member of the Panel `panel` among the rail's painted
+    /// children, by index: the child the reveal scrolls into view.
+    fn reveal_scroll_index(&self, panel: &str) -> Option<usize> {
+        let views = self.panel_rail.rail_views();
+        let order = order_rail_sections(
+            &views,
+            self.output_channels.sections(),
+            self.config.panel_rail_sections.as_deref(),
+        );
+        let row = self.panels.row(panel)?;
+        self.rail_paintable(&order)
+            .iter()
+            .position(|section| row.members.iter().any(|member| member.names(section)))
+    }
+
+    /// The members wearing the reveal ring this frame (panel-float,
+    /// default 5): the seat's Panel's, by address, while its instant
+    /// has not passed. The painters and the pins read one decision.
+    fn flash_addresses(&self) -> Vec<String> {
+        self.reveal_flash
+            .as_ref()
+            .filter(|(_, until)| Instant::now() < *until)
+            .and_then(|(panel, _)| self.panels.row(panel))
+            .map(|row| row.members.iter().map(PanelMember::address).collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether the view `view`'s section wears the reveal ring this
+    /// frame. The pins' read of the painters' decision, and nothing
+    /// else's.
+    #[cfg(test)]
+    fn section_flashes(&self, view: &str) -> bool {
+        self.flash_addresses().iter().any(|address| address == view)
     }
 
     /// Derive the standing Panels (decision 1) and drop every floating
@@ -9587,6 +9759,9 @@ pub(crate) fn boot(
                         println!("{line}");
                     }
                 });
+                // panel-float: the reveal's ring ends once its instant
+                // passes.
+                shell.update(cx, Shell::refresh_reveal_flash);
                 // gn-2: a show transition spends the missed-activity
                 // news (the latches clear; the halo goes dark).
                 shell.update(cx, Shell::clear_activity_on_show);
@@ -24894,6 +25069,18 @@ end)";
             std::fs::create_dir_all(&plugin).expect("the plugin dir");
             std::fs::write(plugin.join("plugin.lua"), script).expect("the fixture writes");
         }
+        // `walk` declares its own Panel `float` (the loose view joins
+        // it, its auto-Panel's id being the plugin's) and a command,
+        // so the palette lists a script row before the Panel rows.
+        std::fs::write(
+            root.join("walk").join("plugin.json"),
+            r#"{
+                "activation": ["on_startup"],
+                "commands": [{ "id": "greet", "description": "Greet" }],
+                "panels": [{ "id": "walk", "title": "Walk", "on_summon": "float" }]
+            }"#,
+        )
+        .expect("the manifest writes");
         (dir, root)
     }
 
@@ -25360,5 +25547,278 @@ end)";
         assert_eq!(before.1, after.1, "the drawer's own geometry");
         assert_ne!(before.2, after.2, "while the window did move");
         assert!(after.3, "and the drawer's own drag never armed");
+    }
+    // --- the Panel rows, their chords, and the summon (panel-float, PF6) ---
+
+    /// The Panel rows of the shell's catalog, in catalog order.
+    fn catalog_panel_rows(
+        cx: &mut gpui::TestAppContext,
+        shell: &Entity<Shell>,
+    ) -> Vec<dropterm::core::palette::Command> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .palette_catalog()
+                .into_iter()
+                .filter(|command| command.section == dropterm::core::palette::Section::PluginPanels)
+                .collect()
+        })
+    }
+
+    /// The Panel the reveal seat names, when one is set.
+    fn reveal_seat(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Option<String> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .reveal_flash
+                .as_ref()
+                .map(|(panel, _)| panel.clone())
+        })
+    }
+
+    /// Whether `view`'s section wears the reveal ring, as the painters
+    /// read it.
+    fn wears(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, view: &str) -> bool {
+        cx.update(|cx| shell.read(cx).section_flashes(view))
+    }
+
+    /// Summon `panel` through its row's door; the line it cost, if any.
+    fn summon(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> Option<String> {
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.summon_panel(panel, cx)))
+    }
+
+    /// The catalog lists one row per standing Panel under `Plugin
+    /// panels`, titled with the Panel's title, unbound until bound, and
+    /// standing right after the script commands.
+    #[gpui::test]
+    fn the_catalog_lists_the_panel_rows_under_plugin_panels_after_the_script_commands(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let rows = catalog_panel_rows(cx, &shell);
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(ids, vec!["panel/review", "panel/walk"], "by Panel id");
+        assert_eq!(
+            labels,
+            vec!["review", "Walk"],
+            "the bare Panel by its id, the declared by its title"
+        );
+        assert!(
+            rows.iter().all(|row| row.chord.is_none()),
+            "unbound until the user binds one: {rows:?}"
+        );
+        for (row, panel) in rows.iter().zip(["review", "walk"]) {
+            assert_eq!(
+                row.verb,
+                dropterm::core::palette::Verb::PanelSummon(panel.to_owned()),
+                "the verb carries the Panel's own id"
+            );
+        }
+        let catalog = cx.update(|cx| shell.read(cx).palette_catalog());
+        let last_script = catalog
+            .iter()
+            .rposition(|command| {
+                command.section == dropterm::core::palette::Section::ScriptCommands
+            })
+            .expect("the script command stands");
+        let first_panel = catalog
+            .iter()
+            .position(|command| command.section == dropterm::core::palette::Section::PluginPanels)
+            .expect("the Panel rows stand");
+        assert_eq!(
+            first_panel,
+            last_script + 1,
+            "right after the script commands"
+        );
+    }
+
+    /// A chord the user bound on `panel/<id>` shows on the row.
+    #[gpui::test]
+    fn a_bound_panel_row_shows_its_chord(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.custom_key_binds.insert(
+                    "panel/review".to_owned(),
+                    dropterm::core::keybinds::Binding {
+                        modifiers: vec![
+                            dropterm::core::keybinds::ModifierName::Ctrl,
+                            dropterm::core::keybinds::ModifierName::Alt,
+                        ],
+                        key: "R".to_owned(),
+                    },
+                );
+            });
+        });
+        let rows = catalog_panel_rows(cx, &shell);
+        assert_eq!(rows[0].chord.as_deref(), Some("Ctrl + Alt + R"));
+        assert_eq!(rows[1].chord, None, "the other row stays unbound");
+    }
+
+    /// A `reveal` pick with the rail on flashes the Panel's members
+    /// alone, in the resolver's order, and no section's bounds move;
+    /// the rail scrolls the first flashing member into view.
+    #[gpui::test]
+    fn a_reveal_pick_with_the_rail_on_flashes_the_members_alone_and_nothing_moves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(section_list(&["loose", "notes", "tasks"]));
+            });
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        let before = three_sections(&mut visual);
+        assert_eq!(
+            summon(cx, &shell, "review"),
+            None,
+            "a standing Panel costs no line"
+        );
+        assert_eq!(reveal_seat(cx, &shell).as_deref(), Some("review"));
+        assert!(
+            !floats(cx, &shell, "review"),
+            "the rail could show it, so it floats not"
+        );
+        assert!(
+            wears(cx, &shell, "tasks") && wears(cx, &shell, "notes"),
+            "the members wear the ring"
+        );
+        assert!(!wears(cx, &shell, "loose"), "and no other section does");
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            three_sections(&mut visual),
+            before,
+            "no section's bounds move"
+        );
+        // The painted children are `loose`, `notes`, `tasks`; the
+        // first flashing member is `notes`, the second child.
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).reveal_scroll_index("review")),
+            Some(1),
+            "the rail scrolls the first member into view"
+        );
+    }
+
+    /// The ring is gone once the instant passes: the tick clears the
+    /// seat with the rest of its flashes.
+    #[gpui::test]
+    fn the_ring_is_gone_once_the_instant_passes(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        summon(cx, &shell, "review");
+        assert!(wears(cx, &shell, "tasks"));
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let until = &mut shell.reveal_flash.as_mut().expect("the seat stands").1;
+                *until = Instant::now()
+                    .checked_sub(Duration::from_secs(1))
+                    .expect("now is more than a second past the epoch's clocks");
+            });
+        });
+        cx.update(|cx| shell.update(cx, Shell::refresh_reveal_flash));
+        assert_eq!(reveal_seat(cx, &shell), None, "the seat clears");
+        assert!(!wears(cx, &shell, "tasks"), "and the ring with it");
+    }
+
+    /// With the rail off, a `reveal` pick floats the Panel and the
+    /// config is unchanged, field for field (ruling 24).
+    #[gpui::test]
+    fn with_the_rail_off_a_reveal_pick_floats_the_panel_and_the_config_is_unchanged(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let before = cx.update(|cx| shell.read(cx).config.clone());
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
+        let gated = cx.update(|cx| shell.read(cx).config.clone());
+        summon(cx, &shell, "review");
+        assert!(
+            floats(cx, &shell, "review"),
+            "nothing could show it, so it floats"
+        );
+        assert_eq!(reveal_seat(cx, &shell), None, "and nothing flashes");
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.clone()),
+            gated,
+            "the config is unchanged, field for field"
+        );
+        assert_ne!(gated, before, "the fixture did turn the gate off");
+    }
+
+    /// The row toggles: a floating Panel's pick docks it, whatever its
+    /// act; a `float` Panel's pick floats it, the rail on or off.
+    #[gpui::test]
+    fn a_floating_panel_s_pick_docks_it_and_a_float_panel_s_pick_floats_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
+        summon(cx, &shell, "review");
+        assert!(
+            !floats(cx, &shell, "review"),
+            "the pick docks a floating Panel"
+        );
+        assert_eq!(reveal_seat(cx, &shell), None, "and flashes nothing");
+
+        summon(cx, &shell, "walk");
+        assert!(
+            floats(cx, &shell, "walk"),
+            "a `float` Panel floats, the rail on"
+        );
+        summon(cx, &shell, "walk");
+        assert!(!floats(cx, &shell, "walk"), "and its pick docks it again");
+
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
+        summon(cx, &shell, "walk");
+        assert!(
+            floats(cx, &shell, "walk"),
+            "the rail off, it floats the same"
+        );
+    }
+
+    /// A row whose Panel is gone costs one line and moves nothing.
+    #[gpui::test]
+    fn a_row_whose_panel_is_gone_costs_one_line_and_moves_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        assert_eq!(
+            summon(cx, &shell, "gone").as_deref(),
+            Some("dropterm: panels: no panel 'gone' stands")
+        );
+        assert!(cx.update(|cx| shell.read(cx).floating.is_empty()));
+        assert_eq!(reveal_seat(cx, &shell), None);
+    }
+
+    /// The chord's road: a `PanelSummon` the keyboard hands up lands in
+    /// `shell_verb`, whose arm is the summon, the funnel the pick rides
+    /// too (`palette::route` pins the pick's half).
+    #[gpui::test]
+    fn a_panel_summon_verb_reaches_the_summon_through_the_shell_verb_funnel(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let mut visual = draw_float_probe(&shell, cx);
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.shell_verb(
+                    &crate::terminal::input::TermAction::PanelSummon("review".to_owned()),
+                    TabId(1),
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            reveal_seat(cx, &shell).as_deref(),
+            Some("review"),
+            "the verb reached the summon"
+        );
     }
 }
