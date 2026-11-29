@@ -694,6 +694,34 @@ pub fn parse_tab_decoration(
     Ok((!decoration.is_empty()).then_some(decoration))
 }
 
+/// One `dropterm.tabs` verb on its way to the shell (panel-bands
+/// decision 16). The port answers a good call `true` and sends this;
+/// the shell applies it through the path the strip's own callback
+/// takes, and a refusal only the shell can know is said there. A tab
+/// is named by its id and a `move` target by its 0-based row: the
+/// 1-based index the plugin wrote ends at the port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabVerb {
+    /// A new tab: the plain default spawn, or the named profile's.
+    New {
+        /// The profile's name; `None` is the `+`'s own plain spawn.
+        profile: Option<String>,
+    },
+    /// Activate the tab.
+    Select { tab: u32 },
+    /// Close the tab through the close gate.
+    Close { tab: u32 },
+    /// The rename the strip's commit makes: a non-empty title is the
+    /// user rename, an empty one clears it.
+    Rename { tab: u32, title: String },
+    /// Duplicate the tab.
+    Duplicate { tab: u32 },
+    /// Move the tab to the 0-based row.
+    Move { tab: u32, to: usize },
+    /// Toggle the tab's pin.
+    Pin { tab: u32 },
+}
+
 /// The ask state of one tab provider (tab-titles spec): the shell
 /// holds one for the title provider and one for the strip's
 /// decoration source (panel-bands decision 13), each behind its own

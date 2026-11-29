@@ -38,7 +38,7 @@ use dropterm::core::status::{self, StatusInputs};
 use dropterm::core::surface_lifecycle::{
     SurfaceInputs, SurfaceMachine, SurfaceState, shown_keyboard_mode,
 };
-use dropterm::core::tabs::TabId;
+use dropterm::core::tabs::{TabId, TabVerb};
 use dropterm::core::transport::Verdict;
 use gpui::Focusable as _;
 use gpui_component::ActiveTheme as _;
@@ -846,6 +846,10 @@ pub(crate) struct Shell {
     /// `sync_tab_titles` asks through it and the tick's drain lands
     /// replies through it.
     tab_chips: dropterm::core::tabs::TabTitleAsks,
+    /// The tab mirror (panel-bands decision 16): the fleet's ids in
+    /// strip order as they last crossed to the host, the diff the
+    /// push reads. The `dropterm.tabs` verbs are judged against it.
+    tabs_mirror: Vec<u32>,
     /// The live script-command set (script-commands spec): the
     /// declared + runtime merge, one seat per slug (plugin-manifest
     /// advertising) — the keybind editor's rows and the palette's
@@ -1336,6 +1340,7 @@ impl Shell {
             command_timer_logged: (false, None, None),
             tab_titles,
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
+            tabs_mirror: Vec::new(),
             script_commands,
             hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
                 .ok()
@@ -6687,6 +6692,22 @@ impl Shell {
             });
     }
 
+    /// The tab mirror's push (panel-bands decision 16): the fleet's
+    /// ids in strip order cross to the host whenever they change, one
+    /// passive command on the tick's apply point. The `dropterm.tabs`
+    /// verbs are judged against what stood at the last push, so one
+    /// for a tab this tick opened or closed is judged a tick late.
+    fn push_tabs_mirror(&mut self) {
+        let ids: Vec<u32> = self.tabs.records().iter().map(|tab| tab.id.0).collect();
+        if ids != self.tabs_mirror {
+            self.tabs_mirror = ids;
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::TabsSync {
+                    tabs: self.tabs_mirror.clone(),
+                });
+        }
+    }
+
     /// The watcher's shell-side half (plugin-manifest): the scan
     /// re-runs and the advertising rows re-merge, so a manifest edit
     /// or removal lands on the rows at the same reload the host's
@@ -6718,6 +6739,112 @@ impl Shell {
             .collect();
         self.style_engine.borrow_mut().replace_manifest(rules);
         self.remerge_script_commands(cx);
+    }
+
+    /// The tab a `dropterm.tabs` verb names, when it still stands
+    /// (panel-bands decision 16): the mirror the verb was judged
+    /// against may be a fleet change behind, and a verb for a tab
+    /// that closed costs one line and nothing else.
+    fn standing_tab(&self, verb: &str, tab: u32) -> Option<TabId> {
+        let id = TabId(tab);
+        if self.tabs.records().iter().any(|record| record.id == id) {
+            Some(id)
+        } else {
+            println!("dropterm: plugins: tabs {verb} dropped: tab {tab} is gone");
+            None
+        }
+    }
+
+    /// One `dropterm.tabs` verb, applied through the path the strip's
+    /// own callback takes, by the tab's id (panel-bands decision 16).
+    /// A refusal only the shell can know costs one line and nothing
+    /// else: a tab gone since the mirror's last push, a pinned tab's
+    /// move, or a profile name the config does not carry.
+    fn apply_plugin_tab_verb(&mut self, verb: TabVerb, cx: &mut Context<Self>) {
+        // The reference bar's rule, as on every strip callback: a
+        // press away from an open rename commits it first.
+        self.commit_open_rename(cx);
+        match verb {
+            TabVerb::New { profile } => match profile {
+                None => self.new_tab(cx),
+                Some(name) => {
+                    // The `+`'s dropdown names a profile by its index
+                    // into the config's list (py-5).
+                    match self
+                        .config
+                        .profiles
+                        .iter()
+                        .position(|profile| profile.name == name)
+                    {
+                        Some(index) => self.open_profile_tab(index, cx),
+                        None => {
+                            println!(
+                                "dropterm: plugins: tabs new dropped: no profile named {name}"
+                            );
+                        }
+                    }
+                }
+            },
+            TabVerb::Select { tab } => {
+                if let Some(id) = self.standing_tab("select", tab) {
+                    self.select_tab(id, cx);
+                }
+            }
+            TabVerb::Close { tab } => {
+                if let Some(id) = self.standing_tab("close", tab) {
+                    self.request_close_windowless(id, cx);
+                }
+            }
+            TabVerb::Rename { tab, title } => {
+                if let Some(id) = self.standing_tab("rename", tab)
+                    && self.tabs.commit_rename(id, &title)
+                {
+                    println!(
+                        "dropterm: plugins: tab {id:?} renamed -> {title:?} at +{}ms",
+                        self.boot.elapsed().as_millis()
+                    );
+                    cx.notify();
+                }
+            }
+            TabVerb::Duplicate { tab } => {
+                if let Some(id) = self.standing_tab("duplicate", tab) {
+                    self.duplicate_tab(id, cx);
+                }
+            }
+            TabVerb::Move { tab, to } => {
+                let row = self
+                    .tabs
+                    .records()
+                    .iter()
+                    .position(|record| record.id.0 == tab);
+                match row {
+                    None => println!("dropterm: plugins: tabs move dropped: tab {tab} is gone"),
+                    Some(from) if self.tabs.records()[from].pinned => {
+                        println!("dropterm: plugins: tabs move dropped: tab {tab} is pinned");
+                    }
+                    // The row it already holds: nothing to do, and
+                    // nothing to say.
+                    Some(from) if from == to => {}
+                    Some(_) if to >= self.tabs.records().len() => println!(
+                        "dropterm: plugins: tabs move dropped: tab {tab} cannot move to index {to} of {}",
+                        self.tabs.records().len()
+                    ),
+                    // The drag's own drop.
+                    Some(_) => self.tab_moved(TabId(tab), to, cx),
+                }
+            }
+            TabVerb::Pin { tab } => {
+                if let Some(id) = self.standing_tab("pin", tab)
+                    && self.tabs.toggle_pin(id)
+                {
+                    println!(
+                        "dropterm: plugins: tab {id:?} pin toggled at +{}ms",
+                        self.boot.elapsed().as_millis()
+                    );
+                    cx.notify();
+                }
+            }
+        }
     }
 
     /// The tick's drain: every event off the Lua host lands here, one
@@ -6775,6 +6902,9 @@ impl Shell {
                 } => {
                     self.panel_rail.apply_reply(token, stale, values);
                     cx.notify();
+                }
+                dropterm::core::lua_host::HostEvent::TabVerb(verb) => {
+                    self.apply_plugin_tab_verb(verb, cx);
                 }
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
@@ -8917,6 +9047,10 @@ pub(crate) fn boot(
                 // apply point — each pane's report and cwd polled,
                 // re-resolved through core only on a move.
                 shell.update(cx, Shell::sync_tab_titles);
+                // panel-bands: the tab mirror's push, on the same
+                // apply point. The fleet's ids cross to the host
+                // whenever they change.
+                shell.update(cx, |shell, _| shell.push_tabs_mirror());
                 // gpui-tabs Task 2: each pane's latched attention
                 // signals land on the same apply point.
                 shell.update(cx, Shell::poll_tab_attention);
@@ -17340,6 +17474,288 @@ deploy:line('deploy started')";
                 "the label is the record's title whatever the source returned"
             );
         }
+    }
+
+    // --- the tab verbs through the shell (panel-bands decision 16) ---
+
+    /// A Shell over one plugin whose `go` handler runs `body`, with
+    /// the pump's startup mark sent: the host's load delivers the
+    /// handler.
+    fn shell_over_a_tab_verbs_plugin(
+        cx: &mut gpui::TestAppContext,
+        tag: &str,
+        body: &str,
+    ) -> (Entity<Shell>, ScratchDir) {
+        let dir = ScratchDir::new(tag);
+        std::fs::create_dir_all(dir.0.join("plugins").join("tabs")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("tabs").join("plugin.lua"),
+            format!("local d = require('dropterm')\nd.on('go', function() {body} end)"),
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| shell.update(cx, Shell::pump));
+        (shell, dir)
+    }
+
+    /// Three tabs on the shell, then the mirror's push: the tick's own
+    /// order, by hand.
+    fn three_tabs_and_the_mirror(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> [TabId; 3] {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let tabs = [
+                    shell.tabs.spawn(false),
+                    shell.tabs.spawn(false),
+                    shell.tabs.spawn(false),
+                ];
+                Shell::push_tabs_mirror(shell);
+                tabs
+            })
+        })
+    }
+
+    /// The plugin's `go` event over the real host.
+    fn run_go(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "go".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+    }
+
+    /// The ids of the shell's tabs, in strip order.
+    fn tab_ids(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<TabId> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .map(|tab| tab.id)
+                .collect()
+        })
+    }
+
+    /// The tab verbs leave the list as the strip's own callbacks do
+    /// (panel-bands decision 16): select, rename, move, and pin over
+    /// a real host land the same records as `select_tab`, the rename
+    /// commit, `tab_moved`, and the pin toggle called by hand.
+    #[gpui::test]
+    fn the_tab_verbs_leave_the_list_as_the_strip_s_callbacks_do(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (verbs, _dir) = shell_over_a_tab_verbs_plugin(
+            cx,
+            "tab-verbs",
+            "d.tabs.select(1); d.tabs.rename(0, 'work'); d.tabs.move(1, 1); d.tabs.pin(2)",
+        );
+        three_tabs_and_the_mirror(&verbs, cx);
+        run_go(&verbs, cx);
+        assert!(
+            drain_until(cx, &verbs, |shell| {
+                shell.tabs.records().iter().any(|tab| tab.pinned)
+            }),
+            "the verbs land, the pin among them"
+        );
+        let by_verb = cx.update(|cx| verbs.read(cx).tabs.records().to_vec());
+
+        let (plain, _plain_dir) = shell_over_a_tab_verbs_plugin(cx, "tab-callbacks", "unused");
+        cx.update(|cx| {
+            plain.update(cx, |shell, cx| {
+                for _ in 0..3 {
+                    shell.tabs.spawn(false);
+                }
+                shell.select_tab(TabId(1), cx);
+                assert!(shell.tabs.commit_rename(TabId(0), "work"));
+                shell.tab_moved(TabId(1), 0, cx);
+                assert!(shell.tabs.toggle_pin(TabId(2)));
+            });
+        });
+        let by_hand = cx.update(|cx| plain.read(cx).tabs.records().to_vec());
+        assert_eq!(
+            by_verb, by_hand,
+            "the verbs and the callbacks leave one list"
+        );
+        assert_eq!(
+            by_verb.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![TabId(1), TabId(0), TabId(2)],
+            "tab 1 moved to the first row, as the 1-based index 1 says"
+        );
+        assert_eq!(by_verb[1].title, "work", "the rename is the user rename");
+        assert!(by_verb[2].pinned, "the pin toggled");
+        assert_eq!(
+            cx.update(|cx| verbs.read(cx).tabs.active_id()),
+            Some(TabId(1)),
+            "the select landed"
+        );
+    }
+
+    /// A pinned tab's move costs one line and moves nothing, and a
+    /// verb for a tab that closed since the mirror's last push costs
+    /// one line and nothing else: the order and the active tab stand.
+    /// The handler's last verb is the sentinel that the two before it
+    /// were judged.
+    #[gpui::test]
+    fn a_pinned_tab_s_move_and_a_closed_tab_s_verb_move_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir) = shell_over_a_tab_verbs_plugin(
+            cx,
+            "tab-refused",
+            "d.tabs.pin(1); d.tabs.move(1, 0); d.tabs.select(2); d.tabs.pin(0)",
+        );
+        three_tabs_and_the_mirror(&shell, cx);
+        // The tab closes with no push behind it: the mirror still
+        // holds it.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(shell.tabs.close(TabId(2)).is_some());
+            });
+        });
+        // The active tab as the verbs find it: the select that lands
+        // nowhere must leave it standing.
+        let active = cx.update(|cx| shell.read(cx).tabs.active_id());
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .tabs
+                    .records()
+                    .iter()
+                    .any(|tab| tab.id == TabId(0) && tab.pinned)
+            }),
+            "the handler ran through: its last verb landed"
+        );
+        let state = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell
+                    .tabs
+                    .records()
+                    .iter()
+                    .map(|tab| tab.id)
+                    .collect::<Vec<_>>(),
+                shell.tabs.active_id(),
+                shell.tabs.records()[1].pinned,
+            )
+        });
+        assert_eq!(
+            state,
+            (vec![TabId(0), TabId(1)], active, true),
+            "the pinned tab did not move and the closed tab's select landed nowhere"
+        );
+    }
+
+    /// `close` rides the close gate (panel-bands decision 16), as the
+    /// strip's own close glyph does: an unpinned tab closes, and a
+    /// pinned one is refused.
+    #[gpui::test]
+    fn a_tab_verb_s_close_rides_the_close_gate(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir) = shell_over_a_tab_verbs_plugin(
+            cx,
+            "tab-close",
+            "d.tabs.close(2); d.tabs.pin(1); d.tabs.close(1)",
+        );
+        three_tabs_and_the_mirror(&shell, cx);
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.tabs.records().iter().any(|tab| tab.pinned)
+            }),
+            "the handler ran through: its pin landed"
+        );
+        assert_eq!(
+            tab_ids(&shell, cx),
+            vec![TabId(0), TabId(1)],
+            "the unpinned tab closed and the pinned one was refused"
+        );
+    }
+
+    /// The routing `just check` can hold for the two verbs that boot
+    /// a pane, and only as a source pin: `new` takes the `+`'s door
+    /// and `duplicate` the menu row's, since no headless test can
+    /// spawn a tab.
+    #[test]
+    fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        assert!(
+            production.contains("None => self.new_tab(cx),")
+                && production.contains("Some(index) => self.open_profile_tab(index, cx),")
+                && production.contains("self.duplicate_tab(id, cx);"),
+            "the verbs and the strip's rows are one door"
+        );
+    }
+
+    /// The refusals only the shell can know are each said, at one line
+    /// (panel-bands decision 16): a tab gone since the mirror's last
+    /// push, a pinned tab's move, and a profile name the config does
+    /// not carry. The lines go to stdout, so the pin reads the source.
+    #[test]
+    fn the_shell_s_tab_verb_refusals_are_each_said_at_one_line() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        assert!(
+            production.contains("dropterm: plugins: tabs {verb} dropped: tab {tab} is gone")
+                && production.contains("dropterm: plugins: tabs move dropped: tab {tab} is pinned")
+                && production
+                    .contains("dropterm: plugins: tabs new dropped: no profile named {name}"),
+            "each shell-side refusal is one line"
+        );
+    }
+
+    /// `new` is the `+`'s door: the verb spawns a tab, which boots a
+    /// real pane. Ignored, as every pin that boots a pane is: the
+    /// class docs/research/pty-test-gate.md diagnoses, a live PTY
+    /// reader tripping the test scheduler's thread-affinity gate under
+    /// load. Read the stdout, not the exit code.
+    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_new -- --ignored)"]
+    #[gpui::test]
+    fn a_tab_verb_new_spawns_a_tab_through_the_plus_s_door(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir) = shell_over_a_tab_verbs_plugin(cx, "tab-new", "d.tabs.new()");
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| !shell.tabs.records().is_empty()),
+            "the verb spawns a tab"
+        );
+    }
+
+    /// `duplicate` is the menu row's door: the verb spawns a copy of
+    /// its tab after the active one. Ignored as the pin above is.
+    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_duplicate -- --ignored)"]
+    #[gpui::test]
+    fn a_tab_verb_duplicate_spawns_a_copy_after_the_active_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir) = shell_over_a_tab_verbs_plugin(
+            cx,
+            "tab-duplicate",
+            "d.tabs.select(0); d.tabs.duplicate(0)",
+        );
+        three_tabs_and_the_mirror(&shell, cx);
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.tabs.records().len() == 4),
+            "the verb spawns the copy"
+        );
+        assert_eq!(
+            tab_ids(&shell, cx),
+            vec![TabId(0), TabId(3), TabId(1), TabId(2)],
+            "the copy lands after the active tab"
+        );
     }
 
     #[gpui::test]
