@@ -1314,6 +1314,220 @@ fn a_stood_aside_rich_pane_forwards_the_ghosts_accept_key(cx: &mut gpui::TestApp
     let _ = std::fs::remove_file(&sink);
 }
 
+// --- the focus gate across the drop-down's windows: the owner's
+// 2026-11-29 report ("autocomplete does not work on tab 1 ... when I
+// closed the terminal and comeback, but it works with tab 2") ---
+
+/// The drawer's tab mount in miniature: one pane mounted at a time -
+/// the active tab's - and the mounted one takes the keyboard by
+/// construction, so a switch blurs the tab the user leaves. The
+/// swap's repair is the shell's own (`Shell::render`): the outgoing
+/// pane's handle outlives its element, so the active pane takes the
+/// keyboard back before it renders.
+struct TwoTabs {
+    panes: [Entity<TerminalPane>; 2],
+    active: usize,
+}
+
+impl gpui::Render for TwoTabs {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let active = self.panes[self.active].clone();
+        if let Some(focused) = window.focused(cx)
+            && active.read(cx).focus_handle() != focused
+            && self
+                .panes
+                .iter()
+                .any(|pane| pane.read(cx).focus_handle() == focused)
+        {
+            active.read(cx).focus_handle().focus(window, cx);
+        }
+        div().size_full().child(active)
+    }
+}
+
+/// The engine's focus gate - the fact the ghost and the menu stand
+/// aside on, whatever the grid holds.
+fn reads_focused(terminal: &Arc<Mutex<Terminal>>) -> bool {
+    terminal
+        .lock()
+        .expect("engine lock")
+        .overlay_gates()
+        .focused
+}
+
+/// The tab switch: `tab` mounts and takes the keyboard, the pane
+/// left behind unmounts.
+fn switch_to(cx: &mut gpui::VisualTestContext, host: &Entity<TwoTabs>, tab: usize) {
+    cx.update(|_, cx| {
+        host.update(cx, |host, cx| {
+            host.active = tab;
+            cx.notify();
+        });
+    });
+    paint_frame(cx);
+}
+
+/// The window holds the keyboard, as a summoned drop-down's does -
+/// and until it does, the test platform's window reports itself
+/// inactive and no focus event of ours carries a path.
+fn take_keyboard(cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, _| window.activate_window());
+    paint_frame(cx);
+}
+
+/// Two booted prompt-then-cat tabs: their engines, the host, and the
+/// witness files.
+type TwoPromptTabs = (
+    Arc<Mutex<Terminal>>,
+    Arc<Mutex<Terminal>>,
+    Entity<TwoTabs>,
+    [std::path::PathBuf; 2],
+);
+
+/// Two prompt-then-cat tabs on the two-tab host, booted and not yet
+/// shown.
+fn two_prompt_tabs(
+    cx: &mut gpui::TestAppContext,
+    config: &dropterm::core::config::DropTermConfig,
+) -> TwoPromptTabs {
+    let sinks = [
+        std::env::temp_dir().join(format!("dropterm-rewire-first-{}.txt", std::process::id())),
+        std::env::temp_dir().join(format!("dropterm-rewire-second-{}.txt", std::process::id())),
+    ];
+    let _ = std::fs::remove_file(&sinks[0]);
+    let _ = std::fs::remove_file(&sinks[1]);
+    cx.update(|cx| {
+        let boot = |cx: &mut gpui::App, request: PaneRequest, id: TabId| {
+            boot_pane(cx, config, request, None, id, None).expect("boot a tab")
+        };
+        let (first, first_pane) = boot(cx, prompt_then_cat(&sinks[0], config), TabId(0));
+        let (second, second_pane) = boot(cx, prompt_then_cat(&sinks[1], config), TabId(1));
+        let host = cx.new(|_| TwoTabs {
+            panes: [first_pane, second_pane],
+            active: 0,
+        });
+        (first, second, host, sinks)
+    })
+}
+
+/// One show: the drop-down's window opens over the same tabs and
+/// takes the keyboard; its context comes back to drive it.
+fn summon(cx: &mut gpui::TestAppContext, host: &Entity<TwoTabs>) -> gpui::VisualTestContext {
+    let handle = cx
+        .update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(px(600.), px(400.)),
+                    })),
+                    ..Default::default()
+                },
+                |_, _| host.clone(),
+            )
+        })
+        .expect("open the drop-down's window");
+    let mut shown = gpui::VisualTestContext::from_window(handle.into(), cx);
+    take_keyboard(&mut shown);
+    shown
+}
+
+#[gpui::test]
+fn a_left_tab_suggests_again_once_a_new_window_hosts_it(cx: &mut gpui::TestAppContext) {
+    // Every hide destroys the drop-down's window and every show opens
+    // a new one, and a focus listener belongs to the window it was
+    // registered on. Before the fix a pane wired once, into its first
+    // window, so its engine's focus flag froze at whatever it read
+    // when that window died: a tab the user left before the hide
+    // stayed unfocused for the rest of the run - its ghost and menu
+    // silent, its caret and keys untouched - while a tab never left,
+    // or never shown, still read focused. The tab that ran the
+    // program is simply the one the user tends to leave; the program
+    // itself is no party to it.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let (first, second, host, sinks) = two_prompt_tabs(cx, &config);
+    let mut shown = summon(cx, &host);
+    let prompt_painted = |engine: &Terminal| {
+        engine.with_buffer(|buffer| buffer.lines.iter().any(|line| line.text().contains("P$")))
+    };
+    paint_until(
+        &mut shown,
+        &first,
+        prompt_painted,
+        "the first tab's prompt never painted",
+    );
+    paint_frame(&mut shown);
+    shown.simulate_keystrokes("g");
+    shown.simulate_keystrokes("i");
+    paint_until(
+        &mut shown,
+        &first,
+        |engine| engine.suggestion().is_some() && prompt_painted(engine),
+        "the typed prefix never showed a suggestion",
+    );
+    assert!(
+        reads_focused(&first),
+        "the pin's own stage: the first tab suggests, focused"
+    );
+
+    // Leaving the tab for the second: the blur lands through the
+    // first window's listener.
+    switch_to(&mut shown, &host, 1);
+    assert!(
+        !reads_focused(&first),
+        "the pin's own stage: the left tab read unfocused in the first window"
+    );
+
+    // The hide, then the return: a new window hosts the same tabs.
+    shown.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    let mut returned = summon(cx, &host);
+
+    // Back on the first tab - the user's return to the tab they left.
+    switch_to(&mut returned, &host, 0);
+    assert!(
+        reads_focused(&first),
+        "a left tab reads focused again in the window that now hosts it"
+    );
+    paint_until(
+        &mut returned,
+        &first,
+        |engine| engine.suggestion().is_some(),
+        "the ghost never returned to the left tab",
+    );
+
+    // The new window's listeners are live ones: leaving again blurs
+    // there too, and returning focuses.
+    switch_to(&mut returned, &host, 1);
+    assert!(
+        !reads_focused(&first),
+        "leaving the tab in the new window blurs it there"
+    );
+    assert!(
+        reads_focused(&second),
+        "and the tab mounted in its place reads focused"
+    );
+    switch_to(&mut returned, &host, 0);
+    assert!(
+        reads_focused(&first),
+        "returning to the tab in the new window focuses it there"
+    );
+
+    // The engines outlive the pin (the tab pin's own note).
+    std::mem::forget(first);
+    std::mem::forget(second);
+    for sink in sinks {
+        let _ = std::fs::remove_file(sink);
+    }
+}
+
 // --- suggest-overlay SO-6: the overlays paint over the prompt row ---
 
 /// The staged menu's rows: `count` history lines.
