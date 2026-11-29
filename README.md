@@ -88,7 +88,7 @@ The other desktops bind the same command through their own settings. DropTerm ne
 - **Hyprland**: `bind = , F12, exec, dropterm` in `~/.config/hypr/hyprland.conf`
 - **KDE Plasma**: System Settings → Keyboard → Shortcuts → Add New → Command or Script, command `dropterm`, then assign it a key
 - **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm toggle`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/known-issues.md). With the bundled GNOME Shell extension switched on (experimental), that window takes the drop-down's shape; the shortcut stays the same.
-- **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/known-issues.md) too. This recipe has not been walked by hand.
+- **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm toggle`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/known-issues.md) too. This recipe has not been walked by hand.
 
 For everything else the command line can do - scripting new tabs, the tab verbs, and `--is-visible` - see the [CLI reference](docs/cli.md).
 
