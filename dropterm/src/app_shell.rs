@@ -12869,6 +12869,165 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         )
     }
 
+    /// A shell whose settings writes land in a directory of the test's
+    /// own, with the close watcher registered: the wizard's write-path
+    /// pin and the Setup card's own scaffold (the ask rig's shape; the
+    /// close watcher the settings tests register themselves).
+    struct WizardRig {
+        shell: Entity<Shell>,
+        store: ScratchDir,
+    }
+
+    impl WizardRig {
+        /// What the store says about the wizard's flag: `None` while
+        /// nothing was written to it.
+        fn dismissed_in_the_store(&self) -> Option<bool> {
+            let path = self
+                .store
+                .0
+                .join(dropterm::core::config::store::SETTINGS_FILE);
+            dropterm::core::config::store::load::<DropTermConfig>(&path)
+                .map(|config| config.onboarding_dismissed)
+        }
+    }
+
+    fn wizard_rig(
+        cx: &mut gpui::TestAppContext,
+        config: DropTermConfig,
+    ) -> (WizardRig, &mut gpui::VisualTestContext) {
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, config, Verdict::PlainWindow);
+        let store = ScratchDir::new("wizard");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_dir = Some(store.0.clone());
+            });
+            register_settings_close_watcher(cx, &shell);
+        });
+        (WizardRig { shell, store }, cx)
+    }
+
+    #[gpui::test]
+    fn a_first_run_onboarding_skip_persists_the_flag_through_the_shell(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The end-to-end pin task 3 deferred (PW2): a real shell, a
+        // real wizard, Skip, and the flag in a store of the test's
+        // own. The production report maps the press's write through
+        // `Shell::write_settings` into `settings_dir`.
+        let (rig, cx) = wizard_rig(cx, DropTermConfig::default());
+        let handle = cx.update(|_, cx| {
+            crate::onboarding::open_onboarding(
+                cx,
+                rig.shell.clone(),
+                crate::onboarding::Origin::FirstRun,
+            )
+            .expect("the wizard opens over the shell")
+            .0
+            .into()
+        });
+        let mut wizard = gpui::VisualTestContext::from_window(handle, cx);
+        let forward = wizard
+            .debug_bounds("onboarding-forward")
+            .expect("Skip rendered");
+        wizard.simulate_click(forward.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            rig.dismissed_in_the_store(),
+            Some(true),
+            "Skip's write landed in the store"
+        );
+    }
+
+    #[gpui::test]
+    fn the_advanced_page_offers_run_setup_again_on_no_other_page(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = wizard_rig(cx, DropTermConfig::default());
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &rig.shell,
+                dropterm::core::settings::SettingsPage::Advanced,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| rig.shell.read(cx).settings_window);
+        let mut settings = gpui::VisualTestContext::from_window(handle.expect("the window"), cx);
+        assert!(
+            settings.debug_bounds("settings-run-setup-again").is_some(),
+            "the Advanced page carries the Run setup again button"
+        );
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &rig.shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-run-setup-again").is_none(),
+            "no other page carries the card"
+        );
+    }
+
+    #[gpui::test]
+    fn run_setup_again_opens_the_wizard_with_back_next_and_close_over_a_settled_page(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R11 over a settled summon page: every askable page, settled
+        // or not, with Back, Next, and Close — Back absent on the
+        // first page, and the summon page's answer button standing.
+        let config = DropTermConfig {
+            onboarding_dismissed: true,
+            ..DropTermConfig::default()
+        };
+        let (rig, cx) = wizard_rig(cx, config);
+        cx.update(|_, cx| {
+            Shell::open_settings_window(
+                &rig.shell,
+                dropterm::core::settings::SettingsPage::Advanced,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| rig.shell.read(cx).settings_window);
+        let mut settings = gpui::VisualTestContext::from_window(handle.expect("the window"), cx);
+        let before = cx.update(|_, cx| cx.windows().len());
+        let button = settings
+            .debug_bounds("settings-run-setup-again")
+            .expect("the Run setup again button rendered");
+        settings.simulate_click(button.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let wizard_handle = cx.update(|_, cx| {
+            assert_eq!(
+                cx.windows().len(),
+                before + 1,
+                "the click opened one more window"
+            );
+            cx.windows()
+                .iter()
+                .find_map(gpui::AnyWindowHandle::downcast::<crate::onboarding::WizardView>)
+                .expect("the new window is the wizard")
+        });
+        let mut wizard = gpui::VisualTestContext::from_window(wizard_handle.into(), cx);
+        assert!(
+            wizard.debug_bounds("onboarding-close").is_some(),
+            "Close renders in replay"
+        );
+        assert!(
+            wizard.debug_bounds("onboarding-forward").is_some(),
+            "Next renders over the settled page"
+        );
+        assert!(
+            wizard.debug_bounds("onboarding-back").is_none(),
+            "no Back on the first page"
+        );
+        assert!(
+            wizard.debug_bounds("onboarding-set-key").is_some(),
+            "the summon page shows while the flag is true"
+        );
+    }
+
     /// The boot's consultation under cheap facts that settle it: no
     /// look for a thread to run, no window action, nothing written.
     fn assert_boot_settled_without_a_look(
