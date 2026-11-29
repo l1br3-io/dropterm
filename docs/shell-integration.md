@@ -8,7 +8,7 @@ Nothing is installed into your rc files. The scripts are DropTerm's own, embedde
 
 The emitters speak two public sequences, the same ones third-party integrations use:
 
-- **OSC 133** — the semantic prompt zones: `A` (the prompt is about to print), `C` (the command is running), `D;<code>` (the command finished, carrying its exit code).
+- **OSC 133** — the semantic prompt zones: `A` (the prompt is about to print), `C` (the command is running), `D;<code>` (the command finished, carrying its exit code). `A` is also when the [rich input](rich-input.md) overlays read the prompt itself, so a prompt that changed while nothing ran — `cd` under a prompt that shows the directory — is picked up at its own prompt.
 - **OSC 7** — the working directory as a `file://` URL, re-reported at every prompt so `cd` moves the path seat.
 
 On an integrated shell a command's cycle reads: Enter → `C` → the command runs → `D;<code>` → `A` before the next prompt prints. The first prompt of a session reports `A` directly, so the boot prompt is integrated, never guessed at.

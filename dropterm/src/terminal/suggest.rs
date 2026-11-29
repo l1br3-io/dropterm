@@ -48,16 +48,19 @@ pub(crate) fn accept_kind(key: &str, modifiers: Modifiers) -> Option<AcceptKind>
 
 /// The completion menu's scoped-key verdict (the libcosmic
 /// `MenuRouting`, same rules): the claimed keys — bare up/down/enter/
-/// escape, Tab, and Shift+Tab — are the menu's alone while it shows;
-/// every other press closes it first and then processes normally
-/// (the ghost's accepts included). `None` is no menu routing at all —
-/// no menu shows — and the press is the shell's verbatim.
+/// escape and Shift+Tab — are the menu's alone while it shows; bare
+/// Tab is the fill's (letters typed, or the shell's own key); every
+/// other press closes it first and then processes normally (the
+/// ghost's accepts included). `None` is no menu routing at all — no
+/// menu shows — and the press is the shell's, except a bare Tab's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuRouting {
     /// The press is the menu's: navigate, fill, accept, or close.
     Consume(MenuKey),
-    /// Bare Tab: the fill-or-cycle decision.
-    FillOrCycle,
+    /// Bare Tab: `DropTerm` types the shared letters of the rows, or
+    /// (nothing to type) the menu closes and the press is the
+    /// shell's own Tab.
+    FillOrYield,
     /// The press is the shell's and the menu stays: an unmodified
     /// printable while the menu shows — the as-you-type edit keeps
     /// it alive, the rows recompute engine-side (suggest-parity
@@ -110,15 +113,16 @@ pub(crate) fn menu_routing(
             _ => {}
         }
     }
-    // Tab is the menu's while it shows (the lift, tab-surface OQ-1):
-    // bare Tab fills or cycles, Shift+Tab steps backwards. The
-    // shell's own completion has the press only while the menu is
-    // closed, where the routing reads None and the bytes flow.
+    // Tab while the menu shows (the owner's 2026-11-29 ruling: types
+    // at once, or steps aside): bare Tab types the rows' shared
+    // letters, and with nothing to type the menu closes and the
+    // press is the shell's own completion; Shift+Tab steps backwards.
+    // The engine decides which, over the rows ([`Terminal::menu_tab`]).
     if no_command_mods && key == "tab" {
         return Some(if modifiers.shift {
             MenuRouting::Consume(MenuKey::Up)
         } else {
-            MenuRouting::FillOrCycle
+            MenuRouting::FillOrYield
         });
     }
     // The as-you-type edit (record finding 4): a printable keeps the
@@ -130,11 +134,12 @@ pub(crate) fn menu_routing(
     Some(MenuRouting::CloseThenProcess)
 }
 
-/// The conditioned opener's key gate (tab-surface OQ-1): bare Tab
-/// alone may open the closed menu — the opener is SP2's own, and
+/// The closed menu's Tab gate (tab-surface OQ-1): bare Tab alone
+/// asks `DropTerm` to type against a closed menu — letters when a row
+/// extends the typed word, the shell's own Tab otherwise — and
 /// Shift+Tab stays the shell's back-tab here (its backwards claim is
-/// the showing menu's, in [`menu_routing`]). Whether the line
-/// qualifies is the engine's answer, not this gate's.
+/// the showing menu's, in [`menu_routing`]). What the press types is
+/// the engine's answer, not this gate's.
 pub(crate) fn opener_claims_tab(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     keystroke.key == "tab"
@@ -967,15 +972,16 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_tab_fills_or_cycles_while_the_menu_shows() {
-        // The lift (rich-input spec; on the overlay lane from
-        // suggest-overlay SO-5): Tab is the menu's fill while it
-        // shows — the longest common prefix of the rows' own
-        // continuations, else a cycle of the selection. The shell's
-        // completion is the press's only while the menu is closed.
+    fn a_bare_tab_fills_or_yields_while_the_menu_shows() {
+        // The owner's 2026-11-29 ruling (from suggest-overlay SO-5):
+        // Tab is the fill while the menu shows — the longest common
+        // prefix of the rows' own continuations — and with nothing to
+        // type the press is the shell's own completion, never a cycle
+        // of the selection. The routing hands both to the engine; the
+        // engine decides.
         assert_eq!(
             menu_routing("tab", bare(), true, None, false),
-            Some(MenuRouting::FillOrCycle)
+            Some(MenuRouting::FillOrYield)
         );
     }
 

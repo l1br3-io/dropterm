@@ -1049,17 +1049,19 @@ impl TerminalPane {
         if menu_open && self.route_overlay_menu_press(keystroke, equal_line, cx) {
             return true;
         }
-        // Tab while closed (the conditioned opener): a line with a
-        // qualifying row opens the menu; the decline falls through,
-        // and Tab forwards to the shell verbatim. Bare Tab alone
-        // claims (tab-surface OQ-1): Shift+Tab is the shell's
-        // back-tab while the menu is closed.
+        // Tab while closed (the owner's 2026-11-29 ruling: types at
+        // once, or steps aside): the engine collects the rows and
+        // types the letters every extending row shares, the list
+        // standing over what remains; with nothing to type it writes
+        // nothing, and the press falls through to the shell's own Tab
+        // verbatim. Bare Tab alone claims (tab-surface OQ-1):
+        // Shift+Tab is the shell's back-tab while the menu is closed.
         if !menu_open && suggest::opener_claims_tab(keystroke) {
-            let opened = self.terminal.lock().expect("engine lock").menu_open();
-            if opened {
+            let typed = self.terminal.lock().expect("engine lock").menu_tab();
+            if typed {
                 cx.notify();
             }
-            return opened;
+            return typed;
         }
         // The ghost's accepts (the settled set): bare Right takes the
         // whole showing, Alt+Right one word — only while a suggestion
@@ -1081,10 +1083,12 @@ impl TerminalPane {
 
     /// One press against the showing menu (suggest-overlay spec):
     /// the restored table's decision applied over the lane — the
-    /// navigation, the two-stage Enter, Tab's fill-or-cycle, and the
-    /// close paths — with `KeepOpen` and `CloseThenProcess` falling
-    /// through to the byte translation after their own side effects.
-    /// True when the press is consumed here.
+    /// navigation, the two-stage Enter, Tab's fill (letters typed, or
+    /// the menu closed and the press yielded to the shell), and the
+    /// close paths — with `KeepOpen`, `FillOrYield` on nothing to
+    /// type, and `CloseThenProcess` falling through to the byte
+    /// translation after their own side effects. True when the press
+    /// is consumed here.
     fn route_overlay_menu_press(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -1110,10 +1114,14 @@ impl TerminalPane {
                 cx.notify();
                 true
             }
-            Some(suggest::MenuRouting::FillOrCycle) => {
-                engine.menu_tab();
+            // DropTerm types the shared letters, or closes the menu
+            // and yields the press: a yielded Tab falls through to
+            // the translation below as the shell's own byte. Either
+            // way the frame changed: the repaint now.
+            Some(suggest::MenuRouting::FillOrYield) => {
+                let typed = engine.menu_tab();
                 cx.notify();
-                true
+                typed
             }
             // The press closes the menu, then its own meaning runs
             // below (a claimed key's bytes, an action chord, the
