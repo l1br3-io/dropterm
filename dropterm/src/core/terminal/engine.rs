@@ -2914,6 +2914,19 @@ impl Terminal {
         self.menu.close();
     }
 
+    /// One Ctrl+Space press against the pane's list (owner ruling
+    /// 2026-11-29): showing, it closes and the press is `DropTerm`'s;
+    /// closed, it is the opener's own collection ([`Self::menu_open`]),
+    /// and a declined open leaves the press the shell's. Returns whether
+    /// the press is `DropTerm`'s; a consumed press writes nothing either way.
+    pub fn menu_toggle(&mut self) -> bool {
+        if self.menu.is_open() {
+            self.menu_close();
+            return true;
+        }
+        self.menu_open()
+    }
+
     /// One menu-scoped press (suggest-menu spec): the pure
     /// transition, with an accept's suffix written straight through
     /// the one funnel — typed characters via

@@ -1015,9 +1015,13 @@ impl TerminalPane {
     /// (suggest-overlay spec): in rich mode with the overlays live, a
     /// showing menu's keys and the ghost's accepts are claimed here;
     /// every other press returns false and becomes the shell's bytes.
-    /// `native` and a stood-aside rich pane return false at once: no
-    /// overlay claims a key there, whatever the engine's suggest
-    /// state holds. True when the press is consumed.
+    /// The list's chord, plain Ctrl+Space (the owner's 2026-11-29
+    /// ruling), is claimed ahead of a showing menu's keys, so the
+    /// closing press is consumed too; a declined open returns false
+    /// like any other press. `native` and a stood-aside rich pane
+    /// return false at once: no overlay claims a key there, whatever
+    /// the engine's suggest state holds. True when the press is
+    /// consumed.
     fn route_overlay_and_claim(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -1041,6 +1045,17 @@ impl TerminalPane {
         };
         if !overlays_live {
             return false;
+        }
+        // The chord's toggle (owner ruling 2026-11-29), ahead of the
+        // table: a Ctrl chord over a showing list reads CloseThenProcess
+        // there, which would hand the closing press to the shell (C2). A
+        // declined open falls through to on_key's NUL block (C1).
+        if suggest::menu_chord(keystroke) {
+            let consumed = self.terminal.lock().expect("engine lock").menu_toggle();
+            if consumed {
+                cx.notify();
+            }
+            return consumed;
         }
         // While the menu shows the table decides first. A press it
         // consumes ends here; one it keeps open, or closes before its
@@ -1391,9 +1406,11 @@ impl TerminalPane {
         }
         // The Space special case (the libcosmic widget's own,
         // verbatim): Ctrl+Space is the NUL press wherever nothing
-        // above consumed it — the translation's own arm (the
-        // control-character rule cannot see a space), never a
-        // swallow.
+        // above consumed it. In rich mode the list's toggle claims
+        // the chord first (owner ruling 2026-11-29); a declined open
+        // arrives here as the shell's own press — the translation's
+        // own arm (the control-character rule cannot see a space),
+        // never a swallow.
         if keystroke.key == "space" && keystroke.modifiers.control {
             let mut engine = self.terminal.lock().expect("engine lock");
             engine.input_scroll(b"\x00".to_vec());
