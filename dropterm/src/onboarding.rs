@@ -141,6 +141,46 @@ impl WizardView {
         self.seat_error = None;
     }
 
+    /// "I've set the key" (R7): the user's word that the key is bound.
+    /// Its press settles the page and advances, reading nothing; in
+    /// replay over a settled page it answers no write (PW1). Wrapped
+    /// for the test platform's selector.
+    fn render_set_key(cx: &mut Context<Self>) -> gpui::Div {
+        let set_key = cx.listener(
+            move |view: &mut Self,
+                  _: &gpui::ClickEvent,
+                  window: &mut Window,
+                  cx: &mut Context<Self>| {
+                view.set_key_by_word(window, cx);
+            },
+        );
+        wrapped(
+            "onboarding-set-key",
+            Button::new("onboarding-set-key")
+                .label("I've set the key")
+                .small()
+                .secondary()
+                .on_click(set_key),
+        )
+    }
+
+    /// "I've set the key" (R7): the user's word settles the page —
+    /// nothing is read or verified — and the session advances. In
+    /// replay over a settled page the same press answers no write
+    /// (PW1): seen once means asked once, whatever origin. In the
+    /// summon-only origin no page follows, so the window closes
+    /// (PW5).
+    fn set_key_by_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.disarm();
+        if let Some(write) = self.session.complete(Answer::SummonSetByHand) {
+            (self.report)(Request::Write(write), cx);
+        }
+        if self.session.ended() {
+            window.remove_window();
+        }
+        cx.notify();
+    }
+
     /// The footer's forward press: one session step, its write
     /// reported, the capture disarmed; the summon-only origin's end
     /// closes the window (PW5).
@@ -221,15 +261,26 @@ impl WizardView {
             ));
             // The store is COSMIC's live seam; off-COSMIC the check
             // could never find anything, so the button stays a real
-            // control.
-            ask = ask.child(wrapped(
-                "onboarding-check-again",
-                Button::new("onboarding-check-again")
-                    .label("Check again")
-                    .small()
-                    .secondary()
-                    .on_click(check),
-            ));
+            // control. "I've set the key" stands beside it, in one
+            // row (R7).
+            ask = ask.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(wrapped(
+                        "onboarding-check-again",
+                        Button::new("onboarding-check-again")
+                            .label("Check again")
+                            .small()
+                            .secondary()
+                            .on_click(check),
+                    ))
+                    .child(Self::render_set_key(cx)),
+            );
+        } else {
+            // Alone under the walk, everywhere else (R7): the page is
+            // answered on every desktop.
+            ask = ask.child(Self::render_set_key(cx));
         }
         if self.not_found {
             ask = ask.child(

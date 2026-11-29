@@ -472,3 +472,69 @@ fn no_indicator_renders_in_the_summon_only_origin(cx: &mut gpui::TestAppContext)
         "no indicator in the summon-only origin"
     );
 }
+
+#[gpui::test]
+fn ive_set_the_key_renders_on_every_desktop(cx: &mut gpui::TestAppContext) {
+    // R7: the summon page is answered on every desktop — the button
+    // sits outside the COSMIC gate, beside Check again on COSMIC and
+    // alone under the walk everywhere else.
+    cx.update(gpui_component::init);
+    for environment in [gs::Environment::Cosmic, gs::Environment::Other] {
+        let (_window, _log, mut wizard) =
+            opened(cx, Origin::FirstRun, Facts::default(), environment);
+        assert!(
+            wizard.debug_bounds("onboarding-set-key").is_some(),
+            "I've set the key renders on {environment:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
+    // The press takes the user's word: it reads nothing (R7) — the
+    // re-read closure below panics if it is ever called — settles the
+    // page with its one write, and advances.
+    cx.update(gpui_component::init);
+    let reread =
+        Rc::new(|| -> SummonSnapshot { panic!("the press must not read the shortcut store") })
+            as Rc<dyn Fn() -> SummonSnapshot>;
+    let (_window, log, mut wizard) = opened_with_reread(
+        cx,
+        Origin::FirstRun,
+        Facts::default(),
+        gs::Environment::Other,
+        reread,
+    );
+    click(&mut wizard, "onboarding-set-key");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
+        "the press settles the page with its one write"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the final page follows"
+    );
+}
+
+#[gpui::test]
+fn ive_set_the_key_in_the_summon_only_origin_closes_the_window(cx: &mut gpui::TestAppContext) {
+    // PW5: no page follows and that origin has no final page, so the
+    // press closes the window.
+    cx.update(gpui_component::init);
+    let (window, log, mut wizard) = opened(
+        cx,
+        Origin::SummonKey,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    click(&mut wizard, "onboarding-set-key");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
+        "the press settles the page"
+    );
+    assert!(gone(&window, cx), "the window closes");
+}
