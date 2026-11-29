@@ -31,6 +31,7 @@ use dropterm::core::config::InputMode;
 use dropterm::core::config::TabTitleMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
+use dropterm::core::lua_host::PanelSeat;
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
@@ -55,7 +56,7 @@ use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
     BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow,
     OutputChannels, OutputSection, OverlayPanel, PanelBounds, PanelContainer, PanelFields,
-    PanelMember, PanelRail, PanelRegistry, PanelSectionVm, PanelSize, RailOrder,
+    PanelMember, PanelRail, PanelRegistry, PanelSectionVm, PanelSize, RailEdge, RailOrder,
     RailSectionNotices, RailSectionRef, RailSettingRow, Summon, floating_members,
     order_rail_sections, plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
     resolve_summon,
@@ -565,9 +566,12 @@ pub(crate) struct Shell {
     /// the open door, the armed delete row — the model's state, the
     /// shell's transitions.
     images_panel: PanelContainer,
-    /// The right edge rail (panel-containers PC3): the declared,
-    /// dormant container `panel-slot` docks into — sized by the
-    /// shared per-edge memory, standing only behind the config gate.
+    /// The left edge rail (left-rail spec): the right rail's twin,
+    /// standing left of the column behind `left_rail_enabled`.
+    left_rail: PanelContainer,
+    /// The right edge rail (panel-containers PC3): the declared
+    /// container `panel-slot` docks into — sized by the per-edge
+    /// memory, standing only behind the config gate.
     rail: PanelContainer,
     /// The drawer column's bands (panel-bands): what the manifests
     /// declare, merged with what `panels.ron` remembers. The shell
@@ -622,9 +626,12 @@ pub(crate) struct Shell {
     /// wear the ring, and the instant it ends. `None` when none
     /// flashes; the tick clears it, the `chip_copied` shape.
     reveal_flash: Option<(String, Instant)>,
-    /// The rail's scroll container's handle (panel-float): the reveal
-    /// scrolls the first flashing member into view through it.
+    /// The right rail's scroll container's handle (panel-float): the
+    /// reveal scrolls the first flashing member into view through it.
     reveal_scroll: gpui::ScrollHandle,
+    /// The left rail's own scroll container's handle (left-rail spec):
+    /// a reveal's scroll goes through the handle of the rail it named.
+    left_reveal_scroll: gpui::ScrollHandle,
     /// The declared, memberless Panels whose summon waits on the views
     /// report that follows their wake (panel-float decision 7), each
     /// with the kind of summon it waits to perform; a report performs
@@ -1339,6 +1346,7 @@ impl Shell {
             extension_askable: false,
             wizard: None,
             images_panel,
+            left_rail: PanelContainer::left_rail(DEFAULT_RAIL_WIDTH),
             rail,
             bands,
             status_mirror: serde_json::Value::Null,
@@ -1357,6 +1365,7 @@ impl Shell {
             section_hovered: None,
             resizing: None,
             reveal_flash: None,
+            left_reveal_scroll: gpui::ScrollHandle::new(),
             reveal_scroll: gpui::ScrollHandle::new(),
             pending_summons: std::collections::BTreeMap::new(),
             images_thumbs: HashMap::new(),
@@ -1912,8 +1921,9 @@ impl Shell {
     }
 
     /// Whether a view's section paints this frame (panel-controls
-    /// spec): the rail's gate on, the view among the resolver's
-    /// sections, and content to paint. The paint's own three
+    /// spec): its own rail's gate on, the view among that rail's
+    /// resolver sections, and content to paint. Each rail's gate and
+    /// list are its own (left-rail spec). The paint's own three
     /// conditions, read by the keyboard repair.
     fn view_paints(&self, view: &str) -> bool {
         let has_content = self.panel_rail.has_content(view);
@@ -1926,13 +1936,13 @@ impl Shell {
         {
             return has_content;
         }
-        let views = self.panel_rail.rail_views();
-        let order = order_rail_sections(
-            &views,
-            self.output_channels.sections(),
-            self.config.panel_rail_sections.as_deref(),
-        );
-        self.config.panel_rail_enabled
+        // A view seated in the strip or a band paints in neither rail.
+        let Some(seat) = self.panel_rail.seat_of(view) else {
+            return false;
+        };
+        let views = self.panel_rail.views_on(seat);
+        let order = self.rail_order(&views, seat);
+        self.rail_gate(seat)
             && self
                 .rail_sections(&order)
                 .any(|section| matches!(section, RailSectionRef::View(id) if id == view))
@@ -7830,21 +7840,85 @@ impl Shell {
         }
     }
 
-    /// The rail's mount decision (panel-containers PC3): gate-off
-    /// passes the column through byte-identically (the composition
-    /// pin's law); gate-on lays the column beside the empty rail at
-    /// the rail's remembered width. The rail is shell chrome — the
-    /// hairline the column already carries stays on the column. The
+    /// Whether `seat`'s rail stands: each rail reads its own config
+    /// gate (left-rail spec).
+    fn rail_gate(&self, seat: PanelSeat) -> bool {
+        match seat {
+            PanelSeat::RightRail => self.config.panel_rail_enabled,
+            PanelSeat::LeftRail => self.config.left_rail_enabled,
+        }
+    }
+
+    /// One rail's order (left-rail spec): [`order_rail_sections`] over
+    /// `views`, that rail's rows, and that rail's key. The channels
+    /// stand on the right rail alone. The answer borrows `views`.
+    fn rail_order<'a>(
+        &'a self,
+        views: &'a [dropterm::core::lua_host::PanelViewRow],
+        seat: PanelSeat,
+    ) -> RailOrder<'a> {
+        match seat {
+            PanelSeat::RightRail => order_rail_sections(
+                views,
+                self.output_channels.sections(),
+                self.config.panel_rail_sections.as_deref(),
+            ),
+            PanelSeat::LeftRail => order_rail_sections(
+                views,
+                std::iter::empty(),
+                self.config.left_rail_sections.as_deref(),
+            ),
+        }
+    }
+
+    /// The rails' mount (panel-containers PC3, left-rail spec): both
+    /// gates off passes the column through byte-identically (the
+    /// composition pin's law); a gate on lays the column beside that
+    /// rail at its remembered width, the left rail before the column
+    /// and the right after it. The rails are shell chrome — the
+    /// hairline the column already carries stays on the column. Each
     /// rail's sections lay in the order [`order_rail_sections`]
-    /// resolves (rail-sections spec): this paints what it returns and
-    /// builds no order of its own.
+    /// resolves for it (rail-sections spec): this paints what it
+    /// returns and builds no order of its own.
     fn rail_column(&self, column: impl gpui::IntoElement, cx: &Context<Self>) -> gpui::AnyElement {
-        if !self.config.panel_rail_enabled {
+        let left = self.config.left_rail_enabled;
+        let right = self.config.panel_rail_enabled;
+        if !left && !right {
             return column.into_any_element();
         }
-        let PanelContainer::Edge(rail) = &self.rail else {
-            return column.into_any_element();
+        let mount = div().size_full().flex().flex_row();
+        let mount = if left {
+            match self.rail_element(PanelSeat::LeftRail, cx) {
+                Some(rail) => mount.child(rail),
+                None => mount,
+            }
+        } else {
+            mount
         };
+        let mount = mount.child(column.into_any_element());
+        if !right {
+            return mount.into_any_element();
+        }
+        match self.rail_element(PanelSeat::RightRail, cx) {
+            Some(rail) => mount.child(rail).into_any_element(),
+            None => mount.into_any_element(),
+        }
+    }
+
+    /// One edge rail's scroll container (left-rail spec): the seat
+    /// gives the edge (so the border side and the element id), the
+    /// sections, and the scroll handle; the seat's own container gives
+    /// the width. The border faces the column. `None` when the
+    /// container is no edge rail, which no shell constructs.
+    fn rail_element(&self, seat: PanelSeat, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let container = match seat {
+            PanelSeat::RightRail => &self.rail,
+            PanelSeat::LeftRail => &self.left_rail,
+        };
+        // The seat decides the edge; the container says it is a rail,
+        // and how wide.
+        let (_, width) = container.rail()?;
+        let edge = RailEdge::of(seat);
         let engine = self.style_engine.borrow();
         let shared = self.section_paint(&engine, cx);
         let panel = engine.resolve(&dropterm::core::style_engine::StyleNode {
@@ -7854,25 +7928,36 @@ impl Shell {
             inline: &[],
         });
         let sections = self.panel_rail.sections_laid(&engine);
-        let views = self.panel_rail.rail_views();
-        let order = order_rail_sections(
-            &views,
-            self.output_channels.sections(),
-            self.config.panel_rail_sections.as_deref(),
-        );
+        let views = self.panel_rail.views_on(seat);
+        let order = self.rail_order(&views, seat);
+        let scroll = match seat {
+            PanelSeat::RightRail => &self.reveal_scroll,
+            PanelSeat::LeftRail => &self.left_reveal_scroll,
+        };
         // One painter per tenant. The list decides which sections lay
         // and in what order (rail-sections spec); neither painter
         // sorts, and a section the list leaves out is never painted,
         // though its seat and its content stand. A member of a
         // floating Panel paints in its window and not here
         // ([`Shell::rail_sections`]).
-        let rail = div()
-            .id("panel-rail")
-            .track_scroll(&self.reveal_scroll)
+        //
+        // `flex_none()`: a rail lays at exactly its container's width
+        // and the column takes the rest. Both shrink by default, which
+        // laid a standing rail narrower than the width the docs
+        // promise.
+        let mut rail = div()
+            .id(edge.element_id())
+            .track_scroll(scroll)
             .h_full()
             .overflow_y_scroll()
-            .w(gpui::px(rail.width_px()))
-            .border_l_1()
+            .w(gpui::px(width))
+            .flex_none();
+        rail = if edge.is_left() {
+            rail.border_r_1()
+        } else {
+            rail.border_l_1()
+        };
+        let rail = rail
             .border_color(shared.theme.border)
             .bg(shared
                 .color(panel.background.as_ref())
@@ -7905,14 +7990,16 @@ impl Shell {
                         }
                     }),
             );
+        // The left rail's selector lets a pin read its bounds, off the
+        // same id the scroll container wears; the right rail's tree
+        // gains none.
+        let rail = if edge.is_left() {
+            rail.debug_selector(|| edge.element_id().to_string())
+        } else {
+            rail
+        };
         drop(engine);
-        div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .child(column.into_any_element())
-            .child(rail)
-            .into_any_element()
+        Some(rail.into_any_element())
     }
 
     /// One rail view's section (panel-float spec): the `rail_column`
@@ -8307,10 +8394,9 @@ impl Shell {
                     .border_1()
                     .border_color(cx.theme().border),
             );
-        // The dormant rail's mount (panel-containers PC3): gate-off
-        // is this exact element, gate-on wraps the column beside an
-        // empty rail at the rail's remembered width — the seam
-        // `panel-slot` docks into, no tenant.
+        // The rails' mount (panel-containers PC3, left-rail spec): both
+        // gates off is this exact element; a gate on wraps the column
+        // beside that rail at the rail's remembered width.
         let column = self.rail_column(column, cx);
         let Some(playing) = self.machine.slide else {
             return column.into_any_element();
@@ -8874,24 +8960,25 @@ impl Shell {
     }
 
     /// What one summon of `panel` does, decided before anything moves
-    /// (panel-float decision 6): what would paint in the rail as
-    /// things stand, nothing while the gate is off (ruling 24), handed
-    /// to [`resolve_summon`].
+    /// (panel-float decision 6): what would paint in the rails as
+    /// things stand, nothing from a rail whose gate is off (ruling 24),
+    /// handed to [`resolve_summon`]. Each rail reads behind its own
+    /// gate (left-rail spec), the left rail's members first, as it
+    /// stands first.
     fn summon_decision(&self, panel: &crate::panels::PanelRow) -> Summon {
-        let views = self.panel_rail.rail_views();
-        let order = order_rail_sections(
-            &views,
-            self.output_channels.sections(),
-            self.config.panel_rail_sections.as_deref(),
-        );
-        let paintable: Vec<String> = if self.config.panel_rail_enabled {
-            self.rail_paintable(&order)
-                .iter()
-                .map(RailSectionRef::address)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut paintable: Vec<String> = Vec::new();
+        for seat in [PanelSeat::LeftRail, PanelSeat::RightRail] {
+            if !self.rail_gate(seat) {
+                continue;
+            }
+            let views = self.panel_rail.views_on(seat);
+            let order = self.rail_order(&views, seat);
+            paintable.extend(
+                self.rail_paintable(&order)
+                    .iter()
+                    .map(RailSectionRef::address),
+            );
+        }
         resolve_summon(panel, self.floating.floats(&panel.id), &paintable)
     }
 
@@ -8918,8 +9005,13 @@ impl Shell {
     /// first of them into view.
     fn reveal_panel(&mut self, id: &str, cx: &mut Context<Self>) {
         self.reveal_flash = Some((id.to_owned(), Instant::now() + REVEAL_FLASH));
-        if let Some(ix) = self.reveal_scroll_index(id) {
-            self.reveal_scroll.scroll_to_item(ix);
+        if let Some((seat, ix)) = self.reveal_scroll_index(id) {
+            // Each rail scrolls through its own handle (left-rail spec).
+            let scroll = match seat {
+                PanelSeat::RightRail => &self.reveal_scroll,
+                PanelSeat::LeftRail => &self.left_reveal_scroll,
+            };
+            scroll.scroll_to_item(ix);
         }
         println!(
             "dropterm: panels: revealing panel '{id}' at +{}ms",
@@ -8953,19 +9045,26 @@ impl Shell {
             .collect()
     }
 
-    /// The first member of the Panel `panel` among the rail's painted
-    /// children, by index: the child the reveal scrolls into view.
-    fn reveal_scroll_index(&self, panel: &str) -> Option<usize> {
-        let views = self.panel_rail.rail_views();
-        let order = order_rail_sections(
-            &views,
-            self.output_channels.sections(),
-            self.config.panel_rail_sections.as_deref(),
-        );
+    /// The first member of the Panel `panel` among the rails' painted
+    /// children, as the rail it is in and its index there: the rail the
+    /// reveal scrolls, and the child it scrolls into view through that
+    /// rail's own handle. The left rail is read first, as it stands
+    /// first, and a rail whose gate is off paints nothing.
+    fn reveal_scroll_index(&self, panel: &str) -> Option<(PanelSeat, usize)> {
         let row = self.panels.row(panel)?;
-        self.rail_paintable(&order)
-            .iter()
-            .position(|section| row.members.iter().any(|member| member.names(section)))
+        [PanelSeat::LeftRail, PanelSeat::RightRail]
+            .into_iter()
+            .find_map(|seat| {
+                if !self.rail_gate(seat) {
+                    return None;
+                }
+                let views = self.panel_rail.views_on(seat);
+                let order = self.rail_order(&views, seat);
+                self.rail_paintable(&order)
+                    .iter()
+                    .position(|section| row.members.iter().any(|member| member.names(section)))
+                    .map(|ix| (seat, ix))
+            })
     }
 
     /// The members wearing the reveal ring this frame (panel-float,
@@ -9031,19 +9130,21 @@ impl Shell {
         let engine = self.style_engine.borrow();
         let shared = self.section_paint(&engine, cx);
         let sections = self.panel_rail.sections_laid(&engine);
-        let views = self.panel_rail.rail_views();
-        let order = order_rail_sections(
-            &views,
-            self.output_channels.sections(),
-            self.config.panel_rail_sections.as_deref(),
-        );
+        let left_views = self.panel_rail.views_on(PanelSeat::LeftRail);
+        let right_views = self.panel_rail.views_on(PanelSeat::RightRail);
+        let left = self.rail_order(&left_views, PanelSeat::LeftRail);
+        let right = self.rail_order(&right_views, PanelSeat::RightRail);
         let verb = Self::float_verb(&shared.shell);
         let windows: Vec<gpui::AnyElement> = placed
             .into_iter()
             .filter_map(|(id, bounds)| {
                 let panel = self.panels.row(&id)?;
-                let content: Vec<gpui::AnyElement> = floating_members(&order, panel)
+                // A window gathers every member, from both rails
+                // (left-rail spec): the left rail's first, as it stands
+                // first, each rail in the resolver's order.
+                let content: Vec<gpui::AnyElement> = floating_members(&left, panel)
                     .into_iter()
+                    .chain(floating_members(&right, panel))
                     .filter_map(|member| match member {
                         PanelMember::View(view) => {
                             let section = sections.iter().find(|laid| laid.id == view)?;
@@ -10062,11 +10163,22 @@ mod tests {
                 "'{selector}' is built in one place, the section painters"
             );
         }
-        assert_eq!(
-            production.matches("\"panel-rail\"").count(),
-            1,
-            "the rail's own id is built in one place"
-        );
+        let model = include_str!("panels.rs")
+            .split("\n#[cfg(test)]\nmod ")
+            .next()
+            .expect("the model's production half");
+        for id in ["\"panel-rail\"", "\"panel-rail-left\""] {
+            assert_eq!(
+                model.matches(id).count(),
+                1,
+                "the rail id {id} is built in one place, the edge's"
+            );
+            assert_eq!(
+                production.matches(id).count(),
+                0,
+                "and nowhere in the shell: the rail's id comes off its edge"
+            );
+        }
     }
     #[test]
     fn the_slide_exits_through_the_anchored_edge() {
@@ -21922,6 +22034,492 @@ end)";
         });
     }
 
+    // --- the left rail stands (left-rail spec) ---
+
+    /// Each rail lays at exactly its container's width: with the right
+    /// rail alone the column is the root's width less 280, and with the
+    /// left rail on the rail is 280 px from the root's left edge and
+    /// the column takes the rest. Both are `flex_none()`, so the flex
+    /// row shrinks neither under the width the docs promise. The
+    /// measurement of the width finding, read first on the right rail,
+    /// the one that laid narrower.
+    #[gpui::test]
+    fn each_rail_lays_at_its_container_s_width(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(
+            column.origin.x, root.origin.x,
+            "no left rail: the column begins at the root's left edge: {column:?}"
+        );
+        assert_eq!(
+            column.size.width,
+            root.size.width - px(280.),
+            "with the right rail alone the column is the root's width less 280: {column:?} in {root:?}"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = false;
+                shell.config.left_rail_enabled = true;
+            });
+        });
+        draw_a_frame(&mut visual);
+        let left = visual
+            .debug_bounds("panel-rail-left")
+            .expect("the left rail painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(
+            left.origin.x, root.origin.x,
+            "the left rail begins at the root's left edge: {left:?} in {root:?}"
+        );
+        assert_eq!(
+            left.size.width,
+            px(280.),
+            "the left rail lays at its container's width: {left:?}"
+        );
+        assert_eq!(
+            column.origin.x,
+            root.origin.x + px(280.),
+            "the column begins at the standing left rail's width: {column:?}"
+        );
+        assert_eq!(
+            column.size.width,
+            root.size.width - px(280.),
+            "and takes the rest: {column:?}"
+        );
+    }
+
+    /// With the left rail on and the right gate off, the column stands
+    /// right of the rail, the left view paints inside it, and no
+    /// channel paints there.
+    #[gpui::test]
+    fn with_the_left_rail_on_the_column_stands_right_of_the_rail(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let left = visual
+            .debug_bounds("panel-rail-left")
+            .expect("the left rail painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(
+            left.origin.x, root.origin.x,
+            "the rail at the root's left edge"
+        );
+        assert_eq!(left.size.width, px(280.), "280 px wide: {left:?}");
+        assert_eq!(
+            column.origin.x,
+            root.origin.x + px(280.),
+            "the column begins 280 px into the root: {column:?}"
+        );
+        assert_eq!(
+            column.size.width,
+            root.size.width - px(280.),
+            "and is the root's width less 280: {column:?}"
+        );
+        let notes = visual
+            .debug_bounds("panel-view-notes")
+            .expect("the left view painted");
+        assert!(
+            inside(notes, left),
+            "the left view paints inside the left rail: {notes:?} in {left:?}"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-tasks").is_none(),
+            "the right gate is off: the right view paints nowhere"
+        );
+        for selector in ["output-channel-build", "output-channel-zz-sentinel"] {
+            assert!(
+                visual.debug_bounds(selector).is_none(),
+                "no channel paints on the left rail: {selector}"
+            );
+        }
+    }
+
+    /// With both gates on, both rails stand and the column sits between
+    /// them: `notes` left of it, `tasks` and its channel right of it.
+    #[gpui::test]
+    fn with_both_rails_on_the_column_stands_between_them(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_enabled = true;
+                shell.config.panel_rail_enabled = true;
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let left = visual
+            .debug_bounds("panel-rail-left")
+            .expect("the left rail painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(left.size.width, px(280.), "the left rail: {left:?}");
+        assert_eq!(
+            column.origin.x,
+            root.origin.x + px(280.),
+            "the column begins after the left rail: {column:?}"
+        );
+        assert_eq!(
+            column.size.width,
+            root.size.width - px(560.),
+            "the root's width less 280 at each end: {column:?}"
+        );
+        let column_right = column.origin.x + column.size.width;
+        assert_eq!(
+            root.origin.x + root.size.width - column_right,
+            px(280.),
+            "the right rail lays at 280 too"
+        );
+        let notes = visual
+            .debug_bounds("panel-view-notes")
+            .expect("the left view painted");
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("the right view painted");
+        let build = visual
+            .debug_bounds("output-channel-build")
+            .expect("the channel painted");
+        assert!(
+            notes.origin.x + notes.size.width <= column.origin.x,
+            "notes stands left of the column: {notes:?} {column:?}"
+        );
+        for (selector, bounds) in [("panel-view-tasks", tasks), ("output-channel-build", build)] {
+            assert!(
+                bounds.origin.x >= column_right,
+                "{selector} stands right of the column: {bounds:?} {column:?}"
+            );
+        }
+    }
+
+    /// With the right rail alone the tree is what it was before the
+    /// left rail: the column at the root's left edge, both sections
+    /// right of it and the channel below the view, and the left view
+    /// nowhere. The regression guard.
+    #[gpui::test]
+    fn with_the_right_rail_alone_the_tree_is_today_s(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        let view = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("the view section painted");
+        let channel = visual
+            .debug_bounds("output-channel-build")
+            .expect("the channel section painted");
+        assert_eq!(column.origin.x, root.origin.x, "no rail left of the column");
+        assert!(
+            column.size.width < root.size.width,
+            "the rail takes its width from the column: {column:?} inside {root:?}"
+        );
+        let rail_left = column.origin.x + column.size.width;
+        assert!(
+            view.origin.x >= rail_left && channel.origin.x >= rail_left,
+            "both sections stand in the rail, right of the column: {view:?} {channel:?} {column:?}"
+        );
+        assert!(
+            channel.origin.y >= view.origin.y + view.size.height,
+            "the channel section lays out below the view section: {channel:?} under {view:?}"
+        );
+        assert!(
+            visual.debug_bounds("panel-rail-left").is_none(),
+            "the left gate is off: no left rail"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-notes").is_none(),
+            "the left view paints nowhere"
+        );
+    }
+
+    /// With the left gate off a left view paints nowhere while its
+    /// seat, its content, and its place in the ask stand; the gate
+    /// back on paints it again.
+    #[gpui::test]
+    fn with_the_left_gate_off_a_left_view_paints_nowhere_and_keeps_its_seat(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let mut visual = draw_rail_probe(&shell, cx);
+        assert!(
+            visual.debug_bounds("panel-view-notes").is_none(),
+            "the gate off: the left view paints nowhere"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell.panel_views.iter().any(|view| view.id == "notes"),
+                "its seat stands: {:?}",
+                shell.panel_views
+            );
+            assert!(
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "notes"),
+                "its content stands"
+            );
+            assert!(
+                shell.panel_rail.due_views().contains(&"notes".to_owned()),
+                "the ask still names it"
+            );
+        });
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("panel-view-notes").is_some(),
+            "the gate back on paints it again"
+        );
+    }
+
+    /// With the left gate off, the left list changes nothing in the
+    /// composition: a set list under the gate off is the gate-off tree.
+    #[gpui::test]
+    fn with_the_left_gate_off_the_left_list_changes_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let mut visual = draw_rail_probe(&shell, cx);
+        let root = visual
+            .debug_bounds("probe-root")
+            .expect("the probe painted");
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        assert_eq!(column, root, "gate off: the column is the whole root");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_sections = Some(vec!["ghost".to_owned()]);
+            });
+        });
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            visual.debug_bounds("probe-column"),
+            Some(column),
+            "the list under the gate off moves nothing"
+        );
+        assert!(
+            visual.debug_bounds("panel-rail-left").is_none(),
+            "no left rail"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-notes").is_none(),
+            "and no left view"
+        );
+    }
+
+    /// A field on the left rail paints there and loses the keyboard
+    /// with its gate: CTL4's rule one rail over. The field's selector
+    /// resolves inside the left rail's bounds; the gate switched off
+    /// between frames leaves no field holding the keyboard; back on,
+    /// the field and its text return.
+    #[gpui::test]
+    fn a_field_on_the_left_rail_paints_and_loses_the_keyboard_with_the_gate(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_seated_view(cx, "left-rail", ASKING_VIEW);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+        let mut visual = draw_rail_probe_rooted(&shell, cx);
+        let key = field_key();
+        let left = visual
+            .debug_bounds("panel-rail-left")
+            .expect("the left rail painted");
+        let frame = visual
+            .debug_bounds("panel-input-search-q")
+            .expect("the field painted");
+        assert!(
+            inside(frame, left),
+            "the field paints inside the left rail: {frame:?} in {left:?}"
+        );
+        click_the_field(&mut visual);
+        visual.simulate_input("bra");
+        visual.run_until_parked();
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "q",
+            "the click gives the field the keyboard"
+        );
+
+        // The gate off between frames: the left rail leaves.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("panel-view-search").is_none(),
+            "the left rail left"
+        );
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "none",
+            "the keyboard went with the rail"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+        draw_a_frame(&mut visual);
+        assert!(section_paints(&mut visual), "the left rail is back");
+        cx.update(|cx| {
+            assert_eq!(
+                field_text(shell.read(cx), cx, &key),
+                Some("bra".to_owned()),
+                "with its text"
+            );
+        });
+    }
+
+    /// A view paints exactly when its rail's gate is on and that
+    /// rail's order names it: each rail's gate and list are its own.
+    #[gpui::test]
+    fn view_paints_reads_each_rail_s_gate_and_list(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let paints = |cx: &mut gpui::TestAppContext, view: &str| {
+            cx.update(|cx| shell.read(cx).view_paints(view))
+        };
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_enabled = true;
+                shell.config.panel_rail_enabled = true;
+            });
+        });
+        assert!(
+            paints(cx, "notes") && paints(cx, "tasks"),
+            "both gates on: both paint"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+        assert!(!paints(cx, "notes"), "the left gate off: notes does not");
+        assert!(paints(cx, "tasks"), "and tasks does");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_enabled = true;
+                shell.config.left_rail_sections = Some(Vec::new());
+            });
+        });
+        assert!(!paints(cx, "notes"), "the left list empty: notes does not");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_sections = None;
+                shell.config.panel_rail_sections = Some(Vec::new());
+            });
+        });
+        assert!(!paints(cx, "tasks"), "the right list empty: tasks does not");
+        assert!(paints(cx, "notes"), "and notes does");
+    }
+
+    /// A Panel standing on the left rail alone reads as paintable
+    /// behind the left gate (panel-float, the both-rails note): its
+    /// reveal flashes its member instead of falling back to a float,
+    /// though the right gate is off.
+    #[gpui::test]
+    fn a_summon_reads_a_left_rail_panel_as_paintable_behind_its_own_gate(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_enabled = true;
+                shell.config.panel_rail_enabled = false;
+            });
+        });
+        let decision = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let panel = shell
+                .panels
+                .row("toolkit")
+                .expect("the auto-Panel stands")
+                .clone();
+            shell.summon_decision(&panel)
+        });
+        assert_eq!(
+            decision,
+            Summon::Flash(vec!["notes".to_owned()]),
+            "the left member would paint, so the reveal flashes it"
+        );
+    }
+
+    /// A floating window gathers the left rail's members as it does
+    /// the right's (panel-float, the both-rails note): once the Panel
+    /// floats, its left view paints in the window and no longer in
+    /// the left rail.
+    #[gpui::test]
+    fn a_floating_window_gathers_the_left_rail_s_members(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.config.left_rail_enabled = true;
+                shell.config.panel_rail_enabled = true;
+                shell.pop_out("toolkit", cx);
+            });
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        let left = visual
+            .debug_bounds("panel-rail-left")
+            .expect("the left rail painted");
+        let notes = visual
+            .debug_bounds("panel-view-notes")
+            .expect("the left member paints in the window");
+        assert!(
+            !inside(notes, left),
+            "and no longer in the left rail: {notes:?} in {left:?}"
+        );
+        assert!(
+            visual.debug_bounds("panel-view-tasks").is_some(),
+            "the right member paints in the window, as before"
+        );
+    }
+
+    /// The reveal's scroll answers the rail (panel-float, the
+    /// both-rails note): the first member among the rails' painted
+    /// children names its rail, the left read first; a rail whose gate
+    /// is off contributes nothing.
+    #[gpui::test]
+    fn reveal_scroll_index_names_the_rail_it_scrolls(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_enabled = true;
+                shell.config.panel_rail_enabled = true;
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).reveal_scroll_index("toolkit")),
+            Some((PanelSeat::LeftRail, 0)),
+            "both gates on: the left rail's first member"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).reveal_scroll_index("toolkit")),
+            Some((PanelSeat::RightRail, 0)),
+            "the left gate off: the right rail's"
+        );
+    }
+
     /// The surface pin (output-channels spec): with the gate on, one
     /// registered view and one channel, the channel's section lays
     /// out below the view's, both in the rail beside the column.
@@ -22062,8 +22660,18 @@ end)";
     /// (the body of its handler), drained until the answer lands in
     /// the rail: the registry's report, the ask, the reply.
     fn shell_with_a_view(cx: &mut gpui::TestAppContext, view: &str) -> Entity<Shell> {
+        shell_with_a_seated_view(cx, "right-rail", view)
+    }
+
+    /// The same shell over the `search` view seated in `container`
+    /// (left-rail spec: the field pins run over either rail).
+    fn shell_with_a_seated_view(
+        cx: &mut gpui::TestAppContext,
+        container: &str,
+        view: &str,
+    ) -> Entity<Shell> {
         let script = format!(
-            "d.panel_view('search', {{ container = 'right-rail', title = 'Search' }}, function()\n\
+            "d.panel_view('search', {{ container = '{container}', title = 'Search' }}, function()\n\
              {view}\n\
              end)\n\
              d.output('{OUTPUT_SENTINEL}')"
@@ -26000,10 +26608,11 @@ end)";
             "no section's bounds move"
         );
         // The painted children are `loose`, `notes`, `tasks`; the
-        // first flashing member is `notes`, the second child.
+        // first flashing member is `notes`, the second child, in the
+        // right rail.
         assert_eq!(
             cx.update(|cx| shell.read(cx).reveal_scroll_index("review")),
-            Some(1),
+            Some((PanelSeat::RightRail, 1)),
             "the rail scrolls the first member into view"
         );
     }

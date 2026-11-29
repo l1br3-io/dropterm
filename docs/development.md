@@ -357,12 +357,13 @@ merges the scan's declarations with what `panels.ron` remembers
 (`BandSet`). The overlays carry the open
 door with its focus-return claim and the armed-pair-dies-on-close
 rule; the rails carry the shared per-edge size memory (one memory per
-edge, not per consumer) with no close door - a rail stands by its
-config gate (`panel_rail_enabled`, default off); the bands carry the
+edge, not per consumer) with no close door - each rail stands by its
+own config gate (`panel_rail_enabled` for the right, `left_rail_enabled`
+for the left, both default off); the bands carry the
 user's hide, edge, and height, one memory per band. The shell owns every
 transition: the model pins them headless, the shell's images panel is
-the first overlay consumer, and the right rail is the dormant seam
-`panel-slot` docks plugin views into. Adding a container kind is an
+the first overlay consumer, and the rails are the seams `panel-slot`
+docks plugin views into, the one a view's `container` word names. Adding a container kind is an
 additive ruling (the spec's ask-first line), never a local addition.
 The floating Panel is that ruling given (the owner's ruling of
 2026-11-28, [panels](plugins.md#panels)): declared by nobody, since a
