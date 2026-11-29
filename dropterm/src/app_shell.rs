@@ -597,6 +597,9 @@ pub(crate) struct Shell {
     /// The rail section under the pointer (panel-float): the pop-out
     /// icon's hover; `None` when the pointer is over none.
     section_hovered: Option<String>,
+    /// The window a resize handle is dragging (panel-float), from its
+    /// first move to its release; `None` when none is.
+    resizing: Option<String>,
     /// The rail's field ledger (panel-controls spec): per field the
     /// typed text and the last `set` applied. Pure state; the pass at
     /// the head of `Shell::render` plans over it.
@@ -1244,6 +1247,13 @@ impl Shell {
             println!("dropterm: panels: {line}");
         }
         let mut bands = BandSet::declared(&plugin_manifests);
+        // The floating Panels' remembered bounds (panel-float): read
+        // beside the bands', and nothing floats for the reading.
+        let floating = {
+            let mut floating = FloatingPanels::default();
+            floating.remember(panels_file.panels.clone());
+            floating
+        };
         bands.remember(panels_file);
         // The Panels a manifest declares stand from launch (panel-float):
         // a declared Panel needs no member.
@@ -1309,8 +1319,9 @@ impl Shell {
             output_channels: OutputChannels::default(),
             rail_section_notices: RailSectionNotices::default(),
             panels: standing,
-            floating: FloatingPanels::default(),
+            floating,
             section_hovered: None,
+            resizing: None,
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -6236,21 +6247,24 @@ impl Shell {
 
     /// The band state file's pending write, when it is due: one write
     /// of the whole file, and nothing pending after it.
-    pub(crate) fn pump_bands_save(&mut self) {
+    pub(crate) fn pump_panels_save(&mut self) {
         if let Some(due) = self.bands_due
             && Instant::now() >= due
         {
             self.bands_due = None;
-            self.write_bands_state();
+            self.write_panels_state();
         }
     }
 
-    /// The band state file, written whole and atomically (panel-bands
-    /// spec): every band as it stands and the entries nothing
-    /// declares. A failed write costs one line and leaves the old
-    /// file; the next change tries again.
-    fn write_bands_state(&self) {
-        let text = self.bands.to_file().encode();
+    /// The panel state file, written whole and atomically
+    /// (panel-bands spec): every band as it stands, the entries
+    /// nothing declares, and (panel-float) every floating Panel's
+    /// remembered bounds. A failed write costs one line and leaves the
+    /// old file; the next change tries again.
+    fn write_panels_state(&self) {
+        let mut file = self.bands.to_file();
+        file.panels = self.floating.stored().clone();
+        let text = file.encode();
         if let Err(err) = dropterm::core::session::write_text_atomic(&self.panels_state, &text) {
             println!(
                 "dropterm: panels: {} would not write: {err}",
@@ -8402,11 +8416,99 @@ impl Shell {
         cx.notify();
     }
 
-    /// Perform one floating-window verb: the shell owns the transitions.
+    /// The drop-down's size the floating windows are placed, dragged,
+    /// and resized against: what `Shell::render` stamps before its
+    /// tail composes, with the images panel's standing fallback.
+    fn float_window(&self) -> PanelSize {
+        self.last_bounds
+            .map_or(PanelSize { w: 1280., h: 720. }, |bounds| PanelSize {
+                w: bounds.size.width.as_f32(),
+                h: bounds.size.height.as_f32(),
+            })
+    }
+
+    /// Perform one floating-window verb (panel-float): the shell owns
+    /// every transition. A pointer move gates on a drag being armed
+    /// before any update, so a move over the drop-down with no drag
+    /// costs nothing.
     fn float_verb_fired(&mut self, verb: crate::panel_float::FloatVerb, cx: &mut Context<Self>) {
+        use crate::panel_float::FloatVerb;
+        let at = |point: gpui::Point<gpui::Pixels>| (point.x.as_f32(), point.y.as_f32());
         match verb {
-            crate::panel_float::FloatVerb::PopOut(id) => self.pop_out(&id, cx),
-            crate::panel_float::FloatVerb::Dock(id) => self.dock_panel(&id, cx),
+            FloatVerb::PopOut(id) => self.pop_out(&id, cx),
+            FloatVerb::Dock(id) => self.dock_panel(&id, cx),
+            FloatVerb::HeaderPress { id, pointer } => {
+                self.floating.press(&id, at(pointer));
+            }
+            FloatVerb::Resize { id, start, pointer } => {
+                if self
+                    .floating
+                    .resize(&id, start, at(pointer), self.float_window())
+                {
+                    self.resizing = Some(id);
+                    cx.notify();
+                }
+            }
+            FloatVerb::PointerMove(pointer) => {
+                if self.floating.drag().is_none() {
+                    return;
+                }
+                if self.floating.move_to(at(pointer), self.float_window()) {
+                    cx.notify();
+                }
+            }
+            FloatVerb::PointerRelease => self.float_release(cx),
+            FloatVerb::PointerPress(pointer) => self.float_raise(at(pointer), cx),
+        }
+    }
+
+    /// A release ends the drag under way, a header's or a handle's,
+    /// and stores what moved: the entry goes to the state file through
+    /// the one write path, due at once (decision 13). The file is
+    /// written when a drag or a resize is released, never on a tick.
+    fn float_release(&mut self, cx: &mut Context<Self>) {
+        let stored = self.floating.release().or_else(|| {
+            self.resizing
+                .take()
+                .and_then(|id| self.floating.settle(&id))
+        });
+        let Some((id, _)) = stored else {
+            return;
+        };
+        println!(
+            "dropterm: panels: panel '{id}' moved at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        self.bands_changed(Duration::ZERO);
+        cx.notify();
+    }
+
+    /// A press brings the front-most window whose bounds hold the
+    /// pointer to the front (the hand-rolled raise, with its reason on
+    /// [`crate::panel_float::capture`]); the press still reaches what
+    /// lies under the pointer.
+    fn float_raise(&mut self, pointer: (f32, f32), cx: &mut Context<Self>) {
+        if self.floating.floating().len() < 2 {
+            return;
+        }
+        let window = self.float_window();
+        let holds = |bounds: PanelBounds| {
+            pointer.0 >= bounds.x
+                && pointer.0 < bounds.x + bounds.w
+                && pointer.1 >= bounds.y
+                && pointer.1 < bounds.y + bounds.h
+        };
+        let hit = self
+            .floating
+            .floating()
+            .iter()
+            .rev()
+            .find(|id| self.floating.live(id, window).is_some_and(holds))
+            .cloned();
+        if let Some(id) = hit
+            && self.floating.raise(&id)
+        {
+            cx.notify();
         }
     }
 
@@ -8584,7 +8686,8 @@ impl Shell {
                 ))
             })
             .collect();
-        crate::panel_float::overlay(band.into_any_element(), windows)
+        let verb = Self::float_verb(&shared.shell);
+        crate::panel_float::overlay(band.into_any_element(), windows, &verb)
     }
 
     fn dialog_overlay(&self, band: impl IntoElement) -> gpui::AnyElement {
@@ -9460,7 +9563,7 @@ pub(crate) fn boot(
                 shell.update(cx, Shell::pump_session_save);
                 // panel-bands: the band state file's debounced write,
                 // on the same apply point.
-                shell.update(cx, |shell, _| shell.pump_bands_save());
+                shell.update(cx, |shell, _| shell.pump_panels_save());
                 // gpui-tabs Task 1: the tab titles sync on the same
                 // apply point — each pane's report and cwd polled,
                 // re-resolved through core only on a move.
@@ -14537,6 +14640,7 @@ deploy:line('deploy started')";
             &state,
             crate::panels::PanelsFile {
                 version: crate::panels::PANELS_VERSION,
+                panels: std::collections::BTreeMap::new(),
                 bands: std::collections::BTreeMap::from([(
                     "chips".to_owned(),
                     crate::panels::BandState {
@@ -14578,6 +14682,7 @@ deploy:line('deploy started')";
             &state,
             crate::panels::PanelsFile {
                 version: crate::panels::PANELS_VERSION,
+                panels: std::collections::BTreeMap::new(),
                 bands: std::collections::BTreeMap::from([(
                     "chips".to_owned(),
                     crate::panels::BandState {
@@ -15485,7 +15590,7 @@ deploy:line('deploy started')";
             .split("\n#[cfg(test)]\nmod tests {")
             .next()
             .expect("the production half");
-        let call = "shell.update(cx, |shell, _| shell.pump_bands_save());";
+        let call = "shell.update(cx, |shell, _| shell.pump_panels_save());";
         assert_eq!(
             production.matches(call).count(),
             1,
@@ -15552,8 +15657,8 @@ deploy:line('deploy started')";
     }
 
     /// The tick's apply point for the band state file.
-    fn pump_bands(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| shell.update(cx, |shell, _| shell.pump_bands_save()));
+    fn pump_panels(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| shell.update(cx, |shell, _| shell.pump_panels_save()));
     }
 
     /// The chips band as the shell holds it: `(edge, hidden, height)`.
@@ -15619,7 +15724,7 @@ deploy:line('deploy started')";
         column_height(&shell, cx, 2000.);
         resize(&shell, cx, 55.6);
         assert_eq!(read_chips_band(&shell, cx).2, 56, "rounded to the px");
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert!(!state.exists(), "a drag's moves wait for the debounce");
 
         // Hide and move: discrete changes, written at the tick's
@@ -15631,7 +15736,7 @@ deploy:line('deploy started')";
             !written(&state, |entry| entry.hidden),
             "the write waits for the tick's apply point"
         );
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             written_chips(&state),
             Some(crate::panels::BandState {
@@ -15642,7 +15747,7 @@ deploy:line('deploy started')";
             "the hide is written at once, and the drag's height with it"
         );
         pick(&shell, cx, BandMenuPick::MoveToTop);
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             written_chips(&state),
             Some(crate::panels::BandState {
@@ -15667,7 +15772,7 @@ deploy:line('deploy started')";
                 shell.bands_changed(Duration::ZERO);
             });
         });
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             written_chips(&state),
             Some(crate::panels::BandState {
@@ -15702,7 +15807,7 @@ deploy:line('deploy started')";
         let mut heights = Vec::new();
         for asked in [40.0_f32, 48.0, 56.0, 64.0, 72.0] {
             resize(&shell, cx, asked);
-            pump_bands(&shell, cx);
+            pump_panels(&shell, cx);
             heights.push(read_chips_band(&shell, cx).2);
         }
         assert_eq!(heights, [40, 48, 56, 64, 72], "each move lands in the set");
@@ -15711,15 +15816,15 @@ deploy:line('deploy started')";
             "five moves, five pumps inside the debounce: no write"
         );
         std::thread::sleep(BANDS_WRITE_DEBOUNCE * 2);
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             written_chips(&state).map(|entry| entry.height_px),
             Some(72),
             "one write after the debounce, the last move's height"
         );
         let first = modified(&state);
-        pump_bands(&shell, cx);
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             modified(&state),
             first,
@@ -15844,7 +15949,7 @@ deploy:line('deploy started')";
         pick(&shell, cx, BandMenuPick::MoveToBottom);
         assert_eq!(read_chips_band(&shell, cx).0, DeclaredEdge::Bottom);
         assert!(!state.exists(), "the moves wait for the tick");
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             written_chips(&state).map(|entry| entry.edge),
             Some(DeclaredEdge::Bottom)
@@ -15903,7 +16008,7 @@ deploy:line('deploy started')";
         let config = cx.update(|cx| shell.read(cx).config.clone());
         cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_band("chips", cx)));
         assert!(read_chips_band(&shell, cx).1, "hidden");
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert!(written(&state, |entry| entry.hidden));
         let mut visual = draw_band_probe(&shell, None, cx);
         assert!(
@@ -15911,7 +16016,7 @@ deploy:line('deploy started')";
             "a hidden band lays nothing"
         );
         cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_band("chips", cx)));
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert!(
             written(&state, |entry| !entry.hidden),
             "shown again, and written"
@@ -16196,6 +16301,7 @@ deploy:line('deploy started')";
             &state,
             crate::panels::PanelsFile {
                 version: crate::panels::PANELS_VERSION,
+                panels: std::collections::BTreeMap::new(),
                 bands: std::collections::BTreeMap::from([(
                     "chips".to_owned(),
                     crate::panels::BandState {
@@ -16431,7 +16537,7 @@ deploy:line('deploy started')";
 
         // The menu's move: the strip takes the top edge.
         cx.update(|cx| Shell::band_menu_pick(&shell, SHELL_BAND_ID, BandMenuPick::MoveToTop, cx));
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             laid_band(&shell, cx, SHELL_BAND_ID),
             Some((crate::panels::BandEdge::Top, 32)),
@@ -16449,7 +16555,7 @@ deploy:line('deploy started')";
 
         // The menu's hide: the strip lays no row, and its entry says so.
         cx.update(|cx| Shell::band_menu_pick(&shell, SHELL_BAND_ID, BandMenuPick::Hide, cx));
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(laid_band(&shell, cx, SHELL_BAND_ID), None, "hidden");
         assert_eq!(
             written_strip(&state).map(|entry| entry.hidden),
@@ -16459,7 +16565,7 @@ deploy:line('deploy started')";
 
         // Its palette row brings it back, as it was left.
         cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_band(SHELL_BAND_ID, cx)));
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert_eq!(
             laid_band(&shell, cx, SHELL_BAND_ID),
             Some((crate::panels::BandEdge::Top, 32)),
@@ -17048,7 +17154,7 @@ deploy:line('deploy started')";
             !written(&state, |entry| entry.hidden),
             "the write waits for the tick"
         );
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert!(
             written(&state, |entry| entry.hidden),
             "written to the state file"
@@ -17059,7 +17165,7 @@ deploy:line('deploy started')";
             &shell,
             &crate::terminal::input::TermAction::ToggleBand(CHIPS_BAND_ID.to_owned()),
         );
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert!(
             !read_chips_band(&shell, cx).1,
             "shown again by the band's own verb, the palette pick's"
@@ -17091,7 +17197,7 @@ deploy:line('deploy started')";
             (DeclaredEdge::Free, false, 28),
             "no flag moves"
         );
-        pump_bands(&shell, cx);
+        pump_panels(&shell, cx);
         assert!(!state.exists(), "nothing is written");
     }
 
@@ -24237,52 +24343,6 @@ end)";
 
     // --- floating Panels (panel-float, PF4) ---
 
-    /// A Shell over the `walk` plugin, whose views `tasks` and `notes`
-    /// name the Panel `review` and whose `loose` view names none, and
-    /// the `neighbor` plugin, which names every `press` it hears in a
-    /// channel; drained until every answer lands, the rail's gate on.
-    fn shell_with_a_panel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-        let walk = format!(
-            "d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks', panel = 'review' }}, function()\n\
-             return {{ rows = {{ {{ text = 'ship the review' }} }} }}\n\
-             end)\n\
-             d.panel_view('notes', {{ container = 'right-rail', title = 'Notes', panel = 'review' }}, function()\n\
-             return {{ rows = {{ {{ text = 'a note' }} }} }}\n\
-             end)\n\
-             d.panel_view('loose', {{ container = 'right-rail', title = 'Loose' }}, function()\n\
-             return {{ rows = {{ {{ text = 'loose row' }} }} }}\n\
-             end)\n\
-             d.output('{OUTPUT_SENTINEL}')"
-        );
-        let neighbor = "d.on('slot-event', function(p)\n\
-                         if p.kind == 'press' then d.output('saw-press-' .. p.element_id) end\n\
-                         end)\n\
-                         d.on('wake', function(p)\n\
-                         if p.n then d.output('woke-' .. tostring(p.n)) end\n\
-                         end)";
-        let (shell, _plugins) =
-            shell_over_output_plugins(&[("neighbor", neighbor), ("walk", &walk)], cx);
-        assert!(
-            drain_until(cx, &shell, sentinel_stands),
-            "the load ran: the sentinel channel stands"
-        );
-        assert!(
-            drain_until(cx, &shell, |shell| shell.panel_views.len() == 3),
-            "the registry's report lands"
-        );
-        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
-        assert!(
-            drain_until(cx, &shell, |shell| {
-                ["tasks", "notes", "loose"]
-                    .iter()
-                    .all(|view| shell.panel_rail.has_content(view))
-            }),
-            "the views' answers land"
-        );
-        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-        shell
-    }
-
     /// A Shell over the `toolkit` plugin, whose `search` view carries
     /// the one field `q` and names the Panel `review`; drained until
     /// the answer lands, the rail's gate on.
@@ -24800,5 +24860,505 @@ end)";
                     .is_some_and(|empty| inside(empty, window)),
             "the content area shows the empty state inside the window"
         );
+    }
+    // --- a floating window drags, resizes, raises, and is remembered
+    // (panel-float, PF5) ---
+
+    /// The plugins dir of `shell_with_a_panel`, for the pins that
+    /// build their Shell over a chosen state file.
+    fn panel_plugins(tag: &str) -> (ScratchDir, std::path::PathBuf) {
+        let dir = ScratchDir::new(tag);
+        let root = dir.0.join("plugins");
+        let walk = format!(
+            "local d = require('dropterm')\n\
+             d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ text = 'ship the review' }} }} }}\n\
+             end)\n\
+             d.panel_view('notes', {{ container = 'right-rail', title = 'Notes', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ text = 'a note' }} }} }}\n\
+             end)\n\
+             d.panel_view('loose', {{ container = 'right-rail', title = 'Loose' }}, function()\n\
+             return {{ rows = {{ {{ text = 'loose row' }} }} }}\n\
+             end)\n\
+             d.output('{OUTPUT_SENTINEL}')"
+        );
+        let neighbor = "local d = require('dropterm')\n\
+                         d.on('slot-event', function(p)\n\
+                         if p.kind == 'press' then d.output('saw-press-' .. p.element_id) end\n\
+                         end)\n\
+                         d.on('wake', function(p)\n\
+                         if p.n then d.output('woke-' .. tostring(p.n)) end\n\
+                         end)";
+        for (id, script) in [("neighbor", neighbor), ("walk", &walk)] {
+            let plugin = root.join(id);
+            std::fs::create_dir_all(&plugin).expect("the plugin dir");
+            std::fs::write(plugin.join("plugin.lua"), script).expect("the fixture writes");
+        }
+        (dir, root)
+    }
+
+    /// The `walk` and `neighbor` plugins' Shell over a chosen state
+    /// file, drained until every answer lands, the rail's gate on.
+    fn shell_over_panel_plugins(
+        root: &std::path::Path,
+        state: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
+        let shell = shell_over_plugins_with_state(root.to_path_buf(), state, cx);
+        // The boot's wake carries nothing, as the output plugins'
+        // helper's does: the listener names a wake only by its `n`.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 3),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                ["tasks", "notes", "loose"]
+                    .iter()
+                    .all(|view| shell.panel_rail.has_content(view))
+            }),
+            "the views' answers land"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        shell
+    }
+
+    /// A Shell over the `walk` and `neighbor` plugins and no state
+    /// file.
+    fn shell_with_a_panel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let (dir, root) = panel_plugins("panel-float");
+        keep_scratch(dir);
+        shell_over_panel_plugins(&root, &absent_panels_state(), cx)
+    }
+
+    /// The pointer's press on a left button, and a frame.
+    fn left_down(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        visual.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(visual);
+    }
+
+    /// The pressed pointer's move to `to`, and a frame.
+    fn left_move(visual: &mut gpui::VisualTestContext, to: gpui::Point<gpui::Pixels>) {
+        visual.simulate_mouse_move(
+            to,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        draw_a_frame(visual);
+    }
+
+    /// The pointer's release at `at`, and a frame.
+    fn left_up(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(visual);
+    }
+
+    /// A window's painted bounds as `(x, y, w, h)`.
+    fn xywh(
+        visual: &mut gpui::VisualTestContext,
+        selector: &'static str,
+    ) -> (gpui::Pixels, gpui::Pixels, gpui::Pixels, gpui::Pixels) {
+        let bounds = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"));
+        (
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        )
+    }
+
+    /// Whether a header drag is armed.
+    fn drag_armed(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> bool {
+        cx.update(|cx| shell.read(cx).floating.drag().is_some())
+    }
+
+    /// The state file as it stands, parsed.
+    fn written_file(state: &std::path::Path) -> crate::panels::PanelsFile {
+        let text = std::fs::read_to_string(state).expect("the file stands");
+        crate::panels::PanelsFile::parse(&text).expect("the file parses")
+    }
+
+    /// The press, the moves, and the release of a header drag on
+    /// `selector`'s window: the press `press_in` from its origin, each
+    /// move a step of `travel`, the release at the last. The frames
+    /// between are painted.
+    fn drag_window(
+        visual: &mut gpui::VisualTestContext,
+        selector: &'static str,
+        press_in: gpui::Point<gpui::Pixels>,
+        travel: &[(f32, f32)],
+    ) {
+        let (x, y, _, _) = xywh(visual, selector);
+        let press = gpui::point(x + press_in.x, y + press_in.y);
+        left_down(visual, press);
+        let mut at = press;
+        for (dx, dy) in travel {
+            at = gpui::point(at.x + px(*dx), at.y + px(*dy));
+            left_move(visual, at);
+        }
+        left_up(visual, at);
+    }
+
+    /// A header press, moves, and a release move the window by the
+    /// pointer's travel; the release writes `panels.ron` once, with
+    /// the entry and the bands; the other window never moves.
+    #[gpui::test]
+    fn a_header_drag_moves_the_window_and_its_release_writes_the_file_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-float-drag");
+        let (dir, root) = panel_plugins("panel-float-drag");
+        keep_scratch(dir);
+        let shell = shell_over_panel_plugins(&root, &state, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pop_out("review", cx);
+                shell.pop_out("walk", cx);
+            });
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        let review = xywh(&mut visual, "panel-float-review");
+        let walk = xywh(&mut visual, "panel-float-walk");
+        assert_eq!(
+            (walk.0, walk.1),
+            (px(480.), px(72.)),
+            "the second first float, one cascade step in"
+        );
+
+        let press = gpui::point(walk.0 + px(100.), walk.1 + px(10.));
+        left_down(&mut visual, press);
+        assert!(drag_armed(cx, &shell), "the header's press arms the drag");
+        let mid = gpui::point(press.x + px(30.), press.y + px(40.));
+        left_move(&mut visual, mid);
+        assert_eq!(
+            (
+                xywh(&mut visual, "panel-float-walk").0,
+                xywh(&mut visual, "panel-float-walk").1
+            ),
+            (walk.0 + px(30.), walk.1 + px(40.)),
+            "moves with no release move the window by the pointer's travel"
+        );
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            review,
+            "one window's drag never moves another"
+        );
+        assert!(!state.exists(), "and write nothing");
+
+        left_up(&mut visual, mid);
+        assert!(!drag_armed(cx, &shell), "the release ends the drag");
+        assert!(
+            !state.exists(),
+            "the release queues the write; the tick performs it"
+        );
+        pump_panels(&shell, cx);
+        let written = written_file(&state);
+        assert_eq!(
+            written.panels.get("walk").copied(),
+            Some(crate::panels::PanelBounds {
+                x: 510.,
+                y: 112.,
+                w: 480.,
+                h: 320.
+            }),
+            "the entry, as the window stands"
+        );
+        assert_eq!(
+            written.panels.len(),
+            1,
+            "the window that did not move is not written"
+        );
+        assert!(
+            !written.bands.is_empty(),
+            "and the bands ride the same file: {:?}",
+            written.bands
+        );
+        let first = modified(&state);
+        pump_panels(&shell, cx);
+        assert_eq!(
+            modified(&state),
+            first,
+            "nothing pending after it: no second write"
+        );
+    }
+
+    /// A press on the dock button arms no drag: the Kit's Button stops
+    /// the press, and a press that slides off it is no click either.
+    #[gpui::test]
+    fn a_press_on_the_dock_button_arms_no_drag(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("walk", cx)));
+        let mut visual = draw_float_probe(&shell, cx);
+        let before = xywh(&mut visual, "panel-float-walk");
+        let dock = visual
+            .debug_bounds("panel-float-dock-walk")
+            .expect("the dock button paints");
+        let press = dock.center();
+        left_down(&mut visual, press);
+        assert!(!drag_armed(cx, &shell), "the button's press arms nothing");
+        let away = gpui::point(press.x - px(80.), press.y + px(60.));
+        left_move(&mut visual, away);
+        left_up(&mut visual, away);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-walk"),
+            before,
+            "the window did not move"
+        );
+        assert!(
+            floats(cx, &shell, "walk"),
+            "and a press that slid off the button is no dock"
+        );
+    }
+
+    /// The right edge's handle grows the width alone and the bottom
+    /// edge's the height alone, each clamped to the window's edge, and
+    /// each written at its release.
+    #[gpui::test]
+    fn the_right_edge_resizes_the_width_alone_and_the_bottom_edge_the_height_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-float-resize");
+        let (dir, root) = panel_plugins("panel-float-resize");
+        keep_scratch(dir);
+        let shell = shell_over_panel_plugins(&root, &state, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pop_out("review", cx);
+                shell.pop_out("walk", cx);
+            });
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        // One cascade step in, `walk` has the anchor's 16 px and its
+        // own step of room to the right; at the anchor, the 16 alone.
+        let (x, y, w, h) = xywh(&mut visual, "panel-float-walk");
+        assert_eq!((x, y, w, h), (px(480.), px(72.), px(480.), px(320.)));
+
+        // The right edge: the first move begins the drag where the
+        // pointer stands; the next ones travel from there.
+        let press = gpui::point(x + w - px(2.), y + px(100.));
+        left_down(&mut visual, press);
+        assert!(
+            !drag_armed(cx, &shell),
+            "a handle's press is no header drag"
+        );
+        left_move(&mut visual, gpui::point(press.x + px(10.), press.y));
+        left_move(&mut visual, gpui::point(press.x + px(40.), press.y));
+        assert_eq!(
+            xywh(&mut visual, "panel-float-walk"),
+            (x, y, w + px(30.), h),
+            "the width alone, by the travel past the move that began the drag"
+        );
+        left_move(&mut visual, gpui::point(press.x + px(300.), press.y));
+        assert_eq!(
+            xywh(&mut visual, "panel-float-walk"),
+            (x, y, px(520.), h),
+            "and never past the drop-down's right edge: 1000 less the 480 it stands at"
+        );
+        assert!(!state.exists(), "a resize's moves write nothing");
+        left_up(&mut visual, gpui::point(press.x + px(300.), press.y));
+        pump_panels(&shell, cx);
+        assert_eq!(
+            written_file(&state).panels.get("walk").copied(),
+            Some(crate::panels::PanelBounds {
+                x: 480.,
+                y: 72.,
+                w: 520.,
+                h: 320.
+            }),
+            "written at its release"
+        );
+
+        // The bottom edge, from the window as it now stands.
+        let (x, y, w, h) = xywh(&mut visual, "panel-float-walk");
+        let press = gpui::point(x + px(100.), y + h - px(2.));
+        left_down(&mut visual, press);
+        left_move(&mut visual, gpui::point(press.x, press.y + px(10.)));
+        left_move(&mut visual, gpui::point(press.x, press.y + px(60.)));
+        assert_eq!(
+            xywh(&mut visual, "panel-float-walk"),
+            (x, y, w, h + px(50.)),
+            "the height alone"
+        );
+        left_move(&mut visual, gpui::point(press.x, press.y - px(900.)));
+        assert_eq!(
+            xywh(&mut visual, "panel-float-walk"),
+            (x, y, w, px(160.)),
+            "and never under 160 tall"
+        );
+        left_up(&mut visual, gpui::point(press.x, press.y - px(900.)));
+        pump_panels(&shell, cx);
+        assert_eq!(
+            written_file(&state).panels.get("walk").copied(),
+            Some(crate::panels::PanelBounds {
+                x: 480.,
+                y: 72.,
+                w: 520.,
+                h: 160.
+            }),
+            "written at its release"
+        );
+    }
+
+    /// A press on the window behind brings it to the front, and still
+    /// reaches the row under the pointer.
+    #[gpui::test]
+    fn a_press_on_the_window_behind_brings_it_to_the_front_and_reaches_the_row(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pop_out("review", cx);
+                shell.pop_out("walk", cx);
+            });
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        let front = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| shell.read(cx).floating.floating().last().cloned())
+        };
+        assert_eq!(
+            front(cx).as_deref(),
+            Some("walk"),
+            "the last floated stands in front"
+        );
+        // `review` stands at the anchor; `walk`, one step in, covers
+        // all but its top and right strips. A press on `review`'s row
+        // through the right strip reaches the window behind.
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("review's tasks section paints");
+        let walk = visual
+            .debug_bounds("panel-float-walk")
+            .expect("walk paints");
+        let press = gpui::point(
+            tasks.origin.x + tasks.size.width - px(12.),
+            tasks.origin.y + tasks.size.height - px(4.),
+        );
+        assert!(
+            press.x >= walk.origin.x + walk.size.width,
+            "the press stands clear of the front window: {press:?} against {walk:?}"
+        );
+        left_down(&mut visual, press);
+        left_up(&mut visual, press);
+        assert_eq!(
+            front(cx).as_deref(),
+            Some("review"),
+            "the press brought it to the front"
+        );
+        wake_the_host(&shell, cx, 1);
+        assert!(drain_until(&mut visual, &shell, |shell| channel_stands(
+            shell, "neighbor", "woke-1"
+        )));
+        let heard: Vec<String> = cx.update(|cx| {
+            output_seats(shell.read(cx))
+                .into_iter()
+                .map(|(_, name)| name)
+                .filter(|name| name.starts_with("saw-press"))
+                .collect()
+        });
+        assert_eq!(
+            heard,
+            vec!["saw-press-0".to_owned()],
+            "and reached the row under the pointer"
+        );
+    }
+
+    /// A Shell built over a file with a stored entry floats that Panel
+    /// at the stored bounds, and floats nothing at construction.
+    #[gpui::test]
+    fn a_shell_over_a_file_with_a_stored_entry_floats_that_panel_at_the_stored_bounds(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-float-stored");
+        let stored = crate::panels::PanelBounds {
+            x: 100.,
+            y: 120.,
+            w: 400.,
+            h: 300.,
+        };
+        let file = crate::panels::PanelsFile {
+            version: crate::panels::PANELS_VERSION,
+            bands: std::collections::BTreeMap::new(),
+            panels: std::collections::BTreeMap::from([("review".to_owned(), stored)]),
+        };
+        std::fs::write(&state, file.encode()).expect("the file writes");
+        let (dir, root) = panel_plugins("panel-float-stored");
+        keep_scratch(dir);
+        let shell = shell_over_panel_plugins(&root, &state, cx);
+        assert!(
+            cx.update(|cx| shell.read(cx).floating.is_empty()),
+            "every Panel is docked at construction, whatever the file remembers"
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
+        let mut visual = draw_float_probe(&shell, cx);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(100.), px(120.), px(400.), px(300.)),
+            "at the stored bounds"
+        );
+    }
+
+    /// A drag moves no focus and no drawer geometry: the active pane's
+    /// focus handle and the drop-down's inputs are the same before and
+    /// after, and the drawer's own drag never arms.
+    #[gpui::test]
+    fn a_drag_moves_no_focus_and_no_drawer_geometry(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("walk", cx)));
+        let mut visual = draw_float_probe(&shell, cx);
+        let before = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.active_pane().map(|pane| pane.read(cx).focus_handle()),
+                shell.inputs.geometry,
+                shell
+                    .floating
+                    .live("walk", crate::panels::PanelSize { w: 1000., h: 800. }),
+            )
+        });
+        drag_window(
+            &mut visual,
+            "panel-float-walk",
+            gpui::point(px(100.), px(10.)),
+            &[(60., 40.)],
+        );
+        let after = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.active_pane().map(|pane| pane.read(cx).focus_handle()),
+                shell.inputs.geometry,
+                shell
+                    .floating
+                    .live("walk", crate::panels::PanelSize { w: 1000., h: 800. }),
+                shell.machine.drag.is_none(),
+            )
+        });
+        assert_eq!(before.0, after.0, "the active pane's focus handle");
+        assert_eq!(before.1, after.1, "the drawer's own geometry");
+        assert_ne!(before.2, after.2, "while the window did move");
+        assert!(after.3, "and the drawer's own drag never armed");
     }
 }
