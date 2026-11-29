@@ -34,8 +34,8 @@ the panel and dock unless you tell it not to ([theming](theming.md)).
 
 ## In depth
 
-- [Settings window](settings.md) — the nine pages, and when each edit applies
-- [Status bar](status-bar.md) — the 28 px glance band: segments, click-to-copy, selection
+- [Settings window](settings.md) — the eleven pages, and when each edit applies
+- [Bands and chips](bands.md) — the chips band and any band a plugin declares: chips, what a click does, the tabs' verbs and decorations
 - [Session persistence](sessions.md) — what is saved, and how restore behaves
 - [Theming](theming.md) — the theme pin, the 12 built-in schemes, your own scheme files
 - [Slide animation](animation.md) — the 150 ms slide, its reversal rules, and where GNOME gives it

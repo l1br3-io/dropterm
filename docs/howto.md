@@ -24,7 +24,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 
 - **Pin light or dark regardless of the system theme** - `theme_preference` (`System`/`Dark`/`Light`), with a scheme per mode (`color_scheme_dark`/`color_scheme_light`) from the twelve built-ins ([configuration](configuration.md#appearance), [theming](theming.md#color-schemes)).
 - **Animate the show and hide** - show/hide is instant by default; `slide_animation_enabled: true` adds the 150 ms slide ([configuration](configuration.md#behavior-toggles), [animation](animation.md)).
-- **Tailor the status band** - hide it (`Ctrl+Shift+B`), or keep it and hide individual segments - clock, branch, zoom, any of them - each with its own `status_bar_show_*` key ([status bar](status-bar.md#toggling-and-tailoring)).
+- **Tailor the chips band** - hide it (`Ctrl+Shift+B`), move it to the other edge or drag its handle to resize it (it remembers where you left it), or replace any one of its chips with a plugin's own view ([bands](bands.md)).
 - **Run a tab in its own colors and font size** - the same profile fields: a set field wins for that tab, an unset one inherits the global look ([configuration: profiles](configuration.md#profiles)).
 
 ## Behavior and feedback

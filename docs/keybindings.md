@@ -31,7 +31,7 @@ Every app-level shortcut and its default chords, in the same groups the Settings
 | Open settings | `Ctrl+Shift+I` | `settings` |
 | Open the command palette | `Ctrl+Shift+P` | `command_palette` |
 | Open the images panel | `Ctrl+Shift+O` | `images_panel` |
-| Toggle the status bar | `Ctrl+Shift+B` | `toggle_status_bar` |
+| Toggle the chips band | `Ctrl+Shift+B` | `toggle_status_bar` |
 | Toggle the side panel | *None* - ships unbound | `toggle_panel_rail` |
 
 Every default binds `Ctrl+Shift+<key>` - the only exceptions are the three sanctioned families: the zoom cluster (`Ctrl+=`/`Ctrl++`/`Ctrl+-`/`Ctrl+0`), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`), and `Shift+Insert` for primary paste. New defaults follow this standard; a bare `Ctrl+<letter>` is always the shell's byte, never the app's. `Ctrl+Space` is the shell's too - the NUL byte (readline's set-mark) - with one exception, which is a rule of `rich` mode and not a binding: at a live prompt `rich` mode takes plain `Ctrl+Space` to show or hide the completion list when a row has letters to add, as it takes Tab and Right when they have something to type ([the menu](autosuggestions.md#the-menu)).
