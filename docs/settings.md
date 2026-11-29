@@ -97,6 +97,8 @@ grouped by plugin, each with the editor its type calls for. A row's
 edit writes the store at once and reaches the plugin on its next
 dispatch.
 
+A plugin that [declares a permission](plugins.md#permissions) says so on its card: `clipboard-watch` shows **Can watch the clipboard** under the plugin's name. A plugin that declares only a permission still gets a card, with no rows box, so the ask is in front of you. There is no switch for it: your say is the plugin's presence, or the permission's in its `plugin.json`.
+
 ### Offered profiles
 
 A plugin that [declares profiles](plugins.md#profiles) shows an
