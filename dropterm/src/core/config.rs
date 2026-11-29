@@ -546,14 +546,16 @@ pub struct DropTermConfig {
     pub input_mode: InputMode,
     /// Whether ghost text computes (rich-input spec): the dim
     /// rest-of-command after the cursor on the shell's line, Right
-    /// accepting it whole and Alt+Right one word — the old
+    /// accepting it whole, Alt+Right one word, and Escape darkening
+    /// it until the line changes — the old
     /// `autosuggestions_enabled` role under its decoupled name.
     /// Defaults to `true` (the fish/Warp default-on precedent);
     /// `false` darkens the ghost alone. Flips apply live.
     pub input_ghost: bool,
     /// Whether the completion menu computes (rich-input spec): the
-    /// candidate list over the owned line, opened by the chord and —
-    /// per `input_auto_popup` — as you type — the old
+    /// candidate list over the owned line, opened by `Ctrl+Space`,
+    /// left standing by a Tab that types letters, and — per
+    /// `input_auto_popup` — as you type — the old
     /// `autosuggestions_menu_enabled` role. Defaults to `true`;
     /// `false` removes the menu surface exactly, the ghost untouched.
     /// Flips apply live: a showing menu closes the moment the switch
@@ -565,14 +567,14 @@ pub struct DropTermConfig {
     /// — the suggest-parity OQ-4 ruling carried over (the record
     /// keeps our default, rejecting Warp's
     /// `completions_open_while_typing: false`); `false` leaves the
-    /// chord the only opener. Flips apply live.
+    /// list to Tab and the chord. Flips apply live.
     pub input_auto_popup: bool,
     /// Whether menu rows carry the corpus descriptions (rich-input
     /// spec). Defaults to `true`; `false` hides the description
     /// column. Flips apply live.
     pub input_descriptions: bool,
-    /// Whether menu rows carry their type badges — cmd/flag/path/
-    /// hist/env/sub (rich-input spec). Defaults to `true`; `false`
+    /// Whether menu rows carry their type badges — cmd/flag/folder/
+    /// file/hist/env/sub (rich-input spec). Defaults to `true`; `false`
     /// hides the badges. Flips apply live.
     pub input_badges: bool,
     /// Whether menu rows carry their icons (rich-input spec).
@@ -673,14 +675,29 @@ pub struct DropTermConfig {
     /// render nothing either way. Flips apply live on the config
     /// echo.
     pub images_enabled: bool,
-    /// The first-run summon prompt's retirement flag (global-toggle-
-    /// guidance spec): set when the user ticks "Don't ask again" on
-    /// the cold-start prompt that offers to set the summon key. The
-    /// binding itself lives in the system's shortcut config — this
-    /// key owns only the nag. Defaults to `false`: the prompt shows
-    /// at cold startup while no summon binding exists, and a bound
-    /// key retires it regardless of this flag.
+    /// The wizard's summon page's settled flag (onboarding-wizard
+    /// spec, R9, 2026-11-29): set when the page is answered, by its
+    /// own button or by Skip. The binding itself lives in the
+    /// system's shortcut config — this key owns only the question.
+    /// Defaults to `false`: the wizard opens at cold startup while
+    /// the page is owed, and a bound key satisfies the page without
+    /// writing this flag.
     pub onboarding_dismissed: bool,
+    /// Whether the setup wizard's GNOME extension page is settled
+    /// (onboarding-extension R4). Either of the page's two answers —
+    /// **Turn on** or **Skip** — sets it, so the page is asked once
+    /// per identity and never again at a cold start. It owns only the
+    /// question: whether the extension is on is the Shell's to say.
+    /// Defaults to `false`.
+    pub gnome_extension_asked: bool,
+    /// The setup wizard's suggestions page, settled
+    /// (onboarding-autocomplete R6, 2026-11-29): either of the page's
+    /// two answers — **Turn on suggestions** or **Skip** — sets it, so
+    /// the page is asked once and never again at a cold start. It owns
+    /// only the question: whether the suggestions show is
+    /// `input_mode`'s to say, whose default stays `native`. Defaults
+    /// to `false`.
+    pub onboarding_autocomplete_settled: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
     /// injected with `DropTerm`'s own emitters (argv/env only, never an
@@ -767,6 +784,8 @@ impl Default for DropTermConfig {
             autosuggestions_completions_extended: true,
             images_enabled: true,
             onboarding_dismissed: false,
+            gnome_extension_asked: false,
+            onboarding_autocomplete_settled: false,
             shell_integration: true,
         }
     }

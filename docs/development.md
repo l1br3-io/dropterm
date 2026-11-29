@@ -113,7 +113,8 @@ Which recipe targets what, in one table:
 | `just dev-uninstall` | Development — removes the `-dev` launcher and the dev desktop file |
 | `just deps` | Prerequisites — checks the C toolchain, `pkg-config`, the system libraries, and cargo, installing what is missing via the distro's package manager (apt/dnf/pacman/zypper) or rustup; on macOS it verifies Xcode's tools, the Metal Toolchain component, and the rustc 1.98 floor instead (verifies and instructs, never installs). The build and install recipes run it first, and it is a silent no-op when everything is present |
 | `just build-all` + `sudo just install` | Installed — the release build into `/usr`; a release tarball's `usr/` tree lands in the same places, and `sudo just uninstall` removes it |
-| `just check` | The gate — fmt + clippy + test across the workspace, each package also once under `dev-identity` |
+| `just check` | The gate — fmt + clippy + test across the workspace, each package also once under `dev-identity`, then the docs link check and the extension gate below |
+| `just ext-check` | The GNOME Shell extension's gate: Biome's lint and format check and the extension's `node --test` tests over `gnome-extension/`. It runs inside `just check`, and it alone needs Node 22 or later on `PATH` |
 | `just vendor` / `build-vendored` | Release machinery — the offline dependency snapshot and the offline build proof |
 
 ## Running locally without a shortcut
@@ -131,7 +132,8 @@ No COSMIC shortcut configured yet? You can still open and dismiss the overlay fr
 Runtime behavior is only testable on real COSMIC hardware; the manual test
 checklist every change answers to lives in [testing.md](testing.md). Headless
 concerns stay in `#[cfg(test)]` module tests - `just test` runs them, and
-`just check` (format, clippy, test) is the change Definition of Done.
+`just check` (format, clippy, test, the docs link check, and the GNOME Shell
+extension's gate) is the change Definition of Done.
 
 ## Building on macOS
 

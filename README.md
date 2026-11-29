@@ -4,6 +4,8 @@ A native, Yakuake/Guake-style cross-platform drop-down terminal, written in Rust
 
 The terminal slides down from the top (or bottom) edge of the screen and is toggled with a global keyboard shortcut. It is a true layer-shell overlay - not a minimize/restore window trick - so it stays above other windows, is hidden from Alt-Tab and the dock, and keeps your shell session alive while hidden.
 
+On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an experimental window mode instead: the same shortcut summons a normal terminal window. On GNOME, a GNOME Shell extension bundled with the tarball (experimental) gives that window the drop-down's shape at the top or bottom edge of the screen.
+
 - App ID: `io.github.l1br3_io.dropterm`
 - License: GPL-3.0-only (see [Credits](#credits))
 
@@ -15,12 +17,12 @@ The terminal slides down from the top (or bottom) edge of the screen and is togg
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started.
+resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Before laying files down it `ldd`s the binary and, when a runtime library is missing (slim server images often lack the X11 pair below), installs that library's distro package — the one sudo'd step, skipped in favor of naming the packages when sudo is unavailable. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started.
 
 ### From a release
 
 Grab the tarball for your architecture from the
-[v0.5.0 release](https://github.com/l1br3-io/dropterm/releases/tag/v0.5.0) — it carries the binary plus the desktop file, icon, and metainfo as a `usr/` tree — then verify and copy it into place:
+[v0.5.0 release](https://github.com/l1br3-io/dropterm/releases/tag/v0.5.0) — it carries the binary plus the desktop file, icon, metainfo, and the GNOME Shell extension as a `usr/` tree — then verify and copy it into place:
 
 ```sh
 curl -LO https://github.com/l1br3-io/dropterm/releases/download/v0.5.0/dropterm-0.5.0-x86_64.tar.gz
@@ -30,7 +32,11 @@ tar -xzf dropterm-0.5.0-x86_64.tar.gz
 sudo cp -a usr/. /usr/
 ```
 
-ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release also ships `vendor.tar`, the complete dependency snapshot for `just build-vendored` offline rebuilds. Releases from 0.6.0 on also ship a signed `sha256sums.sig`; download it plus [keys/allowed_signers](https://raw.githubusercontent.com/l1br3-io/dropterm/main/keys/allowed_signers) and check the checksums with `ssh-keygen -Y verify -f allowed_signers -I dropterm-release -s sha256sums.sig -n file < sha256sums` before running `sha256sum -c` — [keys/README.md](keys/README.md) carries the details. (v0.5.0 predates signing.) To uninstall, remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` — or, from a source checkout, `sudo just uninstall`.
+ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release also ships `vendor.tar`, the complete dependency snapshot for `just build-vendored` offline rebuilds. Releases from 0.6.0 on also ship a signed `sha256sums.sig`; download it plus [keys/allowed_signers](https://raw.githubusercontent.com/l1br3-io/dropterm/main/keys/allowed_signers) and check the checksums with `ssh-keygen -Y verify -f allowed_signers -I dropterm-release -s sha256sums.sig -n file < sha256sums` before running `sha256sum -c` — [keys/README.md](keys/README.md) carries the details. (v0.5.0 predates signing.) To uninstall, remove the two `dropterm*` binaries from `/usr/bin`, the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/`, and the `dropterm@l1br3-io.github.io` directory under `/usr/share/gnome-shell/extensions/` — or, from a source checkout, `sudo just uninstall`.
+
+On GNOME the extension lands in `/usr/share/gnome-shell/extensions/dropterm@l1br3-io.github.io/`. GNOME's Shell reads that directory once per session, so log out and back in after installing, and again after upgrading, before the extension (experimental) can be switched on. The first DropTerm start after that login offers to turn it on, on its setup wizard's GNOME extension page (**Turn on**, or **Skip**); with it on, the terminal opens at the edge of the screen instead of wherever the desktop puts it ([known issues](docs/known-issues.md)).
+
+The binary loads two X11 libraries on every desktop, Wayland included, because both backends are compiled into it and the session picks one at run time: `libxcb.so.1` and `libxkbcommon-x11.so.0` (`libxcb1` and `libxkbcommon-x11-0` on Debian and Ubuntu). `ldd dropterm` shows whether both are present, and its list is the whole of the X11 side: the graphics driver loads its own libraries at run time, which `ldd` cannot see. The official installer runs that same check itself and installs the missing libraries' packages through apt, dnf, pacman, or zypper before writing anything; the manual tarball steps above leave the check to you.
 
 ### From source
 
@@ -49,7 +55,7 @@ Nothing to install by hand: the build and install recipes run a prerequisite gat
 The manual equivalent on Pop!_OS / Ubuntu, for reference:
 
 ```sh
-sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libfontconfig-dev libfreetype-dev libexpat1-dev
+sudo apt install build-essential pkg-config libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libexpat1-dev
 ```
 
 ### Build and install
@@ -83,15 +89,17 @@ Command: dropterm
 Key: F12
 ```
 
-On COSMIC, DropTerm can do this for you: open settings and the Keybindings tab's **Global** group (or answer the first-run onboarding), take **Configure for me**, and press **Use F12** - or choose your own chord. DropTerm writes the custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global row's **Remove the key DropTerm set** undoes exactly that entry later.
+On COSMIC, DropTerm can do this for you: open settings and the Keybindings tab's **Global** group (or answer the setup wizard's summon page), take **Configure for me**, and press **Use F12** - or choose your own chord. DropTerm writes the custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global row's **Remove the key DropTerm set** undoes exactly that entry later.
 
 Running the command again toggles the terminal (single-instance: the second launch just tells the first one to show/hide, then exits). You can also bind separate shortcuts to `dropterm show` / `dropterm hide` if you want dedicated show/hide keys instead of a toggle. On desktops that host status icons there is a tray icon too: left-click toggles the dropdown, and its menu adds Help and Quit.
 
-The other layer-shell desktops bind the same command through their own settings. DropTerm never installs or seeds a shortcut on any desktop - the bind is always yours to make:
+The other desktops bind the same command through their own settings. DropTerm never installs or seeds a shortcut on any desktop - the bind is always yours to make:
 
 - **sway**: `bindsym F12 exec dropterm` in `~/.config/sway/config`
 - **Hyprland**: `bind = , F12, exec, dropterm` in `~/.config/hypr/hyprland.conf`
 - **KDE Plasma**: System Settings → Keyboard → Shortcuts → Add New → Command or Script, command `dropterm`, then assign it a key
+- **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm toggle`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/known-issues.md). With the bundled GNOME Shell extension switched on (experimental), that window takes the drop-down's shape; the shortcut stays the same.
+- **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm toggle`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/known-issues.md) too. This recipe has not been walked by hand.
 
 For everything else the command line can do - scripting new tabs, the tab verbs, and `--is-visible` - see the [CLI reference](docs/cli.md).
 
@@ -106,7 +114,7 @@ The details live in the `docs/` directory:
 - [Common tasks](docs/howto.md) - the task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail
 - [CLI reference](docs/cli.md) - every verb and flag, with full semantics
 - [The D-Bus contract](docs/dbus.md) - the V1 surface for integrators: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise
-- [Configuration](docs/configuration.md) - all 69 config keys, profiles, and direct editing
+- [Configuration](docs/configuration.md) - all 71 config keys, profiles, and direct editing
 - [Keybindings](docs/keybindings.md) - every default chord and how to rebind
 - [Command palette](docs/command-palette.md) - `Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away
 - [Rich input](docs/rich-input.md) - the suggestions over your shell's own line behind `input_mode`: a ghost for the rest of the command and a completion menu, with the shell's editing, history, and key bindings intact; `native` (the bare shell) the default
@@ -122,7 +130,7 @@ The details live in the `docs/` directory:
 - [Styling](docs/styling.md) - the CSS-convention style engine: quoted-kebab declarations, compound selectors, the specificity cascade over the whole surface, and the two sources (manifest `styles`, the `dropterm.styles` verb)
 - [Styling](docs/styling.md) - the CSS-convention style engine: quoted-kebab declarations, compound selectors, the specificity cascade over the whole surface, and the two sources (manifest `styles`, the `dropterm.styles` verb)
 - [Script dialogs and panel views](docs/plugins.md) - the typed-slots surfaces: `dropterm.dialog` opens a host-owned modal and presses return as `slot-event`s, `dropterm.panel_view` docks a titled view into the right rail (`panel_rail_enabled`), and [the panel containers](docs/panel-containers.md) are the shell side
-- [Slide animation](docs/animation.md) - the 130 ms slide and its reversal rules
+- [Slide animation](docs/animation.md) - the 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME
 - [Bell notifications](docs/bell.md) - hidden-terminal bells and the per-tab latch
 - [Autosuggestions](docs/autosuggestions.md) - fish-style ghost text from the tab's own history; Right accepts, Alt+Right takes a word
 - [Inline images](docs/images.md) - `imgcat` and OSC 1337: images render in the terminal and scroll away with the output
@@ -131,6 +139,7 @@ The details live in the `docs/` directory:
 - [Memory diagnostics](docs/memory-diagnostics.md) - the always-on RAM log: where it lives, how to read the curve, and the capture ladder for the day it climbs
 - [Release notes](docs/releases.md) - what each tagged release changed, curated and linked
 - [Research & decision log](docs/research/README.md) - why each non-trivial feature looks the way it does, with the rejected alternatives
+- [Contributing](CONTRIBUTING.md) - the bar contributions answer to: scope, the feature gate, review and merging, and the AI policy
 - [Development](docs/development.md) - the dev loop and running without a shortcut
 - [Testing](docs/testing.md) - the manual test checklist every change answers to
 - [Architecture](docs/architecture.md) - the module map and the load-bearing seams
@@ -138,14 +147,15 @@ The details live in the `docs/` directory:
 ## Features
 
 - **The drop-down core** - a layer-shell window anchored to the top (or bottom) edge, full width, above other windows and hidden from Alt-Tab and the dock; exclusive keyboard focus while shown, with focus returned to the previous window on hide; the shell session stays alive while hidden (the PTY is never torn down - only the surface). COSMIC theme integration ([theming](docs/theming.md)), copy/paste with primary-selection paste, scrollback, mouse reporting, `Ctrl`-click to open URLs, zoom, select-all and clear-scrollback.
-- **Tabs and sessions** - open/close, duplicate, inline rename, drag reorder, cycle and jump chords ([keybindings](docs/keybindings.md)), and title modes including by-profile ([configuration](docs/configuration.md#tab-titles)); attention markers for bells and background output; sessions save and restore across shutdowns ([sessions](docs/sessions.md)); drag-to-resize with remembered geometry; the 130 ms slide ([animation](docs/animation.md)); and the [Settings window](docs/settings.md) with its nine-page sidebar.
+- **Tabs and sessions** - open/close, duplicate, inline rename, drag reorder, cycle and jump chords ([keybindings](docs/keybindings.md)), and title modes including by-profile ([configuration](docs/configuration.md#tab-titles)); attention markers for bells and background output; sessions save and restore across shutdowns ([sessions](docs/sessions.md)); drag-to-resize with remembered geometry; the 150 ms slide ([animation](docs/animation.md)); and the [Settings window](docs/settings.md) with its nine-page sidebar.
 - **Profiles** - named presets like `ssh web-prod` as a first-class tab: each carries its own command, working directory, color scheme, font size, scrollback, and environment variables, and the context menu's Switch Profile respawns any tab under another profile in place ([configuration](docs/configuration.md#profiles)). New tabs inherit the active tab's working directory, with a configurable default directory and editable spawn defaults.
 - **The status band** - a 28 px strip beside the grab bar narrating the active terminal: foreground process, working directory with git branch, profile, cell dimensions, tab position, zoom delta, and clock - every segment click-to-copy, each one individually toggleable ([status bar](docs/status-bar.md)).
 - **Desktop integration** - the per-tab context menu with pin/unpin; a close-confirmation guardrail for tabs running foreground processes; desktop notifications when the bell rings while hidden ([bell](docs/bell.md)); remote control from the CLI - `new-tab` and the tab verbs over the single-instance D-Bus seam ([CLI reference](docs/cli.md)); a status-area tray icon on desktops that host one (left-click toggles the dropdown, the menu carries Help/About and a first-class Quit; a session without an SNI host simply shows no icon - nothing else changes); and desktop integration end to end.
+- **Window mode (experimental)** - on GNOME, which offers no layer-shell, and on X11 sessions, the same shortcut summons a normal terminal window: placed by the desktop, resizable with the size remembered for the session, and closed by its X button without ending the session. On GNOME the bundled Shell extension (experimental) gives the window the drop-down's shape instead: it lands at the `edge` side of the primary screen, aligned per `h_align`, above other windows, and on every workspace, inside the work area below the top bar. The terminal appears and leaves at once: the slide is not supported on GNOME - the walk found no animation - so `slide_animation_enabled` is pinned off there and the switch is disabled, as `respect_panel` is pinned on (limitations, [known issues](docs/known-issues.md)). It is still listed in Alt-Tab and the dash while it is shown, and it needs a login after the install. On X11 there is no edge anchoring, always-on-top, or slide.
 
 ## Known risks
 
-A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (the toggle must be a COSMIC custom shortcut), and no main-app Flatpak — each detailed in [Known issues](docs/known-issues.md).
+A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (the toggle must be a COSMIC custom shortcut), no main-app Flatpak, and window mode on GNOME and X11 with its GNOME Shell extension, which is experimental and not yet fully walked by hand, and whose slide is not supported on GNOME (the settings pinned: slide animation off, respect panel on) — each detailed in [Known issues](docs/known-issues.md).
 
 ## Non-goals
 

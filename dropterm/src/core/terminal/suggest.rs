@@ -233,9 +233,12 @@ pub(crate) struct Observation<'a> {
     /// Every cell right of the cursor on the bottom line is blank —
     /// the "cursor at line end" the anchor adoption requires.
     pub(crate) after_cursor_blank: bool,
-    /// This update is a known fresh-prompt moment: the update that
-    /// closed the spawn settle, or the first update after a
-    /// running→idle transition (the settle+finish ruling).
+    /// This update is a known fresh-prompt moment (the settle+finish
+    /// ruling): the spawn settle is closed and no prompt read yet, or
+    /// the engine's fresh-prompt latch is armed for this update's
+    /// line — a command just finished or the shell reported its
+    /// prompt starting, and the line is empty (the gap a command's
+    /// output leaves) or is the first non-empty one since.
     pub(crate) fresh_prompt: bool,
     /// The idle-delay display gate (suggest-delay spec):
     /// `autosuggestions_delay_ms` as resolved into the terminal's
@@ -279,17 +282,22 @@ pub(crate) struct Observation<'a> {
 
 /// The engine-owned autosuggest state (autosuggest spec): the adopted
 /// prompt anchor, the bounded history ring, the continuous idle-line
-/// capture, the foreground-diff flag, the current showing, and the
-/// idle-delay withheld fact. One per terminal — it dies with the
-/// terminal, so a respawn (a fresh terminal) resets history by
-/// construction.
+/// capture, the foreground-diff flag, the current showing, the
+/// dismiss latch, and the idle-delay withheld fact. One per terminal
+/// — it dies with the terminal, so a respawn (a fresh terminal)
+/// resets history by construction.
 pub(crate) struct Suggest {
     anchor: Option<String>,
-    adopt_armed: bool,
     capture: String,
     last_foreground_child: bool,
     ring: VecDeque<String>,
     showing: Option<Showing>,
+    /// The dismiss latch (the owner's 2026-11-30 ruling): the line a
+    /// dismiss key darkened the ghost over. The model re-derives the
+    /// showing on every step, so the latch is what keeps a dismissed
+    /// ghost dark over a line that has not changed; [`step`] releases
+    /// it on any other line.
+    dismissed: Option<String>,
     /// A qualifying candidate is waiting out the idle-delay gate
     /// (suggest-delay spec) — the engine's cue to expose a reveal
     /// deadline and arm the one-shot tick.
@@ -308,17 +316,17 @@ pub(crate) struct Suggest {
 }
 
 impl Suggest {
-    /// Fresh state, armed for the settle-close adoption: a new
-    /// terminal's spawn settle is the first fresh-prompt moment (the
-    /// settle+finish ruling), and a fresh terminal is idle.
+    /// Fresh state: a new terminal is idle, and the engine's settle
+    /// close brings the first fresh-prompt moment (the settle+finish
+    /// ruling).
     pub(crate) fn new() -> Self {
         Self {
             anchor: None,
-            adopt_armed: true,
             capture: String::new(),
             last_foreground_child: false,
             ring: VecDeque::new(),
             showing: None,
+            dismissed: None,
             withheld: false,
             cwd_by_command: HashMap::new(),
             store_commit: None,
@@ -370,6 +378,19 @@ impl Suggest {
         before_cursor.strip_prefix(self.anchor.as_deref()?)
     }
 
+    /// Darkens a showing ghost over `line` — the dismiss key's
+    /// transition (the owner's 2026-11-30 ruling), the accept's twin:
+    /// nothing is written, the latch holds the line, and the steps
+    /// over that same line stay silent. `false` when nothing shows:
+    /// the press is no one's, and nothing is latched.
+    pub(crate) fn dismiss(&mut self, line: &str) -> bool {
+        if self.showing.take().is_none() {
+            return false;
+        }
+        self.dismissed = Some(line.to_owned());
+        true
+    }
+
     /// Seeds the ring before the first update (history-seed spec):
     /// each entry commits in order, so the caller feeds oldest first
     /// and the most recent lands at the back — the same seat live
@@ -419,17 +440,17 @@ impl Default for Suggest {
 
 /// The eligibility step (autosuggest spec) — the whole lifecycle over
 /// one observation, pure: diff the foreground (idle→running commits
-/// the freshest capture to the ring; running→idle arms anchor
-/// adoption), adopt the anchor at a fresh-prompt moment with the
-/// cursor at line end, refresh the capture while idle and anchored,
-/// then derive the showing through the guard chain. Every guard that
-/// cannot hold returns `None`: a suggestion shows only when every
-/// condition is certain, so failure is always silence, never a wrong
-/// suffix.
+/// the freshest capture to the ring), adopt the anchor at a
+/// fresh-prompt moment with the cursor at line end, refresh the
+/// capture while idle and anchored, then derive the showing through
+/// the guard chain. Every guard that cannot hold returns `None`: a
+/// suggestion shows only when every condition is certain, so failure
+/// is always silence, never a wrong suffix.
 pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showing> {
     // The foreground diff: idle→running is Enter — the freshest
-    // captured line is the command that just ran; running→idle is a
-    // finish — the next fresh-prompt observation may adopt.
+    // captured line is the command that just ran. The finish edge is
+    // the engine's to turn into a fresh-prompt moment, where the
+    // shell's prompt-start mark joins it.
     let was_running = suggest.last_foreground_child;
     suggest.last_foreground_child = obs.foreground_child;
     if !was_running && obs.foreground_child {
@@ -447,24 +468,25 @@ pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showi
         if recorded && obs.history_context {
             suggest.store_commit = Some((suggest.capture.clone(), cwd.map(str::to_string)));
         }
-    } else if was_running && !obs.foreground_child {
-        suggest.adopt_armed = true;
     }
 
     // Anchor adoption (the settle+finish ruling): at a fresh-prompt
-    // moment, idle, with the cursor at line end and the line ending
-    // in whitespace — a bare prompt by near-universal convention. The
-    // whitespace tail is the type-ahead guard: buffered keystrokes
-    // echoed into the same update as the prompt redraw leave a
-    // half-typed line that must not become the anchor.
-    if suggest.adopt_armed
-        && obs.fresh_prompt
+    // moment — the engine's latch, read once over the line it scrapes,
+    // so the moment spans the empty line before the prompt and ends
+    // at the prompt itself — idle, with the cursor at line end and the
+    // line ending in whitespace: a bare prompt by near-universal
+    // convention. The whitespace tail is the type-ahead guard:
+    // buffered keystrokes echoed into the same update as the prompt
+    // redraw leave a half-typed line that must not become the anchor.
+    // A prompt that changed with no foreground child re-anchors here
+    // too: the old one no longer prefixes the line, and the shell's
+    // own mark brought the moment.
+    if obs.fresh_prompt
         && !obs.foreground_child
         && obs.after_cursor_blank
         && obs.before_cursor.ends_with(char::is_whitespace)
     {
         suggest.anchor = Some(obs.before_cursor.to_string());
-        suggest.adopt_armed = false;
     }
 
     // The capture refresh: while idle and anchored, the typed segment
@@ -477,6 +499,19 @@ pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showi
         && let Some(typed) = obs.before_cursor.strip_prefix(anchor)
     {
         suggest.capture = typed.to_string();
+    }
+
+    // The dismiss latch's release: a line other than the one the
+    // ghost was dismissed on is the user's next move — a keystroke, a
+    // history recall, a new prompt — and the ghost derives over it
+    // again. The dismissed line itself keeps the latch, and the guard
+    // chain below stays silent over it.
+    if suggest
+        .dismissed
+        .as_deref()
+        .is_some_and(|line| line != obs.before_cursor)
+    {
+        suggest.dismissed = None;
     }
 
     let outcome = showing(obs, suggest);
@@ -521,8 +556,9 @@ impl Outcome {
 
 /// The guard chain (autosuggest spec): every condition must hold, and
 /// each one's failure alone means silence — config off, unfocused, a
-/// foreground child, scrolled back, unanchored, a line that left the
-/// anchor, an empty typed segment, or no candidate from any provider.
+/// foreground child, scrolled back, the dismiss latch's own line,
+/// unanchored, a line that left the anchor, an empty typed segment,
+/// or no candidate from any provider.
 /// The candidate itself comes from the merged seam's dispatch; the
 /// guards apply after the merge, unchanged. A candidate younger than
 /// the idle delay is withheld, not silent (suggest-delay spec) — the
@@ -536,6 +572,12 @@ impl Outcome {
 /// both still checked.
 fn showing(obs: &Observation<'_>, suggest: &Suggest) -> Outcome {
     if !obs.enabled || !obs.focused || obs.foreground_child || obs.display_offset != 0 {
+        return Outcome::Silent;
+    }
+    // The dismiss latch: a ghost a dismiss key darkened stays dark
+    // over the line it was dismissed on (`step` releases the latch
+    // on any other line).
+    if suggest.dismissed.is_some() {
         return Outcome::Silent;
     }
     // The cursor-at-line-end geometry: with text after the cursor the
@@ -889,14 +931,17 @@ fn shared_prefix<'a>(first: &'a str, last: &'a str) -> &'a str {
     &first[..end]
 }
 
-/// The menu insert's trailing-space rule (suggest-depth spec, LG4 /
-/// depth finding 5): an explicit insert that ends the line gains one
-/// space — the next word is always wanted after a completed command
-/// or argument — withheld after a path separator (the slash invites
+/// The insert's trailing-space rule (suggest-depth spec, LG4 /
+/// depth finding 5): an insert that ends the line gains one space —
+/// the next word is always wanted after a completed command or
+/// argument — withheld after a path separator (the slash invites
 /// the next segment), after an `=` (an assignment's value is not a
-/// word boundary), and when nothing was inserted at all. The ghost's
-/// own accepts keep their existing behavior: this is the menu's
-/// explicit insert path only.
+/// word boundary), and when nothing was inserted at all. The menu's
+/// Enter-accept rides it, and so does a Tab fill that completes the
+/// last row standing (the owner's 2026-11-29 ruling: bash's own rule
+/// for a finished word); a fill that leaves rows standing types the
+/// shared letters alone. The ghost's own accepts keep their existing
+/// behavior.
 pub fn with_trailing_space(mut suffix: String) -> String {
     if !suffix.is_empty() && !suffix.ends_with('/') && !suffix.ends_with('=') {
         suffix.push(' ');
@@ -1705,10 +1750,8 @@ fn generator_context<'a>(
 /// The seat's concatenated names, deduped across sets (a branch and
 /// a tag may share a short name legally) — branches first, tags
 /// after, the runner's own order kept: recency is the ordering the
-/// argv pins, so the ghost's equal-length tie falls to the newest
-/// name, not the alphabetically first (the shortest-wins ruling's
-/// tiebreak was pinned to the sorted tables; these sets are
-/// recency-sorted by construction).
+/// argv pins and the order the menu lists them in (the ghost reads
+/// the whole set at once and orders nothing).
 fn generator_names<'a>(seat: GeneratorSeat, sets: &GeneratorSets<'a>) -> Vec<&'a str> {
     let (first, second): (&'a [String], &'a [String]) = match seat {
         GeneratorSeat::Refs => (sets.branches, sets.tags),
@@ -1726,13 +1769,19 @@ fn generator_names<'a>(seat: GeneratorSeat, sets: &GeneratorSets<'a>) -> Vec<&'a
 
 /// The generator provider's candidate function (suggest-generators
 /// spec): complete the argument token from the seat's cached,
-/// already-escaped names — strict prefix, must extend, shortest wins
-/// (the ruled match policy the catalog and specs ride), ties falling
-/// to the runner's recency order. The carve is the typed token's own
-/// bytes against the escaped form, so the suffix completes exactly
-/// what the user typed; the names rode the escape tier
-/// engine-side, so the remainder rides verbatim. Gated on the shared
-/// spawn allowlist (the standing ssh gate) and the cache itself.
+/// already-escaped names by the path provider's own ambiguous-field
+/// rule (the owner's 2026-11-29 ruling): among the names the token
+/// strictly prefixes, the letters every remainder shares — a unique
+/// name completes fully, several complete their common part, and no
+/// shared letter is silence. The earlier shortest-wins guess named
+/// one of two live branches (`git switch fe` ghosted `ature/blue`
+/// beside `feature/blabla`): wrong half the time, and never the
+/// letters Tab types over the same rows. The carve is the typed
+/// token's own bytes against the escaped form, so the suffix
+/// completes exactly what the user typed; the names rode the escape
+/// tier engine-side, so the remainder rides verbatim. Gated on the
+/// shared spawn allowlist (the standing ssh gate) and the cache
+/// itself.
 fn generator_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     if !obs.paths_eligible {
         return None;
@@ -1740,11 +1789,12 @@ fn generator_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     let sets = obs.generator_candidates.as_ref()?;
     let seat = generator_context(typed, obs.aliases)?;
     let token = trailing_token(typed);
-    let entry = generator_names(seat, sets)
+    let mut remainders = generator_names(seat, sets)
         .into_iter()
-        .filter(|entry| entry.starts_with(token) && entry.len() > token.len())
-        .min_by_key(|entry| entry.len())?;
-    Some(entry[token.len()..].to_string())
+        .filter_map(|name| name.strip_prefix(token).filter(|rest| !rest.is_empty()));
+    let shared = remainders.next()?;
+    let shared = remainders.fold(shared, shared_prefix);
+    (!shared.is_empty()).then(|| shared.to_string())
 }
 
 /// The generator provider's whole set (suggest-menu spec): every
@@ -2311,9 +2361,9 @@ pub fn menu_visible_rows(pane_h: f32, row_h: f32, hint_h: f32) -> usize {
 /// routing maps the keys the menu claims while open onto these —
 /// Up/Down navigate, Enter accepts — and every press it does not
 /// claim arrives as [`MenuKey::Other`], whose transition closes the
-/// menu before the press flows on through the normal handler (Tab
-/// rides that path: it is the shell's completion key, the
-/// 2026-11-24 correction).
+/// menu before the press flows on through the normal handler. Tab is
+/// none of these: its press is [`tab_fill`]'s decision, letters typed
+/// or the shell's own key, and never a step of the highlight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKey {
     Up,
@@ -2409,12 +2459,14 @@ pub fn fill_continuation<'a>(row: &'a MenuCandidate, typed: &str, token: &str) -
     row.label.strip_prefix(anchor)
 }
 
-/// Tab's decision while the menu shows (suggest-parity spec): the
-/// longest common prefix of the rows' continuations against the
-/// typed segment ([`fill_continuation`]), case-sensitively. A
-/// non-empty prefix is the fill, one row standing closing the menu;
-/// anything else is a plain cycle. Pure over the rows the engine
-/// exposes.
+/// Tab's decision over the rows that answer the typed segment
+/// (the owner's 2026-11-29 ruling: `DropTerm` types at once, or steps
+/// aside): the longest common prefix of the rows' continuations
+/// against the typed segment ([`fill_continuation`]), case-sensitively
+/// — the same letters bash's own Tab would type over the same
+/// candidates. A non-empty prefix is the fill, one row standing
+/// closing the menu; anything else is nothing to type, and the press
+/// is the shell's own Tab. Pure over the rows the engine exposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabFill {
     /// The text beyond what the typed line already holds, and
@@ -2425,14 +2477,16 @@ pub enum TabFill {
         /// Whether one row alone stands under the filled word.
         close: bool,
     },
-    /// No common extension: cycle the selection.
-    Cycle,
+    /// Nothing to type: no common extension, or no row the line can
+    /// extend. The press is the shell's, never a dead one spent on
+    /// the menu's own highlight (the arrows move that).
+    Yield,
 }
 
-/// Tab's fill-else-cycle over the showing rows ([`TabFill`]). A row
-/// with no continuation drops out; a line-equal row's empty
-/// continuation stays in and poisons the common prefix, so Tab over
-/// an already-filled line cycles rather than grows.
+/// Tab's fill-else-yield over the rows ([`TabFill`]). A row with no
+/// continuation drops out; a line-equal row's empty continuation
+/// stays in and poisons the common prefix, so Tab over an
+/// already-filled line is the shell's rather than a re-insert.
 #[must_use]
 pub fn tab_fill(rows: &[MenuCandidate], typed: &str) -> TabFill {
     let token = trailing_token(typed);
@@ -2441,13 +2495,13 @@ pub fn tab_fill(rows: &[MenuCandidate], typed: &str) -> TabFill {
         .filter_map(|row| fill_continuation(row, typed, token))
         .collect();
     let Some((first, rest)) = continuations.split_first() else {
-        return TabFill::Cycle;
+        return TabFill::Yield;
     };
     let lcp = rest.iter().fold(*first, |common, continuation| {
         shared_prefix(common, continuation)
     });
     if lcp.is_empty() {
-        return TabFill::Cycle;
+        return TabFill::Yield;
     }
     TabFill::Insert {
         beyond: lcp.to_string(),

@@ -261,11 +261,15 @@ pub(crate) struct TerminalPane {
     /// at a time; the fire drives one update and re-syncs against
     /// then-current truth.
     reveal_armed: bool,
-    /// The focus/activation subscriptions, wired on the first render
-    /// (they need a window): the engine's `set_focused` rides real
-    /// focus changes, so the ghost and the menu dismiss on focus
-    /// loss and the caret state tracks the keyboard.
-    focus_wiring: Option<[gpui::Subscription; 3]>,
+    /// The focus/activation subscriptions and the window they stand
+    /// on, wired on a render (they need a window): the engine's
+    /// `set_focused` rides real focus changes, so the ghost and the
+    /// menu dismiss on focus loss and the caret state tracks the
+    /// keyboard. A listener belongs to the window it was registered
+    /// on, and every hide destroys the drop-down's window while every
+    /// show opens a new one — so the wiring follows the pane into
+    /// each window it renders into ([`Self::wire_focus`]).
+    focus_wiring: Option<(gpui::AnyWindowHandle, [gpui::Subscription; 3])>,
 }
 
 impl TerminalPane {
@@ -469,11 +473,13 @@ impl TerminalPane {
             }
             TermEvent::ClipboardStore(kind, text) => {
                 // OSC 52 store: a program copying out (tmux's copy
-                // mode, ssh forwarding) — the copy-while-unfocused
-                // class by nature, so it rides data-control, which
-                // needs neither focus nor serial. The paste cap rides
-                // every clipboard payload (ra-3): a remote pushing
-                // past it is dropped, logged, never served.
+                // mode, ssh forwarding), the copy-while-unfocused
+                // class by nature. The seam picks the road by backend:
+                // data-control on Wayland, which needs neither focus
+                // nor serial; GPUI on X11, which gates nothing. The
+                // paste cap rides every clipboard payload (ra-3): a
+                // remote pushing past it is dropped, logged, never
+                // served.
                 let primary = kind == alacritty_terminal::term::ClipboardType::Selection;
                 if let Some(refusal) = clipboard::classify_read(text.len()) {
                     println!(
@@ -485,7 +491,7 @@ impl TerminalPane {
                         "dropterm: osc52 store {} bytes (primary={primary})",
                         text.len()
                     );
-                    clipboard::write_data_control(text, primary);
+                    clipboard::write(text, primary, false, cx);
                 }
             }
             TermEvent::ClipboardLoad(kind, format) => {
@@ -620,14 +626,14 @@ impl TerminalPane {
     }
 
     /// An OSC 52 load's answer: read the asked selection (the
-    /// regular clipboard synchronously through GPUI, the primary
-    /// selection through one background data-control read), apply
-    /// the engine's format closure, and land the reply in the
-    /// asking PTY — an empty clipboard still answers, formatted,
-    /// never silence (the clipboard-ownership spec's row). An
-    /// over-cap clipboard answers nothing: the reply would feed the
-    /// whole payload into the PTY, and the paste cap rides every
-    /// clipboard payload (ra-3).
+    /// regular clipboard synchronously through GPUI; the primary
+    /// selection through GPUI on this thread on X11, or through one
+    /// background data-control read on Wayland), apply the engine's
+    /// format closure, and land the reply in the asking PTY — an
+    /// empty clipboard still answers, formatted, never silence (the
+    /// clipboard-ownership spec's row). An over-cap clipboard answers
+    /// nothing: the reply would feed the whole payload into the PTY,
+    /// and the paste cap rides every clipboard payload (ra-3).
     fn load_clipboard_reply(
         &mut self,
         primary: bool,
@@ -646,26 +652,43 @@ impl TerminalPane {
             terminal.needs_update = true;
             return;
         }
-        let terminal = Arc::clone(&self.terminal);
+        if clipboard::read_rides_gpui(clipboard::backend(), true) {
+            if self.land_primary_clipboard_reply(clipboard::read_primary(cx), &format) {
+                cx.notify();
+            }
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let data = cx
                 .background_executor()
                 .spawn(async move { clipboard::read_primary_blocking() })
                 .await;
-            let _ = this.update(cx, |_pane, cx| {
-                if clipboard::classify_read(data.as_ref().map_or(0, String::len)).is_some() {
-                    println!("dropterm: osc52 load reply refused — primary over the paste cap");
-                    return;
+            let _ = this.update(cx, |pane, cx| {
+                if pane.land_primary_clipboard_reply(data, &format) {
+                    cx.notify();
                 }
-                let reply = format(&data.unwrap_or_default()).into_bytes();
-                let mut terminal = terminal.lock().expect("engine lock");
-                terminal.input_no_scroll(reply);
-                terminal.needs_update = true;
-                drop(terminal);
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The primary half of an OSC 52 load's answer, on either road:
+    /// the loaded text under the paste cap, formatted, into the asking
+    /// PTY. Answers whether a reply landed; over the cap none does.
+    fn land_primary_clipboard_reply(
+        &self,
+        data: Option<String>,
+        format: &std::sync::Arc<dyn Fn(&str) -> String + Sync + Send>,
+    ) -> bool {
+        if clipboard::classify_read(data.as_ref().map_or(0, String::len)).is_some() {
+            println!("dropterm: osc52 load reply refused — primary over the paste cap");
+            return false;
+        }
+        let reply = format(&data.unwrap_or_default()).into_bytes();
+        let mut terminal = self.terminal.lock().expect("engine lock");
+        terminal.input_no_scroll(reply);
+        terminal.needs_update = true;
+        true
     }
 
     /// The reveal arm for the Wakeup point (suggest-delay spec, the
@@ -736,12 +759,31 @@ impl TerminalPane {
     /// the menu's open state, and the caret's swap all ride
     /// `set_focused`, so the pane's handle gaining or losing the
     /// keyboard (the drawer, a modal, the window itself) and the
-    /// window's own activation land on the engine. Wired on the
-    /// first render — the subscriptions need a window.
+    /// window's own activation land on the engine. Wired on a render
+    /// — the subscriptions need a window.
+    ///
+    /// Wired per window, never once: GPUI's focus listeners and
+    /// activation observers are the registered window's own, and a
+    /// hide destroys the drop-down's window where a show opens a new
+    /// one. Wired once, a pane's flag froze at whatever it read when
+    /// its first window died — a tab the user left before a hide
+    /// stayed unfocused for the rest of the run, its ghost and menu
+    /// silent while its caret and keys worked on (the owner's
+    /// 2026-11-29 report). So a pane rendering into a window it is
+    /// not wired to wires there, and seeds the flag with the keyboard
+    /// it holds in this window: the listeners register pending and
+    /// cannot see this frame's own focus event. A fresh pane's first
+    /// wiring is `new`'s own arming, and stands.
     fn wire_focus(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if self.focus_wiring.is_some() {
+        let window_id = window.window_handle();
+        if self
+            .focus_wiring
+            .as_ref()
+            .is_some_and(|(wired, _)| *wired == window_id)
+        {
             return;
         }
+        let rewiring = self.focus_wiring.is_some();
         let focus = self.focus.clone();
         let on_focus = cx.on_focus(&focus, window, |pane, _window, cx| {
             let mut engine = pane.terminal.lock().expect("engine lock");
@@ -761,7 +803,11 @@ impl TerminalPane {
             drop(engine);
             cx.notify();
         });
-        self.focus_wiring = Some([on_focus, on_blur, on_activation]);
+        self.focus_wiring = Some((window_id, [on_focus, on_blur, on_activation]));
+        if rewiring {
+            let mut engine = self.terminal.lock().expect("engine lock");
+            engine.set_focused(self.focus.is_focused(window));
+        }
     }
 }
 
@@ -860,13 +906,14 @@ impl TerminalPane {
     }
 
     /// The paste-image road (paste-image spec, PI-1; the libcosmic
-    /// handler's port): with no text offer standing, one data-control
-    /// image read off the UI thread; the bytes land in the paste
-    /// cache (core's exclusive-create write) and the FILE'S PATH
-    /// pastes as text — the same channel a text paste uses, so
-    /// bracketed paste rides unchanged. The path is the paste's one
-    /// grid trace; the ledger row records it shell-side through the
-    /// [`PaneSignal::ImagePasted`] hand-up (the panel that lists
+    /// handler's port): with no text offer standing, one image read,
+    /// then the bytes land in the paste cache (core's exclusive-create
+    /// write) and the FILE'S PATH pastes as text — the same channel a
+    /// text paste uses, so bracketed paste rides unchanged. The read's
+    /// road is the backend's: GPUI on the UI thread on X11, one
+    /// data-control read off it on Wayland. The path is the paste's
+    /// one grid trace; the ledger row records it shell-side through
+    /// the [`PaneSignal::ImagePasted`] hand-up (the panel that lists
     /// rows rides the chrome slices).
     #[expect(
         clippy::unused_self,
@@ -877,75 +924,96 @@ impl TerminalPane {
             "dropterm: pane action Paste{} — no text offer; trying the image road",
             if primary { "Primary" } else { "" }
         );
+        if clipboard::read_rides_gpui(clipboard::backend(), primary) {
+            let read = clipboard::read_image_gpui(cx, primary);
+            cx.spawn(async move |this, cx| Self::land_image_paste(this, cx, read).await)
+                .detach();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
                 .spawn(async move { clipboard::read_image_blocking(primary) })
                 .await;
-            let bytes = match read {
-                clipboard::ImageRead::Bytes(bytes) => bytes,
-                clipboard::ImageRead::None => {
-                    println!("dropterm: paste image — no image offer either; nothing pasted");
-                    return;
-                }
-                clipboard::ImageRead::Refused(refusal) => {
-                    println!("dropterm: paste image refused — {refusal:?}");
-                    let _ = this.update(cx, |pane, _| {
-                        if let Some(signals) = &pane.shell_signals {
-                            let _ = signals.send(PaneSignal::PasteRefused(refusal));
-                        }
-                    });
-                    return;
-                }
-            };
-            let cached = cx
-                .background_executor()
-                .spawn(async move {
-                    dropterm::core::paste_cache::write_paste_image(&bytes).map(|path| (path, bytes))
-                })
-                .await;
-            let Some((path, bytes)) = cached else {
-                // The cache's own refusals (unresolvable cache dir, a
-                // failed write) reach the same verdict the read-side
-                // cap refusal does — the paste's one visible failure.
-                println!("dropterm: paste image — the paste cache refused; nothing pasted");
-                let _ = this.update(cx, |pane, _| {
-                    if let Some(signals) = &pane.shell_signals {
-                        let _ = signals.send(PaneSignal::PasteRefused(
-                            dropterm::core::status::PasteRefusal::Failed,
-                        ));
-                    }
-                });
-                return;
-            };
-            let _ = this.update(cx, |pane, cx| {
-                println!(
-                    "dropterm: paste image — {} pastes at the prompt ({} bytes cached)",
-                    path,
-                    bytes.len()
-                );
-                let mut engine = pane.terminal.lock().expect("engine lock");
-                engine.paste(&path);
-                engine.needs_update = true;
-                drop(engine);
-                if let Some(signals) = &pane.shell_signals {
-                    let _ = signals.send(PaneSignal::ImagePasted(
-                        pane.id,
-                        std::path::PathBuf::from(&path),
-                        bytes,
-                    ));
-                }
-                cx.notify();
-            });
+            Self::land_image_paste(this, cx, read).await;
         })
         .detach();
     }
 
-    /// The copy actions' shared body: the selection out of the
-    /// engine, the regular write through GPUI's clipboard (the chord
-    /// just landed in the focused pane, so focus plus input serial
-    /// hold by construction — check 8's ruling), the primary write
-    /// through data-control (no GPUI API).
+    /// What an image paste does with its read, on either road: the
+    /// bytes into the paste cache (that write off the UI thread, since
+    /// the file can be megabytes) and the cached file's path through
+    /// the engine's paste; the paste's honest silence when no image
+    /// offer stood; the band's refusal chip on a refusal, the cache's
+    /// own included.
+    async fn land_image_paste(
+        this: gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        read: clipboard::ImageRead,
+    ) {
+        let bytes = match read {
+            clipboard::ImageRead::Bytes(bytes) => bytes,
+            clipboard::ImageRead::None => {
+                println!("dropterm: paste image — no image offer either; nothing pasted");
+                return;
+            }
+            clipboard::ImageRead::Refused(refusal) => {
+                println!("dropterm: paste image refused — {refusal:?}");
+                let _ = this.update(cx, |pane, _| {
+                    if let Some(signals) = &pane.shell_signals {
+                        let _ = signals.send(PaneSignal::PasteRefused(refusal));
+                    }
+                });
+                return;
+            }
+        };
+        let cached = cx
+            .background_executor()
+            .spawn(async move {
+                dropterm::core::paste_cache::write_paste_image(&bytes).map(|path| (path, bytes))
+            })
+            .await;
+        let Some((path, bytes)) = cached else {
+            // The cache's own refusals (unresolvable cache dir, a
+            // failed write) reach the same verdict the read-side
+            // cap refusal does — the paste's one visible failure.
+            println!("dropterm: paste image — the paste cache refused; nothing pasted");
+            let _ = this.update(cx, |pane, _| {
+                if let Some(signals) = &pane.shell_signals {
+                    let _ = signals.send(PaneSignal::PasteRefused(
+                        dropterm::core::status::PasteRefusal::Failed,
+                    ));
+                }
+            });
+            return;
+        };
+        let _ = this.update(cx, |pane, cx| {
+            println!(
+                "dropterm: paste image — {} pastes at the prompt ({} bytes cached)",
+                path,
+                bytes.len()
+            );
+            let mut engine = pane.terminal.lock().expect("engine lock");
+            engine.paste(&path);
+            engine.needs_update = true;
+            drop(engine);
+            if let Some(signals) = &pane.shell_signals {
+                let _ = signals.send(PaneSignal::ImagePasted(
+                    pane.id,
+                    std::path::PathBuf::from(&path),
+                    bytes,
+                ));
+            }
+            cx.notify();
+        });
+    }
+
+    /// The copy actions' shared body: the selection out of the engine,
+    /// one write through the seam, which picks the road by backend.
+    /// The chord just landed in the focused pane, so on Wayland the
+    /// regular write satisfies GPUI's focus-plus-serial gate by
+    /// construction (check 8's ruling), and the primary write takes
+    /// data-control, which needs neither. On X11 both ride GPUI.
     fn copy_selection(&mut self, primary: bool, cx: &mut Context<Self>) {
         let text = {
             let terminal = self.terminal.lock().expect("engine lock");
@@ -972,11 +1040,16 @@ impl TerminalPane {
 
     /// The overlay lane's routing, before the byte translation
     /// (suggest-overlay spec): in rich mode with the overlays live, a
-    /// showing menu's keys and the ghost's accepts are claimed here;
-    /// every other press returns false and becomes the shell's bytes.
-    /// `native` and a stood-aside rich pane return false at once: no
-    /// overlay claims a key there, whatever the engine's suggest
-    /// state holds. True when the press is consumed.
+    /// showing menu's keys, the ghost's accepts, and the ghost's
+    /// dismiss (Escape, the owner's 2026-11-30 ruling) are claimed
+    /// here; every other press returns false and becomes the shell's
+    /// bytes. The list's chord, plain Ctrl+Space (the owner's
+    /// 2026-11-29 ruling), is claimed ahead of a showing menu's keys,
+    /// so the closing press is consumed too; a declined open returns
+    /// false like any other press. `native` and a stood-aside rich
+    /// pane return false at once: no overlay claims a key there,
+    /// whatever the engine's suggest state holds. True when the press
+    /// is consumed.
     fn route_overlay_and_claim(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -1001,24 +1074,52 @@ impl TerminalPane {
         if !overlays_live {
             return false;
         }
+        // The chord's toggle (owner ruling 2026-11-29), ahead of the
+        // table: a Ctrl chord over a showing list reads CloseThenProcess
+        // there, which would hand the closing press to the shell (C2). A
+        // declined open falls through to on_key's NUL block (C1).
+        if suggest::menu_chord(keystroke) {
+            let consumed = self.terminal.lock().expect("engine lock").menu_toggle();
+            if consumed {
+                cx.notify();
+            }
+            return consumed;
+        }
+        // Escape is the lane's dismiss key (the owner's 2026-11-30
+        // ruling), read once for the menu's arm and the closed-menu's.
+        let dismiss = suggest::dismisses_ghost(&keystroke.key, keystroke.modifiers);
         // While the menu shows the table decides first. A press it
         // consumes ends here; one it keeps open, or closes before its
         // own meaning runs, falls through to the rest of the lane's
-        // routing (the ghost's accept), and then to the bytes.
+        // routing (the ghost's dismiss and accept), and then to the
+        // bytes.
         if menu_open && self.route_overlay_menu_press(keystroke, equal_line, cx) {
+            // The menu's own Escape closed the list: the ghost falls
+            // with it, one press clearing both overlays.
+            if dismiss {
+                self.dismiss_ghost(cx);
+            }
             return true;
         }
-        // Tab while closed (the conditioned opener): a line with a
-        // qualifying row opens the menu; the decline falls through,
-        // and Tab forwards to the shell verbatim. Bare Tab alone
-        // claims (tab-surface OQ-1): Shift+Tab is the shell's
-        // back-tab while the menu is closed.
+        // Escape with the menu closed: a showing ghost darkens until
+        // the line changes and the press is DropTerm's; with nothing
+        // showing the press falls through as the shell's own Escape.
+        if dismiss && self.dismiss_ghost(cx) {
+            return true;
+        }
+        // Tab while closed (the owner's 2026-11-29 ruling: types at
+        // once, or steps aside): the engine collects the rows and
+        // types the letters every extending row shares, the list
+        // standing over what remains; with nothing to type it writes
+        // nothing, and the press falls through to the shell's own Tab
+        // verbatim. Bare Tab alone claims (tab-surface OQ-1):
+        // Shift+Tab is the shell's back-tab while the menu is closed.
         if !menu_open && suggest::opener_claims_tab(keystroke) {
-            let opened = self.terminal.lock().expect("engine lock").menu_open();
-            if opened {
+            let typed = self.terminal.lock().expect("engine lock").menu_tab();
+            if typed {
                 cx.notify();
             }
-            return opened;
+            return typed;
         }
         // The ghost's accepts (the settled set): bare Right takes the
         // whole showing, Alt+Right one word — only while a suggestion
@@ -1038,12 +1139,29 @@ impl TerminalPane {
         false
     }
 
+    /// The ghost's dismiss (the owner's 2026-11-30 ruling): a showing
+    /// ghost darkens until the line changes, nothing is written, and
+    /// the frame changed - the repaint now. True when a ghost showed.
+    fn dismiss_ghost(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut engine = self.terminal.lock().expect("engine lock");
+        if !engine.dismiss_suggestion() {
+            return false;
+        }
+        println!("dropterm: pane dismiss — the ghost darkens until the line changes");
+        engine.needs_update = true;
+        drop(engine);
+        cx.notify();
+        true
+    }
+
     /// One press against the showing menu (suggest-overlay spec):
     /// the restored table's decision applied over the lane — the
-    /// navigation, the two-stage Enter, Tab's fill-or-cycle, and the
-    /// close paths — with `KeepOpen` and `CloseThenProcess` falling
-    /// through to the byte translation after their own side effects.
-    /// True when the press is consumed here.
+    /// navigation, the two-stage Enter, Tab's fill (letters typed, or
+    /// the menu closed and the press yielded to the shell), and the
+    /// close paths — with `KeepOpen`, `FillOrYield` on nothing to
+    /// type, and `CloseThenProcess` falling through to the byte
+    /// translation after their own side effects. True when the press
+    /// is consumed here.
     fn route_overlay_menu_press(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -1069,10 +1187,14 @@ impl TerminalPane {
                 cx.notify();
                 true
             }
-            Some(suggest::MenuRouting::FillOrCycle) => {
-                engine.menu_tab();
+            // DropTerm types the shared letters, or closes the menu
+            // and yields the press: a yielded Tab falls through to
+            // the translation below as the shell's own byte. Either
+            // way the frame changed: the repaint now.
+            Some(suggest::MenuRouting::FillOrYield) => {
+                let typed = engine.menu_tab();
                 cx.notify();
-                true
+                typed
             }
             // The press closes the menu, then its own meaning runs
             // below (a claimed key's bytes, an action chord, the
@@ -1090,11 +1212,12 @@ impl TerminalPane {
         }
     }
 
-    /// The text half of a paste action: the capped read — regular
-    /// through GPUI, primary through one background data-control
-    /// read — then the engine paste, the image road on silence, the
-    /// band's verdict chip on refusal (ra-3: text offers carry the
-    /// paste cap images already had).
+    /// The text half of a paste action: the capped read, then the
+    /// engine paste, the image road on silence, the band's verdict
+    /// chip on refusal (ra-3: text offers carry the paste cap images
+    /// already had). The regular read is GPUI's on either backend.
+    /// The primary read's road is the backend's: GPUI on this thread
+    /// on X11, one background data-control read on Wayland.
     fn paste_text_action(&mut self, primary: bool, cx: &mut Context<Self>) {
         if !primary {
             match clipboard::read_text_capped(cx) {
@@ -1122,46 +1245,50 @@ impl TerminalPane {
             }
             return;
         }
-        // The primary selection has no GPUI API: one data-control
-        // read off the UI thread, then the same engine paste.
+        // The primary read's road is the backend's (the method's doc).
+        if clipboard::read_rides_gpui(clipboard::backend(), true) {
+            println!("dropterm: pane action PastePrimary — GPUI read on this thread");
+            self.paste_primary_text_outcome(clipboard::read_primary_text_capped_gpui(cx), cx);
+            return;
+        }
         println!("dropterm: pane action PastePrimary — data-control read");
-        let terminal = Arc::clone(&self.terminal);
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
                 .spawn(async move { clipboard::read_primary_text_capped() })
                 .await;
-            match read {
-                clipboard::TextRead::Text(text) => {
-                    let _ = this.update(cx, |pane, cx| {
-                        println!(
-                            "dropterm: paste primary — {} bytes through the engine's paste",
-                            text.len()
-                        );
-                        let mut engine = terminal.lock().expect("engine lock");
-                        engine.paste(&text);
-                        engine.needs_update = true;
-                        drop(engine);
-                        if let Some(signals) = &pane.shell_signals {
-                            let _ = signals.send(PaneSignal::TextPasted);
-                        }
-                        cx.notify();
-                    });
-                }
-                clipboard::TextRead::None => {
-                    let _ = this.update(cx, |pane, cx| pane.paste_clipboard_image(true, cx));
-                }
-                clipboard::TextRead::Refused(refusal) => {
-                    println!("dropterm: paste primary text refused — {refusal:?}");
-                    let _ = this.update(cx, |pane, _| {
-                        if let Some(signals) = &pane.shell_signals {
-                            let _ = signals.send(PaneSignal::PasteRefused(refusal));
-                        }
-                    });
-                }
-            }
+            let _ = this.update(cx, |pane, cx| pane.paste_primary_text_outcome(read, cx));
         })
         .detach();
+    }
+
+    /// What a primary paste does with its read, on either road: the
+    /// text through the engine's paste, the image road on silence,
+    /// the band's refusal chip on a refusal.
+    fn paste_primary_text_outcome(&mut self, read: clipboard::TextRead, cx: &mut Context<Self>) {
+        match read {
+            clipboard::TextRead::Text(text) => {
+                println!(
+                    "dropterm: paste primary — {} bytes through the engine's paste",
+                    text.len()
+                );
+                let mut engine = self.terminal.lock().expect("engine lock");
+                engine.paste(&text);
+                engine.needs_update = true;
+                drop(engine);
+                if let Some(signals) = &self.shell_signals {
+                    let _ = signals.send(PaneSignal::TextPasted);
+                }
+                cx.notify();
+            }
+            clipboard::TextRead::None => self.paste_clipboard_image(true, cx),
+            clipboard::TextRead::Refused(refusal) => {
+                println!("dropterm: paste primary text refused — {refusal:?}");
+                if let Some(signals) = &self.shell_signals {
+                    let _ = signals.send(PaneSignal::PasteRefused(refusal));
+                }
+            }
+        }
     }
 
     /// One matched action through the pane — the terminal-view
@@ -1337,9 +1464,11 @@ impl TerminalPane {
         }
         // The Space special case (the libcosmic widget's own,
         // verbatim): Ctrl+Space is the NUL press wherever nothing
-        // above consumed it — the translation's own arm (the
-        // control-character rule cannot see a space), never a
-        // swallow.
+        // above consumed it. In rich mode the list's toggle claims
+        // the chord first (owner ruling 2026-11-29); a declined open
+        // arrives here as the shell's own press — the translation's
+        // own arm (the control-character rule cannot see a space),
+        // never a swallow.
         if keystroke.key == "space" && keystroke.modifiers.control {
             let mut engine = self.terminal.lock().expect("engine lock");
             engine.input_scroll(b"\x00".to_vec());
@@ -2699,7 +2828,7 @@ fn paint_menu(
         match badge {
             "cmd" => palette.cmd,
             "flag" => palette.flag,
-            "path" => palette.string,
+            "folder" | "file" => palette.string,
             "env" => palette.err,
             "hist" => dim,
             _ => fg,

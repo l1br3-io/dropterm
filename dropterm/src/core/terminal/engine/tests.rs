@@ -1136,6 +1136,87 @@ fn a_fresh_tabs_menu_declines_until_the_funnel_close_arms_the_anchor() {
     );
 }
 
+/// An interactive bash whose prompt follows the cwd — the shape every
+/// default PS1 has (`\\w$ `), so `cd` changes it — over the engine's
+/// own PTY, for the anchor's re-adoption pins.
+fn cwd_prompt_terminal() -> Terminal {
+    use alacritty_terminal::tty::Shell as PtyShell;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut env = std::collections::HashMap::new();
+    env.insert("PS1".to_string(), "\\w$ ".to_string());
+    Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new(
+                "/bin/bash".to_owned(),
+                vec!["--norc".to_owned(), "-i".to_owned()],
+            )),
+            drain_on_exit: true,
+            env,
+            ..Options::default()
+        },
+        &isolated_options(),
+        &Colors::default(),
+    )
+    .expect("spawn an interactive bash with a cwd-following prompt")
+}
+
+#[test]
+fn a_prompt_start_mark_re_anchors_a_prompt_a_builtin_changed() {
+    // The owner's 2026-11-29 report ("autocomplete sometimes stops"):
+    // the anchor re-adopted only at a fresh-prompt moment, and after
+    // boot the only one was the finish edge — so `cd`, a builtin that
+    // runs no foreground child, left the old prompt standing as the
+    // anchor under a cwd-following PS1, and the ghost and the menu
+    // went silent until the next external command finished. The
+    // shell's own prompt-start mark (OSC 133;A, dropterm.bash's
+    // PROMPT_COMMAND head) is a fresh-prompt moment too: the changed
+    // prompt re-anchors, and a typed prefix suggests there.
+    let mut terminal = cwd_prompt_terminal();
+    resize_cols(&mut terminal, 100);
+    terminal.settle_spawn_grid_now();
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    let boot_anchor = terminal
+        .suggest
+        .anchor()
+        .expect("anchored at boot")
+        .to_owned();
+    assert_ne!(boot_anchor, "/tmp$ ", "the pin's own stage: another prompt");
+    terminal.suggest.seed_history(["sleep 30".to_string()]);
+
+    terminal.input_no_scroll(&b"cd /tmp\r"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.scrape_cursor_line().0 == "/tmp$ ",
+        "the prompt follows the cwd",
+    );
+    assert_eq!(
+        terminal.suggest.anchor(),
+        Some(boot_anchor.as_str()),
+        "the pin's own stage: no finish edge, the old anchor still stands"
+    );
+    terminal.note_prompt_start();
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchor() == Some("/tmp$ "),
+        "the prompt-start mark re-anchors the changed prompt",
+    );
+
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("p 30"),
+        "a typed prefix suggests at the changed prompt",
+    );
+}
+
 /// The auto-popup tests' terminal: the /bin/sh autosuggest shape with
 /// the menu auto-popup key flipped on through `set_config` — the same
 /// pass the app's config echo rides, so a test walks the exact
@@ -1671,6 +1752,61 @@ fn autosuggest_accept_with_nothing_showing_writes_nothing() {
     assert_eq!(terminal.suggestion(), None);
 }
 
+#[test]
+fn a_dismissed_ghost_stays_dark_until_the_line_changes() {
+    // The owner's 2026-11-30 report: the ghost never cleared on a key
+    // that leaves the line alone - every update re-derived it over
+    // the same typed text - so Escape read dead, and a space had to
+    // be typed to shake it. The dismiss latches the line it darkened:
+    // the same-typed updates keep it dark, no byte reaches the shell,
+    // and the next keystroke's echo derives the ghost again.
+    let mut terminal = autosuggest_terminal();
+    terminal.arm_spawn_grid_next_resize();
+    resize_cols(&mut terminal, 100);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    terminal.suggest.seed_history(["sleep 30".to_string()]);
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("p 30"),
+        "the typed prefix suggests the remainder",
+    );
+    let line = bottom_line_text(&terminal);
+
+    assert!(terminal.dismiss_suggestion(), "a showing ghost dismisses");
+    assert_eq!(terminal.suggestion(), None);
+    // The repaints between keystrokes: same line, still dark.
+    terminal.update();
+    terminal.update();
+    assert_eq!(
+        terminal.suggestion(),
+        None,
+        "the same line re-derives nothing"
+    );
+    assert_eq!(
+        bottom_line_text(&terminal),
+        line,
+        "no bytes reached the shell"
+    );
+
+    // Nothing showing: the dismiss declines and latches nothing.
+    assert!(!terminal.dismiss_suggestion(), "nothing showed to dismiss");
+    terminal.update();
+    assert_eq!(terminal.suggestion(), None);
+
+    // The next keystroke's echo is a new line: the ghost derives again.
+    terminal.input_no_scroll(&b"\x7f"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("ep 30"),
+        "the changed line suggests again",
+    );
+}
+
 // --- the command timer (command-lifecycle spec) ---
 //
 // The live pins ride the foreground_check harness: a real /bin/sh
@@ -1679,6 +1815,38 @@ fn autosuggest_accept_with_nothing_showing_writes_nothing() {
 // status-glance lesson), a fresh Terminal carries a fresh timer (the
 // respawn reset by construction), and the timestamps always run —
 // the autosuggest toggle gates nothing here.
+
+/// The live pins' frozen-duration floor. The witness is a 50 ms poll
+/// over a real `/bin/sh`: the start edge lands after the fork and the
+/// finish after the exit, so the measured window is the sleep's own
+/// 0.3 s plus the finish's observation latency minus the start's. The
+/// 50 ms cadence can shave ~50 ms per edge, and the full suite's own
+/// parallelism can slip the witnessed start well past that (2026-11-08:
+/// two reds at default parallelism, green in isolation and at
+/// `--test-threads=2` — the suite's own concurrency is the load).
+/// 100 ms floors the run's signal (never 0, never garbage) while
+/// tolerating that slip; 5 s caps it, and the wall time since Enter
+/// bounds it above. A higher floor re-flakes the same way: the second
+/// live pin's 200 ms went red under that same load (2026-11-27).
+const LIVE_DURATION_FLOOR: Duration = Duration::from_millis(100);
+
+/// Assert a live-frozen duration lands in the harness's bounded window
+/// (see [`LIVE_DURATION_FLOOR`]): the floor, the 5 s cap, and the wall
+/// clock since Enter as the upper truth.
+fn assert_bounded_live_duration(duration: Duration, since_enter: Instant, pin: &str) {
+    assert!(
+        duration >= LIVE_DURATION_FLOOR,
+        "{pin}: the frozen duration {duration:?} slipped under the {LIVE_DURATION_FLOOR:?} floor"
+    );
+    assert!(
+        duration < Duration::from_secs(5),
+        "{pin}: the frozen duration {duration:?} ran past the 5 s cap"
+    );
+    assert!(
+        duration <= since_enter.elapsed() + Duration::from_secs(1),
+        "{pin}: the frozen duration {duration:?} outran the wall clock since Enter"
+    );
+}
 
 #[test]
 fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
@@ -1712,24 +1880,10 @@ fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
         "the finish freezes the duration",
     );
 
-    // Bounded window (in-run ruling, recorded in the chunk): the
-    // witnessed start lands after the fork and the finish after the
-    // exit, so the measured window is the sleep's own 0.3 s plus
-    // the finish's observation latency minus the start's — the 50 ms
-    // poll cadence can shave ~50 ms per edge, and the full suite's
-    // own parallelism can slip the witnessed start well past that
-    // (2026-11-08: two reds at default parallelism, green in
-    // isolation and at --test-threads=2 — the suite's own
-    // concurrency is the load). 100 ms floors the run's signal
-    // (never 0, never garbage) while tolerating that slip; 5 s caps
-    // it; the wall time since Enter bounds it above.
+    // Bounded window: the floor and cap live in
+    // [`LIVE_DURATION_FLOOR`]/[`assert_bounded_live_duration`].
     let duration = terminal.command_frozen().expect("the frozen duration");
-    assert!(
-        duration >= std::time::Duration::from_millis(100),
-        "the frozen duration {duration:?} slipped under the 100 ms floor"
-    );
-    assert!(duration < std::time::Duration::from_secs(5));
-    assert!(duration <= started.elapsed() + std::time::Duration::from_secs(1));
+    assert_bounded_live_duration(duration, started, "the first live pin");
 
     // The latch drains exactly once; the frozen display keeps
     // serving until the next start.
@@ -5730,6 +5884,76 @@ fn a_terminal_reset_returns_the_zone_to_unfed() {
 }
 
 #[test]
+fn the_fresh_prompt_latch_stands_across_an_empty_line_and_spends_on_the_first() {
+    // The finish edge's own update can land on the empty line a
+    // command's output leaves before its prompt, a frame ahead of it
+    // (a timing hazard, not the reproduced trigger — that one is the
+    // prompt-start mark's, pinned above): the moment stands over
+    // that line and is the prompt's own update. It ends there,
+    // whatever the prompt is worth — a line that does not qualify
+    // spends it all the same, so nothing the user types later can
+    // become the anchor.
+    let mut latch = PromptLatch::default();
+    assert!(!latch.moment("/tmp$ "), "unarmed: no moment");
+
+    latch.arm();
+    assert!(
+        latch.moment(""),
+        "armed, over the empty line before the prompt: the moment stands"
+    );
+    assert!(latch.moment(""), "and stands while the line stays empty");
+    assert!(
+        latch.moment("/tmp$ "),
+        "the first non-empty line is the moment: the prompt's own update"
+    );
+    assert!(
+        !latch.moment("/tmp$ "),
+        "spent: the prompt's later updates are no moment"
+    );
+    assert!(
+        !latch.moment(""),
+        "and an empty line after it re-arms nothing"
+    );
+
+    latch.arm();
+    assert!(
+        latch.moment("foo"),
+        "a first line that does not qualify is still the moment's end"
+    );
+    assert!(
+        !latch.moment("foo$ "),
+        "spent on it: the prompt behind it is no moment"
+    );
+
+    latch.arm();
+    latch.disarm();
+    assert!(
+        !latch.moment("/tmp$ "),
+        "a spent latch (a child, the command mark, a reset) reads no moment"
+    );
+}
+
+#[test]
+fn the_command_mark_and_the_reset_spend_the_fresh_prompt_latch() {
+    // The event surface's hold on the latch: A arms it (the prompt is
+    // due), C and RIS spend it (the prompt is over, or the screen is
+    // new) — the facts the pure latch's own pin above reads through
+    // the notes.
+    let mut terminal = rich_terminal();
+    assert!(
+        !terminal.prompt_latch.armed,
+        "a fresh terminal owes nothing until the settle closes"
+    );
+    terminal.note_prompt_start();
+    assert!(terminal.prompt_latch.armed, "A: a prompt is due");
+    terminal.note_command_start();
+    assert!(!terminal.prompt_latch.armed, "C: the prompt is over");
+    terminal.note_prompt_start();
+    terminal.note_terminal_reset();
+    assert!(!terminal.prompt_latch.armed, "RIS: spent with the marks");
+}
+
+#[test]
 fn a_foreground_child_stands_the_overlays_aside() {
     let mut terminal = rich_terminal();
     drive_to_a_bottom_prompt(&mut terminal);
@@ -5821,16 +6045,16 @@ fn mid_pipeline_lines_complete_their_own_segment() {
 #[test]
 fn the_conditioned_opener_declines_a_line_nothing_answers() {
     // The opener's decline over a non-qualifying line: the control
-    // first — the recorded line opens — then a typed segment no
-    // provider answers (nothing else is recorded in this harness)
-    // declines: false, the menu closed, the press the caller's to
-    // forward verbatim.
+    // first — a line a recorded row extends opens — then a typed
+    // segment no provider answers (nothing else is recorded in this
+    // harness) declines: false, the menu closed, the press the
+    // caller's to forward verbatim.
     let mut terminal = overlay_terminal(false);
     record_command(&mut terminal, "sleep 30");
 
     assert!(
-        opener_over(&mut terminal, "sleep 30"),
-        "the control: the recorded line opens"
+        opener_over(&mut terminal, "sle"),
+        "the control: a line the recorded row extends opens"
     );
     terminal.menu_close();
     clear_the_line(&mut terminal);
@@ -5843,12 +6067,48 @@ fn the_conditioned_opener_declines_a_line_nothing_answers() {
 }
 
 #[test]
+fn the_conditioned_opener_declines_a_line_no_row_extends() {
+    // The owner's 2026-11-29 ruling: a bare Tab that finds nothing the
+    // menu can insert is the shell's own Tab — the shell completes or
+    // lists, and the user types on until a row matches. The opener
+    // took any row at all: a loosely matched one (the ladder's ci and
+    // fuzzy rows list but insert nothing, rich-input's own rule) and
+    // a line a row equals (nothing left to insert) each opened a menu
+    // Tab could only cycle, and the shell's completion never saw the
+    // press. The auto-popup's qualifying floor is the opener's.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+
+    assert!(
+        opener_over(&mut terminal, "sle"),
+        "the control: a line the recorded row extends opens"
+    );
+    terminal.menu_close();
+    clear_the_line(&mut terminal);
+
+    // `SLE`: the recorded line lists (a ci prefix) and inserts nothing.
+    assert!(
+        !opener_over(&mut terminal, "SLE"),
+        "a line no row extends declines"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+    clear_the_line(&mut terminal);
+
+    // The recorded line itself: equal, nothing left to insert.
+    assert!(
+        !opener_over(&mut terminal, "sleep 30"),
+        "a line a row only equals declines"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+}
+
+#[test]
 fn the_conditioned_opener_declines_while_the_pane_is_unfocused() {
     // The opener's decline behind a closed gate: the same line that
     // opens with the pane focused declines unfocused.
     let mut terminal = overlay_terminal(false);
     record_command(&mut terminal, "sleep 30");
-    type_at_prompt(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sle");
 
     assert!(terminal.menu_open(), "the control: the recorded line opens");
     terminal.menu_close();
@@ -5868,7 +6128,7 @@ fn the_conditioned_opener_declines_while_the_menu_key_is_off() {
     // qualifying line declines from then on.
     let mut terminal = overlay_terminal(false);
     record_command(&mut terminal, "sleep 30");
-    type_at_prompt(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sle");
 
     assert!(terminal.menu_open(), "the control: the recorded line opens");
     terminal.menu_close();
@@ -5883,6 +6143,154 @@ fn the_conditioned_opener_declines_while_the_menu_key_is_off() {
     );
     assert!(
         !terminal.menu_open(),
+        "the menu's key off declines the qualifying line"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+}
+
+// --- the chord's toggle (menu-toggle, the owner's 2026-11-29 ruling:
+// --- Ctrl+Space shows the list or hides it, and a declined open is the
+// --- shell's own NUL press) ---
+
+#[test]
+fn menu_toggle_opens_closes_and_opens_again_over_a_recorded_line() {
+    // The toggle over the isolated harness, the popup off so no press
+    // but the toggle's opens the list: three presses in a row each
+    // read true, and the list stands open, closed, open after them.
+    // A consumed press writes nothing: the line is read again after
+    // the three and has not moved.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sle");
+    assert!(
+        !terminal.menu_is_open(),
+        "the pin's own stage: the popup is off, no list shows"
+    );
+    let line = prompt_line(&terminal);
+
+    assert!(
+        terminal.menu_toggle(),
+        "the first press is DropTerm's: the open"
+    );
+    assert!(terminal.menu_is_open(), "the first press opens the list");
+    let labels = row_labels(&terminal);
+    assert!(
+        labels.iter().all(|label| label.starts_with("sle")),
+        "every row extends the typed word: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == "sleep 30"),
+        "the recorded line is among the rows: {labels:?}"
+    );
+
+    assert!(
+        terminal.menu_toggle(),
+        "the second press is DropTerm's: the close"
+    );
+    assert!(!terminal.menu_is_open(), "the second press closes the list");
+
+    assert!(
+        terminal.menu_toggle(),
+        "the third press is DropTerm's: the open again"
+    );
+    assert!(
+        terminal.menu_is_open(),
+        "the third press opens the list again"
+    );
+
+    // An echo reaches the grid through the reader thread and an
+    // update, so let a few pass before the line is read: a byte any
+    // press wrote stands on it by then.
+    for _ in 0..5 {
+        terminal.update();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        prompt_line(&terminal),
+        line,
+        "a consumed press writes nothing: the typed line never moved"
+    );
+
+    terminal.menu_close();
+    clear_the_line(&mut terminal);
+}
+
+#[test]
+fn menu_toggle_declines_when_no_row_extends_the_word() {
+    // The decline (the owner's 2026-11-29 ruling): DropTerm takes the
+    // key only when it has something to show. A word no row extends, a
+    // word a row only loosely matches, a line a row merely equals, and
+    // the bare prompt each read false with the list closed, and the
+    // press stays the shell's own NUL byte.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+
+    type_at_prompt(&mut terminal, "zzz");
+    assert!(
+        !terminal.menu_toggle(),
+        "a line no provider answers declines"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+    clear_the_line(&mut terminal);
+
+    // `SLE`: the recorded line lists (a ci prefix) and inserts nothing.
+    type_at_prompt(&mut terminal, "SLE");
+    assert!(!terminal.menu_toggle(), "a line no row extends declines");
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+    clear_the_line(&mut terminal);
+
+    // The recorded line itself: equal, nothing left to insert.
+    type_at_prompt(&mut terminal, "sleep 30");
+    assert!(!terminal.menu_toggle(), "a line a row only equals declines");
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+    clear_the_line(&mut terminal);
+
+    // The bare prompt.
+    assert!(!terminal.menu_toggle(), "the bare prompt declines");
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+}
+
+#[test]
+fn menu_toggle_declines_while_the_pane_is_unfocused_or_the_menu_key_is_off() {
+    // The decline behind a closed gate: the same `sle` that opens
+    // declines unfocused, and declines once the settings flip's live
+    // route (`set_config`) turns the menu's key off. Each gate gets
+    // its own control, so a decline is its gate's and not the one
+    // before it.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    type_at_prompt(&mut terminal, "sle");
+
+    assert!(
+        terminal.menu_toggle(),
+        "the control: the recorded line opens"
+    );
+    terminal.menu_close();
+
+    terminal.set_focused(false);
+    assert!(
+        !terminal.menu_toggle(),
+        "an unfocused pane declines the qualifying line"
+    );
+    assert!(!terminal.menu_is_open(), "the decline opens nothing");
+
+    terminal.set_focused(true);
+    assert!(
+        terminal.menu_toggle(),
+        "the control: the refocused pane opens the line again"
+    );
+    terminal.menu_close();
+
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: InputMode::Rich,
+            autosuggestions_menu_enabled: false,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    assert!(
+        !terminal.menu_toggle(),
         "the menu's key off declines the qualifying line"
     );
     assert!(!terminal.menu_is_open(), "the decline opens nothing");
@@ -5976,19 +6384,23 @@ fn row_labels(terminal: &Terminal) -> Vec<String> {
         .collect()
 }
 
-/// The two-row fill under either popup setting: `slee` over
-/// `sleep 30` and `sleep 15` fills `p `, the rows answer `sleep `
-/// before the echo lands, and the echo's update leaves them.
+/// The two-row fill under either popup setting: one Tab over `slee`
+/// (the menu showing or closed) types `p ` at once, the rows answer
+/// `sleep ` before the echo lands, and the echo's update leaves them.
 fn assert_the_two_row_fill(menu_auto: bool) {
     let mut terminal = overlay_terminal(menu_auto);
     record_command(&mut terminal, "sleep 30");
     record_command(&mut terminal, "sleep 15");
     type_at_prompt(&mut terminal, "slee");
-    if !menu_auto {
-        assert!(terminal.menu_open(), "Tab's opener opens");
-    }
-    assert!(terminal.menu_is_open(), "the menu shows before the fill");
-    terminal.menu_tab();
+    assert_eq!(
+        terminal.menu_is_open(),
+        menu_auto,
+        "the pin's own stage: the popup shows the menu, Tab-only leaves it closed"
+    );
+    assert!(
+        terminal.menu_tab(),
+        "one Tab types the shared letters, the menu showing or closed"
+    );
     let filled = row_labels(&terminal);
     let mut sorted = filled.clone();
     sorted.sort();
@@ -6032,17 +6444,27 @@ fn a_tab_fill_writes_the_extension_with_the_popup_off() {
     assert_the_two_row_fill(false);
 }
 
-#[test]
-fn a_lone_row_fill_writes_the_extension_and_closes() {
-    // One row standing closes the menu (the fill completed the
-    // line's only candidate), and the echo's update never re-opens
-    // it.
-    let mut terminal = overlay_terminal(true);
+/// One Tab over a lone row under either popup setting completes the
+/// word and gains the insert's trailing space (bash's own rule for a
+/// finished word, the owner's 2026-11-29 ruling), no list is left to
+/// show, and the echo's update never re-opens one.
+fn assert_a_lone_row_completes_with_a_space(menu_auto: bool) {
+    let mut terminal = overlay_terminal(menu_auto);
     record_command(&mut terminal, "sleep 30");
-    type_at_prompt(&mut terminal, "slee");
-    assert!(terminal.menu_is_open(), "the single row pops");
-    terminal.menu_tab();
-    assert!(!terminal.menu_is_open(), "one row standing closes the menu");
+    type_at_prompt(&mut terminal, "sleep 3");
+    assert_eq!(
+        terminal.menu_is_open(),
+        menu_auto,
+        "the pin's own stage: the popup shows the lone row, Tab-only leaves the menu closed"
+    );
+    assert!(
+        terminal.menu_tab(),
+        "one Tab completes the word, the menu showing or closed"
+    );
+    assert!(
+        !terminal.menu_is_open(),
+        "one row standing closes the menu, and Tab-only never opened it"
+    );
     poll_update_until(
         &mut terminal,
         |t| prompt_line(t) == "$ sleep 30",
@@ -6050,14 +6472,24 @@ fn a_lone_row_fill_writes_the_extension_and_closes() {
     );
     assert_eq!(
         cursor_column(&terminal),
-        "$ sleep 30".len(),
-        "the fill wrote exactly the extension"
+        "$ sleep 30 ".len(),
+        "the fill wrote the extension and the finished word's space: the cursor stands one past it"
     );
     terminal.update();
     assert!(
         !terminal.menu_is_open(),
         "the echo's update does not re-open the closed menu"
     );
+}
+
+#[test]
+fn a_lone_row_tab_completes_the_word_with_a_space() {
+    assert_a_lone_row_completes_with_a_space(true);
+}
+
+#[test]
+fn a_lone_row_tab_completes_the_word_with_a_space_with_the_popup_off() {
+    assert_a_lone_row_completes_with_a_space(false);
 }
 
 #[test]
@@ -6072,7 +6504,10 @@ fn a_spent_echo_never_swallows_a_later_keystroke() {
     let mut terminal = overlay_terminal(false);
     record_command(&mut terminal, "sleep 30");
     type_at_prompt(&mut terminal, "slee");
-    assert!(terminal.menu_open(), "Tab's opener opens");
+    assert!(
+        terminal.menu_open(),
+        "the opener opens the menu over the rows"
+    );
     terminal.menu_press(suggest::MenuKey::Accept);
     poll_update_until(
         &mut terminal,
@@ -6108,18 +6543,34 @@ fn a_spent_echo_never_swallows_a_later_keystroke() {
 // --- the overlay lane: every showing menu follows the line, and the
 // --- gates' close (suggest-overlay SO-4) ---
 
-/// A Tab-opened menu follows the typed line under either popup
-/// setting: its rows answer each typed change with no floor, and it
-/// closes when no row has anything left to insert.
-fn assert_a_tab_opened_menu_follows_the_line(menu_auto: bool) {
+/// A menu a Tab fill leaves standing follows the typed line under
+/// either popup setting: its rows answer each typed change with no
+/// floor, and it closes when no row has anything left to insert.
+fn assert_a_tab_filled_menu_follows_the_line(menu_auto: bool) {
     let mut terminal = overlay_terminal(menu_auto);
     record_two_sleeps(&mut terminal);
-    // One character: the popup's floor keeps the menu closed, so Tab
-    // is the opener here under either setting.
+    // One character: the popup's floor keeps the menu closed, so the
+    // Tab fill is what stands the list up here under either setting
+    // — `s` over both commands types `leep ` at once.
     type_at_prompt(&mut terminal, "s");
-    assert!(terminal.menu_open(), "Tab's opener opens");
-    assert_eq!(row_labels(&terminal).len(), 2, "both rows answer `s`");
-    type_at_prompt(&mut terminal, "leep 3");
+    assert!(
+        terminal.menu_tab(),
+        "one Tab types the shared letters and leaves the list standing"
+    );
+    assert_eq!(
+        row_labels(&terminal).len(),
+        2,
+        "both rows answer the extended segment"
+    );
+    // The fill's echo lands before the next keystroke, the way a hand
+    // types: its update spends the echo one-shot without re-collecting
+    // (the rows were collected over the extended line already).
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t) == "$ sleep",
+        "the fill's echo lands",
+    );
+    type_at_prompt(&mut terminal, "3");
     assert_eq!(
         row_labels(&terminal),
         vec!["sleep 30".to_string()],
@@ -6129,18 +6580,107 @@ fn assert_a_tab_opened_menu_follows_the_line(menu_auto: bool) {
     type_at_prompt(&mut terminal, "0");
     assert!(
         !terminal.menu_is_open(),
-        "nothing left to insert closes the Tab-opened menu"
+        "nothing left to insert closes the Tab-filled menu"
     );
 }
 
 #[test]
-fn a_tab_opened_menu_follows_the_line_while_typing() {
-    assert_a_tab_opened_menu_follows_the_line(true);
+fn a_tab_filled_menu_follows_the_line_while_typing() {
+    assert_a_tab_filled_menu_follows_the_line(true);
 }
 
 #[test]
-fn a_tab_opened_menu_follows_the_line_with_the_popup_off() {
-    assert_a_tab_opened_menu_follows_the_line(false);
+fn a_tab_filled_menu_follows_the_line_with_the_popup_off() {
+    assert_a_tab_filled_menu_follows_the_line(false);
+}
+
+#[test]
+fn a_tab_with_nothing_to_type_is_the_shells_and_the_menu_stays_closed() {
+    // The other half of the owner's 2026-11-29 ruling: a Tab that
+    // cannot type anything is the shell's own, never a dead press
+    // spent opening a list or stepping its highlight. Closed: a loose
+    // match, a line a row only equals, a line nothing answers. Open:
+    // rows that share no next letter close the list and write
+    // nothing, so the shell's own completion can answer underneath.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    for line in ["SLE", "sleep 30", "zzz"] {
+        type_at_prompt(&mut terminal, line);
+        let column = cursor_column(&terminal);
+        assert!(
+            !terminal.menu_tab(),
+            "{line}: no row extends the line, the press is the shell's"
+        );
+        assert!(!terminal.menu_is_open(), "{line}: nothing opened");
+        terminal.update();
+        assert_eq!(
+            cursor_column(&terminal),
+            column,
+            "{line}: nothing was written"
+        );
+        clear_the_line(&mut terminal);
+    }
+
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    record_command(&mut terminal, "sleep 35");
+    type_at_prompt(&mut terminal, "slee");
+    assert!(terminal.menu_tab(), "the shared letters type at once");
+    poll_update_until(
+        &mut terminal,
+        |t| prompt_line(t) == "$ sleep 3",
+        "the fill's echo lands",
+    );
+    assert!(
+        terminal.menu_is_open(),
+        "two rows stand over the filled line"
+    );
+    let column = cursor_column(&terminal);
+    assert!(
+        !terminal.menu_tab(),
+        "rows sharing no next letter: the press is the shell's"
+    );
+    assert!(
+        !terminal.menu_is_open(),
+        "the list closes, so the shell's own completion can answer"
+    );
+    terminal.update();
+    assert_eq!(cursor_column(&terminal), column, "nothing was written");
+}
+
+#[test]
+fn a_tab_types_nothing_while_the_pane_is_unfocused_or_the_menu_key_is_off() {
+    // The closed-menu Tab rides the opener's gates: either one closed
+    // leaves the press to the shell, with nothing written.
+    let mut terminal = overlay_terminal(false);
+    record_command(&mut terminal, "sleep 30");
+    record_command(&mut terminal, "sleep 15");
+    type_at_prompt(&mut terminal, "slee");
+    let column = cursor_column(&terminal);
+
+    terminal.set_focused(false);
+    assert!(
+        !terminal.menu_tab(),
+        "an unfocused pane leaves the press to the shell"
+    );
+    terminal.set_focused(true);
+
+    terminal.set_config(
+        &TerminalOptions {
+            input_mode: InputMode::Rich,
+            autosuggestions_menu_enabled: false,
+            ..isolated_options()
+        },
+        &Colors::default(),
+    );
+    assert!(
+        !terminal.menu_tab(),
+        "the menu's key off leaves the press to the shell"
+    );
+
+    terminal.update();
+    assert_eq!(cursor_column(&terminal), column, "nothing was written");
+    assert!(!terminal.menu_is_open());
 }
 
 #[test]
@@ -6201,7 +6741,10 @@ fn in_native_a_tab_opened_menu_keeps_its_frozen_rows_and_the_gates_never_close_i
     let mut terminal = lane_terminal(InputMode::Native, false);
     record_two_sleeps(&mut terminal);
     type_at_prompt(&mut terminal, "s");
-    assert!(terminal.menu_open(), "Tab's opener opens");
+    assert!(
+        terminal.menu_open(),
+        "the opener opens the menu over the rows"
+    );
     let opened = row_labels(&terminal);
     type_at_prompt(&mut terminal, "leep 3");
     assert_eq!(
@@ -6265,7 +6808,7 @@ fn a_tab_fill_completes_a_path_token_from_the_listing() {
         vec!["Documents/".to_string()],
         "the pin's own stage: the path row is the menu's"
     );
-    terminal.menu_tab();
+    assert!(terminal.menu_tab(), "one Tab completes the lone path row");
     assert!(!terminal.menu_is_open(), "one row standing closes the menu");
     let filled = format!("$ cd {prefix}/Documents/");
     poll_update_until(

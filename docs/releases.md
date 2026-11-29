@@ -4,7 +4,18 @@ What each tagged release changed, newest first - a curated, linkable summary; th
 
 ## Next (unreleased)
 
-- **Rich input** — suggestions over your shell's own line behind `input_mode`, **default `native`**: the default build keeps the bare shell exactly (every keystroke to the PTY, nothing suggested), while `input_mode = "rich"` leaves the line the shell's and draws two overlays over the prompt row at a live prompt — a ghost for the rest of the command (Right accepts it whole, Alt+Right one word) and a completion menu that opens as you type from two characters and on Tab (Up/Down and Shift+Tab navigate, Tab fills the longest common prefix or cycles, Enter completes and a second Enter runs), laid out from the character cell: two-line rows, the type badge at the panel's right edge, about 560 px wide, at most eight rows and never past half the pane. The shell's editing, history, and key bindings stay yours ([rich input](rich-input.md), [configuration](configuration.md#auto-complete)).
+- **Rich input** — suggestions over your shell's own line behind `input_mode`, **default `native`**: the default build keeps the bare shell exactly (every keystroke to the PTY, nothing suggested), while `input_mode = "rich"` leaves the line the shell's and draws two overlays over the prompt row at a live prompt — a ghost for the rest of the command (Right accepts it whole, Alt+Right one word, Escape clears it until the line changes) and a completion menu that appears as you type from two characters, on `Ctrl+Space`, and after a Tab types letters - Tab types the letters every matching row shares on the first press, the ones bash's own Tab would, and is the shell's own key whenever it has nothing to type, so it never fights the shell's completion (Up/Down and Shift+Tab navigate, Enter completes and a second Enter runs, Ctrl+Space shows the list and hides it again, Escape closes it), laid out from the character cell: two-line rows, the type badge at the panel's right edge (a folder's row reads folder, a file's file), about 560 px wide, at most eight rows and never past half the pane. A prompt that changes while nothing runs (`cd`) is read again at its next prompt on an integrated shell, and the ghost for git branch, tag and changed-file names shows only the letters every match shares. A tab left before the drop-down was hidden suggests again on return, after the next summon - it had stayed silent for the rest of the run, whatever had run on it. The shell's editing, history, and key bindings stay yours ([rich input](rich-input.md), [configuration](configuration.md#auto-complete)).
+
+- **Setup wizard** - the first-run guide is a wizard: one window asks
+each setup question once, a page at a time, with a step indicator,
+Back, Skip, and a final page. On GNOME the wizard carries the Shell
+extension's question as its second page (**Turn on** or **Skip**),
+replacing the separate ask window. A suggestions page turns on rich
+input in one press; the default stays `native`. The summon page gains
+**I've set the key** on every desktop and shows its confirmation
+inline; "Don't ask again" is gone, because any answer, Skip included,
+settles a page for good, and closing the window answers nothing.
+Settings gains **Run setup again** on the Advanced page.
 
 ## v0.5.0 (2026-11-12)
 

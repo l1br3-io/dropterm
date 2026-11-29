@@ -31,23 +31,30 @@ path = "src/lib.rs"
 # Kit pass's recommendation): published crates, never a zed git pin —
 # gpui-pre exact at 0.3.12 (the crates.io snapshot of zed
 # d2a4fb6ded7c470be25d1541281da3882495b65b, the rev the spike ran its
-# checks on), default features off, wayland + font-kit only — exactly
-# the set the Kit itself consumes. GPUI's x11/macOS features are
-# Phase 4–5's call and never enter here. gpui-pre-platform rides the
-# same exact version, and ITS features are the consumer-side switches
-# the backends actually read: `wayland` enters the Linux crate's
-# wayland backend, `font-kit` enters the mac crate's CoreText text
-# system. Each is a target-gated no-op on the other OS (the platform
-# crate's `font-kit = ["gpui_macos/font-kit"]` resolves against a
-# macos-only dependency). The `font-kit` half was missing until
-# macos-parity mpar-6: without it MacPlatform builds NoopTextSystem —
-# gpui-pre's own `font-kit` feature is an empty marker on the gpui
-# line, so enabling it there arms nothing — and the mac app booted
-# with zero fonts held, every family "not held", and no glyph ever
-# rasterized (the owner's first mac walk; gpui's construction-time
-# log::warn! is swallowed because no logger is initialized).
-gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["wayland", "font-kit"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "font-kit"] }
+# checks on), default features off. The feature set is ruling S3's
+# (2026-11-27) over that ruling's "wayland only": wayland and x11
+# both, so the one binary carries both Linux backends and the
+# session's environment picks one at run time (GPUI's select_backend
+# reads WAYLAND_DISPLAY, then DISPLAY; the startup dispatch reads them
+# the same way). font-kit stays, the Kit's own set. The switch that
+# compiles the X11 backend is the platform crate's `x11`
+# (`gpui_linux/x11`); the `gpui` crate's own `x11` is only
+# `scap?/x11`, empty without screen capture. The macOS and Windows
+# features stay out. gpui-pre-platform rides the same exact version;
+# its feature words are the consumer-side switches the backends
+# actually read: `wayland` and `x11` enter the Linux crate's backends,
+# `font-kit` enters the mac crate's CoreText text system. Each is a
+# target-gated no-op on the other OS (the platform crate's
+# `font-kit = ["gpui_macos/font-kit"]` resolves against a macos-only
+# dependency). The `font-kit` half was missing until macos-parity
+# mpar-6: without it MacPlatform builds NoopTextSystem — gpui-pre's
+# own `font-kit` feature is an empty marker on the gpui line, so
+# enabling it there arms nothing — and the mac app booted with zero
+# fonts held, every family "not held", and no glyph ever rasterized
+# (the owner's first mac walk; gpui's construction-time log::warn! is
+# swallowed because no logger is initialized).
+gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11", "font-kit"] }
 
 # The Kit (plan item 7's adoption, kit-pass C2b/C3): gpui-component
 # exact at 0.9.1, component-only — default features off, never the

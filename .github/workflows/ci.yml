@@ -43,6 +43,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libfontconfig-dev \
+            libxcb1-dev libxkbcommon-x11-dev \
             libfreetype-dev libexpat1-dev pkg-config
 
       # 24.04's apt `just` (1.14) predates the justfile's `set quiet`.
@@ -85,6 +86,15 @@ jobs:
 
       - name: Docs links
         run: just docs-check
+
+      # The GNOME Shell extension's gate: the same `just ext-check` the
+      # local gate runs. It is the one gate that needs Node, which the
+      # runner image ships. `npm ci` installs the one pinned dev tool
+      # from its committed lockfile, with scripts blocked.
+      - name: Extension gate (lint, format, tests)
+        run: |
+          (cd gnome-extension && npm ci --ignore-scripts --no-audit --no-fund)
+          just ext-check
 
       - name: Build (release)
         run: just build-release

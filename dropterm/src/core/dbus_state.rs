@@ -3,7 +3,8 @@
 //! Queryable `DropTerm` state over D-Bus, plus the activation
 //! interface a second launch forwards through.
 //!
-//! Serves the read-only `Visible` and `TabCount` properties on the
+//! Serves the read-only `Visible`, `TabCount`, `Edge`, `HAlign`, and
+//! `SlideAnimationEnabled` properties on the
 //! `io.github.l1br3_io.dropterm.V1` interface, and the
 //! `org.freedesktop.DbusActivation` members a second launch calls, at
 //! the bus name and object path the app owns itself (the
@@ -25,6 +26,8 @@ use std::sync::{Arc, Mutex};
 
 use zbus::{interface, proxy};
 
+use crate::core::config::{DropTermConfig, Edge, HAlign};
+
 /// Bus name the running instance owns (libcosmic single-instance heritage) —
 /// this build's identity; core's [`crate::core::APP_ID`] is the single
 /// source of truth.
@@ -42,6 +45,65 @@ pub const OBJECT_PATH: &str = "/io/github/l1br3_io/dropterm/Dev";
 /// The V1 state interface name.
 pub const INTERFACE: &str = "io.github.l1br3_io.dropterm.V1";
 
+/// What the GNOME Shell companion places the terminal window by, and
+/// slides it by: the two geometry keys that mean something for a
+/// toplevel's corner, and the slide toggle. The words on the wire are
+/// the config's own serde words, so the extension needs no second
+/// vocabulary to keep in step with the configuration file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement {
+    pub edge: Edge,
+    pub h_align: HAlign,
+    /// The config's `slide_animation_enabled`.
+    pub slide_animation: bool,
+}
+
+impl Default for Placement {
+    /// The configuration's defaults. This value seeds the served state
+    /// and stands in for a poisoned lock, so it has to agree with what
+    /// a published config would write: a derived `Default` would read
+    /// `false` for the toggle, and every boot would mirror one spurious
+    /// flip of `SlideAnimationEnabled`.
+    fn default() -> Self {
+        Self {
+            edge: Edge::default(),
+            h_align: HAlign::default(),
+            slide_animation: DropTermConfig::default().slide_animation_enabled,
+        }
+    }
+}
+
+impl Placement {
+    /// The placement a config asks for.
+    pub fn from_config(config: &DropTermConfig) -> Self {
+        Self {
+            edge: config.edge,
+            h_align: config.h_align,
+            slide_animation: config.slide_animation_enabled,
+        }
+    }
+
+    /// `Edge` as the wire carries it. The match is exhaustive, so a
+    /// new config variant cannot reach the wire without a word here;
+    /// a test holds every word to the config's serde word.
+    pub fn edge_word(self) -> &'static str {
+        match self.edge {
+            Edge::Top => "Top",
+            Edge::Bottom => "Bottom",
+        }
+    }
+
+    /// `HAlign` as the wire carries it (the rules of
+    /// [`Self::edge_word`] hold here too).
+    pub fn h_align_word(self) -> &'static str {
+        match self.h_align {
+            HAlign::Left => "Left",
+            HAlign::Center => "Center",
+            HAlign::Right => "Right",
+        }
+    }
+}
+
 /// State snapshot served on the V1 interface. Derived, never
 /// authoritative: `DropTerm`'s own fields remain the single source of
 /// truth; the app updates the shared copy and signals the change.
@@ -49,6 +111,9 @@ pub const INTERFACE: &str = "io.github.l1br3_io.dropterm.V1";
 pub struct State {
     pub visible: bool,
     pub tab_count: u32,
+    /// The config's placement, which the shell publishes at boot and
+    /// again at every config echo.
+    pub placement: Placement,
 }
 
 /// The surface lifecycle phases `Visible` derives from — the app's
@@ -70,28 +135,47 @@ pub(crate) fn surface_visible(phase: SurfacePhase) -> bool {
     matches!(phase, SurfacePhase::Measuring | SurfacePhase::Shown)
 }
 
-/// Derives the served snapshot from the surface phase and the
-/// open-tab count — the app supplies its own fields, keeping this
-/// module free of app types.
-pub fn derive(phase: SurfacePhase, tab_count: u32) -> State {
+/// Derives the served snapshot from the surface phase, the open-tab
+/// count, and the placement — the app supplies its own fields,
+/// keeping this module free of app types.
+pub fn derive(phase: SurfacePhase, tab_count: u32, placement: Placement) -> State {
     State {
         visible: surface_visible(phase),
         tab_count,
+        placement,
     }
 }
 
 /// Which V1 properties differ between two snapshots: only these earn
 /// a `PropertiesChanged` emission, so a no-op message emits nothing.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per served property, each with its own PropertiesChanged helper: a set of independent changes, not a state"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Changed {
     pub visible: bool,
     pub tab_count: bool,
+    pub edge: bool,
+    pub h_align: bool,
+    pub slide_animation: bool,
+}
+
+impl Changed {
+    /// Whether not one property differs: the mirror emits nothing for
+    /// such a poll.
+    pub fn is_empty(self) -> bool {
+        !(self.visible || self.tab_count || self.edge || self.h_align || self.slide_animation)
+    }
 }
 
 pub fn changed(old: State, new: State) -> Changed {
     Changed {
         visible: old.visible != new.visible,
         tab_count: old.tab_count != new.tab_count,
+        edge: old.placement.edge != new.placement.edge,
+        h_align: old.placement.h_align != new.placement.h_align,
+        slide_animation: old.placement.slide_animation != new.placement.slide_animation,
     }
 }
 
@@ -145,6 +229,28 @@ impl V1 {
     fn tab_count(&self) -> u32 {
         self.snapshot().tab_count
     }
+
+    /// Read-only: the edge the surface is anchored at, as the
+    /// config's own word (`Top` or `Bottom`).
+    #[zbus(property)]
+    fn edge(&self) -> &'static str {
+        self.snapshot().placement.edge_word()
+    }
+
+    /// Read-only: horizontal placement within the output, as the
+    /// config's own word (`Left`, `Center`, or `Right`).
+    #[zbus(property)]
+    fn h_align(&self) -> &'static str {
+        self.snapshot().placement.h_align_word()
+    }
+
+    /// Read-only: whether show and hide animate with the slide, the
+    /// config's `slide_animation_enabled`. The GNOME Shell companion
+    /// slides the terminal window by it, or skips its slide.
+    #[zbus(property)]
+    fn slide_animation_enabled(&self) -> bool {
+        self.snapshot().placement.slide_animation
+    }
 }
 
 /// Client side of the V1 interface, generated from the same contract.
@@ -160,6 +266,15 @@ pub trait V1Interface {
 
     #[zbus(property)]
     fn tab_count(&self) -> zbus::Result<u32>;
+
+    #[zbus(property)]
+    fn edge(&self) -> zbus::Result<String>;
+
+    #[zbus(property)]
+    fn h_align(&self) -> zbus::Result<String>;
+
+    #[zbus(property)]
+    fn slide_animation_enabled(&self) -> zbus::Result<bool>;
 }
 
 /// What a second launch forwarded to the running instance, decoded
@@ -328,18 +443,108 @@ mod tests {
     #[test]
     fn derive_maps_phase_and_tab_count_into_a_snapshot() {
         assert_eq!(
-            derive(SurfacePhase::Shown, 3),
+            derive(SurfacePhase::Shown, 3, Placement::default()),
             State {
+                placement: Placement::default(),
                 visible: true,
                 tab_count: 3
             }
         );
         assert_eq!(
-            derive(SurfacePhase::Hiding, 0),
+            derive(SurfacePhase::Hiding, 0, Placement::default()),
             State {
+                placement: Placement::default(),
                 visible: false,
                 tab_count: 0
             }
+        );
+    }
+
+    #[test]
+    fn derive_carries_the_placement_it_is_given() {
+        let placement = Placement {
+            edge: Edge::Bottom,
+            h_align: HAlign::Right,
+            slide_animation: false,
+        };
+
+        assert_eq!(
+            derive(SurfacePhase::Shown, 3, placement).placement,
+            placement
+        );
+    }
+
+    #[test]
+    fn every_edge_word_is_the_configs_own_serde_word() {
+        for (edge, word) in [(Edge::Top, "Top"), (Edge::Bottom, "Bottom")] {
+            let served = Placement {
+                edge,
+                ..Placement::default()
+            }
+            .edge_word();
+
+            assert_eq!(served, word);
+            assert_eq!(
+                serde_json::to_string(&edge).expect("an edge serializes"),
+                format!("\"{word}\"")
+            );
+        }
+    }
+
+    #[test]
+    fn every_h_align_word_is_the_configs_own_serde_word() {
+        for (h_align, word) in [
+            (HAlign::Left, "Left"),
+            (HAlign::Center, "Center"),
+            (HAlign::Right, "Right"),
+        ] {
+            let served = Placement {
+                h_align,
+                ..Placement::default()
+            }
+            .h_align_word();
+
+            assert_eq!(served, word);
+            assert_eq!(
+                serde_json::to_string(&h_align).expect("an alignment serializes"),
+                format!("\"{word}\"")
+            );
+        }
+    }
+
+    #[test]
+    fn placement_from_config_reads_the_two_geometry_keys_and_the_slide_toggle() {
+        let config = DropTermConfig {
+            edge: Edge::Bottom,
+            h_align: HAlign::Left,
+            slide_animation_enabled: false,
+            ..DropTermConfig::default()
+        };
+
+        assert_eq!(
+            Placement::from_config(&config),
+            Placement {
+                edge: Edge::Bottom,
+                h_align: HAlign::Left,
+                slide_animation: false,
+            }
+        );
+        assert_eq!(
+            Placement::from_config(&DropTermConfig::default()),
+            Placement::default()
+        );
+    }
+
+    #[test]
+    fn the_default_placement_matches_the_configurations_slide() {
+        // The default is hand-written, not derived, and it reads the
+        // configuration's default (`033d0d2` ships the slide off): this
+        // seed of the served state has to agree with what a published
+        // config would write, or every boot would mirror one spurious
+        // flip of `SlideAnimationEnabled`.
+        assert_eq!(
+            Placement::default().slide_animation,
+            DropTermConfig::default().slide_animation_enabled
         );
     }
 
@@ -348,10 +553,94 @@ mod tests {
         let state = State {
             visible: true,
             tab_count: 2,
+            placement: Placement {
+                edge: Edge::Bottom,
+                h_align: HAlign::Left,
+                slide_animation: false,
+            },
         };
         let diff = changed(state, state);
         assert!(!diff.visible);
         assert!(!diff.tab_count);
+        assert!(!diff.edge);
+        assert!(!diff.h_align);
+        assert!(!diff.slide_animation);
+        assert!(diff.is_empty());
+    }
+
+    #[test]
+    fn a_slide_toggle_flip_changes_the_slide_flag_alone() {
+        let old = State {
+            visible: true,
+            tab_count: 2,
+            placement: Placement::default(),
+        };
+        // The default ships off (`033d0d2`), so the flip runs toward
+        // the slide.
+        let flip = changed(
+            old,
+            State {
+                placement: Placement {
+                    slide_animation: true,
+                    ..old.placement
+                },
+                ..old
+            },
+        );
+
+        assert!(flip.slide_animation);
+        assert!(!flip.edge);
+        assert!(!flip.h_align);
+        assert!(!flip.visible);
+        assert!(!flip.tab_count);
+    }
+
+    #[test]
+    fn an_edge_flip_changes_edge_alone() {
+        let old = State {
+            visible: true,
+            tab_count: 2,
+            placement: Placement::default(),
+        };
+        let flip = changed(
+            old,
+            State {
+                placement: Placement {
+                    edge: Edge::Bottom,
+                    ..old.placement
+                },
+                ..old
+            },
+        );
+
+        assert!(flip.edge);
+        assert!(!flip.h_align);
+        assert!(!flip.visible);
+        assert!(!flip.tab_count);
+    }
+
+    #[test]
+    fn an_h_align_flip_changes_h_align_alone() {
+        let old = State {
+            visible: true,
+            tab_count: 2,
+            placement: Placement::default(),
+        };
+        let flip = changed(
+            old,
+            State {
+                placement: Placement {
+                    h_align: HAlign::Left,
+                    ..old.placement
+                },
+                ..old
+            },
+        );
+
+        assert!(flip.h_align);
+        assert!(!flip.edge);
+        assert!(!flip.visible);
+        assert!(!flip.tab_count);
     }
 
     #[test]
@@ -359,34 +648,44 @@ mod tests {
         let old = State {
             visible: false,
             tab_count: 1,
+            placement: Placement::default(),
         };
         let flip = changed(
             old,
             State {
                 visible: true,
                 tab_count: 1,
+                placement: old.placement,
             },
         );
         assert!(flip.visible);
         assert!(!flip.tab_count);
+        assert!(!flip.edge);
+        assert!(!flip.h_align);
         let tabs = changed(
             old,
             State {
                 visible: false,
                 tab_count: 4,
+                placement: old.placement,
             },
         );
         assert!(!tabs.visible);
         assert!(tabs.tab_count);
+        assert!(!tabs.edge);
+        assert!(!tabs.h_align);
         let both = changed(
             old,
             State {
                 visible: true,
                 tab_count: 4,
+                placement: old.placement,
             },
         );
         assert!(both.visible);
         assert!(both.tab_count);
+        assert!(!both.edge);
+        assert!(!both.h_align);
     }
 
     #[test]
@@ -504,6 +803,11 @@ mod tests {
                 let state = Arc::new(Mutex::new(State {
                     visible: false,
                     tab_count: 3,
+                    placement: Placement {
+                        edge: Edge::Bottom,
+                        h_align: HAlign::Left,
+                        slide_animation: false,
+                    },
                 }));
                 let (_server, client) = p2p_pair(state).await;
 
@@ -512,6 +816,9 @@ mod tests {
                     .expect("proxy");
                 assert_eq!(proxy.visible().await, Ok(false));
                 assert_eq!(proxy.tab_count().await, Ok(3));
+                assert_eq!(proxy.edge().await, Ok("Bottom".to_string()));
+                assert_eq!(proxy.h_align().await, Ok("Left".to_string()));
+                assert_eq!(proxy.slide_animation_enabled().await, Ok(false));
             })
             .await
             .expect("wire test timed out");
@@ -525,6 +832,7 @@ mod tests {
                 let state = Arc::new(Mutex::new(State {
                     visible: false,
                     tab_count: 1,
+                    placement: Placement::default(),
                 }));
                 let (server, client) = p2p_pair(state.clone()).await;
 
@@ -540,6 +848,9 @@ mod tests {
                     .expect("proxy");
                 assert_eq!(proxy.visible().await, Ok(false));
                 assert_eq!(proxy.tab_count().await, Ok(1));
+                assert_eq!(proxy.edge().await, Ok("Top".to_string()));
+                assert_eq!(proxy.h_align().await, Ok("Center".to_string()));
+                assert_eq!(proxy.slide_animation_enabled().await, Ok(false));
 
                 // Signals are taken from the connection's raw message
                 // stream, consumed from a spawned task: a p2p peer
@@ -549,7 +860,7 @@ mod tests {
                 // task. The V1 identity is asserted from each signal's
                 // interface-name body argument, which is what a real
                 // bus consumer matches on.
-                let (signal_tx, mut signals) = tokio::sync::mpsc::channel(2);
+                let (signal_tx, mut signals) = tokio::sync::mpsc::channel(5);
                 let wire = client.clone();
                 tokio::spawn(async move {
                     let mut stream = zbus::MessageStream::from(wire);
@@ -585,6 +896,13 @@ mod tests {
                     let mut state = state.lock().expect("state lock");
                     state.visible = true;
                     state.tab_count = 2;
+                    // The default ships off (`033d0d2`), so the flip
+                    // runs toward the slide.
+                    state.placement = Placement {
+                        edge: Edge::Bottom,
+                        h_align: HAlign::Left,
+                        slide_animation: true,
+                    };
                 }
 
                 let iface_ref = server
@@ -605,13 +923,30 @@ mod tests {
                         .tab_count_changed(iface_ref.signal_emitter())
                         .await
                         .expect("emit tab count changed");
+                    iface
+                        .edge_changed(iface_ref.signal_emitter())
+                        .await
+                        .expect("emit edge changed");
+                    iface
+                        .h_align_changed(iface_ref.signal_emitter())
+                        .await
+                        .expect("emit h_align changed");
+                    iface
+                        .slide_animation_enabled_changed(iface_ref.signal_emitter())
+                        .await
+                        .expect("emit slide animation changed");
                 }
 
-                // Both emits arrive as PropertiesChanged on the V1
-                // interface, each carrying the getter's new value.
+                // Every emit arrives as PropertiesChanged on the V1
+                // interface, carrying its own property's new value and
+                // no other: a placement edit leaves the state
+                // properties out of its signal, and the reverse.
                 let mut saw_visible = false;
                 let mut saw_tab_count = false;
-                while !(saw_visible && saw_tab_count) {
+                let mut saw_edge = false;
+                let mut saw_h_align = false;
+                let mut saw_slide = false;
+                while !(saw_visible && saw_tab_count && saw_edge && saw_h_align && saw_slide) {
                     let (iface_name, changed) = signals
                         .recv()
                         .await
@@ -628,6 +963,21 @@ mod tests {
                                 saw_tab_count = true;
                                 assert_eq!(u32::try_from(value).expect("u32 value"), 2);
                             }
+                            "Edge" => {
+                                saw_edge = true;
+                                assert_eq!(
+                                    String::try_from(value).expect("string value"),
+                                    "Bottom"
+                                );
+                            }
+                            "HAlign" => {
+                                saw_h_align = true;
+                                assert_eq!(String::try_from(value).expect("string value"), "Left");
+                            }
+                            "SlideAnimationEnabled" => {
+                                saw_slide = true;
+                                assert!(bool::try_from(value).expect("bool value"));
+                            }
                             other => panic!("unexpected property {other} changed"),
                         }
                     }
@@ -637,6 +987,9 @@ mod tests {
                 // new values.
                 assert_eq!(proxy.visible().await, Ok(true));
                 assert_eq!(proxy.tab_count().await, Ok(2));
+                assert_eq!(proxy.edge().await, Ok("Bottom".to_string()));
+                assert_eq!(proxy.h_align().await, Ok("Left".to_string()));
+                assert_eq!(proxy.slide_animation_enabled().await, Ok(true));
             })
             .await
             .expect("wire test timed out");
@@ -664,6 +1017,7 @@ mod tests {
         let state = Arc::new(Mutex::new(State {
             visible: false,
             tab_count: 0,
+            placement: Placement::default(),
         }));
         let (tx, rx) = tokio::sync::mpsc::channel(FORWARD_CAPACITY);
         let (server, client) = serve_pair(state, Activation::new(tx)).await;
@@ -725,6 +1079,7 @@ mod tests {
                 let state = Arc::new(Mutex::new(State {
                     visible: false,
                     tab_count: 0,
+                    placement: Placement::default(),
                 }));
                 let (tx, rx) = tokio::sync::mpsc::channel(FORWARD_CAPACITY);
                 let (_server, client) = serve_pair(state, Activation::new(tx)).await;
@@ -762,6 +1117,7 @@ mod tests {
                 let state = Arc::new(Mutex::new(State {
                     visible: false,
                     tab_count: 0,
+                    placement: Placement::default(),
                 }));
                 let (tx, mut rx) = tokio::sync::mpsc::channel(FORWARD_CAPACITY);
                 let (_server, client) = serve_pair(state, Activation::new(tx)).await;
@@ -907,6 +1263,7 @@ mod tests {
                 let state = Arc::new(Mutex::new(State {
                     visible: true,
                     tab_count: 2,
+                    placement: Placement::default(),
                 }));
                 let (tx, _rx) = tokio::sync::mpsc::channel(FORWARD_CAPACITY);
                 let (_server, client) = serve_pair(state, Activation::new(tx)).await;
@@ -949,8 +1306,13 @@ mod tests {
                     .find(|(name, _)| *name == "io.github.l1br3_io.dropterm.V1")
                     .expect("V1 served")
                     .1;
-                // V1 is exactly the two read-only properties
-                // --is-visible speaks; it has no methods.
+                // V1 has no methods. Its five properties are all
+                // read-only: the two `--is-visible` speaks, and the
+                // three the GNOME Shell companion places and slides the
+                // terminal window by, which joined the interface
+                // additively and are pinned on their own below. The two
+                // original rows keep their pin whole, so nothing earlier
+                // moved.
                 assert!(
                     methods(v1).is_empty(),
                     "V1 serves no methods: {:?}",
@@ -958,9 +1320,28 @@ mod tests {
                 );
                 let mut props = properties(v1);
                 props.sort_unstable();
+                let mut placement: Vec<_> = props
+                    .iter()
+                    .filter(|(name, _, _)| {
+                        *name == "Edge" || *name == "HAlign" || *name == "SlideAnimationEnabled"
+                    })
+                    .copied()
+                    .collect();
+                props.retain(|(name, _, _)| {
+                    *name != "Edge" && *name != "HAlign" && *name != "SlideAnimationEnabled"
+                });
+                placement.sort_unstable();
                 assert_eq!(
                     props,
                     vec![("TabCount", "u", "read"), ("Visible", "b", "read")]
+                );
+                assert_eq!(
+                    placement,
+                    vec![
+                        ("Edge", "s", "read"),
+                        ("HAlign", "s", "read"),
+                        ("SlideAnimationEnabled", "b", "read")
+                    ]
                 );
 
                 let activation = served
@@ -1018,6 +1399,7 @@ mod tests {
                 let state = Arc::new(Mutex::new(State {
                     visible: true,
                     tab_count: 1,
+                    placement: Placement::default(),
                 }));
                 let (_server, client) = p2p_pair(state).await;
                 let introspectable = zbus::fdo::IntrospectableProxy::builder(&client)

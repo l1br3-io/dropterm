@@ -1,0 +1,14 @@
+{
+    "name": "dropterm-gnome-extension",
+    "private": true,
+    "type": "module",
+    "description": "DropTerm's GNOME Shell companion, with the node tests and the lint gate that hold it",
+    "scripts": {
+        "test": "node --test",
+        "check": "biome check .",
+        "check:write": "biome check --write ."
+    },
+    "devDependencies": {
+        "@biomejs/biome": "2.6.9"
+    }
+}

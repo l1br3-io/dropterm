@@ -209,8 +209,8 @@ struct ShellControl {
 /// environment, the custom map's own-stem toggle chords in their
 /// display form, and whether the writer's own marker entry is
 /// present (the Global row's revert affordance), loaded once at cold
-/// startup. The Global row reads it, the first-run prompt's decision
-/// reads it, and the writer module's commits refresh it.
+/// startup. The Global row reads it, the wizard's boot decision reads
+/// it, and the writer module's commits refresh it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg(target_os = "linux")]
 pub(crate) struct SummonSnapshot {
@@ -738,6 +738,10 @@ impl SettingsWindow {
 impl SettingsWindow {
     /// One row of a section card: the key's label, its description,
     /// and its control.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row builder over every exposed key's control shape, read in key order"
+    )]
     fn control_row(
         &self,
         key: ConfigKey,
@@ -748,16 +752,32 @@ impl SettingsWindow {
         let shell = self.shell.clone();
         let label = key.label();
         let description = drawer_description(key);
+        // The two toggles window mode pins (owner ruling, 2026-11-29):
+        // the switch reads its forced state, is disabled, and its
+        // description carries the why.
+        let pinned = if self.shell.read(cx).is_window_mode() {
+            pinned_toggle(key)
+        } else {
+            None
+        };
+        let description = match (pinned, pinned_note(key)) {
+            (Some(_), Some(note)) => format!("{description} {note}"),
+            _ => description,
+        };
         let control: gpui::AnyElement = match control_kind(key) {
             ControlKind::Toggle => {
-                let checked = toggle_state(key, config);
-                let toggle = Switch::new(key.key_name()).checked(checked).on_click(
-                    move |next: &bool, _window, cx| {
+                let checked = pinned.unwrap_or_else(|| toggle_state(key, config));
+                let toggle = Switch::new(key.key_name())
+                    .checked(checked)
+                    .disabled(pinned.is_some())
+                    .on_click(move |next: &bool, _window, cx| {
+                        if pinned.is_some() {
+                            return;
+                        }
                         if let Some(write) = toggle_write(key, *next) {
                             shell.update(cx, |shell, _| shell.write_settings(&write));
                         }
-                    },
-                );
+                    });
                 h_flex().justify_end().child(toggle).into_any_element()
             }
             ControlKind::Slider => {
@@ -1295,9 +1315,67 @@ impl SettingsWindow {
                 if let Some(section) = page_section(page) {
                     content = content.child(self.section_group(section, &config, window, cx));
                 }
+                if page == SettingsPage::Advanced {
+                    #[cfg(target_os = "linux")]
+                    {
+                        content = content.child(self.setup_card(cx));
+                    }
+                }
             }
         }
         content.into_any_element()
+    }
+
+    /// The Advanced page's Setup card (onboarding-wizard spec; the
+    /// review's ruling: under the section rows, the Plugins page's
+    /// group-card shape). Its one row opens the wizard from its first
+    /// askable page (R11) — every askable page, settled or not, with
+    /// Back, Next, and Close; an answer there settles the page like a
+    /// first-run answer.
+    #[cfg(target_os = "linux")]
+    fn setup_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let shell = self.shell.clone();
+        v_flex()
+            .gap_3()
+            .min_w_0()
+            .child(
+                gpui::div()
+                    .text_size(gpui::px(15.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().popover_foreground)
+                    .child("Setup"),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .overflow_hidden()
+                    .p_3()
+                    .child(row_card(
+                        "First-run setup",
+                        "Opens each setup question again, one page at a time. An answer applies at once."
+                            .to_string(),
+                        gpui::div()
+                            .debug_selector(|| "settings-run-setup-again".to_string())
+                            .child(small_button(
+                                "settings-run-setup-again",
+                                "Run setup again",
+                                move |_, cx| {
+                                    crate::onboarding::open_onboarding(
+                                        cx,
+                                        &shell,
+                                        crate::onboarding::Origin::Replay,
+                                    );
+                                },
+                            ))
+                            .into_any_element(),
+                        cx,
+                    )),
+            )
+            .into_any_element()
     }
 
     /// One section page's content: the section's title over one
@@ -1447,6 +1525,34 @@ const CONTROL_COLUMN_PX: f32 = 208.;
 /// draws: the label and its description in a wrapping left column,
 /// the control in the fixed right column — vertically centered,
 /// mutually truncating, never overflowing the card.
+/// The two toggles window mode pins (owner ruling, 2026-11-29): the
+/// GNOME walk saw no animation, so the slide is not supported there
+/// and `slide_animation_enabled` reads off, while `respect_panel`
+/// reads on — the window is always placed inside the work area, the
+/// panel never covered. The forced checked value; `None` for a
+/// toggle the mode does not pin.
+fn pinned_toggle(key: ConfigKey) -> Option<bool> {
+    match key {
+        ConfigKey::SlideAnimationEnabled => Some(false),
+        ConfigKey::RespectPanel => Some(true),
+        _ => None,
+    }
+}
+
+/// The pinned toggles' one-line why, shown beside the forced state in
+/// window mode. `None` for a key the mode does not pin.
+fn pinned_note(key: ConfigKey) -> Option<&'static str> {
+    match key {
+        ConfigKey::SlideAnimationEnabled => {
+            Some("Not supported in window mode: the slide stays off, show and hide are instant.")
+        }
+        ConfigKey::RespectPanel => Some(
+            "Not supported in window mode: on GNOME the panel is always respected, and on X11 the desktop places the window.",
+        ),
+        _ => None,
+    }
+}
+
 fn row_card(
     label: &str,
     description: String,
@@ -2229,23 +2335,27 @@ impl SettingsWindow {
         if summon.marker {
             group = group.child(self.summon_revert_button());
         }
-        // The re-trigger (summon-onboarding spec): the same step the
-        // cold boot opens, from the settings panel. Closing from this
-        // origin persists nothing. The dropdown leaves first (the
-        // spec assumption 8): the flow's window opens over the
-        // standing Settings window — nothing is left to dismiss, and
-        // a commit or a "Check again" there refreshes the Global
-        // group's chord through the snapshot this window already
-        // reads.
+        // The summon page alone (onboarding-wizard spec, R11):
+        // "Set up the summon key…" opens the wizard's summon page from
+        // the settings panel, with a Close button and no forward
+        // button. Closing from this origin persists nothing. The
+        // dropdown leaves first (the summon-onboarding spec's
+        // assumption 8): the wizard's
+        // window opens over the standing Settings window — nothing is
+        // left to dismiss, and a commit or a "Check again" there
+        // refreshes the Global group's chord through the snapshot
+        // this window already reads.
+        #[cfg(target_os = "linux")]
         let shell = self.shell.clone();
+        #[cfg(target_os = "linux")]
         group = group.child(small_button(
             "summon-open-onboarding",
             "Set up the summon key…",
             move |_, cx| {
                 crate::onboarding::open_onboarding(
                     cx,
-                    shell.clone(),
-                    crate::onboarding::Origin::Settings,
+                    &shell,
+                    crate::onboarding::Origin::SummonKey,
                 );
             },
         ));
@@ -2729,5 +2839,18 @@ mod tests {
             control_kind(ConfigKey::StatusBarShowClock),
             ControlKind::Toggle
         );
+    }
+
+    /// The two toggles window mode pins (owner ruling, 2026-11-29),
+    /// each at its forced state and each carrying its why, and no
+    /// other toggle pinned or noted.
+    #[test]
+    fn the_window_mode_pins_are_the_slide_off_and_the_panel_respected() {
+        assert_eq!(pinned_toggle(ConfigKey::SlideAnimationEnabled), Some(false));
+        assert_eq!(pinned_toggle(ConfigKey::RespectPanel), Some(true));
+        assert_eq!(pinned_toggle(ConfigKey::HideOnFocusLoss), None);
+        assert!(pinned_note(ConfigKey::SlideAnimationEnabled).is_some());
+        assert!(pinned_note(ConfigKey::RespectPanel).is_some());
+        assert_eq!(pinned_note(ConfigKey::HideOnFocusLoss), None);
     }
 }

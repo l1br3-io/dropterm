@@ -345,6 +345,11 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::StatusBarBorder, "status_bar_border"),
         (ConfigKey::StatusBarActivityMark, "status_bar_activity_mark"),
         (ConfigKey::OnboardingDismissed, "onboarding_dismissed"),
+        (ConfigKey::GnomeExtensionAsked, "gnome_extension_asked"),
+        (
+            ConfigKey::OnboardingAutocompleteSettled,
+            "onboarding_autocomplete_settled",
+        ),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -3188,6 +3193,39 @@ fn a_profile_write_touches_only_the_profiles_section() {
 }
 
 #[test]
+fn a_global_input_mode_write_leaves_profiles_untouched() {
+    // The mirror of the profile guard: the wizard's Turn on
+    // suggestions write is the global `input_mode`'s alone
+    // (onboarding-autocomplete criterion 10) — a profile carrying its
+    // own pick keeps it, exactly as when the Auto complete page's
+    // dropdown is used.
+    let dir = TempDir::new("global-input-mode-write");
+    std::fs::write(dir.join("config.ron"), "(input_mode: Native)").expect("seed settings");
+    std::fs::write(
+        dir.join("profiles.ron"),
+        r#"(profiles: [(name: "local", command: "bash", cwd: None, input_mode: Some(Native))])"#,
+    )
+    .expect("seed profiles");
+
+    PlannedWrite::InputMode(InputMode::Rich)
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the global mode");
+
+    // The profiles file is untouched, byte for byte: the section
+    // writer owns `config.ron` alone.
+    assert_eq!(
+        std::fs::read_to_string(dir.join("profiles.ron")).expect("profiles still on disk"),
+        r#"(profiles: [(name: "local", command: "bash", cwd: None, input_mode: Some(Native))])"#
+    );
+    // The global itself did move: the write is live, the echo reads
+    // `Rich` back.
+    assert_eq!(
+        DropTermConfig::load_from(&dir.0).input_mode,
+        InputMode::Rich
+    );
+}
+
+#[test]
 fn a_profile_write_into_a_missing_section_keeps_the_live_profiles() {
     // The default picker writes one key of the two-key section: with
     // no file on disk the other key comes from the live config, so
@@ -3258,6 +3296,34 @@ fn a_shell_write_round_trips_through_the_section() {
 
     let loaded = DropTermConfig::load_from(&dir.0);
     assert_eq!(loaded.shell, Some("/bin/zsh".to_string()));
+}
+
+#[test]
+fn onboarding_autocomplete_settled_writes_round_trip_through_the_section() {
+    // The suggestions page's settled flag persists through the one
+    // write path (onboarding-autocomplete R6): the wizard's answer
+    // writes the key, a reload reads it back, and a settled page is
+    // never offered at a cold boot again.
+    let dir = TempDir::new("onboarding-autocomplete-settled-write");
+
+    PlannedWrite::OnboardingAutocompleteSettled(true)
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the settled flag");
+
+    let loaded = DropTermConfig::load_from(&dir.0);
+    assert!(loaded.onboarding_autocomplete_settled);
+}
+
+#[test]
+fn onboarding_autocomplete_settled_rides_the_live_pass() {
+    // The third settled flag rides the same live pass as its two
+    // siblings (onboarding-autocomplete assumption 8): an answer
+    // persists at once, and the landing re-reads it at the next cold
+    // boot.
+    assert_eq!(
+        apply_timing(ConfigKey::OnboardingAutocompleteSettled),
+        ApplyTiming::Live
+    );
 }
 
 #[test]

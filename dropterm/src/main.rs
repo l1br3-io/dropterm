@@ -180,26 +180,30 @@ fn setup_pane_env() {
     alacritty_terminal::tty::setup_env();
 }
 
+/// The launch's first log line. It is printed once the startup
+/// dispatch has decided, so that it can name the surface strategy the
+/// launch boots under. A `--is-visible` query exits before that point
+/// and prints nothing but its answer. Compiled for Linux (the verdict
+/// names a Linux session's strategy) and for tests; the popup backend
+/// prints its own platform line instead — mac's verdict is an inert
+/// thread (macos-surface ms-3), so `boot_line` would name the wrong
+/// surface there.
+#[cfg(any(target_os = "linux", test))]
+fn boot_line(verdict: transport::Verdict) -> String {
+    format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
+}
+
 fn main() {
     pin_malloc_trim_threshold();
     setup_pane_env();
-    #[cfg(target_os = "linux")]
-    println!("dropterm: booting on the gpui-pre 0.3.12 pin (wayland)");
-    #[cfg(target_os = "macos")]
-    println!("dropterm: booting on the gpui-pre 0.3.12 pin (macos — popup backend)");
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    println!(
-        "dropterm: booting on the gpui-pre 0.3.12 pin ({} — surface backend pending)",
-        std::env::consts::OS
-    );
     let args = cli::Args::parse();
     // The query path exits before any bus-name attempt and before the
-    // guard's probe: it creates no surfaces, and its not-running answer
-    // is truthful because the guard keeps an unsupported session from
-    // ever hosting an instance (the frontend's ordering, kept). On
-    // mac the same query rides the control socket (mt-3); every
-    // platform without a transport answers the not-running `None`
-    // without asking anything.
+    // dispatch reads the environment: it creates no surfaces, and its
+    // not-running answer is truthful because the dispatch keeps an
+    // unbootable session from ever hosting an instance (the
+    // frontend's ordering, kept). On mac the same query rides the
+    // control socket (mt-3); every platform without a transport
+    // answers the not-running `None` without asking anything.
     if args.is_visible {
         #[cfg(target_os = "linux")]
         let answer = transport::query_visibility();
@@ -219,18 +223,31 @@ fn main() {
     }
     // The startup dispatch, before any GPUI initialization — the
     // probe takes its connection from the environment before the
-    // platform reads it, and a session with no Wayland connection at
-    // all never reaches the toolkit. The verdict it returns is the
-    // surface strategy the executor runs under. On mac the dispatch
-    // cannot refuse (macos-surface ms-3: the backend is cfg-picked);
-    // every platform without a backend still exits inside it.
+    // platform reads it, and a session that names no display server,
+    // or names a Wayland display the probe cannot reach, never
+    // reaches the toolkit. The verdict it returns is the surface
+    // strategy the executor runs under. On mac the dispatch is
+    // probe-free and cannot refuse (macos-surface ms-3: the backend
+    // is cfg-picked); every platform without a backend still exits
+    // inside it.
     #[cfg(target_os = "linux")]
     {
         let surface_mode = startup::surface_mode_or_exit();
+        println!("{}", boot_line(surface_mode));
+        // The clipboard seam learns its backend here, once, from the
+        // same verdict and before any pane exists, so no copy or
+        // paste can run under the wrong one.
+        terminal::clipboard::set_backend(terminal::clipboard::Backend::for_verdict(surface_mode));
         boot_frontend(args, surface_mode);
     }
     #[cfg(target_os = "macos")]
-    popup_boot_frontend(args);
+    {
+        println!("dropterm: booting on the gpui-pre 0.3.12 pin (macos — popup backend)");
+        popup_boot_frontend(args);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    // The no-backend stub dispatch refuses here — exit 1 inside it.
+    startup::surface_mode_or_exit();
 }
 
 /// The Linux frontend boot (mb-2 extraction): everything past the
@@ -314,6 +331,7 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
     }
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
     let verbs = served.verbs;
     // Explicit quit only: the app's lifetime is its own, never the
     // windows'. GPUI's default mode on Linux quits when the last
@@ -351,6 +369,7 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
                     exit_after,
                     &phase,
                     &tabs,
+                    &placement,
                     verbs,
                     startup,
                     surface_mode,
@@ -450,6 +469,7 @@ fn popup_boot_frontend(args: cli::Args) {
     };
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
     let verbs = served.verbs;
     let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
     let exit_after =
@@ -464,6 +484,7 @@ fn popup_boot_frontend(args: cli::Args) {
                 exit_after,
                 &phase,
                 &tabs,
+                &placement,
                 verbs,
                 startup,
                 surface_mode,
@@ -476,9 +497,9 @@ fn popup_boot_frontend(args: cli::Args) {
 #[cfg(test)]
 mod tests {
     // The manifest/graph pins (gpui-scaffold Task 1): the ruled pin is
-    // exact, wayland-only, and the dependency graph never grows an
-    // edge to the Kit's aggregates — so a careless bump fails `just
-    // check` instead of shipping.
+    // exact with both Linux backends, and the dependency graph never
+    // grows an edge to the Kit's aggregates — so a careless bump fails
+    // `just check` instead of shipping.
 
     #[cfg(target_os = "linux")]
     use super::check_mode_from_env;
@@ -542,14 +563,17 @@ mod tests {
     // and is not this table's subject.
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_ruled_gpui_pins_are_exact_and_wayland_only() {
+    fn the_ruled_gpui_pins_are_exact_with_both_backends() {
         let text = manifest();
         // The pin (plan open question item 8, ruled 2026-11-13):
         // published crates, never a zed git pin — gpui-pre exact at
-        // 0.3.12, default features off, wayland + font-kit only, and
-        // the platform crate exact at the same version with wayland
-        // (the consumer-side switch into the Linux crate's wayland
-        // backend).
+        // 0.3.12, default features off. The feature set is ruling S3's
+        // (2026-11-27) over that ruling's "wayland only": the x11
+        // backend is compiled in beside wayland, so an X11 session
+        // boots window mode. Each list is pinned whole, so a dropped
+        // word and a stray one fail alike — and the stray one to keep
+        // out is `windows-manifest`, which gpui-pre's default set
+        // carries.
         let gpui = text
             .lines()
             .find(|l| l.contains("package = \"gpui-pre\""))
@@ -560,11 +584,11 @@ mod tests {
         );
         assert!(
             gpui.contains("default-features = false"),
-            "defaults off (x11 & friends never enter): {gpui}"
+            "defaults off (the default set carries windows-manifest): {gpui}"
         );
         assert!(
-            gpui.contains("features = [\"wayland\", \"font-kit\"]"),
-            "wayland + font-kit, the Kit's own set: {gpui}"
+            gpui.contains("features = [\"wayland\", \"x11\", \"font-kit\"]"),
+            "wayland + x11 + font-kit, the whole list and nothing else: {gpui}"
         );
         let platform = text
             .lines()
@@ -575,14 +599,29 @@ mod tests {
             "platform pin rides the same exact version: {platform}"
         );
         assert!(
-            platform.contains("\"wayland\""),
-            "the wayland backend is selected: {platform}"
+            platform.contains("features = [\"wayland\", \"x11\"]"),
+            "both backends are selected — the platform crate's x11 is the switch that compiles it: {platform}"
         );
-        // The spec's boundary: never GPUI's x11/macOS features —
-        // Phase 4–5 own those.
-        for line in text.lines().filter(|l| l.contains("gpui-pre")) {
-            assert!(!line.contains("x11"), "no x11 feature: {line}");
-        }
+    }
+
+    #[test]
+    fn the_boot_line_names_the_verdict_the_launch_boots_under() {
+        // The launch's first log line says which surface strategy this
+        // launch runs, on every desktop, because it is printed once
+        // the dispatch has decided.
+        use dropterm::core::transport::Verdict;
+        assert_eq!(
+            super::boot_line(Verdict::LayerShell),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (LayerShell)"
+        );
+        assert_eq!(
+            super::boot_line(Verdict::PlainWindow),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (PlainWindow)"
+        );
+        assert_eq!(
+            super::boot_line(Verdict::X11Window),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (X11Window)"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -749,6 +788,248 @@ mod tests {
             dropterm::core::APP_ID,
             "io.github.l1br3_io.dropterm",
             "the entry's StartupWMClass and the surface app id have drifted apart"
+        );
+    }
+
+    // --- the GNOME Shell extension's words (gnome-extension Task 5) ---
+    //
+    // The extension is a separate program that reads DropTerm's words
+    // off the bus and matches its window by title. Those words live in
+    // three files under gnome-extension/; the pins below hold them to
+    // the binary's own constants, so the two sides cannot drift apart
+    // unnoticed.
+
+    /// A file of the extension's tree, beside the workspace root.
+    fn extension_file(name: &str) -> String {
+        let path = format!("{}/../gnome-extension/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    /// The one object literal of `contract.js`, member by member. The
+    /// file is read by its shape: the text between its first brace and
+    /// its last, one `key: 'value',` a line. Any other shape fails
+    /// here, by design.
+    fn extension_contract() -> std::collections::HashMap<String, String> {
+        let text = extension_file("contract.js");
+        let open = text.find('{').expect("contract.js opens an object literal");
+        let close = text
+            .rfind('}')
+            .expect("contract.js closes an object literal");
+        text[open + 1..close]
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                let member = line.strip_suffix(',').unwrap_or(line);
+                let (key, value) = member.split_once(": '").unwrap_or_else(|| {
+                    panic!("contract.js: a member reads `key: 'value',`, found {line:?}")
+                });
+                let value = value.strip_suffix('\'').unwrap_or_else(|| {
+                    panic!("contract.js: a value closes its quote, found {line:?}")
+                });
+                (key.to_string(), value.to_string())
+            })
+            .collect()
+    }
+
+    /// `metadata.json`, parsed.
+    fn extension_metadata() -> serde_json::Value {
+        serde_json::from_str(&extension_file("metadata.json")).expect("metadata.json parses")
+    }
+
+    /// The object path a bus name is served at: the name's dots become
+    /// slashes, under a leading slash.
+    fn slash_form(bus_name: &str) -> String {
+        format!("/{}", bus_name.replace('.', "/"))
+    }
+
+    /// Both identities as this build names them, as `(bus name, object
+    /// path)`: the release app, then its `.Dev` twin. Whichever feature
+    /// set is on, the active one is the crate's own constant.
+    fn extension_identities() -> [(String, String); 2] {
+        let active = dropterm::core::APP_ID;
+        let (release, dev) = if cfg!(feature = "dev-identity") {
+            let release = active
+                .strip_suffix(".Dev")
+                .expect("the dev identity is the release one with a `.Dev` suffix");
+            (release.to_string(), active.to_string())
+        } else {
+            (active.to_string(), format!("{active}.Dev"))
+        };
+        [
+            (release.clone(), slash_form(&release)),
+            (dev.clone(), slash_form(&dev)),
+        ]
+    }
+
+    #[test]
+    fn extension_contract_carries_exactly_the_seven_words() {
+        let contract = extension_contract();
+        let mut keys: Vec<&str> = contract.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "appId",
+                "devAppId",
+                "devObjectPath",
+                "interface",
+                "objectPath",
+                "slideDurationMs",
+                "terminalTitle",
+            ]
+        );
+    }
+
+    #[test]
+    fn extension_contract_pins_the_slide_duration_to_the_app() {
+        // The extension slides the window by the number the app's own
+        // slide model runs on, so the two desktops move alike. The
+        // contract carries it as a string, the one shape its parser
+        // reads.
+        let contract = extension_contract();
+        let duration: u64 = contract["slideDurationMs"]
+            .parse()
+            .expect("slideDurationMs is a whole number");
+
+        assert_eq!(duration, dropterm::core::slide::SLIDE_DURATION_MS);
+    }
+
+    #[test]
+    fn extension_contract_pins_both_identities_to_the_binary() {
+        let contract = extension_contract();
+        let [(release, release_path), (dev, dev_path)] = extension_identities();
+
+        assert_eq!(contract["appId"], release, "the release bus name");
+        assert_eq!(contract["devAppId"], dev, "the dev bus name");
+        assert_eq!(
+            contract["objectPath"], release_path,
+            "the release object path"
+        );
+        assert_eq!(contract["devObjectPath"], dev_path, "the dev object path");
+        // The active identity's path is the served one, under whichever
+        // feature set this leg runs.
+        let served = dropterm::core::dbus_state::OBJECT_PATH;
+        if cfg!(feature = "dev-identity") {
+            assert_eq!(contract["devObjectPath"], served);
+        } else {
+            assert_eq!(contract["objectPath"], served);
+        }
+    }
+
+    #[test]
+    fn extension_contract_justfile_names_the_uuid_once() {
+        // The install path derives from one variable, and nothing else
+        // in the justfile spells the uuid. A second spelling could
+        // drift from the first, and the Shell loads an extension only
+        // from a directory named exactly as `metadata.json` says.
+        let path = format!("{}/../justfile", env!("CARGO_MANIFEST_DIR"));
+        let justfile = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let assigned: Vec<&str> = justfile
+            .lines()
+            .map(str::trim_start)
+            .filter_map(|line| line.strip_prefix("ext-uuid := '"))
+            .collect();
+        assert_eq!(assigned.len(), 1, "the justfile assigns `ext-uuid` once");
+        let uuid = assigned[0]
+            .strip_suffix('\'')
+            .expect("the uuid's closing quote");
+
+        let metadata = extension_metadata();
+        assert_eq!(
+            uuid,
+            metadata["uuid"].as_str().expect("uuid is a string"),
+            "the justfile's uuid and metadata.json's have drifted apart"
+        );
+        let elsewhere = justfile
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("ext-uuid :=") && line.contains(uuid))
+            .count();
+        assert_eq!(
+            elsewhere, 0,
+            "the uuid is spelled nowhere else in the justfile"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn extension_contract_pins_the_interface_and_the_terminal_title() {
+        let contract = extension_contract();
+
+        assert_eq!(contract["interface"], dropterm::core::dbus_state::INTERFACE);
+        assert_eq!(
+            contract["terminalTitle"],
+            crate::executor::TERMINAL_WINDOW_TITLE,
+            "the extension matches the terminal window by this title"
+        );
+    }
+
+    #[test]
+    fn extension_contract_metadata_carries_the_five_keys() {
+        let metadata = extension_metadata();
+        let mut keys: Vec<&str> = metadata
+            .as_object()
+            .expect("metadata.json is an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "description",
+                "name",
+                "shell-version",
+                "uuid",
+                "version-name"
+            ]
+        );
+    }
+
+    #[test]
+    fn extension_contract_metadata_pins_the_uuid() {
+        let metadata = extension_metadata();
+        let uuid = metadata["uuid"].as_str().expect("uuid is a string");
+
+        assert_eq!(uuid, "dropterm@l1br3-io.github.io");
+        // The Shell enforces no charset of its own. This is the
+        // published rule (gjs.guide, Anatomy of an Extension): two
+        // non-empty parts around one `@`, each of letters, digits,
+        // period, underscore, and hyphen.
+        let (id, namespace) = uuid.split_once('@').expect("the uuid reads `id@namespace`");
+        for part in [id, namespace] {
+            assert!(!part.is_empty(), "a part of the uuid is empty");
+            assert!(
+                part.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
+                "{part} carries a character outside letters, digits, period, underscore, and hyphen"
+            );
+        }
+    }
+
+    #[test]
+    fn extension_contract_metadata_pins_the_shell_version_and_the_version_name() {
+        let metadata = extension_metadata();
+
+        assert_eq!(metadata["shell-version"], serde_json::json!(["48"]));
+        let version_name = metadata["version-name"]
+            .as_str()
+            .expect("version-name is a string");
+        assert_eq!(
+            version_name,
+            env!("CARGO_PKG_VERSION"),
+            "the version the Shell reports is compared after an in-place upgrade"
+        );
+        // The Shell's rule for the field (same page): 1 to 16
+        // characters of letters, digits, space, and period, with at
+        // least one letter or digit.
+        assert!(
+            (1..=16).contains(&version_name.len())
+                && version_name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " .".contains(c))
+                && version_name.chars().any(|c| c.is_ascii_alphanumeric()),
+            "{version_name:?} is not a version the Shell accepts"
         );
     }
 

@@ -13,7 +13,13 @@ it stays above other windows and is hidden from Alt-Tab and the dock. Your
 session persists: tabs and their directories save on change and restore on
 launch, reboots included ([sessions](sessions.md)).
 
-It is built for every platform: COSMIC, GNOME, X11, macOS, and Windows
+It runs on COSMIC and on other Wayland desktops that offer the layer-shell
+protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11
+sessions, DropTerm starts in an experimental window mode: the same shortcut
+summons a normal window, without the drop-down's anchoring and always-on-top.
+On GNOME, the GNOME Shell extension bundled with the tarball (experimental)
+gives that window both back, and slides it in from its edge and back out.
+macOS and Windows are planned
 ([the portability plan](research/portability-plan.md)). It follows the
 desktop's theme preference, ships twelve built-in color schemes, and honors
 the panel and dock unless you tell it not to ([theming](theming.md)).
@@ -21,7 +27,7 @@ the panel and dock unless you tell it not to ([theming](theming.md)).
 ## Start here
 
 - [Common tasks](howto.md) — the exact key or verb for what you want to do
-- [Configuration](configuration.md) — all 69 config keys, profiles, and direct editing
+- [Configuration](configuration.md) — all 71 config keys, profiles, and direct editing
 - [Keybindings](keybindings.md) — every default chord, and how to rebind
 - [CLI reference](cli.md) — script the running instance: new tabs, the tab verbs, `--is-visible`
 - [FAQ](faq.md) — the recurring questions, answered directly
@@ -32,7 +38,7 @@ the panel and dock unless you tell it not to ([theming](theming.md)).
 - [Status bar](status-bar.md) — the 28 px glance band: segments, click-to-copy, selection
 - [Session persistence](sessions.md) — what is saved, and how restore behaves
 - [Theming](theming.md) — the theme pin, the 12 built-in schemes, your own scheme files
-- [Slide animation](animation.md) — the 150 ms slide and its reversal rules
+- [Slide animation](animation.md) — the 150 ms slide, its reversal rules, and where GNOME gives it
 - [Bell notifications](bell.md) — hidden-terminal bells, and the per-tab latch
 - [Inline images](images.md) — `imgcat` and OSC 1337; images render in the terminal and scroll away with the output
 - [Release notes](releases.md) — what each tagged release changed

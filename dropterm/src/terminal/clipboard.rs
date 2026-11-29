@@ -1,20 +1,143 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The pane's clipboard seam (gpui-terminal Task 3): copy and paste
-//! through GPUI's own clipboard while the pane holds the keyboard —
-//! the focus-plus-input-serial write gate is satisfied by
-//! construction there (check 8's ruling; the libcosmic build's
-//! anchor surface does not port) — and the data-control protocol
-//! (`wl-clipboard-rs`) serving every write the focused path cannot
-//! make: copies while unfocused (OSC 52 from a background tab) and
-//! the primary selection, which GPUI's clipboard does not expose.
-//! Each data-control copy serves on its own detached thread, exactly
-//! the libcosmic clipboard module's shape.
+//! The pane's clipboard seam (gpui-terminal Task 3): one door for
+//! every text copy and paste, and two backends behind it.
+//!
+//! On Wayland a write rides GPUI's own clipboard only while the pane
+//! holds the keyboard and the target is the regular clipboard. GPUI's
+//! Wayland write needs a focus and an input serial, which the focused
+//! pane has by construction (check 8's ruling; the libcosmic build's
+//! anchor surface does not port). Every other write, and the primary
+//! read, ride the data-control protocol (`wl-clipboard-rs`), which
+//! needs neither. Each data-control copy serves on its own detached
+//! thread, exactly the libcosmic clipboard module's shape.
+//!
+//! On X11 there is no data-control protocol, and GPUI's X11 clipboard
+//! gates nothing, so every text road rides GPUI there, focused or not.
+//! The reads run on the UI thread: GPUI's reads take `&App`, and its
+//! X11 read blocks the calling thread for the roundtrip, for up to
+//! 4 s if the selection's owner never answers (gpui-pre-linux 0.3.12,
+//! `x11/clipboard.rs:104`). That wait is the accepted cost of having
+//! no other road.
+//!
+//! The backend is told once at boot, from the dispatch's verdict
+//! ([`set_backend`]). Until then, and in every test that never tells
+//! it, the seam answers Wayland.
 
 #[cfg(target_os = "linux")]
 use std::io::Read as _;
 
 use gpui::{App, ClipboardItem};
+
+use dropterm::core::transport::Verdict;
+
+/// Which backend the session's clipboard rides, told once at boot
+/// from the dispatch's verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Backend {
+    /// Wayland: GPUI for the focused regular write and the regular
+    /// read, the data-control protocol for every other road.
+    Wayland,
+    /// X11: GPUI for every text road.
+    X11,
+}
+
+impl Backend {
+    /// The backend a dispatch's verdict boots under. Exhaustive, so a
+    /// fourth verdict has to say which clipboard it has.
+    pub(crate) fn for_verdict(verdict: Verdict) -> Self {
+        match verdict {
+            Verdict::LayerShell | Verdict::PlainWindow => Backend::Wayland,
+            Verdict::X11Window => Backend::X11,
+        }
+    }
+}
+
+static BACKEND: std::sync::OnceLock<Backend> = std::sync::OnceLock::new();
+
+/// Tells the seam which backend this process booted under. Called
+/// once, from the dispatch's verdict, before any pane exists. The
+/// first call wins.
+pub(crate) fn set_backend(backend: Backend) {
+    let _ = BACKEND.set(backend);
+}
+
+/// The seam's backend from what it holds: Wayland when it holds
+/// nothing.
+fn backend_of(held: Option<Backend>) -> Backend {
+    held.unwrap_or(Backend::Wayland)
+}
+
+/// The seam's held backend, for the callers that branch on it before
+/// the seam's own functions are reached.
+pub(crate) fn backend() -> Backend {
+    backend_of(BACKEND.get().copied())
+}
+
+/// Whether a text write rides GPUI on `backend`. On Wayland only the
+/// focused regular write does, because GPUI's primary write there
+/// needs a serial an unfocused copy does not have. On X11 every write
+/// does.
+pub(crate) fn write_rides_gpui(backend: Backend, focused: bool, primary: bool) -> bool {
+    match backend {
+        Backend::X11 => true,
+        Backend::Wayland => focused && !primary,
+    }
+}
+
+/// Whether the images panel's Copy image has a road on `backend`: the
+/// data-control write on Wayland, and none on X11. GPUI's X11
+/// clipboard writes text only at the pin (gpui-pre-linux 0.3.12,
+/// `x11/client.rs:1828-1853`: both writes hand `item.text()` to
+/// `set_text`), so the verb says so in one line there instead of
+/// dropping the copy silently.
+fn image_copy_rides_data_control(backend: Backend) -> bool {
+    match backend {
+        Backend::Wayland => true,
+        Backend::X11 => false,
+    }
+}
+
+/// The images panel's Copy image (py-6): the file's bytes, in their
+/// sniffed format, to the clipboard, by backend. The read runs on its
+/// own thread, since the file can be megabytes. On Wayland the bytes
+/// take the data-control write. On X11 there is no road for them
+/// ([`image_copy_rides_data_control`]): one line says so, and the
+/// file is not read at all.
+pub(crate) fn copy_image_file(path: std::path::PathBuf) {
+    if !image_copy_rides_data_control(backend()) {
+        println!(
+            "dropterm: panel Copy image — unavailable on X11 (GPUI's X11 clipboard writes \
+             text only at this pin); nothing copied"
+        );
+        return;
+    }
+    std::thread::spawn(move || match std::fs::read(&path) {
+        Ok(bytes) => {
+            let mime = dropterm::core::paste_cache::sniff_image_format(&bytes)
+                .map_or("application/octet-stream", |format| format.mime());
+            write_image_data_control(bytes, mime);
+        }
+        Err(err) => {
+            println!(
+                "dropterm: panel image read failed for {}: {err}",
+                path.display()
+            );
+        }
+    });
+}
+
+/// Whether a text read rides GPUI on `backend`. On Wayland only the
+/// regular read does; the primary read keeps its data-control road.
+/// On X11 every read does. Focus is no input here: the regular read
+/// is GPUI's whether or not the pane is focused, which is why this is
+/// a second predicate and not [`write_rides_gpui`] reused.
+pub(crate) fn read_rides_gpui(backend: Backend, primary: bool) -> bool {
+    match backend {
+        Backend::X11 => true,
+        Backend::Wayland => !primary,
+    }
+}
 
 /// Serve one data-control copy on its own thread: the call returns
 /// once the selection is set, and wl-clipboard-rs's own serving
@@ -55,9 +178,10 @@ pub(crate) fn write_data_control(text: String, primary: bool) {
 
 /// Serve one data-control image copy on its own thread (the images
 /// panel's Copy-image verb, py-6): the row's bytes in their sniffed
-/// format — GPUI's clipboard carries no image seat, so the
-/// data-control protocol is the write's only road, serving unfocused
-/// exactly like the text half above.
+/// format. The Wayland road, and the only one Copy image has: X11 has
+/// no data-control protocol, and GPUI's X11 clipboard writes text
+/// only, so there the verb has no road
+/// ([`image_copy_rides_data_control`]).
 #[cfg(target_os = "linux")]
 pub(crate) fn write_image_data_control(bytes: Vec<u8>, mime: &'static str) {
     std::thread::spawn(move || {
@@ -79,32 +203,71 @@ pub(crate) fn write_image_data_control(bytes: Vec<u8>, mime: &'static str) {
     let _ = (bytes, mime);
 }
 
-/// One copy out of the pane: the focused, non-primary write rides
-/// GPUI's clipboard (the wayland `wl_data_device` set-selection —
-/// focus and serial are the pane's by construction); every other
-/// write (unfocused, or the primary selection) rides data-control,
-/// which needs neither.
+/// One copy out of the pane. The road is the backend's
+/// ([`write_rides_gpui`]): on Wayland the focused regular write rides
+/// GPUI's clipboard (the `wl_data_device` set-selection, where focus
+/// and serial are the pane's by construction) and every other write
+/// rides data-control, which needs neither; on X11 every write rides
+/// GPUI. Callers that copy while unfocused by nature, the OSC 52 store
+/// among them, pass `focused = false` and let the backend decide.
 pub(crate) fn write(text: String, primary: bool, focused: bool, cx: &App) {
-    if focused && !primary {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-    } else {
+    write_on(backend(), text, primary, focused, cx);
+}
+
+/// [`write`] under a given backend. The tests reach the X11 roads
+/// through here without touching the process-wide setting.
+fn write_on(backend: Backend, text: String, primary: bool, focused: bool, cx: &App) {
+    if !write_rides_gpui(backend, focused, primary) {
         write_data_control(text, primary);
+        return;
+    }
+    let item = ClipboardItem::new_string(text);
+    if primary {
+        // The primary write is the X11 road (a Wayland-focused copy is
+        // never primary); nothing off Linux carries the selection.
+        #[cfg(target_os = "linux")]
+        cx.write_to_primary(item);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (cx, item);
+    } else {
+        cx.write_to_clipboard(item);
     }
 }
 
-/// The string one paste reads off GPUI's clipboard: `None` for an
-/// empty clipboard or an offer holding no text entry.
-pub(crate) fn read(cx: &App) -> Option<String> {
-    let item = cx.read_from_clipboard()?;
+/// The first text entry of a clipboard item: `None` for an offer
+/// holding no text entry.
+fn text_of(item: ClipboardItem) -> Option<String> {
     item.entries.into_iter().find_map(|entry| match entry {
         gpui::ClipboardEntry::String(string) => Some(string.text),
         _ => None,
     })
 }
 
-/// One data-control read of the primary selection — the blocking
-/// twin the caller runs off the UI thread (GPUI's clipboard has no
-/// primary API). An empty selection answers `None`; a transport
+/// The string one paste reads off GPUI's regular clipboard: `None`
+/// for an empty clipboard or an offer holding no text entry.
+pub(crate) fn read(cx: &App) -> Option<String> {
+    cx.read_from_clipboard().and_then(text_of)
+}
+
+/// The string one paste reads off GPUI's primary selection: `None`
+/// for an empty selection or an offer holding no text entry. The X11
+/// road, read on the UI thread (the module docs say why).
+pub(crate) fn read_primary(cx: &App) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return cx.read_from_primary().and_then(text_of);
+    // No primary selection exists off Linux; the honest `None` is the
+    // same answer an empty selection gives.
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        None
+    }
+}
+
+/// One data-control read of the primary selection, the Wayland road:
+/// the blocking twin the caller runs off the UI thread. GPUI has a
+/// primary read too ([`read_primary`]), which the X11 backend uses on
+/// the UI thread. An empty selection answers `None`; a transport
 /// failure warns once and answers `None` (the pane is focused when
 /// its paste actions fire, so the regular read has the focused path
 /// covered and this one has no fallback worth retrying into).
@@ -163,24 +326,35 @@ pub(crate) enum TextRead {
     Refused(dropterm::core::status::PasteRefusal),
 }
 
-/// One paste's regular-clipboard text read, capped: GPUI has read
-/// the offer by the time the app sees it, so the cap lands as the
-/// post-read check — over it the paste refuses before a byte reaches
-/// the engine, the string dropped whole (ra-3).
+/// One paste's regular-clipboard text read through GPUI, capped.
 pub(crate) fn read_text_capped(cx: &App) -> TextRead {
-    match read(cx) {
-        Some(text) => match classify_read(text.len()) {
-            None => TextRead::Text(text),
-            Some(refusal) => {
-                println!(
-                    "dropterm: text offer refused — {} bytes over the {}-byte paste cap",
-                    text.len(),
-                    dropterm::core::paste_cache::PASTE_PAYLOAD_CAP
-                );
-                TextRead::Refused(refusal)
-            }
-        },
-        None => TextRead::None,
+    capped(read(cx))
+}
+
+/// One paste's primary-selection text read through GPUI, capped: the
+/// X11 road, read on the UI thread (the module docs say why).
+pub(crate) fn read_primary_text_capped_gpui(cx: &App) -> TextRead {
+    capped(read_primary(cx))
+}
+
+/// A GPUI text read under the paste cap. GPUI has read the offer by
+/// the time the app sees it, so the cap lands as the post-read check:
+/// over it the paste refuses before a byte reaches the engine, the
+/// string dropped whole (ra-3).
+fn capped(text: Option<String>) -> TextRead {
+    let Some(text) = text else {
+        return TextRead::None;
+    };
+    match classify_read(text.len()) {
+        None => TextRead::Text(text),
+        Some(refusal) => {
+            println!(
+                "dropterm: text offer refused — {} bytes over the {}-byte paste cap",
+                text.len(),
+                dropterm::core::paste_cache::PASTE_PAYLOAD_CAP
+            );
+            TextRead::Refused(refusal)
+        }
     }
 }
 
@@ -271,12 +445,76 @@ pub(crate) fn read_image_blocking(primary: bool) -> ImageRead {
     ImageRead::Bytes(bytes)
 }
 
-/// The non-Linux arm (mb-2): no image offer can stand — the paste's
-/// honest silence.
+/// The non-Linux arm (mb-2): no image offer can stand off the
+/// data-control road — the paste's honest silence. (The GPUI road
+/// exists everywhere: mac's regular image paste rides
+/// [`read_image_gpui`], the platform clipboard.)
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn read_image_blocking(primary: bool) -> ImageRead {
     let _ = primary;
     ImageRead::None
+}
+
+/// Whether the paste cache holds an image offer's format. It decodes
+/// PNG, JPEG, GIF, and WebP. GPUI's X11 clipboard can answer in five
+/// more (gpui-pre-linux 0.3.12, `x11/clipboard.rs:1026-1057`, over
+/// its `ImageFormat`'s nine), and those have no road here.
+pub(crate) fn paste_cache_holds(format: gpui::ImageFormat) -> bool {
+    matches!(
+        format,
+        gpui::ImageFormat::Png
+            | gpui::ImageFormat::Jpeg
+            | gpui::ImageFormat::Gif
+            | gpui::ImageFormat::Webp
+    )
+}
+
+/// One image read through GPUI, the X11 road, on the UI thread (the
+/// module docs say why). GPUI's X11 read answers with the offer's own
+/// bytes, in the offer's format. No image entry is the paste's honest
+/// silence. An entry in a format the paste cache does not hold takes
+/// the road an undecodable offer takes, the failed refusal, and names
+/// the format in one line. The paste cap lands after the read, as
+/// after every other. The cache's own sniff of the bytes stays the
+/// content gate; the format named here is never trusted for it.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub(crate) fn read_image_gpui(cx: &App, primary: bool) -> ImageRead {
+    #[cfg(target_os = "linux")]
+    let item = if primary {
+        cx.read_from_primary()
+    } else {
+        cx.read_from_clipboard()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let item = cx.read_from_clipboard();
+    let Some((format, bytes)) = image_offer_of(item) else {
+        return ImageRead::None;
+    };
+    if !paste_cache_holds(format) {
+        println!(
+            "dropterm: image offer refused — {format:?}, a format the paste cache does not hold"
+        );
+        return ImageRead::Refused(dropterm::core::status::PasteRefusal::Failed);
+    }
+    match classify_read(bytes.len()) {
+        None => ImageRead::Bytes(bytes),
+        Some(refusal) => {
+            println!(
+                "dropterm: image offer refused — over the {}-byte paste cap",
+                dropterm::core::paste_cache::PASTE_PAYLOAD_CAP
+            );
+            ImageRead::Refused(refusal)
+        }
+    }
+}
+
+/// The image entry of a GPUI clipboard read, when it holds one: the
+/// offer's format and its bytes in that format.
+fn image_offer_of(item: Option<ClipboardItem>) -> Option<(gpui::ImageFormat, Vec<u8>)> {
+    item?.into_entries().find_map(|entry| match entry {
+        gpui::ClipboardEntry::Image(image) => Some((image.format, image.bytes)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -319,5 +557,203 @@ mod tests {
         assert!(!rides_gpui(true, true));
         assert!(!rides_gpui(false, false));
         assert!(!rides_gpui(false, true));
+    }
+
+    // --- the backend split (x11-window Task 5) ---
+    //
+    // The X11 roads are exercised for real: every one of them stays
+    // inside GPUI's test platform. No test invokes a data-control
+    // road, because on this machine that would write to or read from
+    // the developer's live Wayland clipboard.
+
+    #[test]
+    fn an_x11_verdict_is_the_x11_backend_and_every_other_verdict_is_waylands() {
+        use dropterm::core::transport::Verdict;
+        assert_eq!(Backend::for_verdict(Verdict::X11Window), Backend::X11);
+        assert_eq!(Backend::for_verdict(Verdict::LayerShell), Backend::Wayland);
+        assert_eq!(Backend::for_verdict(Verdict::PlainWindow), Backend::Wayland);
+    }
+
+    #[test]
+    fn an_untold_seam_answers_wayland() {
+        // The seam is told its backend once at boot. Before that, and
+        // in every test that never tells it, it routes as Wayland.
+        assert_eq!(backend_of(None), Backend::Wayland);
+        assert_eq!(backend_of(Some(Backend::X11)), Backend::X11);
+    }
+
+    #[test]
+    fn the_x11_backend_sends_every_text_road_to_gpui() {
+        // X11 has no data-control protocol, and GPUI's X11 clipboard
+        // gates nothing: no focus, no serial. So every write and
+        // every read rides GPUI there, whatever the focus and the
+        // selection.
+        for focused in [true, false] {
+            for primary in [true, false] {
+                assert!(
+                    write_rides_gpui(Backend::X11, focused, primary),
+                    "write, focused={focused} primary={primary}"
+                );
+                assert!(
+                    read_rides_gpui(Backend::X11, primary),
+                    "read, primary={primary}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_wayland_backend_keeps_the_landed_split() {
+        // The write's split keys on focus and selection; the read's
+        // on the selection alone. Two predicates, because the regular
+        // read is GPUI's whether or not the pane is focused.
+        assert!(write_rides_gpui(Backend::Wayland, true, false));
+        assert!(!write_rides_gpui(Backend::Wayland, true, true));
+        assert!(!write_rides_gpui(Backend::Wayland, false, false));
+        assert!(!write_rides_gpui(Backend::Wayland, false, true));
+        assert!(read_rides_gpui(Backend::Wayland, false));
+        assert!(!read_rides_gpui(Backend::Wayland, true));
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn an_x11_regular_write_lands_in_gpuis_clipboard_and_nowhere_else(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // Unfocused, because an OSC 52 store is unfocused by nature
+        // and is one of the writes that used to bypass the seam.
+        cx.update(|cx| write_on(Backend::X11, "plain".into(), false, false, cx));
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("plain".to_string())
+        );
+        assert!(
+            cx.update(|cx| cx.read_from_primary().is_none()),
+            "a regular write leaves the primary selection alone"
+        );
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn an_x11_primary_write_lands_in_gpuis_primary_selection_and_nowhere_else(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| write_on(Backend::X11, "selected".into(), true, true, cx));
+        assert_eq!(
+            cx.update(|cx| cx.read_from_primary().and_then(|item| item.text())),
+            Some("selected".to_string())
+        );
+        assert!(
+            cx.update(|cx| cx.read_from_clipboard().is_none()),
+            "a primary write leaves the regular clipboard alone"
+        );
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn an_x11_primary_read_reads_gpuis_primary_selection_and_nothing_else(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| cx.write_to_primary(ClipboardItem::new_string("selected".into())));
+        assert_eq!(
+            cx.update(|cx| read_primary(cx)),
+            Some("selected".to_string())
+        );
+        assert!(
+            cx.update(|cx| read(cx)).is_none(),
+            "the regular read does not answer for the primary selection"
+        );
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn an_x11_primary_paste_read_carries_the_paste_cap(cx: &mut gpui::TestAppContext) {
+        // The cap lands after the X11 read, as after every other: at
+        // it the text is the paste's payload, one byte past it the
+        // read refuses.
+        let cap = dropterm::core::paste_cache::PASTE_PAYLOAD_CAP;
+        cx.update(|cx| cx.write_to_primary(ClipboardItem::new_string("x".repeat(cap))));
+        assert_eq!(
+            cx.update(|cx| read_primary_text_capped_gpui(cx)),
+            TextRead::Text("x".repeat(cap))
+        );
+        cx.update(|cx| cx.write_to_primary(ClipboardItem::new_string("x".repeat(cap + 1))));
+        assert_eq!(
+            cx.update(|cx| read_primary_text_capped_gpui(cx)),
+            TextRead::Refused(dropterm::core::status::PasteRefusal::OverCap)
+        );
+    }
+
+    // --- the image roads (x11-window Task 6) ---
+
+    #[test]
+    fn copy_image_has_a_data_control_road_on_wayland_and_none_on_x11() {
+        // GPUI's X11 clipboard writes text only at the pin, so the
+        // images panel's Copy image has no road on X11. The verb says
+        // so in one line; this is the decision it prints for.
+        assert!(image_copy_rides_data_control(Backend::Wayland));
+        assert!(!image_copy_rides_data_control(Backend::X11));
+    }
+
+    #[test]
+    fn the_paste_cache_holds_four_of_the_nine_formats_an_x11_offer_comes_in() {
+        use gpui::ImageFormat::{Bmp, Gif, Ico, Jpeg, Png, Pnm, Svg, Tiff, Webp};
+        for held in [Png, Jpeg, Gif, Webp] {
+            assert!(paste_cache_holds(held), "{held:?}");
+        }
+        for unheld in [Svg, Bmp, Tiff, Ico, Pnm] {
+            assert!(!paste_cache_holds(unheld), "{unheld:?}");
+        }
+    }
+
+    /// A clipboard item holding one image entry, its bytes in `format`.
+    fn image_item(format: gpui::ImageFormat, bytes: &[u8]) -> ClipboardItem {
+        ClipboardItem::new_image(&gpui::Image::from_bytes(format, bytes.to_vec()))
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn an_x11_image_paste_read_answers_in_the_three_outcomes(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::paste_cache::PASTE_PAYLOAD_CAP;
+        use dropterm::core::status::PasteRefusal;
+        use gpui::ImageFormat::{Gif, Png, Svg};
+
+        // No image offer is the paste's honest silence, on either
+        // selection.
+        assert_eq!(cx.update(|cx| read_image_gpui(cx, false)), ImageRead::None);
+        assert_eq!(cx.update(|cx| read_image_gpui(cx, true)), ImageRead::None);
+        // A text offer is no image offer.
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("text".into())));
+        assert_eq!(cx.update(|cx| read_image_gpui(cx, false)), ImageRead::None);
+
+        // An image entry in a format the cache holds is the paste's
+        // payload: the offer's bytes, as offered.
+        let png = b"\x89PNG\r\n\x1a\nfake".to_vec();
+        cx.update(|cx| cx.write_to_clipboard(image_item(Png, &png)));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, false)),
+            ImageRead::Bytes(png)
+        );
+        let gif = b"GIF89afake".to_vec();
+        cx.update(|cx| cx.write_to_primary(image_item(Gif, &gif)));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, true)),
+            ImageRead::Bytes(gif)
+        );
+
+        // An entry in a format the cache does not hold takes the road
+        // an undecodable offer takes: the failed refusal.
+        cx.update(|cx| cx.write_to_clipboard(image_item(Svg, b"<svg/>")));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, false)),
+            ImageRead::Refused(PasteRefusal::Failed)
+        );
+
+        // The paste cap lands after the read, as after every other.
+        cx.update(|cx| cx.write_to_clipboard(image_item(Png, &vec![0; PASTE_PAYLOAD_CAP + 1])));
+        assert_eq!(
+            cx.update(|cx| read_image_gpui(cx, false)),
+            ImageRead::Refused(PasteRefusal::OverCap)
+        );
     }
 }

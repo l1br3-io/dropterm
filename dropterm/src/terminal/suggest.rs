@@ -46,18 +46,30 @@ pub(crate) fn accept_kind(key: &str, modifiers: Modifiers) -> Option<AcceptKind>
     }
 }
 
+/// The ghost's dismiss key (the owner's 2026-11-30 ruling): bare
+/// Escape alone darkens a showing ghost while the overlays are live
+/// (checked by the caller). Every Escape chord — Shift, Ctrl, Alt,
+/// Super — and every other key is the shell's, untouched.
+pub(crate) fn dismisses_ghost(key: &str, modifiers: Modifiers) -> bool {
+    key == "escape"
+        && !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform)
+}
+
 /// The completion menu's scoped-key verdict (the libcosmic
 /// `MenuRouting`, same rules): the claimed keys — bare up/down/enter/
-/// escape, Tab, and Shift+Tab — are the menu's alone while it shows;
-/// every other press closes it first and then processes normally
-/// (the ghost's accepts included). `None` is no menu routing at all —
-/// no menu shows — and the press is the shell's verbatim.
+/// escape and Shift+Tab — are the menu's alone while it shows; bare
+/// Tab is the fill's (letters typed, or the shell's own key); every
+/// other press closes it first and then processes normally (the
+/// ghost's accepts included). `None` is no menu routing at all — no
+/// menu shows — and the press is the shell's, except a bare Tab's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuRouting {
     /// The press is the menu's: navigate, fill, accept, or close.
     Consume(MenuKey),
-    /// Bare Tab: the fill-or-cycle decision.
-    FillOrCycle,
+    /// Bare Tab: `DropTerm` types the shared letters of the rows, or
+    /// (nothing to type) the menu closes and the press is the
+    /// shell's own Tab.
+    FillOrYield,
     /// The press is the shell's and the menu stays: an unmodified
     /// printable while the menu shows — the as-you-type edit keeps
     /// it alive, the rows recompute engine-side (suggest-parity
@@ -110,15 +122,16 @@ pub(crate) fn menu_routing(
             _ => {}
         }
     }
-    // Tab is the menu's while it shows (the lift, tab-surface OQ-1):
-    // bare Tab fills or cycles, Shift+Tab steps backwards. The
-    // shell's own completion has the press only while the menu is
-    // closed, where the routing reads None and the bytes flow.
+    // Tab while the menu shows (the owner's 2026-11-29 ruling: types
+    // at once, or steps aside): bare Tab types the rows' shared
+    // letters, and with nothing to type the menu closes and the
+    // press is the shell's own completion; Shift+Tab steps backwards.
+    // The engine decides which, over the rows ([`Terminal::menu_tab`]).
     if no_command_mods && key == "tab" {
         return Some(if modifiers.shift {
             MenuRouting::Consume(MenuKey::Up)
         } else {
-            MenuRouting::FillOrCycle
+            MenuRouting::FillOrYield
         });
     }
     // The as-you-type edit (record finding 4): a printable keeps the
@@ -130,15 +143,27 @@ pub(crate) fn menu_routing(
     Some(MenuRouting::CloseThenProcess)
 }
 
-/// The conditioned opener's key gate (tab-surface OQ-1): bare Tab
-/// alone may open the closed menu — the opener is SP2's own, and
+/// The closed menu's Tab gate (tab-surface OQ-1): bare Tab alone
+/// asks `DropTerm` to type against a closed menu — letters when a row
+/// extends the typed word, the shell's own Tab otherwise — and
 /// Shift+Tab stays the shell's back-tab here (its backwards claim is
-/// the showing menu's, in [`menu_routing`]). Whether the line
-/// qualifies is the engine's answer, not this gate's.
+/// the showing menu's, in [`menu_routing`]). What the press types is
+/// the engine's answer, not this gate's.
 pub(crate) fn opener_claims_tab(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     keystroke.key == "tab"
         && !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform)
+}
+
+/// The list's chord gate: plain Ctrl+Space alone shows or hides the
+/// list (owner ruling 2026-11-29). A fixed key of rich mode's overlay
+/// lane, like Tab and Right - never a binding - so Ctrl+Shift+Space,
+/// Ctrl+Alt+Space and Ctrl+Super+Space stay the shell's own NUL press.
+pub(crate) fn menu_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    keystroke.key == "space"
+        && modifiers.control
+        && !(modifiers.shift || modifiers.alt || modifiers.platform)
 }
 
 /// The menu overlay's visible-row window (the libcosmic shape over
@@ -194,7 +219,7 @@ pub(crate) struct MenuRowModel {
     /// How many leading CHARS of the label the typed segment
     /// matched (the mock's marking rule).
     pub(crate) marked: usize,
-    /// The badge vocabulary: cmd/flag/path/hist/env/sub.
+    /// The badge vocabulary: cmd/flag/folder/file/hist/env/sub.
     pub(crate) badge: Option<&'static str>,
     pub(crate) description: Option<String>,
     pub(crate) icon: Option<char>,
@@ -202,9 +227,12 @@ pub(crate) struct MenuRowModel {
 
 /// The badge vocabulary word a row carries (rich-input RI-7): a
 /// `-`-prefixed label is a flag whatever its source; otherwise the
-/// provider decides — catalog cmd, specs subcommand sub, path,
-/// history hist, env; the generator's value sets (git branches,
-/// tags) read as the command's own sub vocabulary.
+/// provider decides — catalog cmd, specs subcommand sub, folder,
+/// file, history hist, env; the generator's value sets (git branches,
+/// tags) read as the command's own sub vocabulary. A path row
+/// reads its kind off its label: the core suffixes a folder's
+/// with `/` (`path_candidates`), so that row badges folder and a
+/// bare name badges file.
 pub(crate) fn badge_of(source: SuggestionSource, label: &str) -> &'static str {
     if label.starts_with('-') {
         return "flag";
@@ -212,7 +240,8 @@ pub(crate) fn badge_of(source: SuggestionSource, label: &str) -> &'static str {
     match source {
         SuggestionSource::Catalog => "cmd",
         SuggestionSource::Specs | SuggestionSource::Generator => "sub",
-        SuggestionSource::Path => "path",
+        SuggestionSource::Path if label.ends_with('/') => "folder",
+        SuggestionSource::Path => "file",
         SuggestionSource::History => "hist",
         SuggestionSource::Env => "env",
     }
@@ -221,16 +250,17 @@ pub(crate) fn badge_of(source: SuggestionSource, label: &str) -> &'static str {
 /// The badge vocabulary [`badge_of`] draws from. The menu's badge
 /// column is the widest of these words, so the vocabulary has one
 /// home and the column can never miss a word.
-pub(crate) const BADGE_WORDS: [&str; 6] = ["cmd", "flag", "path", "hist", "env", "sub"];
+pub(crate) const BADGE_WORDS: [&str; 7] = ["cmd", "flag", "folder", "file", "hist", "env", "sub"];
 
 /// The icon glyph per badge (rich-input RI-7): the mock's lucide
 /// set as single glyphs — refined against the mock at the RI-C
-/// review.
+/// review. A file row shares the folder's glyph; the badge word
+/// tells the two kinds apart.
 pub(crate) fn icon_for(badge: &str) -> char {
     match badge {
         "cmd" => '\u{276f}',
         "flag" => '\u{2013}',
-        "path" => '/',
+        "folder" | "file" => '/',
         "hist" => '\u{21bb}',
         "env" => '$',
         _ => '\u{25b8}',
@@ -869,6 +899,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_ghosts_dismiss_key_is_bare_escape_alone() {
+        // Bare Escape darkens a showing ghost (the owner's 2026-11-30
+        // report)...
+        assert!(dismisses_ghost("escape", bare()));
+        // ...and nothing else does: every Escape chord is the shell's,
+        // and so is every other key.
+        for modifiers in [ctrl(), shift(), alt(), super_key()] {
+            assert!(
+                !dismisses_ghost("escape", modifiers),
+                "an Escape chord is the shell's"
+            );
+        }
+        for key in ["right", "left", "up", "down", "a", "space", "enter", "tab"] {
+            assert!(
+                !dismisses_ghost(key, bare()),
+                "only Escape dismisses: {key}"
+            );
+        }
+    }
+
     fn key(modifiers: Modifiers, key: &str, typed: Option<&str>) -> Keystroke {
         Keystroke {
             modifiers,
@@ -967,15 +1018,16 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_tab_fills_or_cycles_while_the_menu_shows() {
-        // The lift (rich-input spec; on the overlay lane from
-        // suggest-overlay SO-5): Tab is the menu's fill while it
-        // shows — the longest common prefix of the rows' own
-        // continuations, else a cycle of the selection. The shell's
-        // completion is the press's only while the menu is closed.
+    fn a_bare_tab_fills_or_yields_while_the_menu_shows() {
+        // The owner's 2026-11-29 ruling (from suggest-overlay SO-5):
+        // Tab is the fill while the menu shows — the longest common
+        // prefix of the rows' own continuations — and with nothing to
+        // type the press is the shell's own completion, never a cycle
+        // of the selection. The routing hands both to the engine; the
+        // engine decides.
         assert_eq!(
             menu_routing("tab", bare(), true, None, false),
-            Some(MenuRouting::FillOrCycle)
+            Some(MenuRouting::FillOrYield)
         );
     }
 
@@ -1024,6 +1076,50 @@ mod tests {
         assert!(!opener_claims_tab(&key(ctrl(), "tab", None)));
         assert!(!opener_claims_tab(&key(alt(), "tab", None)));
         assert!(!opener_claims_tab(&key(bare(), "a", Some("a"))));
+    }
+
+    #[test]
+    fn menu_chord_is_bare_ctrl_space_alone() {
+        // Plain Ctrl+Space is the list's toggle while the menu is
+        // closed and while it shows...
+        assert!(menu_chord(&key(ctrl(), "space", Some(" "))));
+        // ...and nothing else claims: the chord's Shift, Alt and
+        // Super variants stay the shell's own NUL press, and Space
+        // under those modifiers alone, every other key under control,
+        // and Tab stay the shell's own bytes.
+        assert!(!menu_chord(&key(bare(), "space", Some(" "))));
+        assert!(!menu_chord(&key(shift(), "space", Some(" "))));
+        assert!(!menu_chord(&key(alt(), "space", Some(" "))));
+        assert!(!menu_chord(&key(super_key(), "space", Some(" "))));
+        assert!(!menu_chord(&key(
+            Modifiers {
+                control: true,
+                shift: true,
+                ..Modifiers::default()
+            },
+            "space",
+            None
+        )));
+        assert!(!menu_chord(&key(
+            Modifiers {
+                control: true,
+                alt: true,
+                ..Modifiers::default()
+            },
+            "space",
+            None
+        )));
+        assert!(!menu_chord(&key(
+            Modifiers {
+                control: true,
+                platform: true,
+                ..Modifiers::default()
+            },
+            "space",
+            None
+        )));
+        assert!(!menu_chord(&key(ctrl(), "a", None)));
+        assert!(!menu_chord(&key(bare(), "tab", None)));
     }
 
     #[test]
@@ -1555,6 +1651,7 @@ mod tests {
             );
             distinct.push(badge);
         }
+        distinct.push(badge_of(S::Path, "src/"));
         distinct.push(badge_of(S::Specs, "--flag"));
         distinct.sort_unstable();
         distinct.dedup();
@@ -1603,11 +1700,28 @@ mod tests {
         let badges: Vec<&str> = models.iter().filter_map(|row| row.badge).collect();
         assert_eq!(
             badges,
-            vec!["cmd", "sub", "flag", "path", "hist", "env", "sub"]
+            vec!["cmd", "sub", "flag", "folder", "hist", "env", "sub"]
         );
         // A flag label wins over its source: the specs' flags are
         // flags, not subs.
         assert_eq!(models[2].badge, Some("flag"));
+    }
+
+    #[test]
+    fn a_path_row_badges_folder_or_file_by_its_label() {
+        use super::{MenuChrome, menu_row_models};
+
+        let rows = vec![
+            candidate("src/", SuggestionSource::Path, None),
+            candidate("Cargo.toml", SuggestionSource::Path, None),
+        ];
+        let models = menu_row_models(&rows, "", MenuChrome::all_on());
+        assert_eq!(
+            models[0].badge,
+            Some("folder"),
+            "a folder's label ends in `/`"
+        );
+        assert_eq!(models[1].badge, Some("file"), "a file's label does not");
     }
 
     #[test]

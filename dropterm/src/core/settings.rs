@@ -224,12 +224,12 @@ pub enum ConfigKey {
     InputMenu,
     /// The auto-popup toggle (rich-input spec) — the old
     /// `autosuggestions_menu_auto` role: with it on the menu opens as
-    /// you type behind the parity gates; `false` leaves the chord the
-    /// only opener.
+    /// you type behind the parity gates; `false` leaves the list to
+    /// Tab and the chord.
     InputAutoPopup,
     /// The menu rows' corpus descriptions (rich-input spec).
     InputDescriptions,
-    /// The menu rows' type badges — cmd/flag/path/hist/env/sub
+    /// The menu rows' type badges — cmd/flag/folder/file/hist/env/sub
     /// (rich-input spec).
     InputBadges,
     /// The menu rows' icons (rich-input spec).
@@ -346,10 +346,19 @@ pub enum ConfigKey {
     /// off means the fact is never gathered and never rendered —
     /// the ring, not the latch, is what this key gates.
     StatusBarActivityMark,
-    /// The first-run summon prompt's retire flag (global-toggle-
-    /// guidance spec) — written programmatically from the prompt's
-    /// checkbox, never a drawer control row.
+    /// The wizard's summon page's settled flag (onboarding-wizard
+    /// spec, R9, 2026-11-29) — written programmatically by the page's
+    /// answers, never a drawer control row.
     OnboardingDismissed,
+    /// The setup wizard's GNOME extension page, settled
+    /// (onboarding-extension R4): written programmatically from the
+    /// page's two answers, never a Settings row.
+    GnomeExtensionAsked,
+    /// The setup wizard's suggestions page, settled
+    /// (onboarding-autocomplete R6, 2026-11-29): written
+    /// programmatically from the page's two answers — **Turn on
+    /// suggestions** or **Skip** — never a Settings row.
+    OnboardingAutocompleteSettled,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -550,6 +559,8 @@ impl ConfigKey {
             ConfigKey::StatusBarBorder => "status_bar_border",
             ConfigKey::StatusBarActivityMark => "status_bar_activity_mark",
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
+            ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
+            ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
         }
     }
 }
@@ -668,12 +679,25 @@ pub enum PlannedWrite {
     /// — a display flip like its border sibling: the echo's next
     /// view pass re-evaluates the sampling gate.
     StatusBarActivityMark(bool),
-    /// The first-run summon prompt's retire write (global-toggle-
-    /// guidance spec): the prompt's "Don't ask again" tick — the
-    /// nag flag only; the binding itself stays in the system config.
-    /// Not a drawer control row (it is written programmatically),
-    /// so it sits outside the section map like `output`.
+    /// The wizard's summon page's settled write (onboarding-wizard
+    /// spec, R9, 2026-11-29): the page's answers set it — a bound
+    /// COSMIC shortcut satisfies the page without writing; the
+    /// binding itself stays in the system config. Not a drawer
+    /// control row (it is written programmatically), so it sits
+    /// outside the section map like `output`.
     OnboardingDismissed(bool),
+    /// The setup wizard's GNOME extension page, settled
+    /// (onboarding-extension R4): either of the page's two answers —
+    /// **Turn on** or **Skip** — sets it. Not a Settings row (it is
+    /// written programmatically), so it sits outside the section map
+    /// like the flag before it.
+    GnomeExtensionAsked(bool),
+    /// The setup wizard's suggestions page, settled
+    /// (onboarding-autocomplete R6, 2026-11-29): either of the page's
+    /// two answers — **Turn on suggestions** or **Skip** — sets it.
+    /// Not a Settings row (it is written programmatically), so it
+    /// sits outside the section map like the flags before it.
+    OnboardingAutocompleteSettled(bool),
 }
 
 impl PlannedWrite {
@@ -753,6 +777,10 @@ impl PlannedWrite {
             PlannedWrite::StatusBarBorder(_) => ConfigKey::StatusBarBorder,
             PlannedWrite::StatusBarActivityMark(_) => ConfigKey::StatusBarActivityMark,
             PlannedWrite::OnboardingDismissed(_) => ConfigKey::OnboardingDismissed,
+            PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
+            PlannedWrite::OnboardingAutocompleteSettled(_) => {
+                ConfigKey::OnboardingAutocompleteSettled
+            }
         }
     }
 
@@ -907,6 +935,12 @@ impl PlannedWrite {
             }
             PlannedWrite::OnboardingDismissed(value) => {
                 section.onboarding_dismissed = *value;
+            }
+            PlannedWrite::GnomeExtensionAsked(value) => {
+                section.gnome_extension_asked = *value;
+            }
+            PlannedWrite::OnboardingAutocompleteSettled(value) => {
+                section.onboarding_autocomplete_settled = *value;
             }
         }
         store::save_atomic(&path, &section)
@@ -1178,10 +1212,20 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // (iterm-images spec): the echo's set_config swaps the flag,
         // the next 1337 arrival answers it.
         | ConfigKey::ImagesEnabled
-        // The summon prompt's retire flag rides the same live pass
-        // (global-toggle-guidance spec): the prompt's tick persists
-        // at once; the decision re-reads it at the next cold boot.
+        // The summon page's settled flag rides the same live pass
+        // (onboarding-wizard spec, R9, 2026-11-29): an answer
+        // persists at once; the landing re-reads it at the next cold
+        // boot.
         | ConfigKey::OnboardingDismissed
+        // The extension page's settled flag rides the same live pass
+        // (onboarding-extension R4): the page's answer persists at
+        // once, and the next cold boot reads it.
+        | ConfigKey::GnomeExtensionAsked
+        // The suggestions page's settled flag rides the same live
+        // pass (onboarding-autocomplete R6/assumption 8,
+        // 2026-11-29): the page's answer persists at once, and the
+        // next cold boot reads it.
+        | ConfigKey::OnboardingAutocompleteSettled
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
         // withheld suggestion at the next update, a raised one
@@ -2695,6 +2739,10 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::StatusBarBorder => Some(PlannedWrite::StatusBarBorder(checked)),
         ConfigKey::StatusBarActivityMark => Some(PlannedWrite::StatusBarActivityMark(checked)),
         ConfigKey::OnboardingDismissed => Some(PlannedWrite::OnboardingDismissed(checked)),
+        ConfigKey::GnomeExtensionAsked => Some(PlannedWrite::GnomeExtensionAsked(checked)),
+        ConfigKey::OnboardingAutocompleteSettled => {
+            Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
+        }
         ConfigKey::StatusBarShowProcess => Some(PlannedWrite::StatusBarShowProcess(checked)),
         ConfigKey::StatusBarShowPath => Some(PlannedWrite::StatusBarShowPath(checked)),
         ConfigKey::StatusBarShowBranch => Some(PlannedWrite::StatusBarShowBranch(checked)),
@@ -2730,7 +2778,9 @@ impl ConfigKey {
             ConfigKey::HeightPercent => "Height",
             #[cfg(target_os = "macos")]
             ConfigKey::Hotkey => "Summon hotkey",
-            ConfigKey::OnboardingDismissed => "Don't ask again",
+            ConfigKey::OnboardingDismissed => "Summon key page answered",
+            ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
+            ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",

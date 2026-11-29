@@ -4,9 +4,8 @@
 //! toggle-guidance spec). `DropTerm`'s in-app chords die with focus
 //! (they are the `core::keybinds` domain); this module owns the
 //! external half: reading the COSMIC custom-shortcuts config that
-//! actually summons the overlay while it is hidden, recognizing the
-//! entries that spawn this binary's toggle verb, and the onboarding's
-//! trigger decision.
+//! actually summons the overlay while it is hidden, and recognizing
+//! the entries that spawn this binary's toggle verb.
 //!
 //! The config shapes below port `cosmic-settings-config`'s shortcuts
 //! module (pop-os/cosmic-settings-daemon, MPL-2.0,
@@ -362,8 +361,7 @@ pub fn is_toggle_spawn(command: &str, exe_stem: &str) -> bool {
 }
 
 /// The custom map's entries that summon this `DropTerm` — the Global
-/// row's read-only display and the onboarding's trigger input — sorted
-/// by their display form.
+/// row's read-only display, sorted by their display form.
 pub fn summon_entries(shortcuts: &CustomShortcuts, exe_stem: &str) -> Vec<Binding> {
     let mut found: Vec<Binding> = shortcuts
         .0
@@ -444,8 +442,8 @@ pub fn detect_environment(desktop: Option<&str>) -> Environment {
 }
 
 /// The summon-setup walk for the environment — the Global row's body
-/// and the first-run prompt's guidance half. Every walk names the
-/// toggle command verbatim.
+/// and the wizard's summon page's walk. Every walk names the toggle
+/// command verbatim.
 pub fn summon_walk(environment: Environment) -> &'static [&'static str] {
     match environment {
         Environment::Cosmic => &[
@@ -458,13 +456,6 @@ pub fn summon_walk(environment: Environment) -> &'static [&'static str] {
             "Bind a key to the command `dropterm toggle`.",
         ],
     }
-}
-
-/// The onboarding's cold-boot decision: show while no summon binding
-/// exists and the flow is not retired. Never consulted on a warm
-/// launch.
-pub fn onboarding_should_show(summon_bound: bool, retired: bool) -> bool {
-    !summon_bound && !retired
 }
 
 /// Which setup paths a session offers for the summon key — the

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-
 //! The surface executors: one module per window-system backend, each
 //! turning [`SurfaceIntent`]s into its own inspectable action list
 //! (the [`SurfaceExecutor`] trait's one seam). The layer-shell

@@ -16,12 +16,17 @@ That is the Linux binding. On macOS the same contract is served over a local uni
 
 ## `io.github.l1br3_io.dropterm.V1` - the state interface
 
-Read-only glance state: two properties, no methods. This is the surface to watch for an icon, a widget, a status line.
+Read-only glance state: five properties, no methods. This is the surface to watch for an icon, a widget, a status line.
 
 | Member | Signature | Meaning |
 |---|---|---|
 | `Visible` | `b`, read | `true` while the drop-down surface is shown or animating in; `false` once it is gone or animating out. Exactly one flip per show and per hide. |
 | `TabCount` | `u`, read | Number of open tabs. |
+| `Edge` | `s`, read | The edge the surface is anchored at, in the configuration file's own word: `Top` or `Bottom` ([configuration](configuration.md)). |
+| `HAlign` | `s`, read | Horizontal placement within the output, in the configuration file's own word: `Left`, `Center`, or `Right`. |
+| `SlideAnimationEnabled` | `b`, read | Whether show and hide animate with the slide: the configuration's `slide_animation_enabled` on a layer-shell desktop, and always `false` in window mode, where the slide is not supported ([configuration](configuration.md#behavior-toggles)). |
+
+`Edge` and `HAlign` are the GNOME Shell extension's input (experimental): on a layer-shell desktop the compositor places the drop-down by them, and on GNOME the extension places the terminal window by them instead. They say what the configuration asks for, whatever desktop is running. `SlideAnimationEnabled` is the extension's third input (experimental): the extension animates a window's show and hide by it, and on every other desktop the app is its only reader, through the configuration itself. The walk on GNOME found the slide does not run there, so window mode serves `false` whatever the configuration asks ([known issues](known-issues.md)); on COSMIC and sway the configuration's value is served unchanged.
 
 Changes arrive as the standard `org.freedesktop.DBus.Properties.PropertiesChanged` signal for the interface - emitted only when a value actually changes, so a no-op edit on the app side emits nothing. Reading a property is the standard `Properties.Get` call; that is all `dropterm --is-visible` does ([CLI reference](cli.md#querying-visibility)).
 
@@ -74,6 +79,8 @@ busctl --user get-property io.github.l1br3_io.dropterm /io/github/l1br3_io/dropt
 ## The stability promise
 
 The plan's ruling, stated exactly: **the V1 D-Bus contract is *the* API; D-Bus is its Linux binding.** For an integrator that means the members documented here - their names, signatures, and the semantics above - are the stable surface: a newer DropTerm keeps answering an older caller across an upgrade, which is the same rule the second launch itself obeys. The served surface is pinned by wire tests (`just check`), so a member cannot change shape quietly. Nothing beyond that is promised: no versioning scheme, no pre-announced members.
+
+The contract grows only by addition. `Edge` and `HAlign` joined `V1` that way: no existing member changed its name, its signature, or its meaning, so a consumer written against the original two properties needs nothing. The duty falls on the newer consumer instead: a program that reads `Edge` or `HAlign` must take their absence from an older DropTerm as `Top` and `Center`, the configuration's defaults. The extension does. `SlideAnimationEnabled` joined the same way, later: its absence from an older DropTerm reads as `true`, the configuration's default.
 
 ## The macOS binding
 

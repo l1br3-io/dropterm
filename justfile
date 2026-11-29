@@ -155,6 +155,16 @@ completions-extended-src := 'data' / 'completions-extended.toml'
 completions-extended-dir := clean(rootdir / prefix) / 'share' / appid
 completions-extended-dst := completions-extended-dir / 'completions-extended.toml'
 
+# The GNOME Shell extension (gnome-extension F1, F10): a companion the
+# tarball carries beside the binary. Its uuid is the name of the
+# directory the Shell looks for it in, so it is spelled here once and
+# every path below derives from it; a pin in `main.rs` holds it to the
+# extension's own metadata. The seven runtime files are staged and
+# nothing else is: no test, no dev tool, no package manifest.
+ext-uuid := 'dropterm@l1br3-io.github.io'
+ext-dir := 'gnome-extension'
+ext-dst := clean(rootdir / prefix) / 'share' / 'gnome-shell' / 'extensions' / ext-uuid
+
 # Where the dev identity's desktop file lands.
 dev-data-dir := env('XDG_DATA_HOME', home_directory() / '.local' / 'share')
 
@@ -176,12 +186,13 @@ dev-mac-data-dir := home_directory() / 'Library' / 'Application Support'
 dev-desktop := dev-data-dir / 'applications' / (appid + '.Dev.desktop')
 
 # `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test` +
-# the docs link gate, all across the workspace. Union features are
-# fine here: nothing renders in tests or lints. Release/install
-# recipes stay per-package. clippy and test also run each package
-# once with `--features dev-identity`: cfg'd-out identity code
-# otherwise never compiles and breaks invisibly.
-check: fmt-check clippy test docs-check
+# the docs link gate, all across the workspace, then the GNOME Shell
+# extension's own gate (`ext-check`, the one gate that needs Node).
+# Union features are fine here: nothing renders in tests or lints.
+# Release/install recipes stay per-package. clippy and test also run
+# each package once with `--features dev-identity`: cfg'd-out identity
+# code otherwise never compiles and breaks invisibly.
+check: fmt-check clippy test docs-check ext-check
 
 fmt:
     cargo fmt --all
@@ -196,6 +207,71 @@ clippy *args:
 test *args:
     {{just_executable()}} quietly 'cargo test --workspace --locked {{args}}'
     {{just_executable()}} quietly 'cargo test -p {{name}} --locked --features dev-identity {{args}}'
+
+# ── The GNOME Shell extension's gate ──
+#
+# `ext-check` is lint, format, and import order through the one pinned
+# dev tool, then the extension's node tests; `ext-test` is the tests
+# alone. Node 22 or later must be on PATH. These are the only recipes
+# that need it, so the requirement lives here and not in `deps`, which
+# gates building and installing the binary and needs no Node: a machine
+# without it builds and installs as before. A missing or older Node
+# fails with one line and installs nothing.
+#
+# The dev tool is installed from its committed lockfile, scripts
+# blocked, only when its binary is absent: the one network step, once
+# per machine. CI runs the same line in its own step.
+[private]
+ext-deps:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(node --version 2>/dev/null || true)"
+    major="${version#v}"
+    major="${major%%.*}"
+    case "$major" in ''|*[!0-9]*) major=none ;; esac
+    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
+        echo "ext: the extension gate needs node 22 or later on PATH (found: $major); it installs no Node" >&2
+        exit 1
+    fi
+    if [ ! -x gnome-extension/node_modules/.bin/biome ]; then
+        {{just_executable()}} quietly 'cd gnome-extension && npm ci --ignore-scripts --no-audit --no-fund'
+    fi
+
+# Runs node's built-in runner over gnome-extension/test/, silently,
+# and fails a run in which zero tests executed: `node --test` exits 0
+# on a directory that holds no test file, so a moved or emptied test/
+# would pass the gate without testing anything. The TAP reporter makes
+# the counts plain lines when the output is piped.
+[private]
+ext-run-tests:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    status=0
+    (cd gnome-extension && node --test --test-reporter=tap) >"$out" 2>&1 || status=$?
+    # `[0-9][0-9]*`, not `[0-9]\+`: BSD sed (macOS) reads `\+` as a
+    # literal plus, so the count would come back empty and the
+    # empty-run guard below would fire on a green run. The bracket
+    # form is the portable one; GNU sed reads both.
+    count() { sed -n "s/^# $1 \([0-9][0-9]*\)\$/\1/p" "$out" | head -n1; }
+    tests="$(count tests)"
+    if [ "$status" -ne 0 ] || [ "$(count fail)" != 0 ] || [ -z "$tests" ] || [ "$tests" -lt 1 ]; then
+        cat "$out"
+        if [ -z "$tests" ] || [ "$tests" -lt 1 ]; then
+            echo "ext-test: ${tests:-0} tests ran under gnome-extension/test/; the gate refuses an empty run" >&2
+        fi
+        exit 1
+    fi
+
+# The extension's tests alone.
+ext-test: ext-deps
+    {{just_executable()}} ext-run-tests
+
+# The extension's whole gate: `biome check .`, then the tests.
+ext-check: ext-deps
+    {{just_executable()}} quietly 'cd gnome-extension && node_modules/.bin/biome check .'
+    {{just_executable()}} ext-run-tests
 
 # The incident probe as a recipe (ram-leak rl-1): the real-rc
 # toggle churn test is ignore-gated because its growth path must
@@ -214,7 +290,8 @@ mem-churn:
       --nocapture
 
 # Docs drift gate: every internal markdown link — relative path and
-# in-file anchor — in README.md, ROADMAP.md, and docs/ must resolve.
+# in-file anchor — in README.md, ROADMAP.md, CONTRIBUTING.md, docs/,
+# and .github must resolve.
 # External (http/mailto) links are out of scope. Silent on success;
 # failures name the file and the dangling link.
 docs-check:
@@ -223,7 +300,7 @@ docs-check:
     from pathlib import Path
     files = [
         f
-        for f in [Path("README.md"), Path("ROADMAP.md"), *sorted(Path("docs").rglob("*.md"))]
+        for f in [Path("README.md"), Path("ROADMAP.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md"))]
         # A local `just docs-serve` leaves its build output under
         # docs/_site/ — gitignored, and not source to lint.
         if "/_site/" not in f.as_posix()
@@ -378,12 +455,17 @@ deps:
         fi
     else
         # System side: each module is what the build asks pkg-config for,
-        # and each maps to a -dev/-devel package in the lists below. A
-        # missing pkg-config or cc means the whole toolchain package is
-        # needed, not one module.
+        # and each maps to a -dev/-devel package in the lists below. The
+        # two X11 modules differ in the first half only: no build script
+        # asks pkg-config for them. GPUI's X11 backend links the libraries
+        # by name instead (x11rb's `xcb`, the xkbcommon crate's
+        # `xkbcommon-x11`, each a plain #[link]), so the gate looks for the
+        # same -dev/-devel package by the .pc file it ships. A missing
+        # pkg-config or cc means the whole toolchain package is needed,
+        # not one module.
         missing=""
         if command -v pkg-config >/dev/null 2>&1; then
-            for module in xkbcommon wayland-client fontconfig freetype2 expat; do
+            for module in xkbcommon wayland-client fontconfig freetype2 expat xcb xkbcommon-x11; do
                 pkg-config --exists "$module" 2>/dev/null || missing="$missing $module"
             done
         else
@@ -407,23 +489,34 @@ deps:
                 $sudo apt-get update -qq
                 $sudo apt-get install -y build-essential pkg-config \
                     libxkbcommon-dev libwayland-dev libfontconfig-dev \
-                    libfreetype-dev libexpat1-dev
+                    libfreetype-dev libexpat1-dev libxcb1-dev libxkbcommon-x11-dev
             elif command -v dnf >/dev/null 2>&1; then
                 $sudo dnf install -y gcc gcc-c++ make pkgconf-pkg-config \
                     libxkbcommon-devel wayland-devel fontconfig-devel \
-                    freetype-devel expat-devel
+                    freetype-devel expat-devel libxcb-devel libxkbcommon-x11-devel
             elif command -v pacman >/dev/null 2>&1; then
                 $sudo pacman -S --needed --noconfirm base-devel pkgconf \
-                    libxkbcommon wayland fontconfig freetype2 expat
+                    libxkbcommon wayland fontconfig freetype2 expat libxcb libxkbcommon-x11
             elif command -v zypper >/dev/null 2>&1; then
                 $sudo zypper --non-interactive install gcc gcc-c++ make pkg-config \
                     libxkbcommon-devel wayland-devel fontconfig-devel \
-                    freetype2-devel libexpat-devel
+                    freetype2-devel libexpat-devel libxcb-devel libxkbcommon-x11-devel
             else
-                echo "deps: no supported package manager (apt-get, dnf, pacman, zypper)" >&2
-                echo "deps: install the equivalents of:$missing and re-run" >&2
+                # Not a package-manager gap on non-Linux: DropTerm targets
+                # the COSMIC desktop, so name the real reason instead of a
+                # package guessing game.
+                case "$(uname -s)" in
+                    Darwin)
+                        echo "deps: DropTerm targets the COSMIC desktop — build on Linux; macOS has neither the compositor nor its libraries" >&2
+                        ;;
+                    *)
+                        echo "deps: no supported package manager (apt-get, dnf, pacman, zypper)" >&2
+                        echo "deps: install the equivalents of:$missing and re-run" >&2
+                        ;;
+                esac
                 exit 1
             fi
+        fi
         fi
     fi
 
@@ -615,20 +708,32 @@ stop-stale-release:
 # Installs files (build both artifacts first: just build-all). Checks
 # the build prerequisites first (see deps) — a no-op once they exist.
 # Ends by stopping any instance still on the replaced binary, so what
-# runs after an install is always the installed code.
+# runs after an install is always the installed code. The GNOME Shell
+# extension's seven files land under the uuid's directory, where the
+# Shell reads them once per session: a login after the install, or an
+# upgrade, is what makes it seen (README, Installing).
 install: deps
     install -Dm0755 {{bin-src}} {{bin-dst}}
     install -Dm0644 {{desktop-src}} {{desktop-dst}}
     install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
     install -Dm0644 {{icon-src}} {{icon-dst}}
     install -Dm0644 {{completions-extended-src}} {{completions-extended-dst}}
+    install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
+    install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
+    install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
+    install -Dm0644 {{ext-dir}}/slide.js {{ext-dst}}/slide.js
+    install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
+    install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
+    install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
     @{{just_executable()}} stop-stale-release
 
 # Uninstalls installed files (and stops any instance left running
-# the removed binary)
+# the removed binary): the binary's own files, then the GNOME Shell
+# extension's directory, and nothing else under the Shell's.
 uninstall:
     rm -f {{bin-dst}} {{desktop-dst}} {{metainfo-dst}} {{icon-dst}}
     rm -rf {{completions-extended-dir}}
+    rm -rf {{ext-dst}}
     @{{just_executable()}} stop-stale-release
 
 # ── COSMIC validation VM ──
@@ -691,7 +796,8 @@ vm-put file dest vm=vm-name user=vm-user:
 # leaving it at /root/dropterm-vm.tar.gz. Nothing the guest runs changes
 # until `just vm-install`, which can then re-run the install half
 # without rebuilding. Install and update are the same install: the
-# tarball always overwrites the five files `install` stages.
+# tarball always overwrites the twelve files `install` stages (the
+# binary's own five and the GNOME Shell extension's seven).
 vm-push vm=vm-name user=vm-user:
     #!/usr/bin/env sh
     set -eu
@@ -768,7 +874,7 @@ release version:
     # Only release files may be in flight — anything else would ride
     # into the release commit silently. Untracked files are fine;
     # they are never added.
-    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/releases\.md|docs/testing\.md|res/[^/]+\.metainfo\.xml)$' || true)
+    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/releases\.md|docs/testing\.md|res/[^/]+\.metainfo\.xml|gnome-extension/metadata\.json)$' || true)
     [ -z "$bad" ] || {
         echo "release: unrelated changes in the tree — commit or stash them first:" >&2
         echo "$bad" | sed 's/^/  /' >&2
@@ -813,6 +919,15 @@ release version:
         echo "release: dropterm/Cargo.toml's package version no longer reads $old — bump it by hand" >&2
         exit 1
     }
+    # The GNOME Shell extension reports the crate's version to the Shell
+    # (gnome-extension F1), so the two are bumped together: a pin holds
+    # `version-name` to `Cargo.toml`, and an extension left on an older
+    # version would have every DropTerm log the stale line forever.
+    sed -i "s/\"version-name\": \"$old\"/\"version-name\": \"$ver\"/" gnome-extension/metadata.json
+    grep -q "\"version-name\": \"$ver\"" gnome-extension/metadata.json || {
+        echo "release: gnome-extension/metadata.json's version-name no longer reads $old — bump it by hand" >&2
+        exit 1
+    }
     cargo update -w
     cargo metadata --locked --format-version 1 >/dev/null
 
@@ -825,7 +940,7 @@ release version:
     fi
 
     git add dropterm/Cargo.toml Cargo.lock README.md ROADMAP.md \
-        docs/releases.md docs/testing.md {{metainfo-src}}
+        docs/releases.md docs/testing.md {{metainfo-src}} gnome-extension/metadata.json
     git commit -m "chore: release hygiene for v$ver — versions, release notes, install URLs"
     git tag -a "v$ver" -m "Release $ver"
 

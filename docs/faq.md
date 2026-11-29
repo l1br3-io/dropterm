@@ -5,7 +5,7 @@ The questions that recur, answered directly - each with the page that owns the f
 ## Setup and the shortcut
 
 **Why doesn't the terminal appear when I press my shortcut?**
-First, the toggle must be a *COSMIC custom shortcut* running `dropterm` - DropTerm cannot register hotkeys itself (next question). Second, some Shift-modified custom shortcuts fail to fire on COSMIC; prefer an unshifted key like `F12`. The walk lives in [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut); the Shift bug is tracked in [Known issues](known-issues.md). On COSMIC you can skip the walk entirely: the onboarding's **Configure for me** - also reachable from the Keybindings tab's Global group - writes the custom shortcut for you (**Use F12**, or capture your own chord); [Settings](settings.md) describes the seat and the remove button.
+First, the toggle must be a *COSMIC custom shortcut* running `dropterm` - DropTerm cannot register hotkeys itself (next question). Second, some Shift-modified custom shortcuts fail to fire on COSMIC; prefer an unshifted key like `F12`. The walk lives in [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut); the Shift bug is tracked in [Known issues](known-issues.md). On COSMIC you can skip the walk entirely: the setup wizard's **Configure for me** - also reachable from the Keybindings tab's Global group ("Set up the summon key…") - writes the custom shortcut for you (**Use F12**, or capture your own chord); [Settings](settings.md) describes the seat and the remove button.
 
 **Why can't DropTerm register its own global hotkey?**
 COSMIC does not yet implement the XDG `GlobalShortcuts` portal, so no app can register one; binding a COSMIC custom shortcut is the only path today ([Known issues](known-issues.md)).
@@ -14,10 +14,13 @@ COSMIC does not yet implement the XDG `GlobalShortcuts` portal, so no app can re
 No, and not for want of trying: cosmic-comp does not expose the layer-shell and toplevel-management protocols a true drop-down needs to sandboxed clients. A sandboxed DropTerm could not drop down at all ([Known issues](known-issues.md)).
 
 **Which platforms does it run on?**
-DropTerm is built for every platform: COSMIC, GNOME, X11, macOS, and Windows ([portability plan](research/portability-plan.md)).
+The drop-down runs on COSMIC and on other Wayland desktops that offer the layer-shell protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11 sessions, DropTerm starts in an experimental window mode: the same shortcut summons a normal terminal window, without the drop-down's anchoring and always-on-top ([portability plan](research/portability-plan.md)). On GNOME, the GNOME Shell extension bundled with the tarball (experimental) gives that window the anchoring, the always-on-top, and the slide back; on X11 nothing does. macOS and Windows are planned.
+
+**DropTerm asked whether to turn on a GNOME Shell extension. What is it?**
+GNOME has no layer-shell, so on GNOME the terminal opens as a normal window, wherever the desktop puts it. The tarball carries a small GNOME Shell extension (experimental) that places that window at the top or bottom edge of the screen, above other windows and on every workspace, and slides it in from that edge and back out, the way the drop-down behaves elsewhere. The setup wizard asks once, on a start after the login that follows the install: its GNOME extension page offers **Turn on**, and **Skip** leaves it off; either answer settles the page, and **Run setup again** (Settings, the Advanced page) brings it back. To change your mind later, use GNOME's Extensions app or run `gnome-extensions enable dropterm@l1br3-io.github.io`. The window stays in Alt-Tab while it is shown, the extension needs a login after every install or upgrade, and the terminal does not slide where GNOME itself animates no window ([Known issues](known-issues.md), [animation](animation.md)).
 
 **How do I uninstall it?**
-Remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` - or, from a source checkout, `sudo just uninstall` ([README: Installing](https://github.com/l1br3-io/dropterm#installing)).
+Remove the two `dropterm*` binaries from `/usr/bin`, the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/`, and the `dropterm@l1br3-io.github.io` directory under `/usr/share/gnome-shell/extensions/` - or, from a source checkout, `sudo just uninstall` ([README: Installing](https://github.com/l1br3-io/dropterm#installing)).
 
 ## Behavior
 
@@ -43,7 +46,7 @@ On desktops that host StatusNotifierItem - the COSMIC panel, KDE, XFCE, waybar -
 Hiding destroys the layer surface and the next show builds a fresh one - deliberately, to sidestep a cosmic-comp bug other layer-shell clients hit when a surface is updated after its role is destroyed. You are seeing the designed path, not a glitch ([Known issues](known-issues.md)).
 
 **How do I keep it from covering my panel or dock?**
-It does by default: `respect_panel` ships as `true`, so the drop-down places itself inside the compositor's usable area on its configured layer. With an autohide panel expect a few pixels of reserved handle strip. To cover the panel instead, write `respect_panel: false` ([configuration](configuration.md#layer-focus-and-panels)).
+It does by default: `respect_panel` ships as `true`, so the drop-down places itself inside the compositor's usable area on its configured layer. With an autohide panel expect a few pixels of reserved handle strip. To cover the panel instead, write `respect_panel: false` ([configuration](configuration.md#layer-focus-and-panels)). In window mode (GNOME, X11) the answer is fixed: the GNOME extension always places the terminal inside the work area, below the top bar, the switch is disabled and pinned on, and on X11 the desktop places the window ([known issues](known-issues.md)).
 
 ## Tabs and suggestions
 

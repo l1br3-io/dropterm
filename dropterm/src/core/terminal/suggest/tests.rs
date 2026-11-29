@@ -318,6 +318,67 @@ fn take_suffix_yields_once_and_clears_the_showing_state() {
     assert_eq!(shown.suffix, "t status");
 }
 
+// --- the dismiss latch (the owner's 2026-11-30 report: Escape must
+// --- clear the ghost) ---
+
+#[test]
+fn a_dismissed_ghost_stays_dark_over_the_same_line() {
+    // The model re-derives the showing on every step, so a dismiss
+    // has to be remembered. Over the very line it was dismissed on
+    // nothing shows, however many updates pass; a line that differs -
+    // a keystroke, a history recall, a new prompt - releases the
+    // latch, and the ghost derives over it again.
+    let mut suggest = adopted();
+    assert!(
+        step(&obs(), &mut suggest).is_some(),
+        "the pin's own stage: the ghost shows"
+    );
+    assert!(suggest.dismiss("$ gi"), "a showing ghost dismisses");
+    assert_eq!(suggest.showing(), None);
+    assert_eq!(
+        step(&obs(), &mut suggest),
+        None,
+        "the same line re-derives nothing"
+    );
+    assert_eq!(step(&obs(), &mut suggest), None, "and stays dark");
+
+    let typed = Observation {
+        before_cursor: "$ git",
+        cursor_column: 5,
+        ..obs()
+    };
+    assert!(
+        step(&typed, &mut suggest).is_some(),
+        "a changed line shows again"
+    );
+
+    // The new line takes its own dismiss, and the line darkened
+    // before is not special any more: back on it, the latch is long
+    // released.
+    assert!(
+        suggest.dismiss("$ git"),
+        "the new line's ghost dismisses too"
+    );
+    assert_eq!(step(&typed, &mut suggest), None);
+    assert!(
+        step(&obs(), &mut suggest).is_some(),
+        "returning to the first line shows again"
+    );
+}
+
+#[test]
+fn a_dismiss_with_nothing_showing_latches_nothing() {
+    // The inert guard, the accept's twin: with nothing showing a
+    // dismiss is no one's - it answers false and leaves the next step
+    // free to show.
+    let mut suggest = adopted();
+    assert!(!suggest.dismiss("$ gi"), "nothing showed to dismiss");
+    assert!(
+        step(&obs(), &mut suggest).is_some(),
+        "the refused dismiss latched nothing"
+    );
+}
+
 // --- the idle-delay display gate (suggest-delay) ---
 
 #[test]
@@ -2010,20 +2071,85 @@ fn switch_consults_branches_only() {
 
 #[test]
 fn checkout_consults_branches_then_tags() {
-    // `git checkout` takes either a branch or a tag: branches first
-    // (the common case), tags after, and an equal-length tie falls to
-    // the first name in that order — the newest branch, then the
-    // newest tag.
+    // `git checkout` takes either a branch or a tag: branches first,
+    // then tags, in the runner's recency order, the order the menu
+    // lists. The ghost reads the whole set at once: two tags sharing
+    // no next letter are silence (never a pick between two live
+    // names), two that share one complete it.
     let mut suggest = adopted();
+    assert_eq!(
+        step_generator(
+            "git checkout v1.",
+            &["main"],
+            &["v1.1", "v1.0"],
+            &[],
+            &mut suggest
+        ),
+        None,
+        "no shared next letter: silence"
+    );
     let shown = step_generator(
         "git checkout v1.",
         &["main"],
-        &["v1.1", "v1.0"],
+        &["v1.10", "v1.12"],
         &[],
         &mut suggest,
     )
-    .expect("the tag set answers when no branch does");
-    assert_eq!(shown.suffix, "1", "the first tag of the tie wins");
+    .expect("the letters every matching tag shares");
+    assert_eq!(shown.suffix, "1");
+    assert_eq!(shown.source, SuggestionSource::Generator);
+}
+
+#[test]
+fn the_generator_ghost_shows_only_the_letters_every_match_shares() {
+    // The owner's 2026-11-29 report: `git switch fe` over
+    // `feature/blabla` and `feature/blue` ghosted `ature/blue`, a
+    // guess at one of two live branches (the shortest name). The
+    // path provider's own ambiguous-field rule now holds for every
+    // git name: the shared letters, and silence when there are none
+    // — the same letters Tab types over the same rows.
+    let mut suggest = adopted();
+    let shown = step_generator(
+        "git switch fe",
+        &["feature/blabla", "feature/blue"],
+        &[],
+        &[],
+        &mut suggest,
+    )
+    .expect("the matching branches share letters");
+    assert_eq!(shown.suffix, "ature/bl");
+    assert_eq!(shown.source, SuggestionSource::Generator);
+    // A unique name still completes fully.
+    let shown = step_generator(
+        "git switch feature/blu",
+        &["feature/blabla", "feature/blue"],
+        &[],
+        &[],
+        &mut suggest,
+    )
+    .expect("one branch extends the token");
+    assert_eq!(shown.suffix, "e");
+    // Changed files ride the same rule.
+    let shown = step_generator(
+        "git add s",
+        &[],
+        &[],
+        &["src/a.rs", "src/b.rs"],
+        &mut suggest,
+    )
+    .expect("the changed files share their directory");
+    assert_eq!(shown.suffix, "rc/");
+    assert_eq!(
+        step_generator(
+            "git add s",
+            &[],
+            &[],
+            &["src/a.rs", "settings.toml"],
+            &mut suggest
+        ),
+        None,
+        "changed files sharing no next letter: silence"
+    );
 }
 
 #[test]
@@ -3022,8 +3148,8 @@ fn an_unsure_prompt_hides_the_overlays() {
     assert!(!overlays_live(&gates));
 }
 
-// --- Tab's fill while the menu shows (suggest-parity; on the overlay
-// --- lane from suggest-overlay SO-3, each tier at its own anchor SO-4b) ---
+// --- Tab's fill (suggest-parity; on the overlay lane from
+// --- suggest-overlay SO-3, each tier at its own anchor SO-4b) ---
 
 /// A menu row as the fill reads it: the label and its tier.
 fn fill_row(label: &str, source: SuggestionSource) -> MenuCandidate {
@@ -3036,13 +3162,13 @@ fn fill_row(label: &str, source: SuggestionSource) -> MenuCandidate {
 }
 
 #[test]
-fn the_tab_fill_extends_the_lcp_else_cycles() {
+fn the_tab_fill_extends_the_lcp_else_yields() {
     use super::{TabFill, tab_fill};
     use SuggestionSource::Catalog;
 
     // The LCP of the case-sensitive prefix rows extends "gi" (the
     // rows that share it — gimp diverges and would cap the LCP at
-    // the query itself, the Cycle case below).
+    // the query itself, the Yield case below).
     let rows = vec![fill_row("git", Catalog), fill_row("git-status", Catalog)];
     assert_eq!(
         tab_fill(&rows, "gi"),
@@ -3059,24 +3185,25 @@ fn the_tab_fill_extends_the_lcp_else_cycles() {
             close: true
         }
     );
-    // No common extension: cycle.
+    // No common extension: nothing to type, the press is the shell's.
     assert_eq!(
         tab_fill(&[fill_row("git", Catalog), fill_row("gimp", Catalog)], "gi"),
-        TabFill::Cycle
+        TabFill::Yield
     );
     // Case-sensitive: a capital row never fills a lowercase query.
     assert_eq!(
         tab_fill(&[fill_row("Git", Catalog), fill_row("Gimp", Catalog)], "gi"),
-        TabFill::Cycle
+        TabFill::Yield
     );
-    // No prefix rows at all: cycle.
+    // No prefix rows at all: nothing to type.
     assert_eq!(
         tab_fill(&[fill_row("cargo", Catalog)], "gi"),
-        TabFill::Cycle
+        TabFill::Yield
     );
     // A line-equal row's empty continuation poisons the common
-    // prefix: Tab over an already-filled line cycles, never grows.
-    assert_eq!(tab_fill(&rows, "git"), TabFill::Cycle);
+    // prefix: Tab over an already-filled line is the shell's, never a
+    // re-insert.
+    assert_eq!(tab_fill(&rows, "git"), TabFill::Yield);
 }
 
 #[test]
@@ -3124,7 +3251,7 @@ fn the_fill_anchors_a_path_row_at_the_tokens_final_component() {
             &[fill_row("Documents/", Path), fill_row("Downloads/", Path)],
             "cd ~/Do"
         ),
-        TabFill::Cycle
+        TabFill::Yield
     );
 }
 
@@ -3164,7 +3291,7 @@ fn the_fill_never_reinserts_the_typed_words_of_a_history_row() {
 
     assert_eq!(
         tab_fill(&[fill_row("cd", History)], "cd"),
-        TabFill::Cycle,
+        TabFill::Yield,
         "a line-equal row has nothing to append"
     );
     assert_eq!(

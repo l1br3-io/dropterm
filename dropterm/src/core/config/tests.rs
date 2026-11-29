@@ -1054,6 +1054,60 @@ fn missing_tab_bar_border_key_loads_as_true() {
 }
 
 #[test]
+fn missing_gnome_extension_asked_key_loads_as_false() {
+    // A settings section from a version before the GNOME Shell
+    // extension ask (gnome-extension F9): no `gnome_extension_asked`
+    // key. The section's `#[serde(default)]` backfills `false`, so an
+    // older config is asked, once, exactly as a fresh one is.
+    let dir = TempDir::new("missing-gnome-extension-asked");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.gnome_extension_asked);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn onboarding_autocomplete_settled_defaults_to_false() {
+    // The suggestions page ships unasked (onboarding-autocomplete R6,
+    // 2026-11-29): the flag starts `false`, so every existing user is
+    // offered the page once, exactly as a fresh identity is.
+    assert!(!DropTermConfig::default().onboarding_autocomplete_settled);
+}
+
+#[test]
+fn missing_onboarding_autocomplete_settled_key_loads_as_false() {
+    // A settings section from a version before the suggestions page
+    // (onboarding-autocomplete R6): no `onboarding_autocomplete_settled`
+    // key. The section's `#[serde(default)]` backfills `false`, so an
+    // older config is offered the page once, exactly as a fresh one is.
+    let dir = TempDir::new("missing-onboarding-autocomplete-settled");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.onboarding_autocomplete_settled);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
+    // The answer persists (onboarding-autocomplete R6): a config whose
+    // flag reads `true` loads `true`, so a settled page never opens
+    // again at a cold boot.
+    let dir = TempDir::new("carrying-onboarding-autocomplete-settled");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(onboarding_autocomplete_settled: true)",
+    );
+
+    let loaded = load_config(&dir);
+    assert!(loaded.onboarding_autocomplete_settled);
+}
+
+#[test]
 fn missing_status_bar_border_key_loads_as_true() {
     // The band's twin of the strip's missing-key pin: a pre-border
     // settings section gains the band's hairline through the same

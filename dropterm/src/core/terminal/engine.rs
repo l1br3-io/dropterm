@@ -739,6 +739,51 @@ pub enum PromptZone {
     InCommand,
 }
 
+/// The fresh-prompt latch (autosuggest spec, the settle+finish ruling;
+/// the owner's 2026-11-29 report, "autocomplete sometimes stops"): the
+/// engine's record that a prompt is due and its anchor not yet read.
+/// Armed by the finish edge and by the shell's own prompt-start mark
+/// ([`Terminal::note_prompt_start`]), it stands across the empty line
+/// a command's output leaves before its prompt — the edge's own
+/// update can land on that line, a frame ahead of the prompt — and
+/// the first non-empty cursor line spends it: that line is the prompt
+/// when the burst coalesced, and never a line the user typed later
+/// (the type-ahead guard's own limit stands — a latch that outlived
+/// its prompt would key the anchor onto whatever came next). A
+/// foreground child, the command-start mark, and a reset spend it:
+/// the prompt is over. The settle close keeps its own latch
+/// ([`Terminal::settle_prompt_pending`]): a shell's startup banner
+/// stands between that close and its first prompt, where nothing but
+/// the prompt follows a finish.
+#[derive(Debug, Default)]
+struct PromptLatch {
+    armed: bool,
+}
+
+impl PromptLatch {
+    /// A prompt is due.
+    fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    /// The prompt is over, none read.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    /// Whether this update owes an adoption, over the cursor line it
+    /// scraped: an armed latch answers `true` and stands while the
+    /// line is empty, answers `true` once on the first non-empty
+    /// line, and answers `false` ever after until re-armed.
+    fn moment(&mut self, before_cursor: &str) -> bool {
+        if before_cursor.is_empty() {
+            self.armed
+        } else {
+            std::mem::take(&mut self.armed)
+        }
+    }
+}
+
 /// One terminal: the `alacritty_terminal` grid behind a `FairMutex`,
 /// its cosmic-text buffer, the PTY notifier, and the state that
 /// renders one grid into the other.
@@ -999,6 +1044,10 @@ pub struct Terminal {
     /// or a child runs — the shell's first prompt can land after the
     /// settling update.
     settle_prompt_pending: bool,
+    /// The finish-edge and prompt-start fresh-prompt latch (autosuggest
+    /// spec): armed when a command finishes or the shell reports its
+    /// prompt starting, spent by the first line it reads ([`PromptLatch`]).
+    prompt_latch: PromptLatch,
     /// The autosuggest state (autosuggest spec) — engine-owned, per
     /// the status-glance lesson: it dies with the terminal, so a
     /// respawn (a fresh terminal) resets history by construction.
@@ -1912,6 +1961,7 @@ impl Terminal {
             reported_cwd: None,
             prompt_zone: PromptZone::default(),
             settle_prompt_pending: false,
+            prompt_latch: PromptLatch::default(),
             suggest: {
                 // The history seed (history-seed spec): read once at
                 // spawn, only on a tab whose autosuggestions are on —
@@ -2312,18 +2362,28 @@ impl Terminal {
     /// spec): the OSC 133;A report forwarded from the event surface —
     /// the shell is about to print its prompt, so the zone flips to
     /// `InPrompt` and the rich-input gate may claim without any
-    /// grid-read.
+    /// grid-read. The mark is a fresh-prompt moment too (autosuggest
+    /// spec): it arms the anchor's latch, so a prompt that changed
+    /// with no foreground child — `cd` under a cwd-following PS1, a
+    /// sourced venv's activate — re-anchors at the line the shell is
+    /// about to print, where the finish edge alone left the old
+    /// prompt standing as the anchor and every overlay silent until
+    /// the next external command finished (the owner's 2026-11-29
+    /// report).
     pub fn note_prompt_start(&mut self) {
         self.prompt_zone = PromptZone::InPrompt;
+        self.prompt_latch.arm();
     }
 
     /// Records the shell's command-start mark (shell-integration
     /// spec): the OSC 133;C report forwarded from the event surface —
     /// the entered command is running, so the zone flips to
     /// `InCommand` and the integration arm stands aside to the
-    /// grid-read.
+    /// grid-read. The prompt is over: a fresh-prompt moment still
+    /// standing is spent here.
     pub fn note_command_start(&mut self) {
         self.prompt_zone = PromptZone::InCommand;
+        self.prompt_latch.disarm();
     }
 
     /// The shell's prompt zone (shell-integration spec) — the marks'
@@ -2429,6 +2489,7 @@ impl Terminal {
     pub fn note_terminal_reset(&mut self) {
         self.program_status = None;
         self.prompt_zone = PromptZone::Unfed;
+        self.prompt_latch.disarm();
     }
 
     /// Records one OSC 1337 arrival (iterm-images spec): the fork's
@@ -2991,12 +3052,31 @@ impl Terminal {
             .map(|showing| showing.visible.as_str())
     }
 
+    /// Darkens a showing ghost until the line changes — Escape's
+    /// ghost half (the owner's 2026-11-30 ruling), the accept's twin:
+    /// nothing is written, the latch holds the cursor line scraped at
+    /// key-press frequency (the carve [`Self::menu_press`] reads), and
+    /// the same-typed updates keep the ghost dark. Returns whether a
+    /// ghost showed; with nothing showing the press is no one's.
+    pub fn dismiss_suggestion(&mut self) -> bool {
+        let (before_cursor, ..) = self.scrape_cursor_line();
+        self.suggest.dismiss(&before_cursor)
+    }
+
     /// The completion menu's open attempt (suggest-menu spec, the
     /// soft trigger): the ghost's own eligibility chain minus its
     /// single-choice display gates, a fresh observation, and the
     /// merged providers' full candidate sets. `false` is the
-    /// decline — ineligible, or no candidate answered — and the
-    /// caller forwards the chord to the shell verbatim.
+    /// decline — ineligible, no candidate answered, or no row with
+    /// anything to insert — and the caller forwards the chord to the
+    /// shell verbatim. The floor is the auto-popup's own qualifying
+    /// one (the owner's 2026-11-29 ruling: a Tab the menu cannot
+    /// complete anything on is the shell's, which completes or lists
+    /// while the user types on): a loosely matched row (the ladder's
+    /// ci and fuzzy rungs), a line a row merely equals, and the
+    /// loading row alone each list in an open menu but never open
+    /// one — a menu opened on them gave Tab nothing but a cycle, and
+    /// the shell's completion never saw the press.
     pub fn menu_open(&mut self) -> bool {
         self.menu_auto_opened = false;
         // The generators' ruled trigger (suggest-generators spec):
@@ -3006,6 +3086,10 @@ impl Terminal {
         self.generator
             .revalidate(self.working_directory().as_deref());
         let rows = self.menu_candidates();
+        if !rows.iter().any(|row| !row.suffix.is_empty()) {
+            self.menu.close();
+            return false;
+        }
         self.menu.open(rows)
     }
 
@@ -3046,6 +3130,19 @@ impl Terminal {
     /// focus loss, scroll-away) the renderer's contract names.
     pub fn menu_close(&mut self) {
         self.menu.close();
+    }
+
+    /// One Ctrl+Space press against the pane's list (owner ruling
+    /// 2026-11-29): showing, it closes and the press is `DropTerm`'s;
+    /// closed, it is the opener's own collection ([`Self::menu_open`]),
+    /// and a declined open leaves the press the shell's. Returns whether
+    /// the press is `DropTerm`'s; a consumed press writes nothing either way.
+    pub fn menu_toggle(&mut self) -> bool {
+        if self.menu.is_open() {
+            self.menu_close();
+            return true;
+        }
+        self.menu_open()
     }
 
     /// One menu-scoped press (suggest-menu spec): the pure
@@ -3145,23 +3242,31 @@ impl Terminal {
         self.menu.selected_equals(typed)
     }
 
-    /// The overlay lane's Tab while the menu shows (suggest-overlay
-    /// spec, SO-3): the fill, written to the PTY. The typed word is
-    /// scraped off the screen, the decision is [`suggest::tab_fill`]'s
-    /// over the menu's own rows (each tier anchored at its own label,
-    /// [`suggest::fill_continuation`]), and a fill's extension goes through
-    /// [`Self::input_no_scroll`]: typed characters, never a paste.
-    /// One row standing closes the menu; otherwise the rows
-    /// re-collect in place over the extended line, the one the shell
-    /// is about to echo (OQ-2), so the menu never waits on the echo's
-    /// timing. With no common extension the selection steps. Every
-    /// fill arms the echo one-shot: the write's echo reads as a
-    /// typed change, and it must neither re-collect a second time nor
-    /// re-open a menu the fill closed. A closed menu is a spent one:
-    /// nothing happens.
-    pub fn menu_tab(&mut self) {
-        if !self.menu.is_open() {
-            return;
+    /// One Tab press against the pane's line (the owner's 2026-11-29
+    /// ruling: `DropTerm` types at once, or steps aside). With the menu
+    /// closed the press is the opener's own collection, a fresh one
+    /// with the generators revalidated ([`Self::menu_open`]); with
+    /// nothing to insert, or nothing every extending row shares, the
+    /// press is the shell's own Tab, which completes its own way or
+    /// lists — the menu stands closed and the caller forwards the
+    /// bytes, so the key is never a dead one spent on the highlight.
+    /// Otherwise the fill goes through [`Self::input_no_scroll`]:
+    /// [`suggest::tab_fill`]'s longest common prefix of the rows'
+    /// continuations (each tier anchored at its own label,
+    /// [`suggest::fill_continuation`]) — typed characters, never a
+    /// paste — the letters bash's own Tab would type. One row standing
+    /// closes the menu and the insert gains its trailing space; with
+    /// rows left standing the rows re-collect in place over the
+    /// extended line, the one the shell is about to echo (OQ-2), so
+    /// the menu never waits on the echo's timing, and the list shows
+    /// what remains. Every fill arms the echo one-shot: the write's
+    /// echo reads as a typed change, and it must neither re-collect a
+    /// second time nor re-open a menu the fill closed. Returns
+    /// whether `DropTerm` typed (the press consumed); a yielded press
+    /// writes nothing.
+    pub fn menu_tab(&mut self) -> bool {
+        if !self.menu.is_open() && !self.menu_open() {
+            return false;
         }
         let (before_cursor, ..) = self.scrape_cursor_line();
         let segment = self
@@ -3172,10 +3277,15 @@ impl Terminal {
         match suggest::tab_fill(self.menu.rows(), &segment) {
             suggest::TabFill::Insert { beyond, close } => {
                 self.menu_accept_echo = true;
-                self.input_no_scroll(beyond.clone().into_bytes());
+                let typed = if close {
+                    suggest::with_trailing_space(beyond.clone())
+                } else {
+                    beyond.clone()
+                };
+                self.input_no_scroll(typed.into_bytes());
                 if close {
                     self.menu.close();
-                    return;
+                    return true;
                 }
                 let extended_line = format!("{before_cursor}{beyond}");
                 let extended = format!("{segment}{beyond}");
@@ -3185,11 +3295,11 @@ impl Terminal {
                 } else {
                     self.menu.close();
                 }
+                true
             }
-            suggest::TabFill::Cycle => {
-                let visible_rows = self.menu_visible_rows();
-                self.menu
-                    .press(suggest::MenuKey::Down, &segment, visible_rows);
+            suggest::TabFill::Yield => {
+                self.menu.close();
+                false
             }
         }
     }
@@ -3868,6 +3978,15 @@ impl Terminal {
         let generator_sets = self.generator.sets_for(working_directory.as_deref());
         let fresh_by_finish = self.last_foreground_child && !foreground_child;
         self.last_foreground_child = foreground_child;
+        // The finish edge arms the fresh-prompt latch (autosuggest
+        // spec, [`PromptLatch`]): the prompt this handoff brings is
+        // due, and the line it lands on may be a frame away. A child
+        // running spends whatever moment stood — the prompt is over.
+        if fresh_by_finish {
+            self.prompt_latch.arm();
+        } else if foreground_child {
+            self.prompt_latch.disarm();
+        }
         // The command timer rides the engine's own diff
         // (command-lifecycle spec) — timestamps always run, one
         // `Option` write per update; never suggest's, which lives
@@ -4005,6 +4124,12 @@ impl Terminal {
                     let typed_idle_ms =
                         u16::try_from(now.duration_since(self.suggest_typed_at).as_millis())
                             .unwrap_or(u16::MAX);
+                    // The fresh-prompt fact (autosuggest spec): the
+                    // settle close's own latch, or the armed one's
+                    // moment over this very line — read once here, so
+                    // the observation below borrows nothing mutable.
+                    let fresh_prompt =
+                        self.settle_prompt_pending || self.prompt_latch.moment(&before_cursor);
                     let observation = suggest::Observation {
                         enabled: self.autosuggestions_enabled,
                         paths_eligible,
@@ -4030,7 +4155,7 @@ impl Terminal {
                         cursor_column: cursor.column.0,
                         before_cursor: &before_cursor,
                         after_cursor_blank,
-                        fresh_prompt: fresh_by_finish || self.settle_prompt_pending,
+                        fresh_prompt,
                         delay_ms: self.autosuggestions_delay_ms,
                         typed_idle_ms,
                         working_cwd: working_directory.as_deref().and_then(Path::to_str),

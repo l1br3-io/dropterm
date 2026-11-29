@@ -1,96 +1,109 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The onboarding flow for the summon key (summon-onboarding spec):
-//! the first-run dialog's replacement — one step today, built as a
-//! step list so later steps join without a rewrite. It offers two
-//! paths, **Set up manually** (the environment's walk, the COSMIC
-//! deep link, a "Check again" re-read into the confirmation state)
-//! and **Configure for me** (the writer module's seat, unrendered
-//! while [`dropterm::core::global_shortcut::setup_options`] keeps
-//! the arm off — never a dead control). The skip contract is the
-//! shipped dialog's: first run, "Don't ask again" unticked and no
-//! key set re-opens at the next cold start; ticked retires the flow
-//! through the settings write path; a bound key retires it through
-//! any path. The same step re-opens from the settings panel's Global
-//! group, where closing persists nothing.
+//! The setup wizard (onboarding-wizard spec): one window asks each
+//! setup question once, a page at a time, under a step indicator and
+//! a footer, with a final page behind Finish. The summon key's page
+//! is its first; its two changes over the one-step flow it replaces —
+//! **I've set the key** on every desktop (R7) and the chord's
+//! confirmation inline, no landing of its own (R8). The old retire
+//! box is gone (R4): an answer settles a page for good and closing
+//! the window answers nothing (R5).
+//!
+//! The view owns a [`Session`] and reports every press to its owner
+//! ([`Request`], PW2) — it holds no shell and no flow logic; the
+//! model decides and the owner acts. The summon page's two answers —
+//! **I've set the key** and the inline chord — settle it for good,
+//! and closing the window answers nothing (R5). The kept summon-page
+//! halves are unchanged in behavior: the walk, the deep link, Check
+//! again's re-read, the not-found line, the configure-for-me seat,
+//! the capture, the inline errors.
 //!
 //! A sibling of `tray.rs`, which owns the About window the same way:
 //! the flow is one nameable thing whose contents change together and
 //! need nothing from the drawer but its `SummonSnapshot`.
 
+use std::rc::Rc;
+
+use gpui::prelude::FluentBuilder as _;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, IntoElement, ParentElement, Render, Styled, Window, WindowBounds, WindowKind,
-    WindowOptions, point, px, size,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, Styled, TitlebarOptions,
+    Window, WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::switch::Switch;
+use gpui_component::stepper::{Stepper, StepperItem};
 use gpui_component::{Sizable, h_flex, v_flex};
 
 use dropterm::core::APP_ID;
 use dropterm::core::global_shortcut as gs;
+use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session};
 use dropterm::core::settings::PlannedWrite;
 
 use crate::app_shell::{Shell, load_summon_snapshot};
 use crate::settings::SummonSnapshot;
 
-/// Where the flow was opened from — the footer contract switches on
-/// it: first run shows the "Don't ask again" checkbox and Skip;
-/// settings shows Close only (nothing persisted on close).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
-    /// The cold-boot open: the skip contract applies.
-    FirstRun,
-    /// The Global group's "Set up the summon key…" button: closing
-    /// persists nothing.
-    Settings,
+pub(crate) use dropterm::core::onboarding::Origin;
+
+/// What the wizard asks its owner for; the view reports and does
+/// nothing else (PW2): a settings write through the one write path, or
+/// the Global row's snapshot to adopt.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Request {
+    /// A settings write the press owes (PW1).
+    Write(PlannedWrite),
+    /// The Global row's snapshot to adopt — a found chord's re-read or
+    /// the seat's commit, refreshing the Global row exactly as the
+    /// old shell-held shape did (R8).
+    Summon(SummonSnapshot),
+    /// The extension page's **Turn on**: switch the Shell extension on,
+    /// by uuid, through the shell's seam (onboarding-extension R4).
+    SwitchExtensionOn,
 }
 
-/// The flow's steps, as a list: the summon-key ask today, its
-/// confirmation landing when a check finds a chord. Window-local
-/// state — no step engine, no persistence; a later step joins as a
-/// new variant wired into [`Step::next`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Step {
-    /// The summon-key ask: the walk, the deep link, the check.
-    SummonKey,
-    /// The landing after a found chord, carrying its display form.
-    Confirmed(String),
+/// What the view does with a request: hand it to whoever opened the
+/// wizard.
+type Report = Box<dyn Fn(Request, &mut App)>;
+
+/// Everything a session needs, read before the window opens: the
+/// shell gathers it at App level (the boot consult's rule), and a
+/// test builds it by hand.
+pub(crate) struct WizardInput {
+    /// Where the session was opened from.
+    pub(crate) origin: Origin,
+    /// The facts the model decides over.
+    pub(crate) facts: Facts,
+    /// The Global row's snapshot: the environment, the walk, the seat.
+    pub(crate) snapshot: SummonSnapshot,
+    /// The session's custom-shortcuts store: the `setup_options`
+    /// input.
+    pub(crate) store: gs::ReadCustom,
+    /// Check again's re-read (the Global row's live read). Injected so
+    /// a test never touches the machine's shortcut store.
+    pub(crate) reread: Rc<dyn Fn() -> SummonSnapshot>,
+    /// The family the terminal renders with (PA2,
+    /// onboarding-autocomplete): the example line borrows it, so the
+    /// sketch reads as it will at a prompt.
+    pub(crate) font: String,
 }
 
-impl Step {
-    /// The step that follows this one — the ask advances to its
-    /// confirmation when a check found a chord (the chord decides
-    /// the landing, so the successor is data-driven); the
-    /// confirmation is the list's tail. `None` at the tail.
-    fn next(&self, found: Option<String>) -> Option<Self> {
-        match self {
-            Self::SummonKey => found.map(Self::Confirmed),
-            Self::Confirmed(_) => None,
-        }
-    }
-}
-
-/// The onboarding window's view: one render, no stateful Kit halves —
-/// the flow's logic lives in core ([`gs::setup_options`],
-/// [`gs::onboarding_should_show`]), so this module is render plus
-/// wiring and the window is covered by the owner's runtime walk.
+/// The wizard window's view: the session's state plus the summon
+/// page's kept halves. The flow's logic lives in the session, the
+/// shell's actions live behind the report.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "view state: each bool is its own render concern (the session family, the writer's seat, the retire box, the not-found line)"
+    reason = "view state: each bool is its own render concern (the session family, the writer's seat, the not-found line)"
 )]
-struct OnboardingView {
-    shell: gpui::Entity<Shell>,
-    origin: Origin,
+pub(crate) struct WizardView {
+    session: Session,
+    report: Report,
+    reread: Rc<dyn Fn() -> SummonSnapshot>,
     walk: &'static [&'static str],
     cosmic: bool,
     /// The session's answer from `setup_options`: the configure-for-me
     /// seat renders only while this is true (the writer's COSMIC arm
     /// over a writable store).
     configure_for_me: bool,
-    step: Step,
-    dismiss_checked: bool,
     /// A "Check again" that found nothing leaves the line standing
     /// under the walk.
     not_found: bool,
@@ -105,60 +118,271 @@ struct OnboardingView {
     /// The window's keyboard anchor: the capture reads keys through
     /// the root's `on_key_down`, which needs a focused node.
     focus: gpui::FocusHandle,
+    /// The family the terminal renders with (PA2): the example line
+    /// borrows it.
+    example_font: String,
 }
 
-impl OnboardingView {
+impl WizardView {
     fn new(
-        shell: gpui::Entity<Shell>,
-        origin: Origin,
-        snapshot: &SummonSnapshot,
-        store: &gs::ReadCustom,
+        input: WizardInput,
+        report: impl Fn(Request, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let options = gs::setup_options(snapshot.environment, store);
+        let options = gs::setup_options(input.snapshot.environment, &input.store);
         Self {
-            shell,
-            origin,
-            walk: gs::summon_walk(snapshot.environment),
-            cosmic: snapshot.environment == gs::Environment::Cosmic,
+            session: Session::new(input.origin, &input.facts),
+            report: Box::new(report),
+            reread: input.reread,
+            walk: gs::summon_walk(input.snapshot.environment),
+            cosmic: input.snapshot.environment == gs::Environment::Cosmic,
             configure_for_me: options.configure_for_me,
-            step: Step::SummonKey,
-            dismiss_checked: false,
             not_found: false,
             capture_armed: false,
             seat_error: None,
             focus: cx.focus_handle(),
+            example_font: input.font,
         }
     }
 
-    /// The summon-key ask: the intro, the walk, the deep link, the
-    /// check, and the origin's footer.
-    fn render_ask(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let check_shell = self.shell.clone();
+    /// Every advance and every confirm disarms the capture and clears
+    /// the seat's error: the next page starts clean.
+    fn disarm(&mut self) {
+        self.capture_armed = false;
+        self.seat_error = None;
+    }
+
+    /// "I've set the key" (R7): the user's word that the key is bound.
+    /// Its press settles the page and advances, reading nothing; in
+    /// replay over a settled page it answers no write (PW1). Wrapped
+    /// for the test platform's selector.
+    fn render_set_key(cx: &mut Context<Self>) -> gpui::Div {
+        let set_key = cx.listener(
+            move |view: &mut Self,
+                  _: &gpui::ClickEvent,
+                  window: &mut Window,
+                  cx: &mut Context<Self>| {
+                view.set_key_by_word(window, cx);
+            },
+        );
+        wrapped(
+            "onboarding-set-key",
+            Button::new("onboarding-set-key")
+                .label("I've set the key")
+                .small()
+                .secondary()
+                .on_click(set_key),
+        )
+    }
+
+    /// "I've set the key" (R7): the user's word settles the page —
+    /// nothing is read or verified — and the session advances. In
+    /// replay over a settled page the same press answers no write
+    /// (PW1): seen once means asked once, whatever origin. In the
+    /// summon-only origin no page follows, so the window closes
+    /// (PW5).
+    fn set_key_by_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.disarm();
+        if let Some(write) = self.session.complete(Answer::SummonSetByHand) {
+            (self.report)(Request::Write(write), cx);
+        }
+        if self.session.ended() {
+            window.remove_window();
+        }
+        cx.notify();
+    }
+
+    /// The footer's forward press: one session step, its write
+    /// reported, the capture disarmed; the summon-only origin's end
+    /// closes the window (PW5).
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.disarm();
+        if let Some(write) = self.session.forward() {
+            (self.report)(Request::Write(write), cx);
+        }
+        if self.session.ended() {
+            window.remove_window();
+        }
+        cx.notify();
+    }
+
+    /// **Turn on** (onboarding-extension R4, assumption 5): the page
+    /// settles with its flag's write, the switch-on is reported to the
+    /// owner — whose seam calls the Shell off the UI thread — and the
+    /// session advances. The press never waits on the Shell and shows
+    /// no outcome line. Over a settled page the same press calls the
+    /// seam and writes no flag (PW1).
+    fn turn_on(&mut self, cx: &mut Context<Self>) {
+        self.disarm();
+        if let Some(write) = self.session.complete(Answer::ExtensionTurnOn) {
+            (self.report)(Request::Write(write), cx);
+        }
+        (self.report)(Request::SwitchExtensionOn, cx);
+        cx.notify();
+    }
+
+    /// **Turn on suggestions** (onboarding-autocomplete R4): the
+    /// page's own write — the global mode — is reported first, then
+    /// the flag the answer settles, and the session advances. The
+    /// echo applies the mode live, exactly as the Settings page's
+    /// dropdown does. Skip is the footer's forward button (R7): it
+    /// settles the question alone.
+    fn turn_on_suggestions(&mut self, cx: &mut Context<Self>) {
+        self.disarm();
+        (self.report)(
+            Request::Write(PlannedWrite::InputMode(
+                dropterm::core::config::InputMode::Rich,
+            )),
+            cx,
+        );
+        if let Some(write) = self.session.complete(Answer::SuggestionsOn) {
+            (self.report)(Request::Write(write), cx);
+        }
+        cx.notify();
+    }
+
+    /// The GNOME Shell extension's page (onboarding-extension, the
+    /// approved copy): the found-and-off sentence, the ask-once and
+    /// experimental lines, and **Turn on**, the page's one press.
+    /// Skip is the footer's forward button, as on every page.
+    fn render_extension(cx: &mut Context<Self>) -> AnyElement {
+        let turn_on = cx.listener(
+            |view: &mut Self,
+             _: &gpui::ClickEvent,
+             _window: &mut Window,
+             cx: &mut Context<Self>| {
+                view.turn_on(cx);
+            },
+        );
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .text_xl()
+                    .child("Turn on the DropTerm extension?"),
+            )
+            .child(gpui::div().text_color(cx.theme().muted_foreground).child(
+                "DropTerm found its GNOME Shell extension, and it is switched off. \
+                         With it on, the terminal drops from the top or bottom edge of the \
+                         screen instead of opening wherever the desktop puts it. This is \
+                         asked once. The extension is experimental.",
+            ))
+            .child(wrapped(
+                "onboarding-extension-turn-on",
+                Button::new("onboarding-extension-turn-on")
+                    .label("Turn on")
+                    .small()
+                    .primary()
+                    .on_click(turn_on),
+            ))
+            .into_any_element()
+    }
+
+    /// The suggestions page's question (onboarding-autocomplete, the
+    /// approved copy): what the mode does in the user's terms, which
+    /// two keys gain a meaning, where to change it later — and one
+    /// static example line in the terminal's family (PA2), a typed
+    /// word and its dim remainder. **Turn on suggestions** is the
+    /// page's one completing press. Skip is the footer's forward
+    /// button, as on every page.
+    fn render_suggestions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let turn_on = cx.listener(
+            |view: &mut Self,
+             _: &gpui::ClickEvent,
+             _window: &mut Window,
+             cx: &mut Context<Self>| {
+                view.turn_on_suggestions(cx);
+            },
+        );
+        let font = self.example_font.clone();
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .text_xl()
+                    .child("Turn on suggestions as you type?"),
+            )
+            .child(gpui::div().child(
+                "DropTerm can finish your command line as you type. The rest of a \
+                 command you ran before shows as dim text after the cursor, and a menu \
+                 lists what matches what you have typed. Your shell keeps its own line \
+                 and its keys. Two keys gain a meaning at a prompt: Right accepts the \
+                 dim text, and Tab opens the menu when something matches. Change this \
+                 any time in Settings, on the Auto complete page.",
+            ))
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-example".to_string())
+                    .font_family(font)
+                    .child("git che")
+                    .child(
+                        gpui::div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("ckout"),
+                    ),
+            )
+            .child(wrapped(
+                "onboarding-suggestions-turn-on",
+                Button::new("onboarding-suggestions-turn-on")
+                    .label("Turn on suggestions")
+                    .small()
+                    .primary()
+                    .on_click(turn_on),
+            ))
+            .into_any_element()
+    }
+
+    /// The replay page's already-on arm (onboarding-autocomplete R8):
+    /// one line says the mode is on, and no button renders — a control
+    /// that cannot act does not render. Next (the footer) settles the
+    /// page's question (assumption 9).
+    fn render_suggestions_on(cx: &mut Context<Self>) -> AnyElement {
+        gpui::div()
+            .debug_selector(|| "onboarding-suggestions-on".to_string())
+            .text_color(cx.theme().muted_foreground)
+            .child("Suggestions are on.")
+            .into_any_element()
+    }
+
+    /// The summon page: the intro, the walk, the deep link, the
+    /// check, the not-found line, and the seat — or, once a chord is
+    /// confirmed, the inline line in their place (R8).
+    fn render_ask(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(PageState::Answered(Answer::SummonConfirmed(chord))) =
+            self.session.state_of(Page::SummonKey)
+        {
+            return gpui::div()
+                .debug_selector(|| "onboarding-confirmed".to_string())
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("DropTerm is summoned with {chord}."))
+                .into_any_element();
+        }
         let check = cx.listener(
             move |view: &mut Self,
                   _: &gpui::ClickEvent,
                   _window: &mut Window,
                   cx: &mut Context<Self>| {
                 // The same re-read the boot decision and the Global
-                // row read: found chords advance to the confirmation
-                // and refresh the Global row's display in the same
-                // pass; nothing found leaves the ask standing with
-                // the not-found line.
-                let snapshot = load_summon_snapshot();
+                // row read: a found chord settles the page inline
+                // (R8) and refreshes the Global row's display in the
+                // same pass; nothing found leaves the ask standing
+                // with the not-found line.
+                let snapshot = (view.reread)();
                 let found = (!snapshot.display.is_empty()).then(|| snapshot.display.join(" / "));
-                check_shell.update(cx, |shell, _| shell.settings.summon = snapshot);
                 view.not_found = found.is_none();
-                if let Some(step) = view.step.next(found) {
-                    view.step = step;
+                if let Some(chord) = found {
+                    view.disarm();
+                    if let Some(write) = view.session.confirm(Answer::SummonConfirmed(chord)) {
+                        (view.report)(Request::Write(write), cx);
+                    }
                 }
+                // The re-read's adoption is kept behavior: every press
+                // refreshes the Global row's snapshot, found or not.
+                (view.report)(Request::Summon(snapshot), cx);
+                cx.notify();
             },
         );
         let mut ask = v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .p_4()
             .gap_2()
             .child(gpui::div().text_xl().child("Set a summon key"))
             .child(
@@ -189,18 +413,31 @@ impl OnboardingView {
             ));
             // The store is COSMIC's live seam; off-COSMIC the check
             // could never find anything, so the button stays a real
-            // control.
+            // control. "I've set the key" stands beside it, in one
+            // row (R7).
             ask = ask.child(
-                Button::new("onboarding-check-again")
-                    .label("Check again")
-                    .small()
-                    .secondary()
-                    .on_click(check),
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(wrapped(
+                        "onboarding-check-again",
+                        Button::new("onboarding-check-again")
+                            .label("Check again")
+                            .small()
+                            .secondary()
+                            .on_click(check),
+                    ))
+                    .child(Self::render_set_key(cx)),
             );
+        } else {
+            // Alone under the walk, everywhere else (R7): the page is
+            // answered on every desktop.
+            ask = ask.child(Self::render_set_key(cx));
         }
         if self.not_found {
             ask = ask.child(
                 gpui::div()
+                    .debug_selector(|| "onboarding-not-found".to_string())
                     .text_size(px(13.))
                     .text_color(cx.theme().muted_foreground)
                     .child("No summon key was found yet."),
@@ -209,13 +446,13 @@ impl OnboardingView {
         if let Some(seat) = self.render_seat(cx) {
             ask = ask.child(seat);
         }
-        ask.child(self.render_footer(cx))
+        ask.into_any_element()
     }
 
     /// The "Configure for me" seat (the writer's contents): the two
     /// buttons, the armed capture's hint, and the inline error —
     /// rendered only while the arm is on, never a dead control.
-    fn render_seat(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn render_seat(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.configure_for_me {
             return None;
         }
@@ -258,7 +495,8 @@ impl OnboardingView {
                         .primary()
                         .on_click(use_f12),
                 )
-                .child(
+                .child(wrapped(
+                    "onboarding-choose-key",
                     Button::new("onboarding-choose-key")
                         .label(if self.capture_armed {
                             "Press a key… (Esc cancels)"
@@ -268,7 +506,7 @@ impl OnboardingView {
                         .small()
                         .secondary()
                         .on_click(arm),
-                ),
+                )),
         );
         if self.capture_armed {
             seat = seat.child(
@@ -291,7 +529,7 @@ impl OnboardingView {
 
     /// The seat's whole commit path, from a captured chord to the
     /// confirmation: the verdict over the effective map, the write
-    /// through the seam, the snapshot refresh, the step. Nothing
+    /// through the seam, the snapshot refresh, the answer. Nothing
     /// writes except on this path's button presses.
     fn commit_chord(
         &mut self,
@@ -373,105 +611,255 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// The commit's landing: the Global row's snapshot refresh and
-    /// the confirmation step with the chord's display form.
+    /// The commit's landing: the Global row's snapshot refresh
+    /// reported to the owner and the inline confirmation set (R8).
     fn finish(&mut self, binding: &gs::Binding, cx: &mut Context<Self>) {
-        let snapshot = load_summon_snapshot();
+        let snapshot = (self.reread)();
         let chord = gs::binding_display(binding);
-        self.shell
-            .update(cx, |shell, _| shell.settings.summon = snapshot);
-        self.step = Step::Confirmed(chord);
+        if let Some(write) = self.session.confirm(Answer::SummonConfirmed(chord)) {
+            (self.report)(Request::Write(write), cx);
+        }
+        (self.report)(Request::Summon(snapshot), cx);
         cx.notify();
     }
 
-    /// The origin's footer: first run carries the retire contract —
-    /// the box mirrors itself into the config on every flip through
-    /// the settings write path (a tick survives even a crash, and an
-    /// un-tick before closing really does re-ask) — plus Skip;
-    /// settings origin closes, persisting nothing.
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let retire_shell = self.shell.clone();
-        let retire = cx.listener(
-            move |view: &mut Self, checked: &bool, _window: &mut Window, cx: &mut Context<Self>| {
-                view.dismiss_checked = *checked;
-                retire_shell.update(cx, |shell, _| {
-                    shell.write_settings(&PlannedWrite::OnboardingDismissed(*checked));
-                });
-            },
-        );
-        match self.origin {
-            Origin::FirstRun => h_flex()
-                .gap_2()
-                .justify_between()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Switch::new("onboarding-dismiss")
-                                .checked(self.dismiss_checked)
-                                .on_click(retire),
-                        )
-                        .child(gpui::div().text_size(px(13.)).child("Don't ask again")),
-                )
-                .child(small_button("onboarding-skip", "Skip", |window, _| {
-                    window.remove_window();
-                })),
-            Origin::Settings => h_flex().justify_end().child(small_button(
-                "onboarding-close",
-                "Close",
-                |window, _| {
-                    window.remove_window();
-                },
-            )),
+    /// The wizard's tail: "You're set" over one line per question page
+    /// shown in the session (the spec's "The final page"). It carries
+    /// no control of its own (assumption 11); Back and Finish live in
+    /// the footer.
+    fn render_final(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut page = v_flex()
+            .gap_2()
+            .child(gpui::div().text_xl().child("You're set"));
+        for (index, line) in self.session.outcome_lines().into_iter().enumerate() {
+            page = page.child(
+                gpui::div()
+                    .debug_selector(move || format!("onboarding-outcome-{index}"))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(line),
+            );
         }
+        gpui::div()
+            .size_full()
+            .debug_selector(|| "onboarding-final".to_string())
+            .child(page)
+            .into_any_element()
     }
 
-    /// The confirmation landing: the chord read back, Finish closing.
-    fn render_confirmed(chord: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .p_4()
-            .gap_2()
-            .child(gpui::div().text_xl().child("You're set"))
-            .child(
-                gpui::div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("DropTerm is summoned with {chord}.")),
-            )
-            .child(
+    /// The page the wizard stands on, for the boot offer's open log:
+    /// the line names the page that actually opened, and with the
+    /// summon page still owed the landing is the summon page, not the
+    /// extension one.
+    pub(crate) fn current_page(&self) -> Option<Page> {
+        self.session.current()
+    }
+
+    /// The shell's offer of a page to the standing session
+    /// (onboarding-extension R6): the model decides under the cursor
+    /// rule; a page that joined re-renders the wizard. Answers whether
+    /// the page joined.
+    pub(crate) fn offer(&mut self, page: Page, facts: Facts, cx: &mut Context<Self>) -> bool {
+        let joined = self.session.join(page, &facts);
+        if joined {
+            cx.notify();
+        }
+        joined
+    }
+
+    /// The origin's footer (the origin table): Back at the left when a
+    /// previous page exists; at the right, Close beside the forward
+    /// button in the Settings origins, and Finish in the forward
+    /// button's place on the final page. First run carries neither
+    /// Close nor anything else: the title bar's close and Escape leave.
+    fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut left = h_flex().gap_2();
+        if self.session.can_back() {
+            let back = cx.listener(
+                |view: &mut Self,
+                 _: &gpui::ClickEvent,
+                 _window: &mut Window,
+                 cx: &mut Context<Self>| {
+                    // Back returns to the previous page and writes
+                    // nothing; a page settled earlier stays settled.
+                    view.session.back();
+                    cx.notify();
+                },
+            );
+            left = left.child(wrapped(
+                "onboarding-back",
+                Button::new("onboarding-back")
+                    .label("Back")
+                    .small()
+                    .secondary()
+                    .on_click(back),
+            ));
+        }
+        let mut right = h_flex().gap_2();
+        if matches!(self.session.origin(), Origin::Replay | Origin::SummonKey) {
+            let close = cx.listener(
+                |_: &mut Self,
+                 _: &gpui::ClickEvent,
+                 window: &mut Window,
+                 _cx: &mut Context<Self>| {
+                    // Closing answers nothing (R5).
+                    window.remove_window();
+                },
+            );
+            right = right.child(wrapped(
+                "onboarding-close",
+                Button::new("onboarding-close")
+                    .label("Close")
+                    .small()
+                    .secondary()
+                    .on_click(close),
+            ));
+        }
+        if self.session.at_tail() {
+            let finish = cx.listener(
+                |_: &mut Self,
+                 _: &gpui::ClickEvent,
+                 window: &mut Window,
+                 _cx: &mut Context<Self>| {
+                    // Finish closes and writes nothing (the spec's
+                    // "The final page").
+                    window.remove_window();
+                },
+            );
+            right = right.child(wrapped(
+                "onboarding-finish",
                 Button::new("onboarding-finish")
                     .label("Finish")
                     .small()
                     .primary()
-                    .on_click(|_, window, _| window.remove_window()),
-            )
+                    .on_click(finish),
+            ));
+        } else if let Some(label) = self.session.forward_label() {
+            let forward = cx.listener(
+                |view: &mut Self,
+                 _: &gpui::ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Self>| {
+                    view.advance(window, cx);
+                },
+            );
+            right = right.child(wrapped(
+                "onboarding-forward",
+                Button::new("onboarding-forward")
+                    .label(label)
+                    .small()
+                    .secondary()
+                    .on_click(forward),
+            ));
+        }
+        h_flex()
+            .justify_between()
+            .child(left)
+            .child(right)
+            .into_any_element()
     }
 }
 
-/// The window shape the shipped dialog and the About window share:
-/// a plain toplevel (`WindowKind::Normal`, app id set) at a modest
-/// size. A failed open logs and drops — the flow is guidance, never
-/// fatal, and the Global row stays available in the drawer either
-/// way; closing it can never quit the daemon (`QuitMode::Explicit`
-/// holds).
-pub(crate) fn open_onboarding(cx: &mut App, shell: gpui::Entity<Shell>, origin: Origin) {
-    let snapshot = shell.read(cx).settings.summon.clone();
-    let store = read_session_store();
-    let options = WindowOptions {
-        titlebar: None,
+/// Names a control for the test platform's `debug_bounds`: the Kit's
+/// `Button` puts no selector of its own on the frame.
+fn wrapped(selector: &'static str, button: Button) -> gpui::Div {
+    gpui::div()
+        .debug_selector(move || selector.to_string())
+        .child(button)
+}
+
+/// The window shape (the spec's "The window"): a plain toplevel
+/// (`WindowKind::Normal`, app id set) with a title bar, whose
+/// compositor close can never quit the daemon (`QuitMode::Explicit`
+/// holds). A failed open logs and drops — the flow is guidance, never
+/// fatal.
+pub(crate) fn window_options() -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Set up - DropTerm".into()),
+            ..Default::default()
+        }),
         window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
             origin: point(px(0.), px(0.)),
-            size: size(px(440.), px(340.)),
+            size: size(px(540.), px(560.)),
         })),
         app_id: Some(APP_ID.to_string()),
         kind: WindowKind::Normal,
         ..Default::default()
-    };
-    let view = cx.new(|cx| OnboardingView::new(shell, origin, &snapshot, &store, cx));
-    if let Err(err) = cx.open_window(options, |_, _| view.clone()) {
-        eprintln!("dropterm: onboarding open failed: {err:?}");
+    }
+}
+
+/// Opens the wizard over the running shell, in one of the three
+/// origins. The reads happen at App level (the boot consult's rule):
+/// the facts, the Global row's snapshot, and the session's store. A
+/// failed open logs and answers `None`.
+pub(crate) fn open_onboarding(
+    cx: &mut App,
+    shell: &Entity<Shell>,
+    origin: Origin,
+) -> Option<(gpui::WindowHandle<WizardView>, Entity<WizardView>)> {
+    // One wizard stands at a time (PE2): a second opener closes the
+    // standing one before opening its own. The handle is read alone
+    // and the removal runs at App level with no shell borrow on the
+    // stack — the close watcher fires inside it and clears the record.
+    if let Some(standing) = shell.read(cx).standing_wizard() {
+        let _ = standing.update(cx, |_, window, _| window.remove_window());
+    }
+    let facts = shell.read(cx).onboarding_facts();
+    let snapshot = shell.read(cx).settings.summon.clone();
+    let font = shell.read(cx).rendered_font_family().to_string();
+    let store = read_session_store();
+    let reporting = shell.clone();
+    let opened = open_with(
+        cx,
+        WizardInput {
+            origin,
+            facts,
+            snapshot,
+            store,
+            reread: Rc::new(load_summon_snapshot),
+            font,
+        },
+        move |request, cx| match request {
+            Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
+            Request::Summon(snapshot) => {
+                reporting.update(cx, |shell, _| shell.settings.summon = snapshot);
+            }
+            Request::SwitchExtensionOn => {
+                reporting.update(cx, |shell, _| shell.switch_extension_on());
+            }
+        },
+    );
+    if let Some((window, view)) = &opened {
+        let any: gpui::AnyWindowHandle = (*window).into();
+        shell.update(cx, |shell, _| shell.record_wizard(any, view.clone()));
+    }
+    if origin == Origin::Replay {
+        // R7: the replay open starts a look of its own, whose offer
+        // joins this wizard under the cursor rule. "Set up the summon
+        // key…" never does.
+        crate::app_shell::start_shell_extension_look(
+            cx,
+            shell,
+            crate::app_shell::LookPurpose::Replay,
+        );
+    }
+    opened
+}
+
+/// [`open_onboarding`] over any input and any report, so a test can
+/// watch what the view reports without a shell (PW2).
+fn open_with(
+    cx: &mut App,
+    input: WizardInput,
+    report: impl Fn(Request, &mut App) + 'static,
+) -> Option<(gpui::WindowHandle<WizardView>, Entity<WizardView>)> {
+    let view = cx.new(|cx| WizardView::new(input, report, cx));
+    match cx.open_window(window_options(), |_, _| view.clone()) {
+        Ok(window) => Some((window, view)),
+        Err(err) => {
+            eprintln!("dropterm: onboarding open failed: {err:?}");
+            None
+        }
     }
 }
 
@@ -486,7 +874,7 @@ fn read_session_store() -> gs::ReadCustom {
 }
 
 /// `drawer.rs`'s secondary small button, local to this module: the
-/// flow's guidance verbs (Skip, Close, the deep link).
+/// flow's guidance verbs (the deep link).
 fn small_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -499,7 +887,7 @@ fn small_button(
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
 }
 
-impl Render for OnboardingView {
+impl Render for WizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The keyboard anchor: the window's keys route through the
         // root's handler, which only acts while the seat's capture is
@@ -508,25 +896,74 @@ impl Render for OnboardingView {
         if !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
         }
-        let step = match self.step.clone() {
-            Step::SummonKey => self.render_ask(cx).into_any_element(),
-            Step::Confirmed(chord) => Self::render_confirmed(&chord, cx).into_any_element(),
+        let body = if self.session.shows_final() {
+            self.render_final(cx)
+        } else {
+            match self.session.current() {
+                Some(Page::GnomeExtension) => Self::render_extension(cx),
+                // R8 (onboarding-autocomplete) and the Never list's
+                // letter: no Turn on button while the mode is already
+                // on — at entry, and equally after this session's own
+                // press (Back shows the answered page saying so).
+                Some(Page::Suggestions)
+                    if self.session.suggestions_on()
+                        || self.session.state_of(Page::Suggestions)
+                            == Some(&PageState::Answered(Answer::SuggestionsOn)) =>
+                {
+                    Self::render_suggestions_on(cx)
+                }
+                Some(Page::Suggestions) => self.render_suggestions(cx),
+                // The summon page; also the summon-only origin's ended
+                // instant, whose window is already on its way out.
+                _ => self.render_ask(cx),
+            }
         };
+        // The step indicator (PW4): one item per question page and one
+        // for the final page, the current one selected; built
+        // disabled, the one switch that removes the Kit items' click
+        // handler and hover, so a click navigates nowhere (criterion
+        // 11). The summon-only origin renders none: one item reports
+        // nothing.
+        let indicator = gpui::div()
+            .debug_selector(|| "onboarding-indicator".to_string())
+            .child(
+                Stepper::new("onboarding-steps")
+                    .disabled(true)
+                    .selected_index(self.session.indicator_index())
+                    .items(
+                        self.session
+                            .indicator()
+                            .into_iter()
+                            .map(|label| StepperItem::new().child(label)),
+                    ),
+            );
         v_flex()
             .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(step)
+            .gap_2()
+            .p_4()
+            .when(self.session.origin() != Origin::SummonKey, |root| {
+                root.child(indicator)
+            })
+            .child(body)
+            .child(self.render_footer(cx))
     }
 }
 
-impl OnboardingView {
+impl WizardView {
     /// The armed capture's key press: Escape cancels, a bare
     /// modifier keeps the capture armed (the keyboard page's own
     /// listener behavior), a chord that will not resolve errors, and
-    /// anything else takes the verdict path.
+    /// anything else takes the verdict path. With no capture armed an
+    /// Escape closes the window (R5), and any other key does nothing.
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.capture_armed {
+            if event.keystroke.key == "escape" {
+                window.remove_window();
+            }
             return;
         }
         let keystroke = &event.keystroke;
@@ -556,3 +993,6 @@ impl OnboardingView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
