@@ -2781,18 +2781,21 @@ fn tab_verb(events: &Sender<HostEvent>, verb: &str, checked: Result<TabVerb, Str
 /// Install the `dropterm.clipboard` table (clipboard-verb spec):
 /// `write(text, opts)` puts UTF-8 text on the clipboard, or on the
 /// primary selection under `{ primary = true }`, and answers `true`
-/// when it landed. Every shape is validated here, and a write over
-/// [`CLIPBOARD_CAP`] is refused before the transport is asked, so the
-/// transport only ever sees whole, capped text. A wrong shape, a
-/// refused write, and a failed one each cost one line and answer
-/// `false`, never a raise, so the handler runs on past the call. No
-/// plugin owns the calls: they work at load time and in any handler.
+/// when it landed; `read(opts)` answers the clipboard's text, or
+/// `nil` when it holds none. Every shape is validated here, and a
+/// write over [`CLIPBOARD_CAP`] is refused before the transport is
+/// asked, so the transport only ever sees whole, capped text. A wrong
+/// shape, a refused call, and a failed one each cost one line and
+/// answer `false` or `nil`, never a raise, so the handler runs on
+/// past the call. No plugin owns the calls: they work at load time
+/// and in any handler.
 fn install_clipboard(
     lua: &Lua,
     events: &Sender<HostEvent>,
     io: Rc<dyn ClipboardTransport>,
 ) -> mlua::Result<Table> {
     let write_events = events.clone();
+    let write_io = Rc::clone(&io);
     let write = lua.create_function(move |_lua, (text, opts): (Value, Value)| {
         let text = match clipboard_text(&text) {
             Ok(text) => text,
@@ -2813,7 +2816,7 @@ fn install_clipboard(
         let landed = if text.len() > CLIPBOARD_CAP {
             Err(ClipboardRefusal::TextOverCap(text.len()))
         } else {
-            io.write(&text, opts.primary)
+            write_io.write(&text, opts.primary)
         };
         match landed {
             Ok(()) => Ok(Value::Boolean(true)),
@@ -2824,8 +2827,28 @@ fn install_clipboard(
         }
     })?;
 
+    let read_events = events.clone();
+    let read = lua.create_function(move |lua, opts: Value| {
+        let opts = match clipboard_options(opts) {
+            Ok(opts) => opts,
+            Err(reason) => {
+                log(&read_events, format!("clipboard read {reason}"));
+                return Ok(Value::Nil);
+            }
+        };
+        match io.read(opts.primary) {
+            Ok(Some(text)) => Ok(Value::String(lua.create_string(text)?)),
+            Ok(None) => Ok(Value::Nil),
+            Err(refusal) => {
+                log(&read_events, format!("clipboard read {refusal}"));
+                Ok(Value::Nil)
+            }
+        }
+    })?;
+
     let clipboard = lua.create_table()?;
     clipboard.set("write", write)?;
+    clipboard.set("read", read)?;
     Ok(clipboard)
 }
 
@@ -11439,18 +11462,21 @@ end)
         );
     }
 
-    // --- the clipboard verbs: `write` over the transport seam
-    // (clipboard-verb spec, CB1) ---
+    // --- the clipboard verbs: `read` and `write` over the transport
+    // seam (clipboard-verb spec, CB1 and CB2) ---
 
     /// The clipboard transport's test double: every write it
-    /// received, as the text and the `primary` flag, and the one
-    /// answer each of them gives. The shell that runs the suite can
-    /// sit in a live compositor session, where the real transport
-    /// would replace the owner's clipboard, so an admitted shape runs
-    /// over nothing but this.
+    /// received, as the text and the `primary` flag, every read, as
+    /// the flag it asked for, and the one answer each kind gives. The
+    /// shell that runs the suite can sit in a live compositor
+    /// session, where the real transport would replace or read the
+    /// owner's clipboard, so an admitted shape runs over nothing but
+    /// this.
     struct ClipboardRecorder {
         calls: RefCell<Vec<(String, bool)>>,
         answer: Result<(), ClipboardRefusal>,
+        reads: RefCell<Vec<bool>>,
+        read_answer: Result<Option<String>, ClipboardRefusal>,
     }
 
     impl ClipboardRecorder {
@@ -11459,6 +11485,18 @@ end)
             Self {
                 calls: RefCell::default(),
                 answer,
+                reads: RefCell::default(),
+                read_answer: Ok(None),
+            }
+        }
+
+        /// A recorder that answers every read with `answer`.
+        fn reading(read_answer: Result<Option<String>, ClipboardRefusal>) -> Self {
+            Self {
+                calls: RefCell::default(),
+                answer: Ok(()),
+                reads: RefCell::default(),
+                read_answer,
             }
         }
     }
@@ -11467,6 +11505,11 @@ end)
         fn write(&self, text: &str, primary: bool) -> Result<(), ClipboardRefusal> {
             self.calls.borrow_mut().push((text.to_owned(), primary));
             self.answer.clone()
+        }
+
+        fn read(&self, primary: bool) -> Result<Option<String>, ClipboardRefusal> {
+            self.reads.borrow_mut().push(primary);
+            self.read_answer.clone()
         }
     }
 
@@ -11492,27 +11535,48 @@ end)
         (lua, rx)
     }
 
+    /// Run `chunk` over `transport`: every line the chunk made the
+    /// port log or print, in order and without the host's prefix. A
+    /// raise ends the chunk and fails here, so a line the chunk
+    /// prints after a call shows it ran on past that call.
+    fn clipboard_lines(transport: Rc<dyn ClipboardTransport>, chunk: &str) -> Vec<String> {
+        let (lua, lines) = clipboard_lua(transport);
+        lua.load(chunk).exec().expect("the chunk runs to its end");
+        lines
+            .try_iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(bare(&line).to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Run `chunk` over a recorder that answers `answer` to every
-    /// write: every line the chunk made the port log or print, in
-    /// order and without the host's prefix, then the recorder's
-    /// calls. A raise ends the chunk and fails here, so a line the
-    /// chunk prints after a call shows it ran on past that call.
+    /// write: the lines, then the recorder's calls.
     fn clipboard_chunk(
         answer: Result<(), ClipboardRefusal>,
         chunk: &str,
     ) -> (Vec<String>, Vec<(String, bool)>) {
         let recorder = Rc::new(ClipboardRecorder::answering(answer));
         let transport: Rc<dyn ClipboardTransport> = recorder.clone();
-        let (lua, lines) = clipboard_lua(transport);
-        lua.load(chunk).exec().expect("the chunk runs to its end");
-        let logged = lines
-            .try_iter()
-            .filter_map(|event| match event {
-                HostEvent::Log(line) => Some(bare(&line).to_owned()),
-                _ => None,
-            })
-            .collect();
-        (logged, recorder.calls.borrow().clone())
+        (
+            clipboard_lines(transport, chunk),
+            recorder.calls.borrow().clone(),
+        )
+    }
+
+    /// Run `chunk` over a recorder that answers `answer` to every
+    /// read: the lines, then the `primary` flag each read asked for.
+    fn clipboard_read_chunk(
+        answer: Result<Option<String>, ClipboardRefusal>,
+        chunk: &str,
+    ) -> (Vec<String>, Vec<bool>) {
+        let recorder = Rc::new(ClipboardRecorder::reading(answer));
+        let transport: Rc<dyn ClipboardTransport> = recorder.clone();
+        (
+            clipboard_lines(transport, chunk),
+            recorder.reads.borrow().clone(),
+        )
     }
 
     #[test]
@@ -11689,11 +11753,146 @@ end)
         );
     }
 
-    /// Through the real host the port's table carries `clipboard`.
-    /// The pin calls no verb: the live transport stands behind it, in
-    /// a session that may be the owner's own.
     #[test]
-    fn the_port_carries_the_clipboard_table_beside_the_shipped_entries() {
+    fn clipboard_read_asks_the_transport_for_its_clipboard_and_returns_its_text() {
+        let (lines, reads) = clipboard_read_chunk(
+            Ok(Some("hello".to_owned())),
+            &format!(
+                "{PORT}\n\
+                 local text = d.clipboard.read()\n\
+                 print('bare', text, type(text), #text)\n\
+                 print('empty options', d.clipboard.read({{}}))\n\
+                 print('nil options', d.clipboard.read(nil))\n\
+                 print('primary', d.clipboard.read({{ primary = true }}))"
+            ),
+        );
+        assert_eq!(
+            reads,
+            [false, false, false, true],
+            "each read asks for the clipboard its options pick"
+        );
+        assert_eq!(
+            lines,
+            [
+                "bare\thello\tstring\t5",
+                "empty options\thello",
+                "nil options\thello",
+                "primary\thello",
+            ],
+            "the text comes back as a Lua string, and a good read logs nothing: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_read_of_no_text_answers_nil() {
+        let (lines, reads) = clipboard_read_chunk(
+            Ok(None),
+            &format!(
+                "{PORT}\n\
+                 print('none', d.clipboard.read(), type(d.clipboard.read()))"
+            ),
+        );
+        assert_eq!(reads, [false, false]);
+        assert_eq!(lines, ["none\tnil\tnil"], "{lines:?}");
+    }
+
+    #[test]
+    fn an_empty_clipboard_offer_reads_as_the_empty_string_not_nil() {
+        let (lines, reads) = clipboard_read_chunk(
+            Ok(Some(String::new())),
+            &format!(
+                "{PORT}\n\
+                 local text = d.clipboard.read()\n\
+                 print('empty', text, type(text), #text)"
+            ),
+        );
+        assert_eq!(reads, [false]);
+        assert_eq!(lines, ["empty\t\tstring\t0"], "{lines:?}");
+    }
+
+    #[test]
+    fn a_wrong_clipboard_read_options_table_costs_one_line_nil_and_no_transport_call() {
+        let (lines, reads) = clipboard_read_chunk(
+            Ok(Some("hello".to_owned())),
+            &format!(
+                "{PORT}\n\
+                 print('string', d.clipboard.read('regular'))\n\
+                 print('boolean', d.clipboard.read(true))\n\
+                 print('integer', d.clipboard.read(7))\n\
+                 print('integer key', d.clipboard.read({{ [1] = 'y' }}))\n\
+                 print('unknown option', d.clipboard.read({{ regular = true }}))\n\
+                 print('string primary', d.clipboard.read({{ primary = 'yes' }}))\n\
+                 print('integer primary', d.clipboard.read({{ primary = 1 }}))\n\
+                 print('table primary', d.clipboard.read({{ primary = {{}} }}))\n\
+                 print('after', 'ran on')"
+            ),
+        );
+        let rejected = "clipboard read rejected: ";
+        assert_eq!(
+            lines,
+            [
+                format!("{rejected}the options are a string, not a table"),
+                "string\tnil".to_owned(),
+                format!("{rejected}the options are a boolean, not a table"),
+                "boolean\tnil".to_owned(),
+                format!("{rejected}the options are a integer, not a table"),
+                "integer\tnil".to_owned(),
+                format!("{rejected}an option key is of type integer, not string"),
+                "integer key\tnil".to_owned(),
+                format!("{rejected}unknown option 'regular' (primary)"),
+                "unknown option\tnil".to_owned(),
+                format!("{rejected}primary is of type string, not boolean"),
+                "string primary\tnil".to_owned(),
+                format!("{rejected}primary is of type integer, not boolean"),
+                "integer primary\tnil".to_owned(),
+                format!("{rejected}primary is of type table, not boolean"),
+                "table primary\tnil".to_owned(),
+                "after\tran on".to_owned(),
+            ],
+            "one line per bad options table, then the chunk's own next line: {lines:?}"
+        );
+        assert!(
+            reads.is_empty(),
+            "no bad options table reaches the transport: {reads:?}"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_read_the_transport_refuses_answers_nil_at_its_one_line() {
+        for (answer, line) in [
+            (
+                Err(ClipboardRefusal::OfferOverCap),
+                "clipboard read refused: the offer is over the 1048576-byte clipboard cap",
+            ),
+            (
+                Err(ClipboardRefusal::NotUtf8),
+                "clipboard read failed: the offer is not UTF-8 text",
+            ),
+            (
+                Err(ClipboardRefusal::Unavailable(
+                    "The compositor does not support primary selection".to_owned(),
+                )),
+                "clipboard read failed: The compositor does not support primary selection",
+            ),
+        ] {
+            let (lines, reads) = clipboard_read_chunk(
+                answer,
+                &format!(
+                    "{PORT}\n\
+                     print('after', d.clipboard.read({{ primary = true }}))"
+                ),
+            );
+            assert_eq!(reads, [true], "{line}");
+            assert_eq!(lines, [line.to_owned(), "after\tnil".to_owned()], "{line}");
+        }
+    }
+
+    /// Through the real host the port's table carries `clipboard`,
+    /// and the table its two verbs. The pin calls no verb: the live
+    /// transport stands behind it, in a session that may be the
+    /// owner's own.
+    #[test]
+    fn the_port_carries_the_clipboard_table_and_its_two_verbs() {
         let dir = TempDir::new("clipboard-port");
         script(
             &dir,
@@ -11703,7 +11902,11 @@ end)
                  local keys = {{}}\n\
                  for key in pairs(d) do keys[#keys + 1] = key end\n\
                  table.sort(keys)\n\
-                 print('port', table.concat(keys, ' '))"
+                 print('port', table.concat(keys, ' '))\n\
+                 local verbs = {{}}\n\
+                 for key in pairs(d.clipboard) do verbs[#verbs + 1] = key end\n\
+                 table.sort(verbs)\n\
+                 print('clipboard', table.concat(verbs, ' '))"
             ),
         );
         let host = LuaHost::new(&dir.0);
@@ -11712,8 +11915,11 @@ end)
         let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
         assert_eq!(
             prints(&lines),
-            ["port\tclipboard command dialog emit on output panel_view progress send_text state status_segment styles tab_chips tab_title tabs".to_owned()],
-            "every shipped entry and `clipboard`, and no other: {events:?}"
+            [
+                "port\tclipboard command dialog emit on output panel_view progress send_text state status_segment styles tab_chips tab_title tabs".to_owned(),
+                "clipboard\tread write".to_owned(),
+            ],
+            "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"
         );
     }
 }
