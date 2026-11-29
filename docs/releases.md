@@ -6,6 +6,14 @@ What each tagged release changed, newest first - a curated, linkable summary; th
 
 - **Rich input** — suggestions over your shell's own line behind `input_mode`, **default `native`**: the default build keeps the bare shell exactly (every keystroke to the PTY, nothing suggested), while `input_mode = "rich"` leaves the line the shell's and draws two overlays over the prompt row at a live prompt — a ghost for the rest of the command (Right accepts it whole, Alt+Right one word) and a completion menu that opens as you type from two characters and on Tab (Up/Down and Shift+Tab navigate, Tab fills the longest common prefix or cycles, Enter completes and a second Enter runs), laid out from the character cell: two-line rows, the type badge at the panel's right edge, about 560 px wide, at most eight rows and never past half the pane. The shell's editing, history, and key bindings stay yours ([rich input](rich-input.md), [configuration](configuration.md#auto-complete)).
 
+- **Setup wizard** - the first-run guide is a wizard: one window asks
+each setup question once, a page at a time, with a step indicator,
+Back, Skip, and a final page. The summon page gains **I've set the key**
+on every desktop and shows its confirmation inline; "Don't ask again"
+is gone, because any answer, Skip included, settles a page for good,
+and closing the window answers nothing. Settings gains **Run setup
+again** on the Advanced page.
+
 ## v0.5.0 (2026-11-12)
 
 The identity release: DropTerm drops the `cosmic-ext-` prefix and takes ownership of plain `dropterm` - the binary, the app id (`io.github.l1br3_io.dropterm`), the repository (`l1br3-io/dropterm`), and the release assets all rename, and the configuration moves with them. Settings, profiles, and keybinds now live as RON sections under `$XDG_CONFIG_HOME/io.github.l1br3_io.dropterm/` - `config.ron`, `profiles.ron`, `keybinds.ron`, and the optional `completions.toml` - replacing the one-file-per-key layout under `~/.config/cosmic/io.github.l1br3_io.CosmicExtDropterm/v1/`. The move is greenfield: nothing reads or imports the old layout, the first start begins from the defaults, and the old files are left untouched on disk. Edits to the new files apply live - a hand edit reaches the running terminal, and a file that does not parse is ignored while the app runs and moved aside to `.bak` at the next start ([how edits apply](configuration.md#how-edits-apply)). Sessions follow the new id (`~/.local/state/io.github.l1br3_io.dropterm/session.ron`).
