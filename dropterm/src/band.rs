@@ -14,7 +14,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use dropterm::core::slots::ChipAction;
+use dropterm::core::slots::{ChipAction, SlotColor};
 use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -29,8 +29,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-use crate::panels::{BandEdge, ChipWidth, band_rows, fit_chips};
-use crate::status_bar::StyledRun;
+use crate::panels::{BandEdge, ChipWidth, band_rows, fit_chips_leading};
 use crate::tab_bar;
 
 /// One chip row's height unit, and so the default band's whole height.
@@ -134,6 +133,14 @@ pub(crate) enum ChipClick {
     Copy(String),
     Action(ChipAction),
     Press,
+    /// The shell's own progress chip (panel-bands decision 8): the
+    /// shell forks on the standing item, the cancel intent while it is
+    /// cancellable and a copy of the label otherwise.
+    Progress,
+    /// A chip with no verb: it reports a fact a click cannot act on, a
+    /// paste's refusal verdict. It paints with no pointer and reports
+    /// no press.
+    Inert,
 }
 
 /// One chip as the band paints it: the shell resolved its label and
@@ -202,6 +209,9 @@ pub(crate) struct BandView {
     /// The chip flashing its `✓` (the copy's confirm); the shell owns
     /// the timing and hands the fresh value per frame.
     copied: Option<ChipKey>,
+    /// How many of the leading chips drop first when the band
+    /// overflows (panel-bands decision 8): the shell's own chips.
+    drops_first: usize,
     /// Where the band writes the width it was laid at, each frame: the
     /// next frame's fit reads it. A `RenderOnce` element cannot know
     /// its width before layout, so the fit is one frame late, and the
@@ -246,6 +256,7 @@ impl BandView {
             fg,
             font,
             copied: None,
+            drops_first: 0,
             laid_width,
             on_press: Rc::new(|_, _, _, _: &mut gpui::App| {}),
             on_resize: Rc::new(|_, _, _, _: &mut gpui::App| {}),
@@ -255,6 +266,13 @@ impl BandView {
 
     pub(crate) fn copied(mut self, copied: Option<ChipKey>) -> Self {
         self.copied = copied;
+        self
+    }
+
+    /// The first `count` chips give their seats first, in order, when
+    /// the band overflows.
+    pub(crate) fn drops_first(mut self, count: usize) -> Self {
+        self.drops_first = count;
         self
     }
 
@@ -384,15 +402,16 @@ fn paint_chip(
             let selector = Rc::clone(&selector);
             move || selector.to_string()
         })
-        .cursor_pointer()
         .flex()
-        .flex_none()
-        .on_click({
+        .flex_none();
+    if !matches!(chip.click, ChipClick::Inert) {
+        element = element.cursor_pointer().on_click({
             let key = chip.key.clone();
             let click = chip.click.clone();
             let on_press = Rc::clone(on_press);
             move |_, window, cx| on_press(&key, &click, window, cx)
         });
+    }
     if let Some(tip) = &chip.tip {
         // The hover tip is the Kit Tooltip, through gpui's own.
         let tip: Rc<str> = tip.as_str().into();
@@ -437,6 +456,7 @@ impl gpui::RenderOnce for BandView {
             fg,
             font,
             copied,
+            drops_first,
             laid_width,
             on_press,
             on_resize,
@@ -473,12 +493,13 @@ impl gpui::RenderOnce for BandView {
             reason = "a px height from a u32 memory: f32's mantissa is exact for any band height"
         )]
         let height = height_px as f32;
-        let rows = fit_chips(
+        let rows = fit_chips_leading(
             width - 2.0 * BAND_PAD,
             band_rows(height_px),
             CHIP_GAP,
             &widths,
             |&width| width,
+            drops_first,
         );
         let band_id = id.clone();
         // The root has no padding, so the recorder's overlay below is
@@ -626,6 +647,192 @@ impl gpui::RenderOnce for BandView {
             menu
         })
     }
+}
+
+// --- the color words (styled-status-slot, style-engine SE2) ---
+
+/// The styled runs' palette (styled-status-slot, style-engine SE2):
+/// the script-facing color words a chip's class resolves through. The
+/// scheme's ANSI words; `accent`, which rides the scheme's
+/// `BrightBlue` (`theme_gen`'s own accent mapping); `fg`, the
+/// pane-derived foreground an unstyled run paints with; and `bg`, the
+/// worn scheme's background (the one addition chrome rules need).
+/// One source, built once per render at the band's composition site;
+/// resolution never invents a second theme path.
+pub(crate) struct ScriptPalette {
+    /// The pane-derived foreground, the unstyled run's color.
+    pub fg: gpui::Hsla,
+    /// The worn scheme's background, the `bg` token's color.
+    pub bg: gpui::Hsla,
+    black: gpui::Hsla,
+    red: gpui::Hsla,
+    green: gpui::Hsla,
+    yellow: gpui::Hsla,
+    blue: gpui::Hsla,
+    magenta: gpui::Hsla,
+    cyan: gpui::Hsla,
+    white: gpui::Hsla,
+    bright_black: gpui::Hsla,
+    bright_red: gpui::Hsla,
+    bright_green: gpui::Hsla,
+    bright_yellow: gpui::Hsla,
+    bright_blue: gpui::Hsla,
+    bright_magenta: gpui::Hsla,
+    bright_cyan: gpui::Hsla,
+    bright_white: gpui::Hsla,
+}
+
+impl ScriptPalette {
+    /// Resolve from the pane's effective scheme (the same `Colors`
+    /// the strip pair derives from), the band's foreground, and the
+    /// worn scheme's background, the `bg` token's color. A scheme
+    /// slot standing empty resolves to the foreground: the word is
+    /// known, the scheme just has nothing for it.
+    pub fn resolve(
+        colors: &alacritty_terminal::term::color::Colors,
+        fg: gpui::Hsla,
+        bg: gpui::Hsla,
+    ) -> Self {
+        use alacritty_terminal::vte::ansi::NamedColor::{
+            Black, Blue, BrightBlack, BrightBlue, BrightCyan, BrightGreen, BrightMagenta,
+            BrightRed, BrightWhite, BrightYellow, Cyan, Green, Magenta, Red, White, Yellow,
+        };
+        let pick = |named: alacritty_terminal::vte::ansi::NamedColor| {
+            colors[named].map_or(fg, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b))
+        };
+        Self {
+            fg,
+            bg,
+            black: pick(Black),
+            red: pick(Red),
+            green: pick(Green),
+            yellow: pick(Yellow),
+            blue: pick(Blue),
+            magenta: pick(Magenta),
+            cyan: pick(Cyan),
+            white: pick(White),
+            bright_black: pick(BrightBlack),
+            bright_red: pick(BrightRed),
+            bright_green: pick(BrightGreen),
+            bright_yellow: pick(BrightYellow),
+            bright_blue: pick(BrightBlue),
+            bright_magenta: pick(BrightMagenta),
+            bright_cyan: pick(BrightCyan),
+            bright_white: pick(BrightWhite),
+        }
+    }
+
+    /// The palette's word → its color; an unknown word is `None`
+    /// (the caller renders the run unstyled).
+    pub fn color(&self, token: &str) -> Option<gpui::Hsla> {
+        let color = match token {
+            "accent" | "bright_blue" => self.bright_blue,
+            "bg" => self.bg,
+            "fg" => self.fg,
+            "black" => self.black,
+            "red" => self.red,
+            "green" => self.green,
+            "yellow" => self.yellow,
+            "blue" => self.blue,
+            "magenta" => self.magenta,
+            "cyan" => self.cyan,
+            "white" => self.white,
+            "bright_black" => self.bright_black,
+            "bright_red" => self.bright_red,
+            "bright_green" => self.bright_green,
+            "bright_yellow" => self.bright_yellow,
+            "bright_magenta" => self.bright_magenta,
+            "bright_cyan" => self.bright_cyan,
+            "bright_white" => self.bright_white,
+            _ => return None,
+        };
+        Some(color)
+    }
+}
+
+/// One styled run the painter mounts (styled-status-slot, SE2): the
+/// run's composed text (the `icon` declaration's glyph already in),
+/// its resolved color, and the rest of the resolved cascade in
+/// engine words, which the view maps onto the gpui styled-text
+/// methods.
+#[derive(Debug, Clone)]
+pub(crate) struct StyledRun {
+    pub text: String,
+    pub color: gpui::Hsla,
+    pub background: Option<gpui::Hsla>,
+    pub weight: Option<dropterm::core::style_engine::FontWeight>,
+    pub slant: Option<dropterm::core::style_engine::FontSlant>,
+    pub decoration: Option<dropterm::core::style_engine::TextDecoration>,
+}
+
+/// Parse the contract's `#rrggbb` form to a color. The port
+/// validated it; a hand-built bad literal falls back to unstyled at
+/// the paint (never a raise). Shared with the dialog's
+/// button paints (one color vocabulary, one parser).
+pub(crate) fn parse_hex(hex: &str) -> Option<gpui::Hsla> {
+    let raw = hex.strip_prefix('#')?;
+    if raw.len() != 6 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channels = |range: std::ops::Range<usize>| u8::from_str_radix(&raw[range], 16).ok();
+    Some(tab_bar::hsla(
+        channels(0..2)?,
+        channels(2..4)?,
+        channels(4..6)?,
+    ))
+}
+
+/// The attention token's GPUI resolution: the live terminal
+/// scheme's red, the bright variant on dark strips and the plain on
+/// light, the same luminance flip the foreground performs over its
+/// strip. A chosen variant the scheme leaves unset falls back to its
+/// sibling, and a scheme with no red at all degrades to the pane
+/// foreground: monochrome, never an invented hue.
+pub(crate) fn attention_color(
+    scheme_red: Option<gpui::Hsla>,
+    scheme_bright_red: Option<gpui::Hsla>,
+    pane_fg: gpui::Hsla,
+    strip: gpui::Hsla,
+) -> gpui::Hsla {
+    let rgba = gpui::Rgba::from(strip);
+    let (chosen, sibling) = if tab_bar::relative_luminance(rgba.r, rgba.g, rgba.b) > 0.5 {
+        (scheme_red, scheme_bright_red)
+    } else {
+        (scheme_bright_red, scheme_red)
+    };
+    chosen.or(sibling).unwrap_or(pane_fg)
+}
+
+/// Paint styled runs (styled-status-slot, SE2): each run carries its
+/// cascade-resolved style, the engine having resolved at the
+/// composition ([`dropterm::core::status::script_runs`]). The painter
+/// maps it: an uncolored run is the foreground, a token resolves
+/// through the palette, a hex parses direct, and an unknown token
+/// paints unstyled. No run ever drops for a color failure.
+pub(crate) fn paint_script_segment(
+    runs: &[dropterm::core::status::BandScriptRunVm],
+    palette: &ScriptPalette,
+) -> Vec<StyledRun> {
+    runs.iter()
+        .map(|run| {
+            let color = match run.color.as_ref() {
+                None => palette.fg,
+                Some(SlotColor::Token(token)) => palette.color(token).unwrap_or(palette.fg),
+                Some(SlotColor::Hex(hex)) => parse_hex(hex).unwrap_or(palette.fg),
+            };
+            StyledRun {
+                text: run.text.clone(),
+                color,
+                background: run.background.as_ref().and_then(|value| match value {
+                    SlotColor::Token(token) => palette.color(token),
+                    SlotColor::Hex(hex) => parse_hex(hex),
+                }),
+                weight: run.weight,
+                slant: run.slant,
+                decoration: run.decoration,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -942,6 +1149,32 @@ mod tests {
         );
     }
 
+    /// A chip with no verb reports no press, and its neighbours still
+    /// report theirs.
+    #[gpui::test]
+    fn an_inert_chip_reports_no_press(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mute = ChipVm {
+            click: ChipClick::Inert,
+            ..chip("v", "mute", "refused")
+        };
+        let probe = probe(vec![mute, chip("v", "live", "alive")]);
+        let pressed = Rc::clone(&probe.pressed);
+        let (mut visual, _, _) = open(cx, probe, 600.0);
+        let at = center(&mut visual, "band-chip-v-mute");
+        visual.simulate_click(at, gpui::Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            pressed.borrow().is_empty(),
+            "an inert chip reports no press: {:?}",
+            pressed.borrow()
+        );
+        let at = center(&mut visual, "band-chip-v-live");
+        visual.simulate_click(at, gpui::Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(pressed.borrow().len(), 1, "its neighbour still reports");
+    }
+
     #[gpui::test]
     fn a_chips_tip_paints_on_hover(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
@@ -1126,5 +1359,241 @@ mod tests {
             vec![48., 68.],
             "grown by the travel down"
         );
+    }
+
+    // --- the color words' pins (styled-status-slot, moved with them) ---
+
+    // --- the styled painter (styled-status-slot, task ST2) ---
+
+    /// A palette over a fixed scheme: every ANSI word a distinct gray
+    /// step, so a resolved run's color is identifiable by value.
+    fn fixture_palette() -> ScriptPalette {
+        use alacritty_terminal::term::color::Colors;
+        use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
+        let mut colors = Colors::default();
+        let mut set = |named: NamedColor, r: u8, g: u8, b: u8| {
+            colors[named] = Some(Rgb { r, g, b });
+        };
+        set(NamedColor::BrightBlue, 16, 16, 16); // "accent"
+        set(NamedColor::Foreground, 240, 240, 240); // "fg"'s scheme word
+        set(NamedColor::Red, 200, 40, 40);
+        set(NamedColor::Green, 40, 200, 40);
+        let fg = tab_bar::hsla(245, 245, 245);
+        ScriptPalette::resolve(&colors, fg, tab_bar::hsla(10, 10, 10))
+    }
+
+    #[test]
+    fn the_palette_resolves_the_scheme_words_and_the_accent() {
+        let palette = fixture_palette();
+        assert_eq!(palette.color("red"), Some(tab_bar::hsla(200, 40, 40)));
+        assert_eq!(palette.color("green"), Some(tab_bar::hsla(40, 200, 40)));
+        assert_eq!(
+            palette.color("accent"),
+            Some(tab_bar::hsla(16, 16, 16)),
+            "the accent rides the scheme's BrightBlue (theme_gen's own mapping)"
+        );
+        assert_eq!(palette.color("fg"), Some(palette.fg));
+        assert_eq!(
+            palette.color("nope"),
+            None,
+            "a word outside the palette is unknown, not a fallback"
+        );
+    }
+
+    #[test]
+    fn paint_script_segment_maps_the_resolved_cascade() {
+        use dropterm::core::slots::{SlotColor, SlotContent, Span};
+        use dropterm::core::style_engine::Declaration;
+
+        let palette = fixture_palette();
+        let styled = SlotContent::Styled {
+            spans: vec![
+                Span {
+                    text: "▼".to_owned(),
+                    class: None,
+                    id: None,
+                    style: vec![
+                        Declaration::Color(SlotColor::Token("red".to_owned())),
+                        Declaration::Icon("↓".to_owned()),
+                    ],
+                },
+                Span {
+                    text: " 1.2 MB/s".to_owned(),
+                    class: None,
+                    id: None,
+                    style: vec![Declaration::Color(SlotColor::Hex("#1f9e7b".to_owned()))],
+                },
+                Span {
+                    text: " plain".to_owned(),
+                    class: None,
+                    id: None,
+                    style: Vec::new(),
+                },
+            ],
+        };
+
+        // Per-run colors resolve through the palette; the glyph prefix
+        // rode the composition (`script_runs`).
+        let runs = dropterm::core::status::script_runs(
+            &styled,
+            &dropterm::core::style_engine::StyleSet::default(),
+            None,
+        );
+        let painted = paint_script_segment(&runs, &palette);
+        assert_eq!(painted.len(), 3, "one styled run per span, none dropped");
+        assert_eq!(painted[0].text, "↓ ▼", "the glyph prefix rides the run");
+        assert_eq!(painted[0].color, tab_bar::hsla(200, 40, 40), "token red");
+        assert_eq!(painted[1].text, " 1.2 MB/s");
+        assert_eq!(
+            painted[1].color,
+            tab_bar::hsla(0x1f, 0x9e, 0x7b),
+            "hex parses direct"
+        );
+        assert_eq!(painted[2].text, " plain");
+        assert_eq!(painted[2].color, palette.fg, "an uncolored span is fg");
+
+        // An unknown token renders the span unstyled (fg) and never
+        // drops it.
+        let unknown = SlotContent::Styled {
+            spans: vec![
+                Span {
+                    text: "a".to_owned(),
+                    class: None,
+                    id: None,
+                    style: vec![Declaration::Color(SlotColor::Token("nope".to_owned()))],
+                },
+                Span {
+                    text: "b".to_owned(),
+                    class: None,
+                    id: None,
+                    style: Vec::new(),
+                },
+            ],
+        };
+        let painted = paint_script_segment(
+            &dropterm::core::status::script_runs(
+                &unknown,
+                &dropterm::core::style_engine::StyleSet::default(),
+                None,
+            ),
+            &palette,
+        );
+        assert_eq!(painted.len(), 2, "no span drops for a color failure");
+        assert_eq!(
+            painted[0].color, palette.fg,
+            "unknown token renders unstyled"
+        );
+
+        // The string arm: one run, in the foreground's color.
+        let painted = paint_script_segment(
+            &dropterm::core::status::script_runs(
+                &SlotContent::Text("git:1".to_owned()),
+                &dropterm::core::style_engine::StyleSet::default(),
+                None,
+            ),
+            &palette,
+        );
+        assert_eq!(painted.len(), 1);
+        assert_eq!(painted[0].text, "git:1");
+        assert_eq!(painted[0].color, palette.fg);
+    }
+
+    #[test]
+    fn attention_red_picks_by_strip_luminance_and_degrades_honestly() {
+        let plain = gpui::Hsla {
+            h: 0.,
+            s: 1.,
+            l: 0.4,
+            a: 1.,
+        };
+        let bright = gpui::Hsla {
+            h: 0.,
+            s: 1.,
+            l: 0.6,
+            a: 1.,
+        };
+        let fg = gpui::Hsla {
+            h: 0.9,
+            s: 0.1,
+            l: 0.8,
+            a: 1.,
+        };
+        let dark_strip = gpui::Hsla {
+            h: 0.,
+            s: 0.,
+            l: 0.1,
+            a: 1.,
+        };
+        let light_strip = gpui::Hsla {
+            h: 0.,
+            s: 0.,
+            l: 0.9,
+            a: 1.,
+        };
+        // The bright red on dark strips, the plain on light: the
+        // foreground's own luminance flip.
+        assert_eq!(
+            attention_color(Some(plain), Some(bright), fg, dark_strip),
+            bright
+        );
+        assert_eq!(
+            attention_color(Some(plain), Some(bright), fg, light_strip),
+            plain
+        );
+        // A missing chosen variant falls back to its sibling.
+        assert_eq!(attention_color(None, Some(bright), fg, dark_strip), bright);
+        assert_eq!(attention_color(Some(plain), None, fg, light_strip), plain);
+        // A scheme with no red at all degrades to the pane foreground:
+        // monochrome, never an invented hue.
+        assert_eq!(attention_color(None, None, fg, dark_strip), fg);
+    }
+
+    /// The palette's known words: its docs pin's list. Additive: a
+    /// word joins `color`, this list, and the docs row together.
+    const SLOT_TOKENS: [&str; 19] = [
+        "accent",
+        "bg",
+        "fg",
+        "black",
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "white",
+        "bright_black",
+        "bright_red",
+        "bright_green",
+        "bright_yellow",
+        "bright_blue",
+        "bright_magenta",
+        "bright_cyan",
+        "bright_white",
+    ];
+
+    /// The palette's own docs pin (the `every_..._is_documented`
+    /// pattern, styled-status-slot ST3): every color word the palette
+    /// answers appears backticked in docs/plugins.md's typed-answers
+    /// section, so the closed wordset cannot drift from its docs.
+    #[test]
+    fn every_slot_token_word_is_documented() {
+        let docs = include_str!("../../docs/plugins.md");
+        let (_, rest) = docs
+            .split_once("## Typed answers")
+            .expect("docs/plugins.md carries the typed-answers section");
+        let section = rest
+            .split_once("\n## ")
+            .map_or(rest, |(section, _)| section);
+        for word in SLOT_TOKENS {
+            assert!(
+                fixture_palette().color(word).is_some(),
+                "every listed word is one the palette answers for: `{word}`"
+            );
+            assert!(
+                section.contains(&format!("`{word}`")),
+                "the palette word `{word}` is not documented in docs/plugins.md"
+            );
+        }
     }
 }

@@ -174,7 +174,7 @@ use dropterm::core::plugins_manifest::{DeclaredBand, DeclaredEdge, ScannedPlugin
 use serde::{Deserialize, Serialize};
 
 /// A band's height when nothing remembers another (panel-bands
-/// spec): the status band's own.
+/// spec): one chip row.
 pub const DEFAULT_BAND_HEIGHT: u32 = 28;
 
 /// A band's height floor: a band cannot shrink to nothing, and a
@@ -613,6 +613,43 @@ pub fn fit_chips<T>(
         }
     }
     laid
+}
+
+/// The chip fit behind leading chips that drop first (panel-bands
+/// decision 8): the shell's own chips lead the chips band, and when
+/// the band overflows they give their seats in order, before the fit's
+/// own end drops, so the chips after them stand. `drops_first` counts
+/// those leading chips; at zero, or with room for every chip, this is
+/// [`fit_chips`]. The places still index `chips`.
+pub fn fit_chips_leading<T>(
+    width: f32,
+    rows: usize,
+    gap: f32,
+    chips: &[T],
+    width_of: impl Fn(&T) -> ChipWidth,
+    drops_first: usize,
+) -> Vec<Vec<ChipPlace>> {
+    let laid = fit_chips(width, rows, gap, chips, &width_of);
+    let seated: usize = laid.iter().map(Vec::len).sum();
+    if drops_first == 0 || seated == chips.len() {
+        return laid;
+    }
+    // One more pass without the first of them: its drop is the
+    // overflow's first remedy, and a band that still overflows drops
+    // the next the same way, before anything drops from the end. The
+    // places come back one index low, the dropped chip being gone
+    // from what they count.
+    fit_chips_leading(width, rows, gap, &chips[1..], width_of, drops_first - 1)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|place| ChipPlace {
+                    index: place.index + 1,
+                    elided: place.elided,
+                })
+                .collect()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2110,6 +2147,68 @@ mod rail_tests {
             [vec![(0, false), (1, false), (2, false)]],
             "one row at the default height"
         );
+    }
+
+    /// The fit behind leading chips that drop first (panel-bands
+    /// decision 8): on overflow they give their seats in order, before
+    /// the fit's own end drops, so the chips after them stand.
+    #[test]
+    fn the_leading_chips_that_drop_first_give_their_seats_in_order_before_the_end_drops() {
+        let widths: [f32; 4] = [30.0; 4];
+        let leading = |width: f32, drops_first: usize| {
+            fit_chips_leading(
+                width,
+                1,
+                0.0,
+                &widths,
+                |&natural| width_of(natural),
+                drops_first,
+            )
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|place| (place.index, place.elided))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+        };
+        // Four chips of 30 px in a 100 px row: the fourth does not
+        // fit, and one elision frees too little to seat it.
+        assert_eq!(
+            fit(100.0, 1, &[30.0, 30.0, 30.0, 30.0]),
+            [vec![(0, false), (1, false), (2, false)]],
+            "plain, the fourth drops"
+        );
+        assert_eq!(
+            leading(100.0, 0),
+            [vec![(0, false), (1, false), (2, false)]],
+            "with none counted, the first chip is a chip like any other"
+        );
+        assert_eq!(
+            leading(100.0, 1),
+            [vec![(1, false), (2, false), (3, false)]],
+            "one counted: it gives its seat, and the other three stand"
+        );
+        assert_eq!(
+            leading(100.0, 2),
+            [vec![(1, false), (2, false), (3, false)]],
+            "two counted: the first gives its seat, and that seats the rest"
+        );
+        // With room for every chip the leaders stand.
+        assert_eq!(
+            leading(130.0, 2),
+            [vec![(0, false), (1, false), (2, false), (3, false)]]
+        );
+        // When the rest overflow too, the end drops after the leaders.
+        assert_eq!(leading(70.0, 1), [vec![(1, false), (2, false)]]);
+        assert_eq!(
+            leading(60.0, 2),
+            [vec![(2, false), (3, false)]],
+            "both leaders give their seats in turn, and the end two stand"
+        );
+        // A row too narrow for the first chip alone: the next chip
+        // takes its seat, elided.
+        assert_eq!(leading(20.0, 1), [vec![(1, true)]]);
     }
 
     #[test]

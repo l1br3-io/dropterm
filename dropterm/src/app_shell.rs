@@ -22,8 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, Animation, AnimationExt, App, Bounds, Context, DismissEvent, Entity, Pixels,
-    Subscription, Window, div, prelude::*, px,
+    Animation, AnimationExt, App, Bounds, Context, Entity, Pixels, Window, div, prelude::*, px,
 };
 
 use dropterm::core::config::DropTermConfig;
@@ -35,7 +34,7 @@ use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
-use dropterm::core::status::{self, BandVm, StatusInputs, StatusSegments, Strip};
+use dropterm::core::status::{self, StatusInputs, Strip};
 use dropterm::core::surface_lifecycle::{
     SurfaceInputs, SurfaceMachine, SurfaceState, shown_keyboard_mode,
 };
@@ -47,7 +46,7 @@ use gpui_component::Root as KitRoot;
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_component::menu::ContextMenuExt as _;
 use notify::Watcher as _;
 
 use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
@@ -59,7 +58,6 @@ use crate::panels::{
     RailSectionNotices, RailSectionRef, RailSettingRow, order_rail_sections,
     plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
 };
-use crate::status_bar;
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
 
@@ -189,9 +187,17 @@ fn viewport_px(size: gpui::Size<Pixels>) -> (u32, u32) {
 /// Whether the drag handlers may act: the decision layer's
 /// [`dropterm::core::surface_lifecycle::grab_bar_acts_on`] guard, read
 /// through (shown and at rest — no drag arms while a slide animates).
-/// The copied segment's `✓` window — the reference band's own
-/// 800 ms, owned here like the libcosmic app owns it.
+/// A copied chip's `✓` window: 800 ms, owned by the shell, which
+/// clears the seat on the tick.
 const STATUS_COPY_FLASH: Duration = Duration::from_millis(800);
+
+/// The shell's own chips' view id (panel-bands decision 8): the
+/// progress chip and the paste-refusal verdict are the shell's, so
+/// their address names this view rather than a plugin's.
+const SHELL_CHIPS: &str = "shell";
+
+/// The progress chip's glyph: a half-filled circle, the progress mark.
+const PROGRESS_GLYPH: &str = "\u{25D0}";
 
 /// How long a drag's moves wait before the state file is written
 /// (panel-bands ruling 9), the session save's own shape: a burst
@@ -803,62 +809,24 @@ pub(crate) struct Shell {
     /// it — instead of letting the Toggle re-show what its own click
     /// just hid.
     focus_loss_hide_at: Option<Instant>,
-    /// The status band's resolved segments (gpui-status Task 1):
-    /// assembled on the tick from the active pane's engine and the
-    /// config — the render path performs zero filesystem reads by
-    /// construction (the reference band's own pin).
-    status: dropterm::core::status::StatusSegments,
-    /// The stored wall-clock string — the tick recomputes it under
-    /// the clock gate (the band never formats time at render; the
-    /// text flips exactly at the minute boundary).
+    /// The wall-clock text, recomputed by the tick: a pure format of
+    /// now that flips exactly at the minute boundary, and reaches the
+    /// bands through the mirror. Never formatted at render.
     status_clock: Option<String>,
     /// The band's font: the terminal's own resolved family (the
     /// reference band's rule — the band is the terminal speaking
     /// about itself).
     band_font: gpui::Font,
-    /// The copied segment's `✓` flash (gn-2): the seat and its
-    /// deadline — the tick clears it when the 800 ms window passes
-    /// (the reference band's own `COPY_FLASH` timing, owned here
-    /// like the libcosmic app owns it).
-    status_copied: Option<(dropterm::core::status::SegmentId, Instant)>,
     /// The paste road's standing refusal verdict (the audit's F7):
     /// the cause and its deadline — the tick clears the chip when
     /// the 3 s window passes, a successful paste clears it early
     /// with its row.
-    status_paste_refusal: Option<(dropterm::core::status::PasteRefusal, Instant)>,
+    paste_refusal: Option<(dropterm::core::status::PasteRefusal, Instant)>,
     /// The script progress seat's last report (progress-slot spec):
     /// the item the host says stands, `None` while none does. The
     /// drain stores it and the band's next refresh lays it; the shell
     /// never computes progress of its own.
     script_progress: Option<dropterm::core::status::ProgressItem>,
-    /// The band's interaction machine (gn-4): the cursor's
-    /// band-local rest — the hover tint's, the tips', and the
-    /// reveal's one input — and the laid-row snapshot the last
-    /// band event carried (the machine's pure calls walk the very
-    /// rows the frame painted; a press held across a relayout
-    /// reads one frame stale at worst, the reference's own
-    /// snapshot trade).
-    status_hover: Option<(f32, f32)>,
-    status_rows: Option<std::rc::Rc<BandVm>>,
-    /// The fingerprint the last hover report resolved to (the
-    /// hovered segment and the path row's display length — the
-    /// reveal's visible toggle): a move that changes neither
-    /// repaints nothing.
-    status_hover_fingerprint: Option<(Option<dropterm::core::status::SegmentId>, usize)>,
-    /// The armed Left press: its band-local anchor and whether it
-    /// opened as a double-click's second press (the release routes
-    /// to the selection verb regardless of distance).
-    status_press: Option<((f32, f32), bool)>,
-    /// The standing selection span (anchor, focus), band-local —
-    /// live while the drag runs, persisting after the release
-    /// until the next press clears it.
-    status_selection: Option<((f32, f32), (f32, f32))>,
-    /// The band's open context menu (gn-4): the Kit entity the
-    /// shell owns — the checklist's press-dismissal row demands
-    /// nothing under the bubble reach the terminal, so the shell
-    /// holds the entity, occludes the press, tracks the dismissal,
-    /// and closes it on hide/show.
-    status_menu: Option<StatusMenu>,
     /// Our own hostname, read once at construction — the OSC 7
     /// report's host-qualification base (a reported host renders
     /// only when it differs from this).
@@ -868,7 +836,7 @@ pub(crate) struct Shell {
     was_hidden: bool,
     /// The command timer's last logged state (the boundary rows'
     /// change detector).
-    status_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
+    command_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
     /// The tab-title asks' live state (tab-titles spec): the provider
     /// gate, the seen-id spawn detection, the outbound token, and the
     /// boot arm — `sync_tab_titles` asks through it and the tick's
@@ -1051,27 +1019,6 @@ impl SpecsWatch {
     }
 }
 
-/// The band's open context menu (gn-4): the Kit entity the shell
-/// owns — the checklist's press-dismissal row demands nothing under
-/// the bubble reach the terminal, so the shell holds the entity,
-/// occludes the press, tracks the dismissal, and closes it on
-/// hide/show.
-struct StatusMenu {
-    menu: Entity<PopupMenu>,
-    /// The opening press's window position — the bubble's
-    /// anchor.
-    position: gpui::Point<Pixels>,
-    /// The focus the menu interrupted, restored when the shell
-    /// closes it itself (hide/show) — the dismissal path
-    /// restores its own.
-    prev_focus: Option<gpui::FocusHandle>,
-    /// The `DismissEvent` subscription keeping the seat honest
-    /// through the Kit's own dismissal routes (Escape, item
-    /// picks, the out-press) — held, never read: dropping the
-    /// menu drops it.
-    _subscription: Subscription,
-}
-
 /// The plugin rail's surface pair (panel-containers PC3 + panel-slot):
 /// the declared right rail at the shared memory's default, and the
 /// state fresh.
@@ -1096,13 +1043,13 @@ fn chip_vm(
     view: &str,
     chip: &dropterm::core::slots::PanelChip,
     engine: &dropterm::core::style_engine::StyleSet,
-    palette: &status_bar::ScriptPalette,
+    palette: &crate::band::ScriptPalette,
     fg: gpui::Hsla,
 ) -> ChipVm {
     use dropterm::core::slots::SlotColor;
     let paint = |value: Option<&SlotColor>| match value {
         Some(SlotColor::Token(token)) => palette.color(token),
-        Some(SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
+        Some(SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
         None => None,
     };
     let classes: Vec<&str> = chip
@@ -1119,7 +1066,7 @@ fn chip_vm(
     });
     let text_color = paint(style.color.as_ref()).unwrap_or(fg);
     let runs = match (&chip.text, &chip.spans) {
-        (Some(text), _) => vec![status_bar::StyledRun {
+        (Some(text), _) => vec![crate::band::StyledRun {
             text: text.clone(),
             color: text_color,
             background: None,
@@ -1127,7 +1074,7 @@ fn chip_vm(
             slant: None,
             decoration: None,
         }],
-        (None, spans) => status_bar::paint_script_segment(
+        (None, spans) => crate::band::paint_script_segment(
             &dropterm::core::status::script_runs(
                 &dropterm::core::slots::SlotContent::Styled {
                     spans: spans.clone().unwrap_or_default(),
@@ -1346,8 +1293,7 @@ impl Shell {
                 let engine = std::rc::Rc::new(std::cell::RefCell::new(
                     dropterm::core::style_engine::StyleSet::default(),
                 ));
-                let mut builtins = crate::dialog_slot::builtin_rules();
-                builtins.extend(crate::status_bar::builtin_rules());
+                let builtins = crate::dialog_slot::builtin_rules();
                 let mut set = engine.borrow_mut();
                 set.set_builtin(builtins);
                 // The manifest sheets stand from boot (style-engine
@@ -1381,20 +1327,12 @@ impl Shell {
             dialog_dismiss: None,
             palette_focus: None,
             modal_focus,
-            status: dropterm::core::status::StatusSegments::default(),
             status_clock: None,
             band_font,
-            status_copied: None,
-            status_paste_refusal: None,
+            paste_refusal: None,
             script_progress: None,
-            status_hover: None,
-            status_rows: None,
-            status_hover_fingerprint: None,
-            status_press: None,
-            status_selection: None,
-            status_menu: None,
             was_hidden: true,
-            status_timer_logged: (false, None, None),
+            command_timer_logged: (false, None, None),
             tab_titles,
             script_commands,
             hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
@@ -2141,10 +2079,6 @@ impl Shell {
                     self.boot.elapsed().as_millis()
                 );
                 self.dump_visible_grid("pane-hide", cx);
-                // The band's transient seats die with the tree
-                // (gn-4): an open menu returns closed, the
-                // selection and press stand down.
-                self.clear_status_machine();
                 let intents = self.machine.decide_hide(self.inputs);
                 self.execute_into(intents, actions);
             }
@@ -2194,7 +2128,7 @@ impl Shell {
                 // flash channel narrates the refusal for its 3 s
                 // window; the log warn already fired at the read.
                 println!("dropterm: paste refused ({refusal:?}) -> the band's verdict chip");
-                self.status_paste_refusal = Some((refusal, Instant::now() + STATUS_REFUSAL_FLASH));
+                self.paste_refusal = Some((refusal, Instant::now() + STATUS_REFUSAL_FLASH));
             }
         }
     }
@@ -3078,20 +3012,6 @@ fn queue_shell_actions(
     shell.update(cx, |_, cx| cx.notify());
 }
 
-/// The band's window-y origin (gn-4): the band spans the
-/// window's full width at one of its two ends — the bottom when the
-/// anchor edge is Top (the terminal above it), the top otherwise
-/// (the border hairline's own flag). The drag-capture listeners
-/// convert band-local through it.
-fn band_y0(shell: &Shell, window: &Window) -> f32 {
-    let height = window.bounds().size.height.as_f32();
-    if shell.inputs.geometry.edge == Edge::Top {
-        height - status::BAND_HEIGHT
-    } else {
-        0.0
-    }
-}
-
 /// The 2026-11-16 drag walk's probe: the walk's resizes logged yet
 /// the viewport never followed (no pane relayout, no frame-mapped
 /// line) — so every resize re-reads the viewport a beat later. The
@@ -3741,17 +3661,6 @@ impl Shell {
         }
     }
 
-    /// The old status band's toggle, reached by that band's own menu
-    /// row: it writes the planned setting. The `Ctrl+Shift+B` chord is
-    /// the chips band's, through `toggle_band`.
-    fn toggle_status_bar_setting(&mut self, cx: &mut Context<Self>) {
-        let next = !self.config.status_bar_enabled;
-        self.write_settings(&dropterm::core::settings::PlannedWrite::StatusBarEnabled(
-            next,
-        ));
-        cx.notify();
-    }
-
     /// The side panel's toggle as one funnel (rail-settings spec): a
     /// bound chord and the palette's row write through the same planned
     /// setting as the Side panel page's switch.
@@ -3921,7 +3830,7 @@ impl Shell {
             colors[alacritty_terminal::vte::ansi::NamedColor::Background].unwrap_or(fallback);
         let (_, fg) = tab_bar::strip_pair(Some(pane_background));
         let bg = tab_bar::hsla(pane_background.r, pane_background.g, pane_background.b);
-        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
+        let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let shell = cx.entity();
         // The kind's dismissal, built before the spec rides into the
         // entity: the shell is the one place a payload is built. The
@@ -5812,30 +5721,9 @@ impl Shell {
         self.prune_rename(cx);
     }
 
-    /// The copy verb (gn-2): the payload lands on GPUI's clipboard
-    /// and the segment's `✓` flashes the reference band's own
-    /// 800 ms — a clicked surface holds the keyboard and the serial,
-    /// so GPUI's own clipboard path carries it.
-    fn status_copy(
-        &mut self,
-        id: dropterm::core::status::SegmentId,
-        payload: String,
-        cx: &mut Context<Self>,
-    ) {
-        println!(
-            "dropterm: status copy {id:?} ({} bytes) at +{}ms",
-            payload.len(),
-            self.boot.elapsed().as_millis()
-        );
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload));
-        self.status_copied = Some((id, Instant::now() + STATUS_COPY_FLASH));
-        cx.notify();
-    }
-
     /// The scrolled chip's jump verb (gn-2): the active pane's
-    /// engine scrolls to the bottom — the reference band's one
-    /// deliberate action chip, the same engine call the libcosmic
-    /// click rides.
+    /// engine scrolls to the bottom, the one deliberate action a
+    /// chip makes, the same engine call the libcosmic click rides.
     fn scroll_active_to_bottom(&mut self, cx: &mut Context<Self>) {
         let Some(pane) = self.active_pane() else {
             return;
@@ -5851,12 +5739,13 @@ impl Shell {
         );
     }
 
-    /// The bands that stand (panel-bands): a band a view is seated
-    /// in, at its edge, its chips its seated views' in registration
-    /// order. The column lays them in the old status band's slot and
-    /// the probe paints them as a root. A band's fit width is its own
-    /// laid width as its last frame recorded it; until a frame lands
-    /// the window's bounds stand in.
+    /// The bands that stand (panel-bands): a band with content, at
+    /// its edge. In the chips band the shell's own chips lead, then
+    /// its seated views' chips in registration order. The column
+    /// lays the bands in the status band's slot, and the probe paints
+    /// them as a root. A band's fit width is its own laid width as
+    /// its last frame recorded it; until a frame lands the window's
+    /// bounds stand in.
     fn standing_bands(
         &mut self,
         pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
@@ -5867,11 +5756,23 @@ impl Shell {
         let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
             tab_bar::hsla(rgb.r, rgb.g, rgb.b)
         });
-        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
+        let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let anchor = self.inputs.geometry.edge;
+        let red = colors[alacritty_terminal::vte::ansi::NamedColor::Red]
+            .map(|rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
+        let bright = colors[alacritty_terminal::vte::ansi::NamedColor::BrightRed]
+            .map(|rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
+        let attention = crate::band::attention_color(red, bright, fg, strip);
+        // The chips band stands on the shell's own chips too (panel-
+        // bands decision 8): a progress item is content before any
+        // plugin view answers.
+        let mut own = self.native_chips(attention, fg);
         let standing: Vec<(String, crate::panels::BandEdge, u32)> = self
             .bands
-            .standing(anchor, |band| !self.panel_rail.band_views(band).is_empty())
+            .standing(anchor, |band| {
+                !own.is_empty() && band == dropterm::core::plugins_manifest::CHIPS_BAND_ID
+                    || !self.panel_rail.band_views(band).is_empty()
+            })
             .into_iter()
             .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
             .collect();
@@ -5886,7 +5787,17 @@ impl Shell {
         standing
             .into_iter()
             .map(|(id, edge, height_px)| {
-                let chips = self.band_chips(&id, &engine, &palette, fg);
+                // The shell's own chips lead the chips band, and are
+                // the chips that drop first (panel-bands decision 8).
+                let (chips, drops_first) = if id == dropterm::core::plugins_manifest::CHIPS_BAND_ID
+                {
+                    let mut all = std::mem::take(&mut own);
+                    let drops_first = all.len();
+                    all.extend(self.band_chips(&id, &engine, &palette, fg));
+                    (all, drops_first)
+                } else {
+                    (self.band_chips(&id, &engine, &palette, fg), 0)
+                };
                 let laid = self
                     .band_widths
                     .entry(id.clone())
@@ -5917,6 +5828,7 @@ impl Shell {
                     laid,
                 )
                 .copied(copied)
+                .drops_first(drops_first)
                 .on_resize(move |id, height, _window, cx| {
                     shell.update(cx, |shell, cx| shell.band_resized(id, height, cx));
                 })
@@ -5931,15 +5843,64 @@ impl Shell {
             .collect()
     }
 
+    /// The shell's own chips (panel-bands decision 8): the progress
+    /// chip while a script progress item stands, then the paste-refusal
+    /// verdict while its window stands. Both lead the chips band and
+    /// drop before the plugin chips do. The verdict reads in the
+    /// scheme's attention red, the pair resolved through the strip's
+    /// own luminance flip.
+    fn native_chips(&self, attention: gpui::Hsla, fg: gpui::Hsla) -> Vec<ChipVm> {
+        let chip = |id: &str, text: String, color: gpui::Hsla, tip, click| ChipVm {
+            key: ChipKey {
+                view: SHELL_CHIPS.to_owned(),
+                chip: id.to_owned(),
+            },
+            runs: vec![crate::band::StyledRun {
+                text,
+                color,
+                background: None,
+                weight: None,
+                slant: None,
+                decoration: None,
+            }],
+            badge: None,
+            tip,
+            fill: gpui::Hsla { a: 0.1, ..fg },
+            text: color,
+            outline: gpui::Hsla { a: 0.25, ..fg },
+            click,
+        };
+        let mut chips = Vec::new();
+        if let Some(item) = &self.script_progress {
+            chips.push(chip(
+                "progress",
+                format!("{PROGRESS_GLYPH} {}", item.display()),
+                fg,
+                Some(item.tip()),
+                ChipClick::Progress,
+            ));
+        }
+        if let Some((refusal, _)) = self.paste_refusal {
+            chips.push(chip(
+                "refusal",
+                status::refusal_display(refusal),
+                attention,
+                None,
+                ChipClick::Inert,
+            ));
+        }
+        chips
+    }
+
     /// A band's chips (panel-bands): its seated views' chip entries
     /// in registration order, each with the look the engine resolves
-    /// for its class, through the palette the rail and the old band
+    /// for its class, through the palette the rail and the strip
     /// resolve through.
     fn band_chips(
         &self,
         band: &str,
         engine: &dropterm::core::style_engine::StyleSet,
-        palette: &status_bar::ScriptPalette,
+        palette: &crate::band::ScriptPalette,
         fg: gpui::Hsla,
     ) -> Vec<ChipVm> {
         self.panel_rail
@@ -5971,11 +5932,26 @@ impl Shell {
                 self.scroll_active_to_bottom(cx);
             }
             ChipClick::Press => self.lua_host.panel_chip(&key.view, &key.chip),
+            // The progress chip's click forks on the standing item
+            // (panel-bands decision 8): the cancel intent while the
+            // item is cancellable, and the copy otherwise.
+            ChipClick::Progress => {
+                let Some(item) = self.script_progress.clone() else {
+                    return;
+                };
+                if let Some(cancel) = status::progress_cancel(&item) {
+                    self.emit_slot_event(&cancel);
+                } else {
+                    self.chip_copy(key, &item.display(), cx);
+                }
+            }
+            // A verdict reports; a click on it does nothing.
+            ChipClick::Inert => {}
         }
     }
 
-    /// A chip's copy (panel-bands): the old band's own path, the
-    /// clipboard write and the `✓` flash, for a chip.
+    /// A chip's copy (panel-bands decision 7): the clipboard write
+    /// and the `✓` flash.
     fn chip_copy(&mut self, key: &ChipKey, payload: &str, cx: &mut Context<Self>) {
         println!(
             "dropterm: band chip copy {}.{} ({} bytes) at +{}ms",
@@ -6118,349 +6094,6 @@ impl Shell {
         }
     }
 
-    /// The band's event funnel (gn-4): every press and hover the
-    /// band's root reports, dispatched into the machine — the
-    /// associated-fn shape `open_settings_window` set (the menu's
-    /// open needs the App level outside the shell's update).
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the funnel's one event, matched once — the reference band's own message shape"
-    )]
-    fn status_band_event(
-        shell: &Entity<Self>,
-        event: status_bar::BandEvent,
-        rows: std::rc::Rc<BandVm>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        match event {
-            status_bar::BandEvent::Hover { at } => {
-                shell.update(cx, |shell, cx| shell.status_hover_report(at, rows, cx));
-            }
-            status_bar::BandEvent::Press {
-                button: gpui::MouseButton::Left,
-                x,
-                y,
-                click_count,
-                hit,
-                ..
-            } => {
-                shell.update(cx, |shell, cx| {
-                    // A press clears whatever selection stands
-                    // (the persisting highlight's rule) and arms
-                    // the click-vs-drag discrimination; a
-                    // double-click over a rendered row routes
-                    // the release to the selection verb instead
-                    // — its span the row's whole display.
-                    shell.status_selection = None;
-                    shell.status_press = None;
-                    shell.status_hover = Some((x, y));
-                    shell.status_rows = Some(std::rc::Rc::clone(&rows));
-                    if click_count >= 2
-                        && let Some(row) = rows.rows.iter().find(|row| Some(row.id) == hit)
-                    {
-                        shell.status_selection = Some(((row.x, 0.0), (row.x + row.width, 0.0)));
-                        shell.status_press = Some(((x, y), true));
-                    } else {
-                        shell.status_press = Some(((x, y), false));
-                    }
-                    cx.notify();
-                });
-            }
-            status_bar::BandEvent::Press {
-                button: gpui::MouseButton::Right,
-                hit,
-                wx,
-                wy,
-                ..
-            } => {
-                Shell::status_open_menu(shell, hit, wx, wy, window, cx);
-            }
-            status_bar::BandEvent::Press {
-                button: gpui::MouseButton::Middle,
-                ..
-            } => {
-                // The context menu's own Paste funnel verbatim —
-                // gaps paste too (the band is chrome), and the
-                // press leaves the copy and selection state
-                // untouched.
-                shell.update(cx, |shell, cx| {
-                    if let Some(pane) = shell.active_pane() {
-                        pane.update(cx, |pane, cx| {
-                            pane.perform_term_action(crate::terminal::input::TermAction::Paste, cx);
-                        });
-                    }
-                });
-            }
-            status_bar::BandEvent::Press { .. } => {}
-        }
-    }
-
-    /// One hover report: the cursor's rest recorded, the frame
-    /// re-laid only when the report changes what the band would
-    /// paint (the hovered segment or the reveal's visible
-    /// toggle) — a move that changes neither repaints nothing.
-    fn status_hover_report(
-        &mut self,
-        at: Option<(f32, f32)>,
-        rows: std::rc::Rc<BandVm>,
-        cx: &mut Context<Self>,
-    ) {
-        let fingerprint = at.map(|(x, y)| {
-            let hovered = status::hover_segment(&rows.rows, Some((x, y)), false);
-            let path_len = rows
-                .rows
-                .iter()
-                .find(|row| row.id == status::SegmentId::Path)
-                .map_or(0, |row| row.text.chars().count());
-            (hovered, path_len)
-        });
-        let changed = fingerprint != self.status_hover_fingerprint;
-        self.status_hover = at;
-        self.status_rows = Some(rows);
-        self.status_hover_fingerprint = fingerprint;
-        if changed {
-            cx.notify();
-        }
-    }
-
-    /// The Right press's verb (gn-4): the Kit menu built from
-    /// core's live rows, focused, anchored at the press on the
-    /// terminal's side — the seat the `DismissEvent` subscription
-    /// keeps honest.
-    fn status_open_menu(
-        shell: &Entity<Self>,
-        pressed: Option<status::SegmentId>,
-        wx: f32,
-        wy: f32,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        // Close any standing menu first (the reference's
-        // re-open rule) — its focus restored by the dismissal
-        // it carries itself is gone with the entity, so the
-        // shell restores what it recorded.
-        if let Some(standing) = shell.read(cx).status_menu.as_ref()
-            && let Some(prev) = standing.prev_focus.clone()
-        {
-            window.focus(&prev, cx);
-        }
-        let segments = shell.read(cx).status.clone();
-        let menu = {
-            let rows = status::menu_rows(&segments, pressed);
-            let shell = shell.clone();
-            PopupMenu::build(window, cx, move |mut menu, _window, _cx| {
-                for row in rows {
-                    if row.separated {
-                        menu = menu.separator();
-                    }
-                    let pick = row.pick;
-                    let enabled = row.enabled;
-                    let shell = shell.clone();
-                    menu = menu.item(PopupMenuItem::new(row.label).disabled(!enabled).on_click(
-                        move |_event, window, cx| {
-                            if let Some(pick) = pick {
-                                Shell::status_menu_pick(&shell, pick, window, cx);
-                            }
-                        },
-                    ));
-                }
-                menu
-            })
-        };
-        // The focus the menu interrupts, restored when the shell
-        // itself closes it; then focus the menu before its
-        // first frame (the ext's own rule) and subscribe: every
-        // DismissEvent — Escape, an item pick, the out-press —
-        // clears the seat.
-        let prev_focus = window.focused(cx);
-        menu.focus_handle(cx).focus(window, cx);
-        let subscription = window.subscribe(&menu, cx, {
-            let shell = shell.clone();
-            move |_, _: &DismissEvent, _window, cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.status_menu = None;
-                    cx.notify();
-                });
-            }
-        });
-        shell.update(cx, |shell, cx| {
-            // The reference's rule: a right press clears the whole
-            // machine — any live selection dies with the menu's
-            // opening.
-            shell.status_press = None;
-            shell.status_selection = None;
-            shell.status_menu = Some(StatusMenu {
-                menu,
-                position: gpui::Point {
-                    x: px(wx),
-                    y: px(wy),
-                },
-                prev_focus,
-                _subscription: subscription,
-            });
-            println!(
-                "dropterm: status menu open (pressed {pressed:?}) at +{}ms",
-                shell.boot.elapsed().as_millis()
-            );
-            cx.notify();
-        });
-    }
-
-    /// One menu pick (gn-4): the copy rows land their payloads
-    /// against the live segments (the click verb's own writer
-    /// for Copy; the clipboard alone for Copy All — no segment
-    /// owns it, no flash), and every action row routes to the
-    /// keybinds' own funnels — the menu introduces no behavior
-    /// of its own (the terminal menu's contract).
-    fn status_menu_pick(
-        shell: &Entity<Self>,
-        pick: status::MenuPick,
-        _window: &mut Window,
-        cx: &mut App,
-    ) {
-        match pick {
-            status::MenuPick::CopySegment(id) => {
-                shell.update(cx, |shell, cx| {
-                    let payload = status::copy_text(id, &shell.status);
-                    if !payload.is_empty() {
-                        shell.status_copy(id, payload, cx);
-                    }
-                });
-            }
-            status::MenuPick::CopyAll => {
-                shell.update(cx, |shell, cx| {
-                    let payload = status::copy_all_text(&shell.status);
-                    if !payload.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload));
-                    }
-                });
-            }
-            status::MenuPick::Paste
-            | status::MenuPick::ZoomIn
-            | status::MenuPick::ZoomOut
-            | status::MenuPick::ZoomReset => {
-                let action = match pick {
-                    status::MenuPick::Paste => crate::terminal::input::TermAction::Paste,
-                    status::MenuPick::ZoomIn => crate::terminal::input::TermAction::ZoomIn,
-                    status::MenuPick::ZoomOut => crate::terminal::input::TermAction::ZoomOut,
-                    _ => crate::terminal::input::TermAction::ZoomReset,
-                };
-                shell.update(cx, |shell, cx| {
-                    if let Some(pane) = shell.active_pane() {
-                        pane.update(cx, |pane, cx| {
-                            pane.perform_term_action(action, cx);
-                        });
-                    }
-                });
-            }
-            status::MenuPick::ToggleStatusBar => {
-                shell.update(cx, Shell::toggle_status_bar_setting);
-            }
-            status::MenuPick::Settings => {
-                // Outside the update borrow — the window's build
-                // reads the shell (gc-2's finding).
-                Shell::open_settings_window(
-                    shell,
-                    dropterm::core::settings::SettingsPage::Appearance,
-                    cx,
-                );
-            }
-        }
-    }
-
-    /// The release's routing (gn-4): a click (under the 4 px
-    /// threshold, and never a double-click's second press) rides
-    /// the cancel/copy/jump verb at the release's own hit; a drag
-    /// copies its WYSIWYG selection to both destinations; a
-    /// double-click's release selects the display. The selection
-    /// persists — the next press clears it.
-    fn status_release(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
-        let Some((anchor, double)) = self.status_press.take() else {
-            return;
-        };
-        let rows = self.status_rows.clone();
-        let Some(rows) = rows else {
-            return;
-        };
-        if double {
-            // The span already covers the pressed row's whole
-            // display (set at the press); the payload is its
-            // WYSIWYG text, both destinations, no flash — the
-            // highlight is the feedback.
-            if let Some((from, to)) = self.status_selection {
-                let text = status::selection_text(from, to, &rows.rows);
-                if !text.is_empty() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                    cx.write_to_primary(gpui::ClipboardItem::new_string(text));
-                }
-            }
-            cx.notify();
-            return;
-        }
-        if status::selection_is_click(anchor, at) {
-            // The click verb, resolved at the release's own hit: a
-            // cancellable script progress chip asks its script to
-            // stop (progress-slot spec), the two action chips jump,
-            // and every other rendered seat copies its full
-            // un-elided value.
-            let hit = status::segment_at(&rows.rows, at.0, at.1);
-            if let Some(id) = hit {
-                if let Some(cancel) = status::progress_cancel(id, &self.status) {
-                    self.emit_slot_event(&cancel);
-                } else if status::click_jumps(id) {
-                    match id {
-                        status::SegmentId::Pasted => self.open_images_panel(cx),
-                        _ => Shell::scroll_active_to_bottom(self, cx),
-                    }
-                } else {
-                    let payload = status::copy_text(id, &self.status);
-                    if !payload.is_empty() {
-                        self.status_copy(id, payload, cx);
-                    }
-                }
-            }
-            cx.notify();
-            return;
-        }
-        // The drag: the span stands (the moves set it), the
-        // payload its WYSIWYG text — both destinations, no
-        // flash.
-        let text = status::selection_text(anchor, at, &rows.rows);
-        if !text.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-            cx.write_to_primary(gpui::ClipboardItem::new_string(text));
-        }
-        cx.notify();
-    }
-
-    /// One drag move while a press stands (gn-4): past the 4 px
-    /// threshold the selection goes live — the persisting
-    /// highlight arming under the drag.
-    fn status_drag_move(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
-        let Some(((ax, ay), _)) = self.status_press else {
-            return;
-        };
-        let (dx, dy) = (at.0 - ax, at.1 - ay);
-        if dx.abs() >= status::SELECTION_THRESHOLD || dy.abs() >= status::SELECTION_THRESHOLD {
-            self.status_selection = Some(((ax, ay), at));
-            cx.notify();
-        }
-    }
-
-    /// The whole machine stands down (gn-4): the hide/show flip
-    /// and the band's own toggling kill the transient seats —
-    /// the menu's entity with its subscription (the surface's
-    /// focus is going with it), the press, the selection, and
-    /// the hover.
-    fn clear_status_machine(&mut self) {
-        self.status_menu = None;
-        self.status_press = None;
-        self.status_selection = None;
-        self.status_hover = None;
-        self.status_hover_fingerprint = None;
-    }
-
     /// The pasted chip's door (py-6): the panel opens over the active
     /// tab's ledger, its missing thumbnails decoding off the UI
     /// thread's clock — the reference panel's batch-open arm.
@@ -6565,7 +6198,7 @@ impl Shell {
             println!("dropterm: paste closes the standing images panel");
             self.close_images_panel(cx);
         }
-        self.status_paste_refusal = None;
+        self.paste_refusal = None;
     }
 
     /// One landed image paste, the [`PaneSignal::ImagePasted`]
@@ -6717,11 +6350,6 @@ impl Shell {
             // ask pauses while the drop-down is hidden, so the bands
             // paint as they stand at each summon.
             self.panel_rail.note_shown();
-            // The show side of the band's hide/show close (gn-4):
-            // whatever the hide path missed — a keyboard-driven
-            // surface toggle that never drained a pane signal —
-            // stands down here all the same.
-            self.clear_status_machine();
             for pane in self.panes.values() {
                 let engine = pane.read(cx).terminal.clone();
                 engine.lock().expect("engine lock").clear_missed_activity();
@@ -6734,84 +6362,6 @@ impl Shell {
         self.was_hidden = hidden;
     }
 
-    /// The status band element: the stored segments through the
-    /// view, in the strip's own pane-derived colors — derived, not
-    /// decorated (the reference band's rule). The border hairline
-    /// faces the terminal: the band's top edge when it sits at the
-    /// column's bottom (a top-anchored drawer), its bottom edge
-    /// otherwise. The click verbs route back through the shell
-    /// entity (the strip's own callback pattern), and the token's
-    /// one resolved red rides the scheme's pair through the strip's
-    /// own luminance flip.
-    fn status_band(
-        &self,
-        cx: &mut Context<Self>,
-        pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
-    ) -> status_bar::StatusBandView {
-        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
-        let (strip, fg) = tab_bar::strip_pair(pane_background);
-        // The styled runs' palette (styled-status-slot): resolved
-        // beside the strip pair, same scheme, same render — one
-        // color source, no second theme path. `bg` is the worn
-        // scheme's background (the strip's undimmed base).
-        let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
-            tab_bar::hsla(rgb.r, rgb.g, rgb.b)
-        });
-        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
-        let width = self
-            .last_bounds
-            .map_or(0.0, |bounds| bounds.size.width.as_f32());
-        let red = self
-            .status
-            .attention_red
-            .map(|(r, g, b)| gpui::Rgba { r, g, b, a: 1. }.into());
-        let bright = self
-            .status
-            .attention_bright_red
-            .map(|(r, g, b)| gpui::Rgba { r, g, b, a: 1. }.into());
-        let attention = status_bar::attention_color(red, bright, fg, strip);
-        let shell = cx.entity();
-        let on_event = {
-            let shell = shell.clone();
-            move |event: status_bar::BandEvent,
-                  rows: std::rc::Rc<BandVm>,
-                  window: &mut gpui::Window,
-                  cx: &mut gpui::App| {
-                Shell::status_band_event(&shell, event, rows, window, cx);
-            }
-        };
-        // The machine's visual inputs: the hover clears while a
-        // selection stands or the menu is open (the one-narrator
-        // rule), the selection paints its span.
-        let hover = if self.status_menu.is_some() {
-            None
-        } else {
-            self.status_hover
-        };
-        status_bar::StatusBandView::new(self.status.clone(), strip, fg)
-            .font(self.band_font.clone())
-            .palette(palette)
-            .engine(std::rc::Rc::clone(&self.style_engine))
-            .show_border(self.config.status_bar_border)
-            .at_bottom(self.inputs.geometry.edge == Edge::Top)
-            .width(width)
-            .copied(self.status_copied.map(|(id, _)| id))
-            .paste_refusal(self.status_paste_refusal.map(|(r, _)| r))
-            .attention(Some(attention))
-            .hover(hover)
-            .selection(self.status_selection)
-            .on_event(on_event)
-    }
-
-    /// The status band's refresh (gpui-status Task 1): the clock's
-    /// text under its gate, then the active tab's segments assembled
-    /// from the engine's own reads plus the config — one snapshot
-    /// per tick, so the render path performs zero filesystem reads
-    /// by construction (the reference band's own pin). The OSC-fed
-    /// seats (the reported cwd, the command timer's verdicts,
-    /// progress, program status) ride Task 2's wiring; every seat
-    /// the plain state feeds resolves today, and the profile seat
-    /// stays honestly absent until a profile spawn path exists.
     /// The Lua host's outbound drain (the L4 log drain): log lines
     /// print, every registry's sync lands in its own state, and a
     /// translated dirty request pulls the rail's re-ask. Never
@@ -7251,47 +6801,43 @@ impl Shell {
         }
     }
 
+    /// The status gather (panel-bands): the tick's snapshot of the
+    /// active tab's facts, read off the engine and the filesystem
+    /// once, which the mirror carries to every band view's ctx. The
+    /// render path performs zero filesystem reads by construction.
+    /// The tick also clears the refusal verdict's and the copied
+    /// chip's seats when their windows pass, keeps the clock's text,
+    /// and logs the command timer's boundary rows.
     #[expect(
         clippy::too_many_lines,
         reason = "the reference app's own assembly shape: every seat's read beside its gate, one StatusInputs build"
     )]
     fn refresh_status_band(&mut self, cx: &mut Context<Self>) {
-        // The copy flash's expiry (gn-2): the tick clears the seat
-        // when its 800 ms window passes — the value returns on the
-        // next frame.
-        if let Some((_, until)) = self.status_copied
-            && Instant::now() >= until
-        {
-            self.status_copied = None;
-            cx.notify();
-        }
         // The refusal verdict's expiry (the audit's F7): the tick
         // clears the chip when its 3 s window passes.
-        if let Some((_, until)) = self.status_paste_refusal
+        if let Some((_, until)) = self.paste_refusal
             && Instant::now() >= until
         {
-            self.status_paste_refusal = None;
+            self.paste_refusal = None;
             cx.notify();
         }
         // A band chip's copy flash (panel-bands): the copy's own
-        // window, the old band's.
+        // window.
         if let Some((_, until)) = self.chip_copied
             && Instant::now() >= until
         {
             self.chip_copied = None;
             cx.notify();
         }
-        let toggles = self.config.status_toggles();
         // The clock recomputes each tick and flips exactly at the
         // minute boundary (a pure format of now, never a timer of
         // this shell's own; the tick is the wake). Always gathered:
-        // a band view's ctx carries it, and the old band's clock key
-        // gates only its own seat.
+        // a band view's ctx carries it.
         let text = status::clock_text(&jiff::Zoned::now());
         if self.status_clock.as_deref() != Some(text.as_str()) {
             // The minute-boundary row (gn-1's walk evidence): the
             // text flips only at a boundary, so each logged flip
-            // names the tick the band keeps time on.
+            // names the tick the clock turned on.
             println!(
                 "dropterm: status clock flipped to {text} at +{}ms",
                 self.boot.elapsed().as_millis()
@@ -7299,15 +6845,6 @@ impl Shell {
         }
         self.status_clock = Some(text);
         let Some(pane) = self.active_pane() else {
-            // The script progress item is the session's, not a pane's
-            // (progress-slot spec), under its own key.
-            self.status = StatusSegments {
-                script_progress: toggles
-                    .script_progress
-                    .then(|| self.script_progress.clone())
-                    .flatten(),
-                ..StatusSegments::default()
-            };
             // No pane, no facts: the mirror a band view reads empties.
             self.status_mirror = serde_json::Value::Null;
             return;
@@ -7379,7 +6916,7 @@ impl Shell {
         // The ssh stand-in (status-remote spec): the cmdline read
         // waits for an ssh foreground, and the engine re-verifies the
         // comm before the read itself. Always gathered: the mirror
-        // carries it, and the old band's path key gates its seat.
+        // carries it.
         let ssh_destination = (foreground.as_deref() == Some("ssh"))
             .then(|| engine.lock().expect("engine lock").ssh_destination())
             .flatten();
@@ -7395,17 +6932,15 @@ impl Shell {
             .active_id()
             .and_then(|id| self.tabs.running_comm(id));
         // Always gathered, the `.git` walk included: the mirror
-        // carries the branch, and the old band's branch key gates its
-        // seat at the resolve.
+        // carries the branch.
         let branch = status::git_branch(cwd.as_deref());
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let shell = self.config.resolved_shell();
         let frozen =
             frozen_duration.map(|duration| (frozen_name.clone().unwrap_or_default(), duration));
-        // The inputs, built twice a tick: once with every fact for
-        // the mirror, once with the activity mark as its own key
-        // says, for the old band.
-        let inputs = |missed_activity: bool| StatusInputs {
+        // The inputs, built once a tick and ungated (panel-bands):
+        // the mirror a band view's ctx carries needs every fact.
+        let inputs = StatusInputs {
             home: home.as_deref(),
             cwd: cwd.as_deref(),
             reported_cwd: reported_cwd.clone(),
@@ -7462,26 +6997,17 @@ impl Shell {
         };
         // The mirror (panel-bands): every fact, ungated, as a band
         // view's ctx carries it.
-        self.status_mirror = dropterm::core::lua_host::status_ctx(&inputs(missed_activity));
-        // The old band keeps the activity mark's own key: the mark is
-        // the one segment no toggle gates, so the resolver reads it
-        // off when the key is off.
-        let mark_on = status::activity_mark_due(
-            self.config.status_bar_enabled,
-            self.config.status_bar_activity_mark,
-        );
-        let band_inputs = inputs(mark_on && missed_activity);
-        let resolved = status::resolve_segments(&band_inputs, toggles);
+        self.status_mirror = dropterm::core::lua_host::status_ctx(&inputs);
         // The command timer's boundary rows (the duration rows' walk
-        // evidence, the clock flip's own class): one row at each
-        // start (the live elapsed's first stand) and each finish
-        // (the frozen pair's landing), never per tick.
+        // evidence): one row at each start (the live elapsed's first
+        // stand) and each finish (the frozen pair's landing), never
+        // per tick.
         let timer_state = (
-            resolved.running_elapsed.is_some(),
-            resolved.frozen.clone(),
-            resolved.exit_code,
+            live_running.then_some(running_elapsed).flatten().is_some(),
+            frozen.clone(),
+            exit_status,
         );
-        if timer_state != self.status_timer_logged {
+        if timer_state != self.command_timer_logged {
             println!(
                 "dropterm: status timer live={} frozen={:?} exit={:?} at +{}ms",
                 timer_state.0,
@@ -7489,9 +7015,8 @@ impl Shell {
                 timer_state.2,
                 self.boot.elapsed().as_millis()
             );
-            self.status_timer_logged = timer_state;
+            self.command_timer_logged = timer_state;
         }
-        self.status = resolved;
     }
 
     /// The strip element with every interaction wired (the strip is
@@ -7515,7 +7040,7 @@ impl Shell {
         let bg = resolve_theme(&self.config, &self.user_schemes).colors
             [alacritty_terminal::vte::ansi::NamedColor::Background]
             .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
-        let palette = status_bar::ScriptPalette::resolve(&colors, fg, bg);
+        let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
             .show_border(self.config.tab_bar_border)
@@ -7611,8 +7136,8 @@ impl Shell {
     /// (8 px) at the drawer's free edge — thin enough to read as a
     /// handle's footprint rather than chrome, tall enough to grab.
     /// The press arms the drag; the strip paints the band chrome it
-    /// merges into (`strip`, the pair the status band and the tab
-    /// strip ride) — an unpainted slot would show the desktop behind
+    /// merges into (`strip`, the pair the bands and the tab strip
+    /// ride) — an unpainted slot would show the desktop behind
     /// the drawer through the border as a free-edge gap, and the
     /// adjacent band's border hairline still draws the chrome seam.
     fn drag_edge_strip(cx: &mut Context<Self>, strip: gpui::Hsla) -> gpui::AnyElement {
@@ -7647,7 +7172,7 @@ impl Shell {
                 window.on_mouse_event(
                     move |event: &gpui::MouseMoveEvent,
                           phase: gpui::DispatchPhase,
-                          window: &mut Window,
+                          _window: &mut Window,
                           cx: &mut App| {
                         // Capture only: raw listeners fire on both
                         // phases, and one move must drive one decide.
@@ -7657,28 +7182,13 @@ impl Shell {
                         // Gate before any update: no drag armed must
                         // not so much as notify (a redraw per mouse
                         // move would burn the frame budget).
-                        let (armed, band_press, ms) = {
+                        let (armed, ms) = {
                             let shell = move_shell.read(cx);
                             (
                                 shell.machine.drag.is_some(),
-                                shell.status_press.is_some(),
                                 shell.boot.elapsed().as_millis(),
                             )
                         };
-                        // The band's selection drag (gn-4): the same
-                        // implicit-grab lesson — moves past the
-                        // band's own hitbox must keep driving the
-                        // span wherever the pointer roams.
-                        if !armed && band_press {
-                            let at = (
-                                event.position.x.as_f32(),
-                                event.position.y.as_f32() - band_y0(move_shell.read(cx), window),
-                            );
-                            move_shell.update(cx, |shell, cx| {
-                                shell.status_drag_move(at, cx);
-                            });
-                            return;
-                        }
                         if !armed {
                             return;
                         }
@@ -7701,25 +7211,11 @@ impl Shell {
                     },
                 );
                 window.on_mouse_event(
-                    move |event: &gpui::MouseUpEvent,
+                    move |_event: &gpui::MouseUpEvent,
                           phase: gpui::DispatchPhase,
-                          window: &mut Window,
+                          _window: &mut Window,
                           cx: &mut App| {
                         if phase != gpui::DispatchPhase::Capture {
-                            return;
-                        }
-                        // The band's release (gn-4): the click/drag
-                        // discrimination and its verbs route here —
-                        // the capture canvas, so a release outside
-                        // the band's hitbox still lands.
-                        if up_shell.read(cx).status_press.is_some() {
-                            let at = (
-                                event.position.x.as_f32(),
-                                event.position.y.as_f32() - band_y0(up_shell.read(cx), window),
-                            );
-                            up_shell.update(cx, |shell, cx| {
-                                shell.status_release(at, cx);
-                            });
                             return;
                         }
                         if up_shell.read(cx).machine.drag.is_some() {
@@ -7816,11 +7312,11 @@ impl Shell {
         // with the band's. Unset values leave today's look.
         let colors = resolve_theme(&self.config, &self.user_schemes).colors;
         let scheme_pair = tab_bar::strip_pair(None);
-        let palette = status_bar::ScriptPalette::resolve(&colors, scheme_pair.0, scheme_pair.1);
+        let palette = crate::band::ScriptPalette::resolve(&colors, scheme_pair.0, scheme_pair.1);
         let engine = self.style_engine.borrow();
         let paint = |value: Option<&dropterm::core::slots::SlotColor>| match value {
             Some(dropterm::core::slots::SlotColor::Token(token)) => palette.color(token),
-            Some(dropterm::core::slots::SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
+            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
             None => None,
         };
         let panel = engine.resolve(&dropterm::core::style_engine::StyleNode {
@@ -7890,7 +7386,7 @@ impl Shell {
                     id: id_string.as_deref(),
                     inline: &row.style,
                 });
-                let runs = status_bar::paint_script_segment(&row.runs, &palette);
+                let runs = crate::band::paint_script_segment(&row.runs, &palette);
                 // The row is the press target (panel-slot
                 // PS3): the hand gets the pointer and the
                 // hover, the press routes the slot-event
@@ -8163,20 +7659,16 @@ impl Shell {
         let pane_area = self.pane_area(pane, cx);
 
         // The column through core's own stacking rule (gpui-status
-        // Task 1, plus the pin ruling): the status band takes the
-        // slot adjacent to the grab bar under `Auto` — the
-        // free-edge-most band — and yields one slot inward when a
+        // Task 1, plus the pin ruling): the status band's slot is the
+        // one adjacent to the grab bar under `Auto`, the
+        // free-edge-most slot, and it yields one slot inward when a
         // `Top`/`Bottom` pin claims the grab side. This drawer has no
         // grab bar element (the layer surface's edges are its own),
-        // so the band takes that slot directly; the master key drops
-        // the band whole.
+        // so the bands take that slot directly.
         let mut bar = Some(bar);
         let mut pane_area = Some(pane_area);
-        let status_band = (self.config.status_bar_enabled)
-            .then(|| self.status_band(cx, pane_background).into_any_element());
-        let mut status_band = status_band;
-        // The bands that stand (panel-bands) lay in the old status
-        // band's slot, before it, until the old band dies.
+        // The bands that stand (panel-bands) take the status band's
+        // slot: each stands by its own content.
         let mut bands = self.standing_bands(pane_background, cx);
         let mut children: Vec<gpui::AnyElement> = Vec::new();
         for strip in status::column_stacking(self.inputs.geometry.edge, self.config.tab_position) {
@@ -8185,7 +7677,6 @@ impl Shell {
                 Strip::Terminal => children.extend(pane_area.take()),
                 Strip::StatusBand => {
                     children.append(&mut bands);
-                    children.extend(status_band.take());
                 }
                 Strip::GrabBar => {}
             }
@@ -8204,11 +7695,6 @@ impl Shell {
         // The drag capture (the 2026-11-16 grow-drag lesson): div
         // move/up listeners are hover-gated inside their hitbox
         children.push(Self::drag_capture(cx));
-        // The hover tip floats free of the band's clipped root —
-        // deferred above the whole column (gn-4).
-        if let Some(tip) = self.status_tip_element(strip, fg) {
-            children.push(tip);
-        }
         // The drawer's own frame (the slide's canvas rule, fifth
         // walk): the Kit's WindowBorder painted a 1 px frame at the
         // window bounds — static while the band slides — so the
@@ -8425,8 +7911,6 @@ impl gpui::Render for Shell {
             band = self.palette_overlay(band);
         } else if self.images_panel.is_open() {
             band = self.images_overlay(band, cx);
-        } else if self.status_menu.is_some() {
-            band = self.band_menu_overlay(band);
         }
         let Some(pending) = pending else {
             return band;
@@ -8742,112 +8226,6 @@ fn close_confirm_layer(
 /// inside its render — queued entity updates flush inside the
 /// caller's borrow, so the report rides plain shared state instead.
 impl Shell {
-    /// The band's context-menu layer (gn-4, the owner's ruling):
-    /// the shell-owned Kit `PopupMenu` deferred above everything,
-    /// over a full-window occluder — a press anywhere outside the
-    /// bubble is blocked from the terminal beneath (the checklist's
-    /// no-side-effects row), while the menu's own capture-phase
-    /// out-listener dismisses it and the `DismissEvent` subscription
-    /// clears the seat.
-    fn band_menu_overlay(&self, band: gpui::AnyElement) -> gpui::AnyElement {
-        let Some(open) = self.status_menu.as_ref() else {
-            return band;
-        };
-        let menu = open.menu.clone();
-        // The bubble pops to the terminal's side (the reference's
-        // rule): below a band at the column's bottom, above one at
-        // the top — the only sides with surface under them.
-        let at_bottom = self.inputs.geometry.edge == Edge::Top;
-        let (anchor, y) = if at_bottom {
-            (
-                Anchor::TopLeft,
-                open.position.y + px(status::BAND_HEIGHT + 4.0),
-            )
-        } else {
-            (Anchor::BottomLeft, open.position.y - px(4.0))
-        };
-        let layer = gpui::div()
-            .size_full()
-            .occlude()
-            .child(gpui::deferred(
-                gpui::anchored()
-                    .position(gpui::Point::new(open.position.x, y))
-                    .anchor(anchor)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu),
-            ))
-            .into_any_element();
-        gpui::div()
-            .size_full()
-            .child(band)
-            .child(layer)
-            .into_any_element()
-    }
-
-    /// The band's hover tip (gn-4): the pane-inverted bubble — the
-    /// tab strip's own tip look — naming the hovered segment and
-    /// its verb, floating free of the band's `overflow_hidden`
-    /// root on the terminal's side. Suppressed while the menu is
-    /// open or a selection stands (one narrator at a time); gaps
-    /// and absent segments tip nothing (core's `segment_tip`
-    /// returns the empty string).
-    fn status_tip_element(&self, strip: gpui::Hsla, fg: gpui::Hsla) -> Option<gpui::AnyElement> {
-        if self.status_menu.is_some() || self.status_selection.is_some() {
-            return None;
-        }
-        let rows = self.status_rows.as_ref()?;
-        let (hx, hy) = self.status_hover?;
-        let hovered = status::hover_segment(&rows.rows, Some((hx, hy)), false)?;
-        let row = rows.rows.iter().find(|row| row.id == hovered)?;
-        let tip = status::segment_tip(hovered, &self.status);
-        if tip.is_empty() {
-            return None;
-        }
-        let at_bottom = self.inputs.geometry.edge == Edge::Top;
-        let (window_w, window_h) = self.last_bounds.map_or((1280.0, 320.0), |bounds| {
-            (bounds.size.width.as_f32(), bounds.size.height.as_f32())
-        });
-        let band_y0 = if at_bottom {
-            window_h - status::BAND_HEIGHT
-        } else {
-            0.0
-        };
-        // The anchor: centered on the row (an estimated advance —
-        // the walk retunes), clamped to the window's ends, on the
-        // terminal's side of the band.
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a px-scale char estimate on tip strings, exact enough in f32"
-        )]
-        let tip_w = tip.chars().count() as f32 * 7.5 + 12.0;
-        let x =
-            (row.x + row.width / 2.0 - tip_w / 2.0).clamp(4.0, (window_w - tip_w - 4.0).max(4.0));
-        let (anchor, y) = if at_bottom {
-            (Anchor::TopLeft, band_y0 + status::BAND_HEIGHT + 4.0)
-        } else {
-            (Anchor::BottomLeft, band_y0 - 4.0)
-        };
-        Some(
-            gpui::deferred(
-                gpui::anchored()
-                    .position(gpui::Point::new(px(x), px(y)))
-                    .anchor(anchor)
-                    .snap_to_window_with_margin(px(4.))
-                    .child(
-                        gpui::div()
-                            .bg(fg)
-                            .text_color(strip)
-                            .text_size(gpui::px(12.))
-                            .rounded(gpui::px(4.))
-                            .px(gpui::px(6.))
-                            .py(gpui::px(3.))
-                            .child(tip),
-                    ),
-            )
-            .into_any_element(),
-        )
-    }
-
     /// The pasted-images panel's overlay mount (py-6): the live band
     /// beneath the module's own composition — the rows over the
     /// active tab's ledger with the armed cluster per row, the verb
@@ -9683,7 +9061,7 @@ mod tests {
                     armed: Some(path.clone()),
                     ..OverlayPanel::default()
                 });
-                shell.status_paste_refusal = Some((
+                shell.paste_refusal = Some((
                     dropterm::core::status::PasteRefusal::OverCap,
                     Instant::now(),
                 ));
@@ -9706,7 +9084,7 @@ mod tests {
                 "the armed pair dies with the close"
             );
             assert_eq!(
-                shell.status_paste_refusal, None,
+                shell.paste_refusal, None,
                 "a landed paste retires the refusal verdict"
             );
             assert!(
@@ -9815,7 +9193,7 @@ mod tests {
                     )),
                     ..OverlayPanel::default()
                 });
-                shell.status_paste_refusal = Some((
+                shell.paste_refusal = Some((
                     dropterm::core::status::PasteRefusal::OverCap,
                     Instant::now(),
                 ));
@@ -9852,7 +9230,7 @@ mod tests {
                 "the armed pair dies with the close"
             );
             assert_eq!(
-                shell.status_paste_refusal, None,
+                shell.paste_refusal, None,
                 "a landed paste retires the refusal verdict"
             );
             assert_eq!(
@@ -16113,13 +15491,6 @@ deploy:line('deploy started')";
             visual.debug_bounds("band-chip-net-cwd").is_some(),
             "a real reply lands in the band through the drain"
         );
-        // The old band carries no script row: a reply lands in the
-        // band alone.
-        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
-        assert!(
-            cx.update(|cx| shell.read(cx).status.script.is_empty()),
-            "the old band shows its builtins alone"
-        );
     }
 
     /// The reserved emit's surviving half (panel-bands): a script's
@@ -16204,6 +15575,12 @@ deploy:line('deploy started')";
         );
     }
 
+    /// The drain stores the script progress item (progress-slot spec)
+    /// and the chips band carries it (panel-bands decision 8): the
+    /// shell's own progress chip paints while an item stands, with no
+    /// plugin chip beside it, and leaves when the script finishes it.
+    /// The fixture declares the chips band and seats no view in it, so
+    /// the band stands on the shell's own chip or not at all.
     #[gpui::test]
     fn the_drain_stores_the_script_progress_item_and_the_band_carries_it(
         cx: &mut gpui::TestAppContext,
@@ -16211,6 +15588,11 @@ deploy:line('deploy started')";
         cx.update(gpui_component::init);
         let dir = ScratchDir::new("progress");
         std::fs::create_dir_all(dir.0.join("plugins").join("deploy")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("deploy").join("plugin.json"),
+            r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
+        )
+        .expect("fixture manifest");
         std::fs::write(
             dir.0.join("plugins").join("deploy").join("plugin.lua"),
             "local d = require('dropterm')\n\
@@ -16257,95 +15639,67 @@ deploy:line('deploy started')";
             cancellable: false,
         };
 
-        // Open: the drain stores the whole item, and the refresh lays
-        // it into the band's state.
+        // Before any item: no chip, and no band.
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("band-chips").is_none(),
+            "no item, no chip, no band"
+        );
+
+        // Open: the drain stores the whole item, and the chips band
+        // stands on its own chip.
         send("go", cx);
         assert_eq!(
             settle(|item| item.is_some_and(|item| item.id == "deploy"), cx),
             Some(item.clone()),
             "the drain must store the host's whole item"
         );
-        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
-        let laid = cx.update(|cx| shell.read(cx).status.script_progress.clone());
-        assert_eq!(
-            laid,
-            Some(item.clone()),
-            "the band's inputs must carry the stored item through the refresh"
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("band-chips").is_some(),
+            "the chips band stands on the progress chip alone"
+        );
+        assert!(
+            visual.debug_bounds("band-chip-shell-progress").is_some(),
+            "the chips band carries the progress chip"
         );
 
-        // Key off: the host's item still lands in the shell, and the
-        // band computes nothing for it.
+        // Finish empties the seat, and the chip leaves with it.
         send("stop", cx);
         assert_eq!(
             settle(|item| item.is_none(), cx),
             None,
             "finish empties the seat"
         );
-        cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell.config.status_bar_show_script_progress = false;
-            });
-        });
-        send("go", cx);
-        assert_eq!(
-            settle(|item| item.is_some_and(|item| item.id == "deploy"), cx),
-            Some(item.clone()),
-            "key off, the host's item is still tracked"
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("band-chip-shell-progress").is_none(),
+            "no item, no chip"
         );
-        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
-        assert_eq!(
-            cx.update(|cx| shell.read(cx).status.script_progress.clone()),
-            None,
-            "key off, the band's state never carries it"
-        );
-
-        // A reload with the item standing: the birth's empty report
-        // clears the shell's item through the same drain.
-        cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell
-                    .lua_host
-                    .send(dropterm::core::lua_host::HostCommand::Reload);
-            });
-        });
-        assert_eq!(
-            settle(|item| item.is_none(), cx),
-            None,
-            "a chip never outlives the interpreter that opened it"
+        assert!(
+            visual.debug_bounds("band-chips").is_none(),
+            "and no band: nothing else stands in it"
         );
     }
+    /// The shell's progress chip's address: the shell's own view,
+    /// the chip `progress`.
+    fn progress_chip_key() -> ChipKey {
+        ChipKey {
+            view: SHELL_CHIPS.to_owned(),
+            chip: "progress".to_owned(),
+        }
+    }
 
-    /// Lay a band holding only the script progress chip and release a
-    /// click on it: the press stands inside the chip's rect, as the
-    /// machine's own press would have left it.
+    /// Click the chips band's progress chip, the item standing: the
+    /// band reports the click as the shell's own, and the shell forks
+    /// on the item.
     fn click_progress_chip(
         shell: &mut Shell,
         item: dropterm::core::status::ProgressItem,
         cx: &mut Context<Shell>,
     ) {
-        shell.status = StatusSegments {
-            script_progress: Some(item),
-            ..StatusSegments::default()
-        };
-        shell.status_rows = Some(std::rc::Rc::new(BandVm {
-            rows: vec![status::BandRowVm {
-                id: status::SegmentId::ScriptProgress,
-                text: "◐ Deploying 30%".to_owned(),
-                x: 100.0,
-                width: 120.0,
-                text_x: 100.0,
-                dimmed: true,
-                attention: false,
-            }],
-            separators: Vec::new(),
-            disc: None,
-            halo_center_x: None,
-            path_fit: status::PathFit::Full,
-            script_rows: Vec::new(),
-        }));
-        let at = (120.0, 5.0);
-        shell.status_press = Some((at, false));
-        shell.status_release(at, cx);
+        shell.script_progress = Some(item);
+        shell.band_chip_pressed(&progress_chip_key(), &ChipClick::Progress, cx);
     }
 
     #[gpui::test]
@@ -16402,12 +15756,18 @@ deploy:line('deploy started')";
         // finish, and the listener hears exactly the four keys.
         cx.update(|cx| shell.update(cx, |shell, cx| click_progress_chip(shell, item(true), cx)));
         assert_eq!(
-            cx.update(|cx| shell.read(cx).status_copied.map(|(id, _)| id)),
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .chip_copied
+                    .as_ref()
+                    .map(|(key, _)| key.clone())
+            }),
             None,
             "the cancel click copies nothing"
         );
         assert!(
-            cx.update(|cx| shell.read(cx).status.script_progress.is_some()),
+            cx.update(|cx| shell.read(cx).script_progress.is_some()),
             "the chip stays until the script finishes it"
         );
         let spec = echo(cx).expect("the listener heard the cancel");
@@ -16421,14 +15781,20 @@ deploy:line('deploy started')";
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 shell.pending_dialog = None;
-                shell.status_copied = None;
+                shell.chip_copied = None;
             });
         });
         cx.update(|cx| shell.update(cx, |shell, cx| click_progress_chip(shell, item(false), cx)));
         assert_eq!(
-            cx.update(|cx| shell.read(cx).status_copied.map(|(id, _)| id)),
-            Some(status::SegmentId::ScriptProgress),
-            "the copy verb ran: its flash stands"
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .chip_copied
+                    .as_ref()
+                    .map(|(key, _)| key.clone())
+            }),
+            Some(progress_chip_key()),
+            "the copy verb ran: its flash stands on the progress chip"
         );
         assert_eq!(
             cx.update(|cx| cx.read_from_clipboard())
@@ -16447,6 +15813,159 @@ deploy:line('deploy started')";
             assert!(!heard, "a plain chip's click emits nothing");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// The shell's own progress chip leads the chips band, and gives
+    /// its seat first when the band overflows (panel-bands decision
+    /// 8): a column with room for the plugin chips and none for it
+    /// beside them keeps the plugin chips and drops it. The widths
+    /// are read off a wide frame, and that window closes before the
+    /// narrow one opens: two probe windows painting one shell's bands
+    /// would fight over one recorder cell and never settle.
+    #[gpui::test]
+    fn the_progress_chip_leads_the_chips_band_and_drops_first(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(
+            cx,
+            "    { chip = 'a', text = 'a' },\n    { chip = 'b', text = 'b' },",
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.script_progress = Some(dropterm::core::status::ProgressItem {
+                    id: "deploy".to_owned(),
+                    title: "deploy".to_owned(),
+                    total: Some(10),
+                    done: 4,
+                    cancellable: true,
+                });
+            });
+        });
+        // Wide: the progress chip leads, left of the first plugin chip.
+        let mut wide = draw_band_probe(&shell, Some(2000.0), cx);
+        let progress = wide
+            .debug_bounds("band-chip-shell-progress")
+            .expect("the progress chip paints");
+        let a = wide
+            .debug_bounds("band-chip-chips-a")
+            .expect("the first plugin chip");
+        let band = wide.debug_bounds("band-chips").expect("the band");
+        assert!(
+            progress.origin.x + progress.size.width <= a.origin.x,
+            "the progress chip leads: {progress:?} before {a:?}"
+        );
+        // The band's own padding at each end is read off the wide frame.
+        let pad = progress.origin.x - band.origin.x;
+        wide.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        // A column with room for the progress chip alone, and for the
+        // two plugin chips together, but not for all three: beside the
+        // whole progress chip no plugin chip seats, the elision remedy
+        // seats the first beside an elided one and drops the second, and
+        // only the progress chip giving its seat first leaves the two
+        // plugin chips standing.
+        let narrow = progress.size.width + 2.0 * pad + gpui::px(2.0);
+        let mut narrow_view = draw_band_probe(&shell, Some(f32::from(narrow)), cx);
+        assert!(
+            narrow_view
+                .debug_bounds("band-chip-shell-progress")
+                .is_none(),
+            "the progress chip gives its seat first"
+        );
+        assert!(
+            narrow_view.debug_bounds("band-chip-chips-a").is_some()
+                && narrow_view.debug_bounds("band-chip-chips-b").is_some(),
+            "and the plugin chips stand"
+        );
+    }
+    /// The paste-refusal verdict is the shell's own chip (panel-bands
+    /// decision 8, this plan's default 1): it stands on the chips band
+    /// while its window stands, behind the progress chip and before
+    /// the plugin chips, and one refresh past its window retires it.
+    #[gpui::test]
+    fn the_refusal_chip_stands_on_the_chips_band_for_its_window(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.script_progress = Some(dropterm::core::status::ProgressItem {
+                    id: "deploy".to_owned(),
+                    title: "deploy".to_owned(),
+                    total: Some(10),
+                    done: 4,
+                    cancellable: true,
+                });
+                shell.paste_refusal = Some((
+                    dropterm::core::status::PasteRefusal::OverCap,
+                    Instant::now() + STATUS_REFUSAL_FLASH,
+                ));
+            });
+        });
+        let mut visual = draw_band_probe(&shell, Some(2000.0), cx);
+        let progress = visual
+            .debug_bounds("band-chip-shell-progress")
+            .expect("the progress chip paints");
+        let refusal = visual
+            .debug_bounds("band-chip-shell-refusal")
+            .expect("the refusal chip paints");
+        let first = visual
+            .debug_bounds("band-chip-chips-cwd")
+            .expect("the first plugin chip");
+        assert!(
+            progress.origin.x + progress.size.width <= refusal.origin.x
+                && refusal.origin.x + refusal.size.width <= first.origin.x,
+            "the shell's chips lead, the progress chip first: {progress:?} {refusal:?} {first:?}"
+        );
+        // The window passes: one refresh retires the chip, and the
+        // progress chip stays.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                if let Some((_, until)) = shell.paste_refusal.as_mut() {
+                    *until = Instant::now()
+                        .checked_sub(Duration::from_secs(1))
+                        .expect("a second ago stands");
+                }
+            });
+        });
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("band-chip-shell-refusal").is_none(),
+            "past its window the chip is gone"
+        );
+        assert!(
+            visual.debug_bounds("band-chip-shell-progress").is_some(),
+            "and the progress chip stays"
+        );
+    }
+
+    /// The old status band's selector stands in no source file
+    /// (panel-bands ruling 2). A real frame needs a live pane, so the
+    /// painted half of the clause is a walk row.
+    #[test]
+    fn no_status_band_selector_stands_in_the_source() {
+        fn visit(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("the source dir reads") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    visit(&path, found);
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && std::fs::read_to_string(&path)
+                        .expect("a source file reads")
+                        .contains("\"status-band\"")
+                {
+                    found.push(path);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        visit(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        );
+        assert!(
+            found.is_empty(),
+            "the old status band's selector stands in: {found:?}"
+        );
     }
 
     #[gpui::test]
