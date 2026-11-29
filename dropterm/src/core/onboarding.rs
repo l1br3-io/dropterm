@@ -28,11 +28,16 @@ pub enum Page {
     /// turn the Shell's extension on, or skip it. Offered only when
     /// the Shell reports it installed, scanned, and switched off (R2).
     GnomeExtension,
+    /// The suggestions page's question (onboarding-autocomplete R3,
+    /// 2026-11-29): turn the shipped rich mode on, or skip it. The
+    /// mode itself is `input_mode`; the page owns only the question.
+    /// Never offered while the mode is already on (R5).
+    Suggestions,
 }
 
 /// The wizard's pages in their walk order (R12) — the cold boot walks
 /// them front to back, and the declaration order is that order.
-pub const PAGES: &[Page] = &[Page::SummonKey, Page::GnomeExtension];
+pub const PAGES: &[Page] = &[Page::SummonKey, Page::GnomeExtension, Page::Suggestions];
 
 /// The step indicator's label for the wizard's tail (PW4): the final
 /// page asks nothing, and "Done" says so.
@@ -61,7 +66,7 @@ pub enum Origin {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the facts are the world's four independent answers, gathered shell-side; a state machine would misstate them"
+    reason = "the facts are the world's six independent answers, gathered shell-side; a state machine would misstate them"
 )]
 pub struct Facts {
     /// Whether a COSMIC custom shortcut summoning this binary is on
@@ -78,6 +83,14 @@ pub struct Facts {
     /// Whether the extension page was answered on an earlier run:
     /// the `gnome_extension_asked` flag.
     pub extension_settled: bool,
+    /// Whether the global `input_mode` is `Rich`
+    /// (onboarding-autocomplete): the mode is read shell-side and
+    /// arrives as a fact, so the model stays pure. A profile's own
+    /// pick is the profile's — this is the global's alone.
+    pub suggestions_on: bool,
+    /// Whether the suggestions page was answered on an earlier run:
+    /// the `onboarding_autocomplete_settled` flag (R6).
+    pub suggestions_settled: bool,
 }
 
 /// The page a cold boot opens the wizard on: the first page that is
@@ -110,23 +123,31 @@ pub fn pages(origin: Origin, facts: &Facts) -> Vec<Page> {
 
 impl Page {
     /// Whether the question can be posed in this session. The summon
-    /// page is always askable (R7: it is answered on every desktop).
+    /// page is always askable (R7: it is answered on every desktop);
+    /// so is the suggestions page (onboarding-autocomplete R8: "Run
+    /// setup again" shows it whatever the facts).
     pub fn askable(self, facts: &Facts) -> bool {
         match self {
-            Self::SummonKey => true,
+            // R7 here; R8 (onboarding-autocomplete) for the walk's
+            // third page.
+            Self::SummonKey | Self::Suggestions => true,
             // R2: only what the Shell said in this process.
             Self::GnomeExtension => facts.extension_askable,
         }
     }
 
     /// Whether its outcome already holds without the wizard: a bound
-    /// COSMIC key satisfies the summon page without writing (R9).
+    /// COSMIC key satisfies the summon page without writing (R9); the
+    /// global mode being `Rich` satisfies the suggestions page without
+    /// writing (onboarding-autocomplete R5 — it is never offered while
+    /// the mode is already on).
     pub fn satisfied(self, facts: &Facts) -> bool {
         match self {
             Self::SummonKey => facts.summon_bound,
             // Never by itself: an extension already on is settled by
             // the boot's Retire arm (onboarding-extension R5).
             Self::GnomeExtension => false,
+            Self::Suggestions => facts.suggestions_on,
         }
     }
 
@@ -136,6 +157,7 @@ impl Page {
         match self {
             Self::SummonKey => facts.summon_settled,
             Self::GnomeExtension => facts.extension_settled,
+            Self::Suggestions => facts.suggestions_settled,
         }
     }
 
@@ -152,6 +174,7 @@ impl Page {
         match self {
             Self::SummonKey => PlannedWrite::OnboardingDismissed(true),
             Self::GnomeExtension => PlannedWrite::GnomeExtensionAsked(true),
+            Self::Suggestions => PlannedWrite::OnboardingAutocompleteSettled(true),
         }
     }
 
@@ -160,6 +183,7 @@ impl Page {
         match self {
             Self::SummonKey => "Summon key",
             Self::GnomeExtension => "GNOME extension",
+            Self::Suggestions => "Suggestions",
         }
     }
 }
@@ -178,6 +202,10 @@ pub enum Answer {
     /// The extension page's **Turn on** press (onboarding-extension
     /// R4).
     ExtensionTurnOn,
+    /// The suggestions page's **Turn on suggestions** press
+    /// (onboarding-autocomplete R4): the mode write is the press's
+    /// own, answered by the view before this settles the flag.
+    SuggestionsOn,
 }
 
 /// Where one page of a standing session stands (R3, PW1): still owed,
@@ -213,6 +241,11 @@ pub struct Session {
     origin: Origin,
     slots: Vec<Slot>,
     cursor: usize,
+    /// The suggestions fact at open (onboarding-autocomplete PA3):
+    /// the final page's line reads the mode at open, because a
+    /// settled-earlier flag says only that the page was answered,
+    /// never which way the mode itself went.
+    suggestions_on: bool,
 }
 
 impl Session {
@@ -234,6 +267,7 @@ impl Session {
                 })
                 .collect(),
             cursor: 0,
+            suggestions_on: facts.suggestions_on,
         }
     }
 
@@ -360,9 +394,11 @@ impl Session {
     /// that lands while the wizard stands inserts the page when the
     /// cursor has not passed its position. The final page counts as
     /// after every question page, so an answer that lands there joins
-    /// the page before it and shows it; once a later question page is
-    /// current it inserts nothing, and the page waits for a later cold
-    /// start. A page already in the session never joins twice, and the
+    /// the page before it and shows it — the cursor moves to the
+    /// joined page, since a page standing open behind the tail would
+    /// never be asked; once a later question page is current it
+    /// inserts nothing, and the page waits for a later cold start. A
+    /// page already in the session never joins twice, and the
     /// summon-only origin never takes a page (PE7). The slot's state
     /// comes from the facts at join time (`SettledEarlier` when the
     /// flag is set). Answers whether the page joined.
@@ -373,6 +409,7 @@ impl Session {
         let Some(join_at) = PAGES.iter().position(|known| *known == page) else {
             return false;
         };
+        let at_tail = self.at_tail();
         let passed = match self.slots.get(self.cursor) {
             // A current question page later in the walk: the cursor
             // has passed the page's position.
@@ -401,7 +438,19 @@ impl Session {
         } else {
             PageState::Open
         };
+        if page == Page::Suggestions {
+            // A late join carries its own facts (PA3); unreachable for
+            // the suggestions page today — it is always askable, so a
+            // replay walk always holds it — but the line reads the
+            // joining facts, not a stale open.
+            self.suggestions_on = facts.suggestions_on;
+        }
         self.slots.insert(at, Slot { page, state });
+        if at_tail {
+            // The answer landed on the final page: the joined page
+            // shows, and the walk continues from it.
+            self.cursor = at;
+        }
         true
     }
 
@@ -438,14 +487,33 @@ impl Session {
                 PageState::Answered(Answer::ExtensionTurnOn) => {
                     format!("{}: turn-on requested", slot.page.label())
                 }
+                // The suggestions page's line reads the mode, not the
+                // answer verb (onboarding-autocomplete PA3): the press
+                // turned it on this session.
+                PageState::Answered(Answer::SuggestionsOn) => {
+                    format!("{}: on", slot.page.label())
+                }
                 // An open page cannot stand at the final page — a page
                 // is passed only by an answer — so this arm answers
-                // the skipped line; it is unreachable.
+                // the skipped line; it is unreachable. The suggestions
+                // page's line reads off (PA3): the mode stayed off.
                 PageState::Answered(Answer::Skipped) | PageState::Open => {
-                    format!("{}: skipped", slot.page.label())
+                    let word = if slot.page == Page::Suggestions {
+                        "off"
+                    } else {
+                        "skipped"
+                    };
+                    format!("{}: {word}", slot.page.label())
                 }
                 PageState::SettledEarlier => {
-                    format!("{}: left as it was", slot.page.label())
+                    // PA3: the suggestions line follows the mode at
+                    // open; every other page reads "left as it was".
+                    let word = match slot.page {
+                        Page::Suggestions if self.suggestions_on => "on",
+                        Page::Suggestions => "off",
+                        _ => "left as it was",
+                    };
+                    format!("{}: {word}", slot.page.label())
                 }
             })
             .collect()
@@ -458,7 +526,12 @@ mod tests {
 
     #[test]
     fn the_pages_stand_in_the_wizards_order() {
-        assert_eq!(PAGES, &[Page::SummonKey, Page::GnomeExtension]);
+        // R3 (onboarding-autocomplete): the walk's third question page
+        // follows the extension page's.
+        assert_eq!(
+            PAGES,
+            &[Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
+        );
     }
 
     #[test]
@@ -466,6 +539,132 @@ mod tests {
         assert_eq!(
             Page::GnomeExtension.settled_write(),
             PlannedWrite::GnomeExtensionAsked(true)
+        );
+    }
+
+    #[test]
+    fn the_suggestions_pages_settled_write_is_the_new_flag() {
+        assert_eq!(
+            Page::Suggestions.settled_write(),
+            PlannedWrite::OnboardingAutocompleteSettled(true)
+        );
+    }
+
+    #[test]
+    fn the_suggestions_page_is_owed_exactly_when_off_and_not_settled() {
+        // The product of the page's two facts (onboarding-autocomplete
+        // R5, R6): owed in one cell only — the mode off and the page
+        // never answered. While the mode is on the page is never owed,
+        // whatever the flag: nothing is offered to anyone already in
+        // rich mode.
+        for on in [false, true] {
+            for settled in [false, true] {
+                let facts = Facts {
+                    suggestions_on: on,
+                    suggestions_settled: settled,
+                    ..Facts::default()
+                };
+                assert_eq!(
+                    Page::Suggestions.owed(&facts),
+                    !on && !settled,
+                    "on={on} settled={settled}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn replay_shows_the_suggestions_page_whatever_the_facts() {
+        // R8: "Run setup again" shows the page whatever the facts —
+        // seen once or already on means it may be visited on purpose.
+        // The extension page stays absent until the Shell spoke (R2
+        // there): only the summon and suggestions pages are always
+        // askable.
+        for on in [false, true] {
+            for settled in [false, true] {
+                let facts = Facts {
+                    suggestions_on: on,
+                    suggestions_settled: settled,
+                    ..Facts::default()
+                };
+                assert_eq!(
+                    pages(Origin::Replay, &facts),
+                    vec![Page::SummonKey, Page::Suggestions],
+                    "on={on} settled={settled}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_final_page_names_the_suggestions_outcome() {
+        // PA3: the line reads the mode, not the answer verb alone —
+        // on for turned on this session and for settled earlier while
+        // on; off for skipped and for settled earlier while off.
+        let mut turned_on = Session::new(Origin::FirstRun, &Facts::default());
+        turned_on.forward();
+        assert_eq!(turned_on.current(), Some(Page::Suggestions));
+        turned_on.complete(Answer::SuggestionsOn);
+        assert_eq!(
+            turned_on.outcome_lines(),
+            vec!["Summon key: skipped", "Suggestions: on"]
+        );
+
+        let mut skipped = Session::new(Origin::FirstRun, &Facts::default());
+        skipped.forward();
+        skipped.forward();
+        assert_eq!(
+            skipped.outcome_lines(),
+            vec!["Summon key: skipped", "Suggestions: off"]
+        );
+
+        let on = Facts {
+            suggestions_on: true,
+            suggestions_settled: true,
+            ..Facts::default()
+        };
+        let mut earlier_on = Session::new(Origin::Replay, &on);
+        earlier_on.forward();
+        earlier_on.forward();
+        assert_eq!(
+            earlier_on.outcome_lines(),
+            vec!["Summon key: skipped", "Suggestions: on"]
+        );
+
+        let off = Facts {
+            suggestions_settled: true,
+            ..Facts::default()
+        };
+        let mut earlier_off = Session::new(Origin::Replay, &off);
+        earlier_off.forward();
+        earlier_off.forward();
+        assert_eq!(
+            earlier_off.outcome_lines(),
+            vec!["Summon key: skipped", "Suggestions: off"]
+        );
+    }
+
+    #[test]
+    fn a_late_page_inserts_nothing_once_a_later_page_is_current() {
+        // PA5, closing the extension chunk's deferred arm: in replay
+        // over a Shell-silent boot the walk is summon then
+        // suggestions; Next stands the cursor on the suggestions page,
+        // and the extension offer that lands there inserts nothing —
+        // the page waits for a later cold start (extension R6's
+        // passed rule, now with a later page to be passed by).
+        let mut session = Session::new(Origin::Replay, &Facts::default());
+        assert_eq!(session.forward_label(), Some("Next"));
+        session.forward();
+        assert_eq!(session.current(), Some(Page::Suggestions));
+        assert!(
+            !session.join(Page::GnomeExtension, &Facts::default()),
+            "once a later page is current the offer inserts nothing"
+        );
+        assert_eq!(session.current(), Some(Page::Suggestions), "unchanged");
+        assert_eq!(
+            session.pages().collect::<Vec<_>>(),
+            vec![Page::SummonKey, Page::Suggestions],
+            "unchanged"
         );
     }
 
@@ -497,14 +696,16 @@ mod tests {
 
     #[test]
     fn the_extension_page_is_never_owed_before_a_look_answers() {
-        // `extension_askable` defaults to false, so the landing on an
-        // otherwise settled boot is None: no page before the Shell
-        // spoke (R2).
+        // `extension_askable` defaults to false, so the extension page
+        // is never owed before the Shell spoke (R2): on an otherwise
+        // settled boot the only page the walk can still owe is the
+        // suggestions page's own question, never the Shell's.
         let facts = Facts {
             summon_settled: true,
             ..Facts::default()
         };
-        assert_eq!(landing(&facts), None);
+        assert!(!Page::GnomeExtension.owed(&facts));
+        assert_eq!(landing(&facts), Some(Page::Suggestions));
     }
 
     #[test]
@@ -515,9 +716,9 @@ mod tests {
                 ..Facts::default()
             };
             let expected = if askable {
-                vec![Page::SummonKey, Page::GnomeExtension]
+                vec![Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
             } else {
-                vec![Page::SummonKey]
+                vec![Page::SummonKey, Page::Suggestions]
             };
             assert_eq!(pages(Origin::Replay, &facts), expected, "askable={askable}");
         }
@@ -527,14 +728,17 @@ mod tests {
     fn a_first_run_session_lands_on_the_extension_page_when_only_it_is_owed() {
         // The summon page settled on an earlier run, the Shell now
         // says askable: the landing is the extension page, and the
-        // first run walks it alone.
+        // first run walks it and the suggestions page after it.
         let facts = Facts {
             summon_settled: true,
             extension_askable: true,
             ..Facts::default()
         };
         assert_eq!(landing(&facts), Some(Page::GnomeExtension));
-        assert_eq!(pages(Origin::FirstRun, &facts), vec![Page::GnomeExtension]);
+        assert_eq!(
+            pages(Origin::FirstRun, &facts),
+            vec![Page::GnomeExtension, Page::Suggestions]
+        );
     }
 
     #[test]
@@ -555,7 +759,7 @@ mod tests {
         );
         assert_eq!(
             session.pages().collect::<Vec<_>>(),
-            vec![Page::SummonKey, Page::GnomeExtension]
+            vec![Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
         );
         assert_eq!(
             session.state_of(Page::GnomeExtension),
@@ -571,7 +775,10 @@ mod tests {
             ..Facts::default()
         };
         let mut replay = Session::new(Origin::Replay, &settled);
-        assert_eq!(replay.pages().collect::<Vec<_>>(), vec![Page::SummonKey]);
+        assert_eq!(
+            replay.pages().collect::<Vec<_>>(),
+            vec![Page::SummonKey, Page::Suggestions]
+        );
         assert!(replay.join(Page::GnomeExtension, &settled));
         assert_eq!(
             replay.state_of(Page::GnomeExtension),
@@ -585,6 +792,7 @@ mod tests {
         // answer that lands there joins the page before it and shows
         // it (R6).
         let mut session = Session::new(Origin::FirstRun, &Facts::default());
+        session.forward();
         session.forward();
         assert!(session.at_tail(), "the wizard stands on the final page");
         assert!(session.join(Page::GnomeExtension, &Facts::default()));
@@ -618,7 +826,7 @@ mod tests {
         );
         assert_eq!(
             session.pages().collect::<Vec<_>>(),
-            vec![Page::SummonKey, Page::GnomeExtension]
+            vec![Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
         );
     }
 
@@ -635,16 +843,25 @@ mod tests {
         turn_on.complete(Answer::ExtensionTurnOn);
         assert_eq!(
             turn_on.outcome_lines(),
-            vec!["Summon key: skipped", "GNOME extension: turn-on requested"]
+            vec![
+                "Summon key: skipped",
+                "GNOME extension: turn-on requested",
+                "Suggestions: off"
+            ]
         );
 
         let mut skipped = Session::new(Origin::FirstRun, &Facts::default());
         assert!(skipped.join(Page::GnomeExtension, &facts));
         skipped.forward();
         skipped.forward();
+        skipped.forward();
         assert_eq!(
             skipped.outcome_lines(),
-            vec!["Summon key: skipped", "GNOME extension: skipped"]
+            vec![
+                "Summon key: skipped",
+                "GNOME extension: skipped",
+                "Suggestions: off"
+            ]
         );
 
         let settled = Facts {
@@ -655,21 +872,29 @@ mod tests {
         let mut earlier = Session::new(Origin::Replay, &settled);
         earlier.forward();
         earlier.forward();
+        earlier.forward();
         assert_eq!(
             earlier.outcome_lines(),
-            vec!["Summon key: skipped", "GNOME extension: left as it was"]
+            vec![
+                "Summon key: skipped",
+                "GNOME extension: left as it was",
+                "Suggestions: off"
+            ]
         );
     }
 
     #[test]
     fn the_landing_is_the_first_owed_page_or_nothing() {
         // The product of bound × settled: the summon page is owed in
-        // one cell only — unbound and never answered.
+        // one cell only — unbound and never answered. In the other
+        // three cells the walk's first owed page is the suggestions
+        // page's, whose question every boot owes until it is answered
+        // or already on; nothing is owed only when every page holds.
         let cells = [
             (false, false, Some(Page::SummonKey)),
-            (false, true, None),
-            (true, false, None),
-            (true, true, None),
+            (false, true, Some(Page::Suggestions)),
+            (true, false, Some(Page::Suggestions)),
+            (true, true, Some(Page::Suggestions)),
         ];
         for (bound, settled, owed) in cells {
             let facts = Facts {
@@ -679,17 +904,26 @@ mod tests {
             };
             assert_eq!(landing(&facts), owed, "bound={bound} settled={settled}");
         }
+        let all_hold = Facts {
+            summon_bound: true,
+            summon_settled: true,
+            suggestions_settled: true,
+            ..Facts::default()
+        };
+        assert_eq!(landing(&all_hold), None, "every page holds: nothing opens");
     }
 
     #[test]
     fn a_first_run_session_shows_every_owed_page_from_the_landing_on() {
-        // The one owed cell shows the landing page and every later
-        // owed page; the other three cells owe nothing and show none.
+        // The one summon-owed cell shows the landing page first; the
+        // suggestions page follows it in every cell — its question is
+        // owed until it is answered or already on, and only a settled
+        // flag (or an on mode) takes it out of the walk.
         let cells = [
-            (false, false, vec![Page::SummonKey]),
-            (false, true, Vec::<Page>::new()),
-            (true, false, Vec::<Page>::new()),
-            (true, true, Vec::<Page>::new()),
+            (false, false, vec![Page::SummonKey, Page::Suggestions]),
+            (false, true, vec![Page::Suggestions]),
+            (true, false, vec![Page::Suggestions]),
+            (true, true, vec![Page::Suggestions]),
         ];
         for (bound, settled, shown) in cells {
             let facts = Facts {
@@ -703,6 +937,16 @@ mod tests {
                 "bound={bound} settled={settled}"
             );
         }
+        let settled_page = Facts {
+            summon_settled: true,
+            suggestions_settled: true,
+            ..Facts::default()
+        };
+        assert_eq!(
+            pages(Origin::FirstRun, &settled_page),
+            Vec::<Page>::new(),
+            "every page answered earlier: nothing owed"
+        );
     }
 
     #[test]
@@ -717,7 +961,7 @@ mod tests {
             };
             assert_eq!(
                 pages(Origin::Replay, &facts),
-                vec![Page::SummonKey],
+                vec![Page::SummonKey, Page::Suggestions],
                 "bound={bound} settled={settled}"
             );
         }
@@ -759,7 +1003,13 @@ mod tests {
             session.state_of(Page::SummonKey),
             Some(&PageState::Answered(Answer::Skipped))
         );
-        assert!(session.at_tail(), "the cursor advanced past the page");
+        assert_eq!(
+            session.current(),
+            Some(Page::Suggestions),
+            "the cursor advanced to the walk's next page"
+        );
+        session.forward();
+        assert!(session.at_tail());
     }
 
     #[test]
@@ -779,6 +1029,8 @@ mod tests {
             None,
             "a settled-earlier page is never rewritten (PW1)"
         );
+        assert_eq!(replay.current(), Some(Page::Suggestions));
+        replay.forward();
         assert!(replay.at_tail());
 
         // Answered in this session: the confirmation stays on the
@@ -795,6 +1047,8 @@ mod tests {
             None,
             "an answered page is never rewritten (PW1)"
         );
+        assert!(!session.at_tail(), "the walk continues on its next page");
+        session.forward();
         assert!(session.at_tail());
     }
 
@@ -802,6 +1056,12 @@ mod tests {
     fn the_forward_button_reads_skip_on_first_run_and_next_once_settled_or_in_replay() {
         let mut fresh = Session::new(Origin::FirstRun, &Facts::default());
         assert_eq!(fresh.forward_label(), Some("Skip"));
+        fresh.forward();
+        assert_eq!(
+            fresh.forward_label(),
+            Some("Skip"),
+            "the walk's next open page reads Skip on first run too"
+        );
         fresh.forward();
         assert_eq!(fresh.forward_label(), None, "no forward button at the tail");
 
@@ -844,7 +1104,13 @@ mod tests {
             session.state_of(Page::SummonKey),
             Some(&PageState::Answered(Answer::SummonSetByHand))
         );
-        assert!(session.at_tail(), "the press advances");
+        assert_eq!(
+            session.current(),
+            Some(Page::Suggestions),
+            "the press advanced to the walk's next page"
+        );
+        session.forward();
+        assert!(session.at_tail());
     }
 
     #[test]
@@ -865,11 +1131,13 @@ mod tests {
     fn back_returns_to_the_previous_page_and_writes_nothing() {
         let mut session = Session::new(Origin::FirstRun, &Facts::default());
         session.forward();
+        session.forward();
         assert!(session.at_tail());
         assert!(
             session.back(),
             "back moves from the final page to the last question page"
         );
+        assert!(session.back(), "back moves on through the walk");
         assert_eq!(session.current(), Some(Page::SummonKey));
         assert_eq!(
             session.state_of(Page::SummonKey),
@@ -897,7 +1165,10 @@ mod tests {
         confirmed.confirm(Answer::SummonConfirmed("F12".into()));
         assert_eq!(
             confirmed.outcome_lines(),
-            vec!["Summon key: F12".to_string()],
+            vec![
+                "Summon key: F12".to_string(),
+                "Suggestions: off".to_string()
+            ],
             "the chord the page confirmed"
         );
 
@@ -905,14 +1176,20 @@ mod tests {
         by_hand.complete(Answer::SummonSetByHand);
         assert_eq!(
             by_hand.outcome_lines(),
-            vec!["Summon key: set by hand".to_string()]
+            vec![
+                "Summon key: set by hand".to_string(),
+                "Suggestions: off".to_string()
+            ]
         );
 
         let mut skipped = Session::new(Origin::FirstRun, &Facts::default());
         skipped.forward();
         assert_eq!(
             skipped.outcome_lines(),
-            vec!["Summon key: skipped".to_string()]
+            vec![
+                "Summon key: skipped".to_string(),
+                "Suggestions: off".to_string()
+            ]
         );
 
         let earlier = Facts {
@@ -922,7 +1199,10 @@ mod tests {
         let replay = Session::new(Origin::Replay, &earlier);
         assert_eq!(
             replay.outcome_lines(),
-            vec!["Summon key: left as it was".to_string()],
+            vec![
+                "Summon key: left as it was".to_string(),
+                "Suggestions: off".to_string()
+            ],
             "a page settled on an earlier run and not answered again (PW3)"
         );
     }
@@ -930,13 +1210,22 @@ mod tests {
     #[test]
     fn the_indicator_holds_one_item_per_page_and_one_for_the_final_page() {
         let mut session = Session::new(Origin::FirstRun, &Facts::default());
-        assert_eq!(session.indicator(), vec!["Summon key", "Done"]);
+        assert_eq!(
+            session.indicator(),
+            vec!["Summon key", "Suggestions", "Done"]
+        );
         assert_eq!(session.indicator_index(), 0, "the summon page selected");
         session.forward();
         assert_eq!(
             session.indicator_index(),
             1,
-            "the final page selected after Skip"
+            "the suggestions page selected after Skip"
+        );
+        session.forward();
+        assert_eq!(
+            session.indicator_index(),
+            2,
+            "the final page selected after the walk"
         );
     }
 
