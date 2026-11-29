@@ -205,8 +205,8 @@ struct ShellControl {
 /// environment, the custom map's own-stem toggle chords in their
 /// display form, and whether the writer's own marker entry is
 /// present (the Global row's revert affordance), loaded once at cold
-/// startup. The Global row reads it, the first-run prompt's decision
-/// reads it, and the writer module's commits refresh it.
+/// startup. The Global row reads it, the wizard's boot decision reads
+/// it, and the writer module's commits refresh it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SummonSnapshot {
     pub(crate) environment: dropterm::core::global_shortcut::Environment,
@@ -1272,9 +1272,63 @@ impl SettingsWindow {
                 if let Some(section) = page_section(page) {
                     content = content.child(self.section_group(section, &config, window, cx));
                 }
+                if page == SettingsPage::Advanced {
+                    content = content.child(self.setup_card(cx));
+                }
             }
         }
         content.into_any_element()
+    }
+
+    /// The Advanced page's Setup card (onboarding-wizard spec; the
+    /// review's ruling: under the section rows, the Plugins page's
+    /// group-card shape). Its one row opens the wizard from its first
+    /// askable page (R11) — every askable page, settled or not, with
+    /// Back, Next, and Close; an answer there settles the page like a
+    /// first-run answer.
+    fn setup_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let shell = self.shell.clone();
+        v_flex()
+            .gap_3()
+            .min_w_0()
+            .child(
+                gpui::div()
+                    .text_size(gpui::px(15.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().popover_foreground)
+                    .child("Setup"),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .overflow_hidden()
+                    .p_3()
+                    .child(row_card(
+                        "First-run setup",
+                        "Opens each setup question again, one page at a time. An answer applies at once."
+                            .to_string(),
+                        gpui::div()
+                            .debug_selector(|| "settings-run-setup-again".to_string())
+                            .child(small_button(
+                                "settings-run-setup-again",
+                                "Run setup again",
+                                move |_, cx| {
+                                    crate::onboarding::open_onboarding(
+                                        cx,
+                                        shell.clone(),
+                                        crate::onboarding::Origin::Replay,
+                                    );
+                                },
+                            ))
+                            .into_any_element(),
+                        cx,
+                    )),
+            )
+            .into_any_element()
     }
 
     /// One section page's content: the section's title over one
@@ -2229,14 +2283,15 @@ impl SettingsWindow {
         if summon.marker {
             group = group.child(self.summon_revert_button());
         }
-        // The re-trigger (summon-onboarding spec): the same step the
-        // cold boot opens, from the settings panel. Closing from this
-        // origin persists nothing. The dropdown leaves first (the
-        // spec assumption 8): the flow's window opens over the
-        // standing Settings window — nothing is left to dismiss, and
-        // a commit or a "Check again" there refreshes the Global
-        // group's chord through the snapshot this window already
-        // reads.
+        // The summon page alone (onboarding-wizard spec, R11):
+        // "Set up the summon key…" opens the wizard's summon page from
+        // the settings panel, with a Close button and no forward
+        // button. Closing from this origin persists nothing. The
+        // dropdown leaves first (the spec assumption 8): the wizard's
+        // window opens over the standing Settings window — nothing is
+        // left to dismiss, and a commit or a "Check again" there
+        // refreshes the Global group's chord through the snapshot
+        // this window already reads.
         let shell = self.shell.clone();
         group = group.child(small_button(
             "summon-open-onboarding",
