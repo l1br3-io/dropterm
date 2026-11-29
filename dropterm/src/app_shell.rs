@@ -1315,6 +1315,16 @@ impl Shell {
         )
     }
 
+    /// The two facts the wizard's landing asks about the summon page
+    /// (onboarding-wizard spec): whether a COSMIC binding summons this
+    /// binary, and whether the page was answered on an earlier run.
+    fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
+        dropterm::core::onboarding::Facts {
+            summon_bound: !self.settings.summon.display.is_empty(),
+            summon_settled: self.config.onboarding_dismissed,
+        }
+    }
+
     /// Arms the one-time ask (gnome-extension F9) and answers with the
     /// whole body of the look's thread, when the boot needs one.
     fn shell_extension_look_to_run(&mut self) -> Option<impl FnOnce() + Send + use<>> {
@@ -2481,20 +2491,19 @@ struct Pumped {
     quit: bool,
 }
 
-/// The cold-boot onboarding consultation (summon-onboarding spec,
-/// walked into at 2026-11-23's settings-window handoff): the check
-/// reads the shell and the open runs at App level — never inside a
-/// shell update, because `open_onboarding` reads the shell's snapshot
-/// itself, and a read while the shell is being updated panics. The
-/// fresh-dev-config boot hit exactly that: nothing bound, the flow
-/// owed, and the old inline `shell.update` call site panicked the
-/// launch before the first frame. Shows while no summon binding
-/// exists and the flow is not retired; a binding through any path
-/// retires it.
+/// The cold-boot wizard consultation (onboarding-wizard spec; the
+/// summon-onboarding check walked into at 2026-11-23's settings-window
+/// handoff): the check reads the shell and the open runs at App level
+/// — never inside a shell update, because `open_onboarding` reads the
+/// shell's snapshot itself, and a read while the shell is being
+/// updated panics. The fresh-dev-config boot hit exactly that: the
+/// summon page owed, and the old inline `shell.update` call site
+/// panicked the launch before the first frame. The model decides
+/// (`core::onboarding::landing`): a page owed opens the wizard on it,
+/// nothing owed opens nothing.
 pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>) {
-    let bound = !shell.read(cx).settings.summon.display.is_empty();
-    let dismissed = shell.read(cx).config.onboarding_dismissed;
-    if dropterm::core::global_shortcut::onboarding_should_show(bound, dismissed) {
+    let facts = shell.read(cx).onboarding_facts();
+    if dropterm::core::onboarding::landing(&facts).is_some() {
         crate::onboarding::open_onboarding(cx, shell.clone(), crate::onboarding::Origin::FirstRun);
     }
 }
@@ -8149,12 +8158,12 @@ pub(crate) fn boot(
     // Every Settings window close route meets in one observer
     // (settings-window SW3).
     register_settings_close_watcher(cx, &shell);
-    // The onboarding (summon-onboarding spec): the Yakuake-style
-    // ask-once, consulted here at cold boot only — a warm forward
-    // exits at the single-instance seam before GPUI boots, and
-    // Shell::new must stay window-free for the test host. Shows while
-    // no summon binding exists and the flow is not retired; a binding
-    // through any path retires it.
+    // The onboarding (onboarding-wizard spec): the wizard asks each
+    // setup question once, consulted here at cold boot only — a warm
+    // forward exits at the single-instance seam before GPUI boots, and
+    // Shell::new must stay window-free for the test host. The model
+    // decides (`core::onboarding::landing`): the first owed page
+    // opens, nothing owed opens nothing.
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The GNOME Shell extension ask (gnome-extension F9) follows the
     // onboarding consultation: both read the shell at App level, and
@@ -11324,13 +11333,14 @@ mod tests {
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
         cx: &mut gpui::TestAppContext,
     ) {
-        // The boot consultation's three arms (summon-onboarding spec,
+        // The boot consultation's arms (onboarding-wizard spec;
         // pinned at the settings-window handoff after the fresh
         // dev-config boot panicked on the old inline shape): nothing
-        // bound and not retired opens the flow's window; a bound key
-        // or a retired flag opens nothing. The check itself must run
-        // at App level — the old shape ran `open_onboarding` inside a
-        // shell update and panicked on its own snapshot read.
+        // bound and nothing settled, the summon page is owed and the
+        // wizard opens; a bound key or a settled flag leaves nothing
+        // owed and nothing opens. The check itself must run at App
+        // level — the old shape ran `open_onboarding` inside a shell
+        // update and panicked on its own snapshot read.
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
 

@@ -74,8 +74,8 @@ impl Step {
 
 /// The onboarding window's view: one render, no stateful Kit halves —
 /// the flow's logic lives in core ([`gs::setup_options`],
-/// [`gs::onboarding_should_show`]), so this module is render plus
-/// wiring and the window is covered by the owner's runtime walk.
+/// [`crate::core::onboarding::landing`]), so this module is render
+/// plus wiring and the window is covered by the owner's runtime walk.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "view state: each bool is its own render concern (the session family, the writer's seat, the retire box, the not-found line)"

@@ -252,20 +252,6 @@ fn toggle_spawn_recognition_owns_its_own_stem() {
 }
 
 #[test]
-fn the_onboarding_trigger_matrix() {
-    assert!(
-        onboarding_should_show(false, false),
-        "unbound and not retired: ask"
-    );
-    assert!(!onboarding_should_show(false, true), "retired: never again");
-    assert!(!onboarding_should_show(true, false), "bound: never again");
-    assert!(
-        !onboarding_should_show(true, true),
-        "bound and retired: never again"
-    );
-}
-
-#[test]
 fn setup_options_turn_the_cosmic_arm_on_over_a_writable_store() {
     // The writer's seat: on COSMIC, the seat renders wherever the
     // store can carry a write — a loaded map, or a fresh session
