@@ -258,7 +258,8 @@ mem-churn:
       --nocapture
 
 # Docs drift gate: every internal markdown link — relative path and
-# in-file anchor — in README.md, ROADMAP.md, and docs/ must resolve.
+# in-file anchor — in README.md, ROADMAP.md, CONTRIBUTING.md, docs/,
+# and .github must resolve.
 # External (http/mailto) links are out of scope. Silent on success;
 # failures name the file and the dangling link.
 docs-check:
@@ -267,7 +268,7 @@ docs-check:
     from pathlib import Path
     files = [
         f
-        for f in [Path("README.md"), Path("ROADMAP.md"), *sorted(Path("docs").rglob("*.md"))]
+        for f in [Path("README.md"), Path("ROADMAP.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md"))]
         # A local `just docs-serve` leaves its build output under
         # docs/_site/ — gitignored, and not source to lint.
         if "/_site/" not in f.as_posix()
