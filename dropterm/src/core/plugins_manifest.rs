@@ -211,6 +211,11 @@ pub struct ScannedPlugin {
     /// declares, in declaration order. Two plugins declaring one band
     /// id is the band set's merge, never the scan's.
     pub bands: Vec<DeclaredBand>,
+    /// The manifest's `menu` (context-menu-rows spec): the rows the
+    /// plugin puts in the terminal's context menu, in declaration
+    /// order. Which of them show, and in what order, is the user's
+    /// list, judged when the menu opens.
+    pub menu: Vec<DeclaredMenuRow>,
     /// The script is the binary's own (panel-bands spec): an embedded
     /// plugin, whose text is read from memory where a dir plugin's is
     /// read from its file.
@@ -235,6 +240,26 @@ pub enum DeclaredEdge {
     Top,
     Bottom,
     Free,
+}
+
+/// When a menu row shows (context-menu-rows spec): always, only with a
+/// selection, or only with a word under the click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuWhen {
+    Always,
+    Selection,
+    Word,
+}
+
+/// One menu row a manifest declares (context-menu-rows spec), before
+/// any interpreter exists: the label the menu shows, the declared
+/// command a pick runs, and when the row shows. The user's
+/// `context_menu_rows` list addresses it as `plugin-id/command-id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredMenuRow {
+    pub label: String,
+    pub command: String,
+    pub condition: MenuWhen,
 }
 
 /// One profile a manifest offers the user (profile-contrib PR1): the
@@ -265,6 +290,7 @@ struct ManifestData {
     styles: Vec<crate::core::style_engine::Rule>,
     profiles: Vec<DeclaredProfile>,
     bands: Vec<DeclaredBand>,
+    menu: Vec<DeclaredMenuRow>,
     activation: Activation,
 }
 
@@ -337,6 +363,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                     styles: Vec::new(),
                     profiles: Vec::new(),
                     bands: Vec::new(),
+                    menu: Vec::new(),
                     embedded: false,
                 });
                 continue;
@@ -362,6 +389,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                 styles: data.styles,
                 profiles: data.profiles,
                 bands: data.bands,
+                menu: data.menu,
                 embedded: false,
             });
         }
@@ -400,6 +428,7 @@ pub fn merge_embedded(scan: &mut PluginScan, embedded: &[EmbeddedPlugin]) {
                 styles: data.styles,
                 profiles: data.profiles,
                 bands: data.bands,
+                menu: data.menu,
                 embedded: true,
             });
         }
@@ -429,6 +458,12 @@ struct RawManifest {
     /// fail the manifest's whole parse.
     #[serde(default)]
     bands: serde_json::Value,
+    /// Typed like `commands` (context-menu-rows spec): a `menu` that
+    /// is not an array, or an entry that is not an object, fails the
+    /// parse and skips the plugin, as a structural fault of any key
+    /// does. Only a wrong-typed field inside an entry costs its row.
+    #[serde(default)]
+    menu: Vec<RawMenuRow>,
     #[serde(default)]
     styles: Vec<RawStyleRule>,
     #[serde(default)]
@@ -476,6 +511,22 @@ struct RawBand {
     id: serde_json::Value,
     #[serde(default)]
     edge: serde_json::Value,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, serde_json::Value>,
+}
+
+/// One `menu` entry's serde shape (context-menu-rows spec), the
+/// [`RawProfile`] rule: every field arrives as raw JSON, so a
+/// wrong-typed field is a fault of its own row and its line can name
+/// the key. [`build_menu_row`] reads each type by hand.
+#[derive(Deserialize)]
+struct RawMenuRow {
+    #[serde(default)]
+    label: serde_json::Value,
+    #[serde(default)]
+    command: serde_json::Value,
+    #[serde(default, rename = "when")]
+    condition: serde_json::Value,
     #[serde(flatten)]
     unknown: BTreeMap<String, serde_json::Value>,
 }
@@ -650,6 +701,9 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
     let (bands, band_logs) = declared_bands(id, raw.bands);
     logs.extend(band_logs);
 
+    let (menu, menu_logs) = declared_menu(id, raw.menu, &commands);
+    logs.extend(menu_logs);
+
     // The manifest's styles (style-engine SE3): each rule object
     // parses by the engine's shared rule parse — a rule object
     // outside the vocabulary, an empty selector or declarations, or
@@ -701,6 +755,7 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
             styles,
             profiles,
             bands,
+            menu,
             activation,
         }),
         logs,
@@ -836,6 +891,97 @@ fn build_band(plugin_id: &str, raw: RawBand) -> Result<DeclaredBand, String> {
         _ => return Err(bad_edge()),
     };
     Ok(DeclaredBand { id, edge })
+}
+
+/// The `menu` array's scan (context-menu-rows spec): one row in, one
+/// declared menu row out — or one line, the first fault the row
+/// carries. A row runs only a command this manifest declares, and two
+/// rows may not share one: the first row that stands keeps it. Which
+/// rows show is not the scan's — the user's list judges that when the
+/// menu opens.
+fn declared_menu(
+    plugin_id: &str,
+    raw_menu: Vec<RawMenuRow>,
+    commands: &[DeclaredCommand],
+) -> (Vec<DeclaredMenuRow>, Vec<String>) {
+    let mut logs = Vec::new();
+    let mut menu: Vec<DeclaredMenuRow> = Vec::new();
+    for raw in raw_menu {
+        for key in raw.unknown.keys() {
+            logs.push(format!(
+                "{plugin_id}: ignoring unknown menu-row key '{key}'"
+            ));
+        }
+        let declared = match build_menu_row(plugin_id, raw, commands, &menu) {
+            Ok(declared) => declared,
+            Err(line) => {
+                logs.push(line);
+                continue;
+            }
+        };
+        menu.push(declared);
+    }
+    (menu, logs)
+}
+
+/// One declared menu row from its raw row; `Err` is the row's whole log
+/// line. The checks run in the order a reader meets the keys — the
+/// label, then the command (missing, mistyped, undeclared, or one a
+/// standing row already runs), then `when` — and the first fault
+/// returns, so a row carrying several costs one line.
+fn build_menu_row(
+    plugin_id: &str,
+    raw: RawMenuRow,
+    commands: &[DeclaredCommand],
+    standing: &[DeclaredMenuRow],
+) -> Result<DeclaredMenuRow, String> {
+    let label = match raw.label {
+        serde_json::Value::String(label) if !label.trim().is_empty() => label,
+        serde_json::Value::String(_) => {
+            return Err(format!(
+                "{plugin_id}: a menu row has a blank 'label'; skipping the row"
+            ));
+        }
+        serde_json::Value::Null => {
+            return Err(format!(
+                "{plugin_id}: a menu row is missing its 'label'; skipping the row"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{plugin_id}: a menu row has a 'label' that is not a string; skipping the row"
+            ));
+        }
+    };
+    let line = |body: String| format!("{plugin_id}: menu row '{label}' {body}; skipping the row");
+    let command = match raw.command {
+        serde_json::Value::String(command) => command,
+        serde_json::Value::Null => return Err(line("is missing its 'command'".to_owned())),
+        _ => return Err(line("has a 'command' that is not a string".to_owned())),
+    };
+    if !commands.iter().any(|declared| declared.id == command) {
+        return Err(line(format!(
+            "names command '{command}' the manifest does not declare"
+        )));
+    }
+    if standing.iter().any(|row| row.command == command) {
+        return Err(line(format!("repeats command '{command}'")));
+    }
+    let bad_when = || line("has a 'when' that is not 'selection' or 'word'".to_owned());
+    let condition = match raw.condition {
+        serde_json::Value::Null => MenuWhen::Always,
+        serde_json::Value::String(word) => match word.as_str() {
+            "selection" => MenuWhen::Selection,
+            "word" => MenuWhen::Word,
+            _ => return Err(bad_when()),
+        },
+        _ => return Err(bad_when()),
+    };
+    Ok(DeclaredMenuRow {
+        label,
+        command,
+        condition,
+    })
 }
 
 /// One declared profile from its raw row; `Err` is the row's whole log
@@ -2325,6 +2471,7 @@ mod tests {
             styles: Vec::new(),
             profiles: Vec::new(),
             bands: Vec::new(),
+            menu: Vec::new(),
             embedded: false,
             settings: vec![DeclaredSetting {
                 key: key.to_owned(),
@@ -3089,6 +3236,7 @@ mod tests {
                 })
                 .collect(),
             bands: Vec::new(),
+            menu: Vec::new(),
             embedded: false,
         }
     }
@@ -3619,6 +3767,286 @@ mod tests {
         assert_eq!(
             scan.logs,
             vec!["p: ignoring unknown band key 'colour'".to_owned()]
+        );
+    }
+
+    // --- declared menu rows: the `menu` key and its scan
+    // (context-menu-rows, CM1) ---
+
+    /// The spec's example manifest, verbatim (the Objective's; from
+    /// CM5 on docs/plugins.md's "Menu rows" carries the same text): one
+    /// plugin putting one declared command on the menu.
+    const MENU_EXAMPLE: &str = r#"{
+  "name": "Case helpers",
+  "commands": [
+    { "id": "upper", "description": "Paste the selection in upper case" }
+  ],
+  "menu": [
+    { "label": "Upper case", "command": "upper", "when": "selection" }
+  ]
+}"#;
+
+    /// The scan's fault table, the rows that skip one entry for one
+    /// fault of its own keys: each a whole `menu` array over a manifest
+    /// declaring `upper` and `lower`, and the line it costs (after
+    /// `p: `). The repeat row and the unknown-key row ride the pins
+    /// that own their rules.
+    const MENU_ROW_FAULTS: [(&str, &str); 8] = [
+        (
+            r#"[{ "command": "upper" }]"#,
+            "a menu row is missing its 'label'; skipping the row",
+        ),
+        (
+            r#"[{ "label": 5, "command": "upper" }]"#,
+            "a menu row has a 'label' that is not a string; skipping the row",
+        ),
+        (
+            r#"[{ "label": "  ", "command": "upper" }]"#,
+            "a menu row has a blank 'label'; skipping the row",
+        ),
+        (
+            r#"[{ "label": "Upper" }]"#,
+            "menu row 'Upper' is missing its 'command'; skipping the row",
+        ),
+        (
+            r#"[{ "label": "Upper", "command": 7 }]"#,
+            "menu row 'Upper' has a 'command' that is not a string; skipping the row",
+        ),
+        (
+            r#"[{ "label": "Upper", "command": "nope" }]"#,
+            "menu row 'Upper' names command 'nope' the manifest does not declare; \
+             skipping the row",
+        ),
+        (
+            r#"[{ "label": "Upper", "command": "upper", "when": "selction" }]"#,
+            "menu row 'Upper' has a 'when' that is not 'selection' or 'word'; \
+             skipping the row",
+        ),
+        (
+            r#"[{ "label": "Upper", "command": "upper", "when": 1 }]"#,
+            "menu row 'Upper' has a 'when' that is not 'selection' or 'word'; \
+             skipping the row",
+        ),
+    ];
+
+    /// A plugin dir `p` declaring the commands `upper` and `lower`
+    /// and the `menu` array `menu`, scanned.
+    fn menu_scan(tag: &str, menu: &str) -> PluginScan {
+        let manifest = format!(
+            r#"{{ "commands": [
+                {{ "id": "upper", "description": "Up" }},
+                {{ "id": "lower", "description": "Down" }}
+            ], "menu": {menu} }}"#
+        );
+        scan_of(tag, &manifest)
+    }
+
+    /// The `(label, command)` of every menu row a scan holds, plugin
+    /// by plugin, in declaration order.
+    fn menu_addresses(scan: &PluginScan) -> Vec<(&str, &str)> {
+        scan.plugins
+            .iter()
+            .flat_map(|plugin| plugin.menu.iter())
+            .map(|row| (row.label.as_str(), row.command.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn the_specs_example_parses_into_its_menu_rows() {
+        // The spec's example is what a plugin author copies: it scans
+        // into its one row with no line, and the commands still read.
+        let scan = scan_of("menu-example", MENU_EXAMPLE);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        let plugin = &scan.plugins[0];
+        assert_eq!(plugin.display_name.as_deref(), Some("Case helpers"));
+        assert_eq!(
+            plugin.commands,
+            vec![DeclaredCommand {
+                id: "upper".to_owned(),
+                description: "Paste the selection in upper case".to_owned(),
+            }]
+        );
+        assert_eq!(
+            plugin.menu,
+            vec![DeclaredMenuRow {
+                label: "Upper case".to_owned(),
+                command: "upper".to_owned(),
+                condition: MenuWhen::Selection,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_menu_row_fault_costs_exactly_one_line_and_its_row() {
+        // One entry, one fault: each costs exactly its line, and the
+        // plugin stands with no row.
+        for (menu, line) in MENU_ROW_FAULTS {
+            let scan = menu_scan("menu-fault", menu);
+            assert_eq!(scan.logs, vec![format!("p: {line}")], "for {menu}");
+            assert_eq!(scan.plugins.len(), 1, "the plugin stands for {menu}");
+            assert!(scan.plugins[0].menu.is_empty(), "for {menu}");
+        }
+        // Several faults on one row cost the first line only, in the
+        // table's order: a label's fault before a command's.
+        for (menu, line) in [
+            (
+                r#"[{ "command": 7 }]"#,
+                "a menu row is missing its 'label'; skipping the row",
+            ),
+            (
+                r#"[{ "label": 5, "command": 7 }]"#,
+                "a menu row has a 'label' that is not a string; skipping the row",
+            ),
+            (
+                r#"[{ "label": "  ", "command": "nope" }]"#,
+                "a menu row has a blank 'label'; skipping the row",
+            ),
+        ] {
+            let scan = menu_scan("menu-faults-first", menu);
+            assert_eq!(scan.logs, vec![format!("p: {line}")], "for {menu}");
+            assert!(scan.plugins[0].menu.is_empty(), "for {menu}");
+        }
+        // A row refused for its own fault reserves nothing: the same
+        // command on the row after it stands.
+        let scan = menu_scan(
+            "menu-fault-reserves-nothing",
+            r#"[{ "label": "Bad", "command": "upper", "when": "selction" },
+                { "label": "Good", "command": "upper" }]"#,
+        );
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: menu row 'Bad' has a 'when' that is not 'selection' or 'word'; \
+                 skipping the row"
+                    .to_owned()
+            ]
+        );
+        assert_eq!(menu_addresses(&scan), [("Good", "upper")]);
+    }
+
+    #[test]
+    fn a_menu_row_with_several_faults_costs_the_first_line_only() {
+        // Two rows of one plugin may not share a command: the later row
+        // costs its line and the first stands. A row that repeats a
+        // command and carries a bad `when` costs the repeat line alone,
+        // since the table lists the repeat before the `when` faults.
+        let repeat = "menu row 'Again' repeats command 'upper'; skipping the row";
+        for again in [
+            r#"{ "label": "Again", "command": "upper" }"#,
+            r#"{ "label": "Again", "command": "upper", "when": "selction" }"#,
+            r#"{ "label": "Again", "command": "upper", "when": 1 }"#,
+        ] {
+            let menu = format!(r#"[{{ "label": "Upper", "command": "upper" }}, {again}]"#);
+            let scan = menu_scan("menu-repeat", &menu);
+            assert_eq!(scan.logs, vec![format!("p: {repeat}")], "for {menu}");
+            assert_eq!(menu_addresses(&scan), [("Upper", "upper")], "for {menu}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_menu_row_key_is_one_line_and_the_row_stands() {
+        // The manifest's rule: an unknown key is logged and ignored.
+        let scan = menu_scan(
+            "menu-unknown-key",
+            r#"[{ "label": "Upper", "command": "upper", "icon": "x" }]"#,
+        );
+        assert_eq!(
+            scan.logs,
+            vec!["p: ignoring unknown menu-row key 'icon'".to_owned()]
+        );
+        assert_eq!(menu_addresses(&scan), [("Upper", "upper")]);
+    }
+
+    #[test]
+    fn a_menu_that_is_not_an_array_skips_the_plugin_with_one_line() {
+        // A structural fault of the key is the manifest's, as every
+        // key's is: the parse fails, the plugin is skipped, and the one
+        // line is the parse's own.
+        for bad in [
+            r#"{ "menu": [ "upper" ] }"#,
+            r#"{ "menu": {} }"#,
+            r#"{ "menu": "upper" }"#,
+        ] {
+            let scan = scan_of("menu-not-array", bad);
+            assert!(scan.plugins.is_empty(), "for {bad}: {:?}", scan.plugins);
+            assert_eq!(scan.logs.len(), 1, "for {bad}: {:?}", scan.logs);
+            assert!(
+                scan.logs[0].starts_with("skipped p: plugin.json: "),
+                "for {bad}: {:?}",
+                scan.logs[0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_manifest_without_the_menu_key_declares_none() {
+        // A plugin written before this module scans as it did: no
+        // line, no row, with or without the manifest's other keys.
+        for manifest in [r#"{ "name": "No menu" }"#, FULL_MANIFEST] {
+            let scan = scan_of("menu-absent", manifest);
+            assert!(scan.logs.is_empty(), "for {manifest}: {:?}", scan.logs);
+            assert_eq!(scan.plugins.len(), 1, "for {manifest}");
+            assert!(scan.plugins[0].menu.is_empty(), "for {manifest}");
+        }
+    }
+
+    #[test]
+    fn menu_rows_keep_plugin_order_then_declaration_order() {
+        // Directory order first (the scan's rule for every key), then
+        // each plugin's declaration order, whatever the labels and the
+        // commands sort by.
+        let dir = TempDir::new("menu-order");
+        for (id, menu) in [
+            ("zzz", r#"[{ "label": "Search", "command": "upper" }]"#),
+            (
+                "aaa",
+                r#"[{ "label": "Zed", "command": "upper" },
+                    { "label": "Abc", "command": "lower" }]"#,
+            ),
+        ] {
+            let plugin = dir.plugin(id);
+            let manifest = format!(
+                r#"{{ "commands": [
+                    {{ "id": "upper", "description": "Up" }},
+                    {{ "id": "lower", "description": "Down" }}
+                ], "menu": {menu} }}"#
+            );
+            fs::write(plugin.join(MANIFEST_FILE_NAME), manifest).expect("write manifest");
+        }
+        let scan = scan(&dir.0);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert_eq!(ids(&scan), ["aaa", "zzz"]);
+        assert_eq!(
+            menu_addresses(&scan),
+            [("Zed", "upper"), ("Abc", "lower"), ("Search", "upper")]
+        );
+    }
+
+    #[test]
+    fn each_menu_when_word_is_its_condition_and_an_absent_one_is_always() {
+        // `selection` is the example's pin above; `word`, an absent
+        // `when`, and an explicit `null` read here.
+        let scan = scan_of(
+            "menu-when",
+            r#"{ "commands": [
+                { "id": "a", "description": "a" },
+                { "id": "b", "description": "b" },
+                { "id": "c", "description": "c" }
+            ], "menu": [
+                { "label": "W", "command": "a", "when": "word" },
+                { "label": "A", "command": "b" },
+                { "label": "N", "command": "c", "when": null }
+            ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        let conditions: Vec<MenuWhen> = scan.plugins[0]
+            .menu
+            .iter()
+            .map(|row| row.condition)
+            .collect();
+        assert_eq!(
+            conditions,
+            [MenuWhen::Word, MenuWhen::Always, MenuWhen::Always]
         );
     }
 

@@ -826,6 +826,7 @@ mod tests {
                     edge: *edge,
                 })
                 .collect(),
+            menu: Vec::new(),
             embedded: false,
         }
     }
