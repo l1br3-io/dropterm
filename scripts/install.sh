@@ -1,10 +1,14 @@
 #!/bin/sh
 # DropTerm's one-command install: download the release tarball, verify
 # the checksums file's SSH signature and then the tarball against the
-# verified checksums, and install the usr/ tree into ~/.local. User-level
-# only: no sudo; the writes are the binary, the desktop file, the icon,
-# the metainfo, the completions data, and one guarded PATH export line
-# per shell startup file when needed.
+# verified checksums, and install the usr/ tree into ~/.local. The
+# writes are user-level: the binary, the desktop file, the icon, the
+# metainfo, the completions data, and one guarded PATH export line per
+# shell startup file when needed. One sudo'd step can precede them: a
+# binary whose libraries ldd cannot all resolve gets its missing distro
+# packages installed first (slim server images and containers lacking
+# libxkbcommon-x11-0 and libxcb1 are the usual case), and without sudo
+# the installer stops there, naming what to install.
 #
 # Inspect before running: fetch this file, read it, then run it:
 #   curl -fsSL .../install.sh -o install.sh && less install.sh && sh install.sh
@@ -132,12 +136,97 @@ add_to_path() { # dir -> append one guarded export line per shell startup file
     esac
 }
 
+# The binary needs two X11 libraries on every desktop, Wayland included
+# (libxkbcommon-x11 and libxcb; the README's Installing section names
+# the packages), and a slim server image or container may ship neither.
+# This gate runs on the extracted, signature-verified binary: ldd lists
+# every soname the loader cannot resolve, and each known one maps to the
+# distro package that ships it. Package names come from this table
+# alone - nothing parsed out of ldd's output reaches the package
+# manager - so a crafted library name can only fail the install, never
+# install anything.
+soname_package() { # soname package-manager -> package name, empty when unmapped
+    case "$2:$1" in
+        apt:libxkbcommon-x11.so.0) printf '%s' "libxkbcommon-x11-0" ;;
+        apt:libxcb.so.1) printf '%s' "libxcb1" ;;
+        dnf:libxkbcommon-x11.so.0) printf '%s' "libxkbcommon-x11" ;;
+        dnf:libxcb.so.1) printf '%s' "libxcb" ;;
+        pacman:libxkbcommon-x11.so.0) printf '%s' "libxkbcommon" ;;
+        pacman:libxcb.so.1) printf '%s' "libxcb" ;;
+        zypper:libxkbcommon-x11.so.0) printf '%s' "libxkbcommon-x11-0" ;;
+        zypper:libxcb.so.1) printf '%s' "libxcb1" ;;
+    esac
+}
+
+missing_runtime_libraries() { # binary -> unresolved sonames, one per line, on stdout
+    ldd "$1" 2>/dev/null |
+        sed -n 's/^[[:space:]]*\([^ ][^ ]*\).*not found.*/\1/p'
+}
+
+ensure_runtime_libraries() { # binary -> install the distro packages any unresolved soname lives in
+    binary="$1"
+    missing="$(missing_runtime_libraries "$binary")"
+    [ -n "$missing" ] || return 0
+    note "missing runtime libraries:$(printf ' %s' $missing)"
+
+    if have apt-get; then
+        manager=apt
+    elif have dnf; then
+        manager=dnf
+    elif have pacman; then
+        manager=pacman
+    elif have zypper; then
+        manager=zypper
+    else
+        die "no apt, dnf, pacman, or zypper; install the packages shipping:$(printf ' %s' $missing) and re-run"
+    fi
+
+    packages=""
+    unmapped=""
+    for soname in $missing; do
+        package="$(soname_package "$soname" "$manager")"
+        if [ -n "$package" ]; then
+            case " $packages " in
+                *" $package "*) ;;
+                *) packages="$packages $package" ;;
+            esac
+        else
+            unmapped="$unmapped $soname"
+        fi
+    done
+    [ -z "$unmapped" ] ||
+        die "no known package for:$unmapped - find it with dnf provides / zypper what-provides / pacman -F, install it, and re-run"
+
+    case "$manager" in
+        apt) install_command="apt-get install -y" ;;
+        dnf) install_command="dnf install -y" ;;
+        pacman) install_command="pacman -S --needed --noconfirm" ;;
+        zypper) install_command="zypper --non-interactive install" ;;
+    esac
+
+    # The main flow refuses root, so reaching here means sudo is the
+    # only route to the package manager.
+    if ! have sudo; then
+        die "sudo is unavailable, so the packages cannot be installed here - install:$packages by hand and re-run"
+    fi
+    note "installing:$packages via $manager"
+    if ! sudo $install_command $packages; then
+        die "installing:$packages failed - install them by hand and re-run"
+    fi
+
+    still="$(missing_runtime_libraries "$binary")"
+    [ -z "$still" ] ||
+        die "still missing after the package install:$(printf ' %s' $still)"
+    note "runtime libraries: installed"
+}
+
 # --- Main -------------------------------------------------------------------
 
 [ "$(id -u)" -eq 0 ] &&
     die "don't run this as root; DropTerm installs into the invoking user's home"
 
 have tar || die "tar is required"
+have ldd || die "ldd is required to check the binary's runtime libraries"
 
 version="${DROPTERM_VERSION:-latest}"
 if [ "$version" = "latest" ]; then
@@ -190,6 +279,8 @@ note "checksum: good"
 
 tar -xzf "$tmp/$archive" -C "$tmp"
 [ -f "$tmp/usr/bin/dropterm" ] || die "the archive does not contain usr/bin/dropterm"
+
+ensure_runtime_libraries "$tmp/usr/bin/dropterm"
 
 prefix="${DROPTERM_PREFIX:-$HOME/.local}"
 prefix="${prefix%/}"
