@@ -215,6 +215,7 @@ impl EdgeRail {
 
 // --- the bands: the model and the state file (panel-bands spec) ---
 
+use dropterm::core::lua_host::PanelSeat;
 use dropterm::core::plugins_manifest::{
     DeclaredBand, DeclaredEdge, SHELL_BAND_ID, ScannedPlugin, SummonAct,
 };
@@ -4538,7 +4539,7 @@ fn resolve_rail_section<'a>(
     })
 }
 
-/// The memo behind the rail's two gap lines (rail-sections spec). A
+/// The memo behind a rail's two gap lines (rail-sections spec). A
 /// gap is news only when its list changed, so one evaluation per tick
 /// never repeats a standing gap, and a list that empties is stored
 /// without a line.
@@ -4547,14 +4548,39 @@ fn resolve_rail_section<'a>(
 /// starts before the plugin host has loaded, and without that latch
 /// every launch with a set list would name each listed section "not
 /// standing" for one beat.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct RailSectionNotices {
     registry_reported: bool,
     not_standing: Vec<String>,
     hidden: Vec<String>,
+    /// How the lines name this memo's rail: `rail` on the right, the
+    /// wording rail-sections froze, and `left rail` on the left
+    /// (left-rail spec).
+    rail: &'static str,
+}
+
+impl Default for RailSectionNotices {
+    /// The right rail's memo, whose lines say `rail sections`.
+    fn default() -> Self {
+        Self::for_seat(PanelSeat::RightRail)
+    }
 }
 
 impl RailSectionNotices {
+    /// The memo of `seat`'s rail (left-rail spec): its two lines name
+    /// that rail.
+    pub fn for_seat(seat: PanelSeat) -> Self {
+        Self {
+            registry_reported: false,
+            not_standing: Vec::new(),
+            hidden: Vec::new(),
+            rail: match seat {
+                PanelSeat::LeftRail => "left rail",
+                PanelSeat::RightRail => "rail",
+            },
+        }
+    }
+
     /// Latch the registry's first report: from here on a gap is news.
     pub fn note_registry_report(&mut self) {
         self.registry_reported = true;
@@ -4570,6 +4596,7 @@ impl RailSectionNotices {
         if !self.registry_reported {
             return Vec::new();
         }
+        let rail = self.rail;
         let mut lines = Vec::new();
         let not_standing: Vec<String> = order
             .absent
@@ -4580,7 +4607,7 @@ impl RailSectionNotices {
         if not_standing != self.not_standing {
             if !not_standing.is_empty() {
                 lines.push(format!(
-                    "dropterm: plugins: rail sections configured but not standing: {not_standing:?}"
+                    "dropterm: plugins: {rail} sections configured but not standing: {not_standing:?}"
                 ));
             }
             self.not_standing = not_standing;
@@ -4588,7 +4615,7 @@ impl RailSectionNotices {
         if order.hidden != self.hidden {
             if !order.hidden.is_empty() {
                 lines.push(format!(
-                    "dropterm: plugins: rail sections standing but not listed: {:?}",
+                    "dropterm: plugins: {rail} sections standing but not listed: {:?}",
                     order.hidden
                 ));
             }
@@ -4922,6 +4949,36 @@ mod rail_section_tests {
                 "dropterm: plugins: rail sections configured but not standing: [\"ghost\", \"tasks\"]"
             ],
             "and the gap returning is news again, which proves the emptied list was stored"
+        );
+    }
+
+    /// A memo names its rail in both its lines (left-rail spec): the
+    /// left rail's memo says `left rail sections`, and the right's,
+    /// the default, says `rail sections`, the wording RS3 froze.
+    #[test]
+    fn a_memo_names_its_rail_in_its_two_lines() {
+        let views = [view("notes")];
+        let gapped = order_rail_sections(&views, std::iter::empty(), Some(&list(&["ghost"])));
+        let mut left = RailSectionNotices::for_seat(dropterm::core::lua_host::PanelSeat::LeftRail);
+        left.note_registry_report();
+        assert_eq!(
+            left.note(&gapped),
+            [
+                "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+            ],
+            "the left rail's wording"
+        );
+        let mut right =
+            RailSectionNotices::for_seat(dropterm::core::lua_host::PanelSeat::RightRail);
+        right.note_registry_report();
+        assert_eq!(
+            right.note(&gapped),
+            [
+                "dropterm: plugins: rail sections configured but not standing: [\"ghost\"]",
+                "dropterm: plugins: rail sections standing but not listed: [\"notes\"]",
+            ],
+            "the right rail's wording, the default's"
         );
     }
 
