@@ -77,7 +77,7 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | core | `config.rs` + `config/` | The on-disk config (`DropTermConfig`) and the plain-RON section store with its watcher contract |
 | core | `dbus_state.rs` | The served contract at the owned bus name: the read-only `Visible`/`TabCount`/`Edge`/`HAlign`/`SlideAnimationEnabled` V1 interface and the `org.freedesktop.DBus` activation members a second launch forwards through |
 | core | `shell_extension.rs` | The extension page's pure decision table (the two cheap facts first, then what the Shell said), the `org.gnome.Shell.Extensions` client over the session bus, and the extension's uuid and version, embedded from its `metadata.json` |
-| core | `onboarding.rs` | The wizard's pure model (onboarding-wizard spec): the pages in their walk order, the facts each decides over, the cold-boot landing, the session's cursor and answers, and the late-answer rule that joins a Shell answer to a standing session (onboarding-extension R6) |
+| core | `onboarding.rs` | The wizard's pure model: the pages in their walk order, the facts each decides over, the cold-boot landing, the session's cursor and answers, and the late-answer rule that joins a Shell answer to a standing session |
 | core | `transport.rs` | The startup transport halves: the bus-name ownership decision, `forward_to_running` (parameterized over the frontend's own verb serialization), `forward_outcome`, the platform-data dictionary |
 | core | `intent.rs` | The toolkit-neutral surface intent vocabulary (`SurfaceIntent`, `SurfaceHandle`) and the executor trait |
 | core | `surface_lifecycle.rs` | The headless `SurfaceMachine`, its guards, the toggle funnel (`ToggleIntent`), `shown_keyboard_mode` |
