@@ -210,7 +210,7 @@ pub(crate) struct MenuRowModel {
     /// How many leading CHARS of the label the typed segment
     /// matched (the mock's marking rule).
     pub(crate) marked: usize,
-    /// The badge vocabulary: cmd/flag/path/hist/env/sub.
+    /// The badge vocabulary: cmd/flag/path/file/hist/env/sub.
     pub(crate) badge: Option<&'static str>,
     pub(crate) description: Option<String>,
     pub(crate) icon: Option<char>,
@@ -220,7 +220,10 @@ pub(crate) struct MenuRowModel {
 /// `-`-prefixed label is a flag whatever its source; otherwise the
 /// provider decides — catalog cmd, specs subcommand sub, path,
 /// history hist, env; the generator's value sets (git branches,
-/// tags) read as the command's own sub vocabulary.
+/// tags) read as the command's own sub vocabulary. A path row
+/// reads its kind off its label: the core suffixes a folder's
+/// with `/` (`path_candidates`), so that row badges path and a
+/// bare name badges file.
 pub(crate) fn badge_of(source: SuggestionSource, label: &str) -> &'static str {
     if label.starts_with('-') {
         return "flag";
@@ -228,7 +231,8 @@ pub(crate) fn badge_of(source: SuggestionSource, label: &str) -> &'static str {
     match source {
         SuggestionSource::Catalog => "cmd",
         SuggestionSource::Specs | SuggestionSource::Generator => "sub",
-        SuggestionSource::Path => "path",
+        SuggestionSource::Path if label.ends_with('/') => "path",
+        SuggestionSource::Path => "file",
         SuggestionSource::History => "hist",
         SuggestionSource::Env => "env",
     }
@@ -237,16 +241,17 @@ pub(crate) fn badge_of(source: SuggestionSource, label: &str) -> &'static str {
 /// The badge vocabulary [`badge_of`] draws from. The menu's badge
 /// column is the widest of these words, so the vocabulary has one
 /// home and the column can never miss a word.
-pub(crate) const BADGE_WORDS: [&str; 6] = ["cmd", "flag", "path", "hist", "env", "sub"];
+pub(crate) const BADGE_WORDS: [&str; 7] = ["cmd", "flag", "path", "file", "hist", "env", "sub"];
 
 /// The icon glyph per badge (rich-input RI-7): the mock's lucide
 /// set as single glyphs — refined against the mock at the RI-C
-/// review.
+/// review. A file row shares the path glyph; the badge word tells
+/// the two kinds apart.
 pub(crate) fn icon_for(badge: &str) -> char {
     match badge {
         "cmd" => '\u{276f}',
         "flag" => '\u{2013}',
-        "path" => '/',
+        "path" | "file" => '/',
         "hist" => '\u{21bb}',
         "env" => '$',
         _ => '\u{25b8}',
@@ -1616,6 +1621,7 @@ mod tests {
             );
             distinct.push(badge);
         }
+        distinct.push(badge_of(S::Path, "src/"));
         distinct.push(badge_of(S::Specs, "--flag"));
         distinct.sort_unstable();
         distinct.dedup();
@@ -1669,6 +1675,23 @@ mod tests {
         // A flag label wins over its source: the specs' flags are
         // flags, not subs.
         assert_eq!(models[2].badge, Some("flag"));
+    }
+
+    #[test]
+    fn a_path_row_badges_folder_or_file_by_its_label() {
+        use super::{MenuChrome, menu_row_models};
+
+        let rows = vec![
+            candidate("src/", SuggestionSource::Path, None),
+            candidate("Cargo.toml", SuggestionSource::Path, None),
+        ];
+        let models = menu_row_models(&rows, "", MenuChrome::all_on());
+        assert_eq!(
+            models[0].badge,
+            Some("path"),
+            "a folder's label ends in `/`"
+        );
+        assert_eq!(models[1].badge, Some("file"), "a file's label does not");
     }
 
     #[test]

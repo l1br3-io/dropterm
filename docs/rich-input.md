@@ -41,7 +41,7 @@ The list opens three ways: as you type (with `input_auto_popup`), by a Tab that 
 
 The menu is a panel over the prompt row, never a second input:
 
-- **Rows** - two lines each: the label on top, its description in dim text under it, and the type badge (cmd, flag, path, hist, env, sub) at the panel's right edge. `input_compact_rows` makes a row one line, the description right-aligned before the badge.
+- **Rows** - two lines each: the label on top, its description in dim text under it, and the type badge (cmd, flag, path, file, hist, env, sub; a folder's row reads path, a file's row file) at the panel's right edge. `input_compact_rows` makes a row one line, the description right-aligned before the badge.
 - **Columns** - the row icons share one fixed column, as wide as the widest of them, so the labels start at one edge whatever their icon; the badges end at one edge. A label or description too long for its room is cut with an ellipsis.
 - **The panel** - about 560 px wide at the default font, at the pane's left edge. It sits above the prompt row when it fits there and otherwise below it. It shows at most 8 rows and never grows past about half the pane; the rest scroll under Up and Down.
 - **Sizes** - every size follows the character cell, so zooming the font scales the whole menu with the text.
