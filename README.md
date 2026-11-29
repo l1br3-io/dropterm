@@ -128,6 +128,7 @@ The details live in the `docs/` directory:
 - [Memory diagnostics](docs/memory-diagnostics.md) - the always-on RAM log: where it lives, how to read the curve, and the capture ladder for the day it climbs
 - [Release notes](docs/releases.md) - what each tagged release changed, curated and linked
 - [Research & decision log](docs/research/README.md) - why each non-trivial feature looks the way it does, with the rejected alternatives
+- [Contributing](CONTRIBUTING.md) - the bar contributions answer to: scope, the feature gate, review and merging, and the AI policy
 - [Development](docs/development.md) - the dev loop and running without a shortcut
 - [Testing](docs/testing.md) - the manual test checklist every change answers to
 - [Architecture](docs/architecture.md) - the module map and the load-bearing seams
