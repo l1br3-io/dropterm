@@ -100,6 +100,11 @@ pub(crate) enum Action {
     /// No surface handle, like [`Action::OpenAbout`]: the tick applies
     /// it at App level, never inside a shell update.
     AskShellExtension,
+    /// Offer the standing wizard the GNOME Shell extension's page
+    /// (onboarding-extension R6): the page joins ahead of the cursor
+    /// when the cursor has not passed it. No surface handle — the
+    /// tick applies it at App level, never inside a shell update.
+    OfferExtensionPage,
     /// Open the About window (tray Task T4): a small plain toplevel
     /// carrying the app's identity rows. No surface handle — it is not
     /// a terminal surface; the executor never tracks it (closing it

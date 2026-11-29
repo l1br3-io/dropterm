@@ -56,6 +56,9 @@ pub(crate) enum Request {
     /// the seat's commit, refreshing the Global row exactly as the
     /// old shell-held shape did (R8).
     Summon(SummonSnapshot),
+    /// The extension page's **Turn on**: switch the Shell extension on,
+    /// by uuid, through the shell's seam (onboarding-extension R4).
+    SwitchExtensionOn,
 }
 
 /// What the view does with a request: hand it to whoever opened the
@@ -193,6 +196,58 @@ impl WizardView {
             window.remove_window();
         }
         cx.notify();
+    }
+
+    /// **Turn on** (onboarding-extension R4, assumption 5): the page
+    /// settles with its flag's write, the switch-on is reported to the
+    /// owner — whose seam calls the Shell off the UI thread — and the
+    /// session advances. The press never waits on the Shell and shows
+    /// no outcome line. Over a settled page the same press calls the
+    /// seam and writes no flag (PW1).
+    fn turn_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.disarm();
+        if let Some(write) = self.session.complete(Answer::ExtensionTurnOn) {
+            (self.report)(Request::Write(write), cx);
+        }
+        (self.report)(Request::SwitchExtensionOn, cx);
+        if self.session.ended() {
+            window.remove_window();
+        }
+        cx.notify();
+    }
+
+    /// The GNOME Shell extension's page (onboarding-extension, the
+    /// approved copy): the found-and-off sentence, the ask-once and
+    /// experimental lines, and **Turn on**, the page's one press.
+    /// Skip is the footer's forward button, as on every page.
+    fn render_extension(cx: &mut Context<Self>) -> AnyElement {
+        let turn_on = cx.listener(
+            |view: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                view.turn_on(window, cx);
+            },
+        );
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .text_xl()
+                    .child("Turn on the DropTerm extension?"),
+            )
+            .child(gpui::div().text_color(cx.theme().muted_foreground).child(
+                "DropTerm found its GNOME Shell extension, and it is switched off. \
+                         With it on, the terminal drops from the top or bottom edge of the \
+                         screen instead of opening wherever the desktop puts it. This is \
+                         asked once. The extension is experimental.",
+            ))
+            .child(wrapped(
+                "onboarding-extension-turn-on",
+                Button::new("onboarding-extension-turn-on")
+                    .label("Turn on")
+                    .small()
+                    .primary()
+                    .on_click(turn_on),
+            ))
+            .into_any_element()
     }
 
     /// The summon page: the intro, the walk, the deep link, the
@@ -497,6 +552,18 @@ impl WizardView {
             .into_any_element()
     }
 
+    /// The shell's offer of a page to the standing session
+    /// (onboarding-extension R6): the model decides under the cursor
+    /// rule; a page that joined re-renders the wizard. Answers whether
+    /// the page joined.
+    pub(crate) fn offer(&mut self, page: Page, facts: Facts, cx: &mut Context<Self>) -> bool {
+        let joined = self.session.join(page, &facts);
+        if joined {
+            cx.notify();
+        }
+        joined
+    }
+
     /// The origin's footer (the origin table): Back at the left when a
     /// previous page exists; at the right, Close beside the forward
     /// button in the Settings origins, and Finish in the forward
@@ -625,13 +692,21 @@ pub(crate) fn window_options() -> WindowOptions {
 /// failed open logs and answers `None`.
 pub(crate) fn open_onboarding(
     cx: &mut App,
-    shell: Entity<Shell>,
+    shell: &Entity<Shell>,
     origin: Origin,
 ) -> Option<(gpui::WindowHandle<WizardView>, Entity<WizardView>)> {
+    // One wizard stands at a time (PE2): a second opener closes the
+    // standing one before opening its own. The handle is read alone
+    // and the removal runs at App level with no shell borrow on the
+    // stack — the close watcher fires inside it and clears the record.
+    if let Some(standing) = shell.read(cx).standing_wizard() {
+        let _ = standing.update(cx, |_, window, _| window.remove_window());
+    }
     let facts = shell.read(cx).onboarding_facts();
     let snapshot = shell.read(cx).settings.summon.clone();
     let store = read_session_store();
-    open_with(
+    let reporting = shell.clone();
+    let opened = open_with(
         cx,
         WizardInput {
             origin,
@@ -641,12 +716,20 @@ pub(crate) fn open_onboarding(
             reread: Rc::new(load_summon_snapshot),
         },
         move |request, cx| match request {
-            Request::Write(write) => shell.update(cx, |shell, _| shell.write_settings(&write)),
+            Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
             Request::Summon(snapshot) => {
-                shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+                reporting.update(cx, |shell, _| shell.settings.summon = snapshot);
+            }
+            Request::SwitchExtensionOn => {
+                reporting.update(cx, |shell, _| shell.switch_extension_on());
             }
         },
-    )
+    );
+    if let Some((window, view)) = &opened {
+        let any: gpui::AnyWindowHandle = (*window).into();
+        shell.update(cx, |shell, _| shell.record_wizard(any, view.clone()));
+    }
+    opened
 }
 
 /// [`open_onboarding`] over any input and any report, so a test can
@@ -702,7 +785,12 @@ impl Render for WizardView {
         let body = if self.session.shows_final() {
             self.render_final(cx)
         } else {
-            self.render_ask(cx)
+            match self.session.current() {
+                Some(Page::GnomeExtension) => Self::render_extension(cx),
+                // The summon page; also the summon-only origin's ended
+                // instant, whose window is already on its way out.
+                _ => self.render_ask(cx),
+            }
         };
         // The step indicator (PW4): one item per question page and one
         // for the final page, the current one selected; built
