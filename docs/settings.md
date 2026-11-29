@@ -21,7 +21,7 @@ The window's left column lists eleven pages under three headers, the open page m
 
 | Header | Pages |
 |---|---|
-| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (new-tab placement and directory, close confirmation, session persistence), Side panel (the side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
+| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (new-tab placement and directory, close confirmation, session persistence), Side panel (each side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
 | **Profiles & keys** | Profiles (the profile manager - its own section below), Keybindings (the shortcut editor - its own section below). |
 | **Plugins** | Plugins (the plugin manager - its own section below). |
 
@@ -130,7 +130,7 @@ it. A plugin with offers and no settings rows still gets a card.
 
 ## Side panel page
 
-The page is your say over the side panel: the rail that stands at the drawer's right edge and shows [panel views and output channels](plugins.md#panel-views). It holds a switch and one list.
+The page is your say over the side panel: the rail that stands at the drawer's right edge and shows [panel views and output channels](plugins.md#panel-views). It holds the right rail's switch and list, and below them the left side panel's own pair.
 
 **Show the side panel** stands or removes the rail. The rail is off until you switch it on, and nothing appears uninvited: a plugin's sections wait until you do.
 
@@ -139,6 +139,8 @@ Under it, **Sections** lists the rail's sections in the order the rail shows the
 A listed id nothing stands behind - a plugin not installed, or a lazy one not loaded yet - is a ticked row marked *not loaded*; untick it to drop the entry from the list. With no section standing, the page says so and lists nothing.
 
 The list is written whole, as [`panel_rail_sections`](configuration.md#panel-rail). Nothing is written before the first press, and that press writes every standing section with its one change. A press lands on the running config at once, so two quick presses cannot leave the page behind the file; the rail itself is seen on return, since the drop-down is hidden while the window is open. The same switch is a palette row, **Toggle the side panel**, which ships without a chord and can be bound on the [Keybindings page](#keybindings-page) or in `keybindings.ron` under `toggle_panel_rail`. Both keys are yours alone: no script writes either one.
+
+Below the right's, the page carries the left side panel's own pair, the same two cards one rail over. **Show the left side panel** stands or removes the rail at the drawer's left edge, where a plugin's view is seated by its author's `container = 'left-rail'` ([panel views](plugins.md#panel-views)). Under it, its **Sections** list holds that rail's views alone, since no output channel stands on the left, with the same one rule, the same *hidden* and *not loaded* marks, and **Up** and **Down** as the right's. The list is written whole, as [`left_rail_sections`](configuration.md#the-left-rail), and a press lands on the running config at once, like a press on the right's. The same switch is a palette row, **Toggle the left side panel**, shipped without a chord and bindable on the [Keybindings page](#keybindings-page) or in `keybindings.ron` under `toggle_left_rail`. Both rails may stand at once, the column between them; both keys are yours alone, as the right's are.
 
 ## While the window is open
 
@@ -153,6 +155,8 @@ Each control states next to it when its edit applies. With the terminal hidden w
 | `height_percent`, `width_percent`, `h_align`, `edge` | live - reshapes the surface in place, seen on return (deferred mid-drag and mid-slide) |
 | `panel_rail_enabled` | live - the rail stands or leaves on the next frame; a press in the window or the palette lands at once |
 | `panel_rail_sections` | live - the rail lays its sections in the new order on the next frame; a press in the window lands at once |
+| `left_rail_enabled` | live - the left rail stands or leaves on the next frame; a press in the window or the palette lands at once |
+| `left_rail_sections` | live - the left rail lays its views in the new order on the next frame; a press in the window lands at once |
 | `font_name`, `font_size`, `opacity`, `color_scheme_dark`, `color_scheme_light`, `theme_preference` | live, applied to the running tabs at once. `font_size` and the scheme pair apply to every tab whose profile does not override that field |
 | `respect_panel` | live - a shown drop-down re-places itself in place (one recreate with the shape standing, the anchor-edit path); a hidden one picks the value up at its next show. In window mode the switch is disabled and pinned on: the setting has no effect there ([known issues](known-issues.md)) |
 | `layer`, `keyboard_mode` | next show - a shown surface is never recreated for these |
