@@ -1,7 +1,7 @@
 # Panel containers
 
 The host-owned panel containers are shell-side chrome the plugins
-dock into - never a plugin surface themselves. Three kinds:
+dock into - never a plugin surface themselves. Four kinds:
 
 - The **right edge rail** (`panel_rail_enabled`, default off): the
   declared container plugin views dock into through
@@ -29,6 +29,15 @@ dock into - never a plugin surface themselves. Three kinds:
   governs a band.
 - **Overlay panels** (the images panel's genus): shell chrome behind
   the same container model (`src/panels.rs`), no plugin surface.
+- **Floating Panels**: a Panel a user pops out of the right rail, or
+  summons while the rail cannot show it, stands as a titled window
+  inside the drop-down, over the column -
+  [panels](plugins.md#panels) is the author's page. The shell draws the
+  window and owns its moves (float, dock, drag, resize, raise), and no
+  config key or script governs them; the sections inside are the
+  rail's own, painted by the same painters (`src/app_shell.rs`), so a
+  view paints alike in either. The terminal keeps the keyboard around
+  a floating Panel, and a field inside holds it as a rail field does.
 
 The container model's maintainer note lives in
 [development.md](development.md); the walk rows in
