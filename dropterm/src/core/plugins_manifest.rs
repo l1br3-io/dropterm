@@ -246,6 +246,11 @@ pub struct ScannedPlugin {
     /// declares, in declaration order. Two plugins declaring one band
     /// id is the band set's merge, never the scan's.
     pub bands: Vec<DeclaredBand>,
+    /// The manifest's `panels` (panel-float spec): the Panels the
+    /// plugin declares, in declaration order. Two plugins declaring
+    /// one Panel id share one Panel: the merge is the Panel registry's
+    /// (the shell's), never the scan's.
+    pub panels: Vec<DeclaredPanel>,
     /// The manifest's `menu` (context-menu-rows spec): the rows the
     /// plugin puts in the terminal's context menu, in declaration
     /// order. Which of them show, and in what order, is the user's
@@ -278,6 +283,26 @@ pub enum DeclaredEdge {
     Top,
     Bottom,
     Free,
+}
+
+/// What one summon of a Panel does (panel-float spec): flash its
+/// members where they stand in the rail, or pop the Panel out as a
+/// floating window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SummonAct {
+    Reveal,
+    Float,
+}
+
+/// One Panel a manifest declares (panel-float spec): the slug that
+/// names it, the title its window and its palette row show, and what
+/// one summon does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredPanel {
+    pub id: String,
+    pub title: String,
+    pub on_summon: SummonAct,
 }
 
 /// When a menu row shows (context-menu-rows spec): always, only with a
@@ -328,6 +353,7 @@ struct ManifestData {
     styles: Vec<crate::core::style_engine::Rule>,
     profiles: Vec<DeclaredProfile>,
     bands: Vec<DeclaredBand>,
+    panels: Vec<DeclaredPanel>,
     menu: Vec<DeclaredMenuRow>,
     permissions: Vec<Permission>,
     activation: Activation,
@@ -402,6 +428,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                     styles: Vec::new(),
                     profiles: Vec::new(),
                     bands: Vec::new(),
+                    panels: Vec::new(),
                     menu: Vec::new(),
                     permissions: Vec::new(),
                     embedded: false,
@@ -429,6 +456,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                 styles: data.styles,
                 profiles: data.profiles,
                 bands: data.bands,
+                panels: data.panels,
                 menu: data.menu,
                 permissions: data.permissions,
                 embedded: false,
@@ -469,6 +497,7 @@ pub fn merge_embedded(scan: &mut PluginScan, embedded: &[EmbeddedPlugin]) {
                 styles: data.styles,
                 profiles: data.profiles,
                 bands: data.bands,
+                panels: data.panels,
                 menu: data.menu,
                 permissions: data.permissions,
                 embedded: true,
@@ -500,6 +529,11 @@ struct RawManifest {
     /// fail the manifest's whole parse.
     #[serde(default)]
     bands: serde_json::Value,
+    /// Raw on purpose, the `bands` rule: a `panels` that is not an
+    /// array costs one line and the plugin's other keys stand, where
+    /// a typed list would fail the manifest's whole parse.
+    #[serde(default)]
+    panels: serde_json::Value,
     /// Typed like `commands` (context-menu-rows spec): a `menu` that
     /// is not an array, or an entry that is not an object, fails the
     /// parse and skips the plugin, as a structural fault of any key
@@ -559,6 +593,24 @@ struct RawBand {
     id: serde_json::Value,
     #[serde(default)]
     edge: serde_json::Value,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, serde_json::Value>,
+}
+
+/// One `panels` entry's serde shape (panel-float spec), the
+/// [`RawBand`] rule: every field arrives as raw JSON, so a
+/// wrong-typed field is a fault of its own row and its line can name
+/// the key. [`build_panel`] reads each type by hand. The act's key is
+/// `on_summon`, as the spec writes it, so this shape carries no
+/// `rename_all`.
+#[derive(Deserialize)]
+struct RawPanel {
+    #[serde(default)]
+    id: serde_json::Value,
+    #[serde(default)]
+    title: serde_json::Value,
+    #[serde(default)]
+    on_summon: serde_json::Value,
     #[serde(flatten)]
     unknown: BTreeMap<String, serde_json::Value>,
 }
@@ -749,6 +801,9 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
     let (bands, band_logs) = declared_bands(id, raw.bands);
     logs.extend(band_logs);
 
+    let (panels, panel_logs) = declared_panels(id, raw.panels);
+    logs.extend(panel_logs);
+
     let (menu, menu_logs) = declared_menu(id, raw.menu, &commands);
     logs.extend(menu_logs);
 
@@ -806,6 +861,7 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
             styles,
             profiles,
             bands,
+            panels,
             menu,
             permissions,
             activation,
@@ -943,6 +999,107 @@ fn build_band(plugin_id: &str, raw: RawBand) -> Result<DeclaredBand, String> {
         _ => return Err(bad_edge()),
     };
     Ok(DeclaredBand { id, edge })
+}
+
+/// The `panels` key's scan (panel-float spec): one row in, one
+/// declared Panel out, or one line, the first fault the row carries.
+/// A duplicate id keeps the first row that stood. Two plugins
+/// declaring one Panel id is not the scan's call: both declarations
+/// stand, and the Panel registry merges them.
+fn declared_panels(
+    plugin_id: &str,
+    raw_panels: serde_json::Value,
+) -> (Vec<DeclaredPanel>, Vec<String>) {
+    let rows = match raw_panels {
+        serde_json::Value::Null => Vec::new(),
+        serde_json::Value::Array(rows) => rows,
+        _ => {
+            return (
+                Vec::new(),
+                vec![format!(
+                    "{plugin_id}: ignoring the 'panels' key: it is not an array"
+                )],
+            );
+        }
+    };
+    let mut logs = Vec::new();
+    let mut panels: Vec<DeclaredPanel> = Vec::new();
+    for raw in rows {
+        let Ok(raw) = serde_json::from_value::<RawPanel>(raw) else {
+            logs.push(format!(
+                "{plugin_id}: a declared panel is not an object; skipping the panel"
+            ));
+            continue;
+        };
+        for key in raw.unknown.keys() {
+            logs.push(format!("{plugin_id}: ignoring unknown panel key '{key}'"));
+        }
+        let declared = match build_panel(plugin_id, raw) {
+            Ok(declared) => declared,
+            Err(line) => {
+                logs.push(line);
+                continue;
+            }
+        };
+        if panels.iter().any(|kept| kept.id == declared.id) {
+            logs.push(format!(
+                "{plugin_id}: panel '{}' declared twice; keeping the first",
+                declared.id
+            ));
+            continue;
+        }
+        panels.push(declared);
+    }
+    (panels, logs)
+}
+
+/// One declared Panel from its raw row; `Err` is the row's whole log
+/// line. The checks run in the order a reader meets the keys and the
+/// first fault returns, so a row carrying several costs one line. A
+/// title is read empty when nothing shows of it, so a window is never
+/// titled by whitespace alone.
+fn build_panel(plugin_id: &str, raw: RawPanel) -> Result<DeclaredPanel, String> {
+    let id = match raw.id {
+        serde_json::Value::String(id) => id,
+        serde_json::Value::Null => {
+            return Err(format!(
+                "{plugin_id}: a declared panel is missing its 'id'; skipping the panel"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{plugin_id}: a declared panel has an 'id' that is not a string; \
+                 skipping the panel"
+            ));
+        }
+    };
+    let line = |body: String| format!("{plugin_id}: panel '{id}' {body}; skipping the panel");
+    if !valid_command_name(&id) {
+        return Err(line(format!(
+            "has an id that would not register: names are lowercase slugs \
+             (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
+        )));
+    }
+    let title = match raw.title {
+        serde_json::Value::String(title) if !title.trim().is_empty() => title,
+        serde_json::Value::String(_) => return Err(line("has an empty 'title'".to_owned())),
+        _ => return Err(line("is missing its 'title'".to_owned())),
+    };
+    let bad_act = || line("has an 'on_summon' that is not 'reveal' or 'float'".to_owned());
+    let on_summon = match raw.on_summon {
+        serde_json::Value::Null => SummonAct::Reveal,
+        serde_json::Value::String(word) => match word.as_str() {
+            "reveal" => SummonAct::Reveal,
+            "float" => SummonAct::Float,
+            _ => return Err(bad_act()),
+        },
+        _ => return Err(bad_act()),
+    };
+    Ok(DeclaredPanel {
+        id,
+        title,
+        on_summon,
+    })
 }
 
 /// The `menu` array's scan (context-menu-rows spec): one row in, one
@@ -2577,6 +2734,7 @@ mod tests {
             styles: Vec::new(),
             profiles: Vec::new(),
             bands: Vec::new(),
+            panels: Vec::new(),
             menu: Vec::new(),
             permissions: Vec::new(),
             embedded: false,
@@ -3343,6 +3501,7 @@ mod tests {
                 })
                 .collect(),
             bands: Vec::new(),
+            panels: Vec::new(),
             menu: Vec::new(),
             permissions: Vec::new(),
             embedded: false,
@@ -3878,6 +4037,185 @@ mod tests {
         );
     }
 
+    // --- declared panels: the `panels` key and its scan (panel-float, PF1) ---
+
+    /// The one declared panel a scan holds — for the pins whose
+    /// manifest declares exactly one row.
+    fn the_one_panel(scan: &PluginScan) -> &DeclaredPanel {
+        assert_eq!(scan.plugins.len(), 1, "{:?}", scan.plugins);
+        assert_eq!(
+            scan.plugins[0].panels.len(),
+            1,
+            "{:?}",
+            scan.plugins[0].panels
+        );
+        &scan.plugins[0].panels[0]
+    }
+
+    #[test]
+    fn a_declared_panel_scans_with_its_title_and_its_act_and_an_absent_act_is_reveal() {
+        // The three ways a manifest leaves the act unset — an absent
+        // key, an explicit `null` — both read `reveal`, the default.
+        let scan = scan_of(
+            "panels-good",
+            r#"{ "panels": [
+                { "id": "review", "title": "Review", "on_summon": "float" },
+                { "id": "inbox", "title": "Inbox" },
+                { "id": "notes", "title": "Notes", "on_summon": "reveal" },
+                { "id": "trace", "title": "Trace", "on_summon": null }
+            ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert_eq!(
+            scan.plugins[0].panels,
+            vec![
+                DeclaredPanel {
+                    id: "review".to_owned(),
+                    title: "Review".to_owned(),
+                    on_summon: SummonAct::Float,
+                },
+                DeclaredPanel {
+                    id: "inbox".to_owned(),
+                    title: "Inbox".to_owned(),
+                    on_summon: SummonAct::Reveal,
+                },
+                DeclaredPanel {
+                    id: "notes".to_owned(),
+                    title: "Notes".to_owned(),
+                    on_summon: SummonAct::Reveal,
+                },
+                DeclaredPanel {
+                    id: "trace".to_owned(),
+                    title: "Trace".to_owned(),
+                    on_summon: SummonAct::Reveal,
+                },
+            ],
+            "in declaration order"
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_the_panels_key_declares_none() {
+        let scan = scan_of("panels-absent", r#"{ "name": "No panels" }"#);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert!(scan.plugins[0].panels.is_empty());
+    }
+
+    #[test]
+    fn a_panel_may_stand_under_its_own_plugins_id() {
+        // The id space is flat: a plugin that declares a Panel under
+        // its own id customizes its auto-Panel, at no line.
+        let scan = scan_of(
+            "panels-own-id",
+            r#"{ "panels": [ { "id": "p", "title": "Tools", "on_summon": "float" } ] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert_eq!(the_one_panel(&scan).id, "p");
+        assert_eq!(the_one_panel(&scan).on_summon, SummonAct::Float);
+    }
+
+    #[test]
+    fn each_bad_panel_row_costs_one_line_in_row_order() {
+        // One row per fault, the first fault of the row's known keys.
+        // A row refused for its own fault never reserves its id, so
+        // the `build` after the bad act stands, and the one after
+        // that is the duplicate.
+        let scan = scan_of(
+            "panels-faults",
+            r#"{ "panels": [
+                { "title": "Nameless" },
+                { "id": 7, "title": "Numbered" },
+                { "id": "Web Prod", "title": "Spaced" },
+                { "id": "", "title": "Blank" },
+                { "id": "orphan" },
+                { "id": "numbered", "title": 7 },
+                { "id": "untitled", "title": "" },
+                { "id": "padded", "title": "   " },
+                { "id": "build", "title": "Build", "on_summon": "hide" },
+                { "id": "build", "title": "Build", "on_summon": 3 },
+                { "id": "build", "title": "Build", "on_summon": "float" },
+                { "id": "build", "title": "Build", "on_summon": "reveal" }
+            ] }"#,
+        );
+        assert_eq!(the_one_panel(&scan).on_summon, SummonAct::Float);
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: a declared panel is missing its 'id'; skipping the panel".to_owned(),
+                "p: a declared panel has an 'id' that is not a string; skipping the panel"
+                    .to_owned(),
+                "p: panel 'Web Prod' has an id that would not register: names are \
+                 lowercase slugs (letters, digits, hyphens) up to 64 characters; \
+                 skipping the panel"
+                    .to_owned(),
+                "p: panel '' has an id that would not register: names are lowercase \
+                 slugs (letters, digits, hyphens) up to 64 characters; skipping the panel"
+                    .to_owned(),
+                "p: panel 'orphan' is missing its 'title'; skipping the panel".to_owned(),
+                "p: panel 'numbered' is missing its 'title'; skipping the panel".to_owned(),
+                "p: panel 'untitled' has an empty 'title'; skipping the panel".to_owned(),
+                "p: panel 'padded' has an empty 'title'; skipping the panel".to_owned(),
+                "p: panel 'build' has an 'on_summon' that is not 'reveal' or 'float'; \
+                 skipping the panel"
+                    .to_owned(),
+                "p: panel 'build' has an 'on_summon' that is not 'reveal' or 'float'; \
+                 skipping the panel"
+                    .to_owned(),
+                "p: panel 'build' declared twice; keeping the first".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_panels_key_that_is_not_an_array_costs_one_line_and_the_plugin_stands() {
+        for bad in [
+            r#"{ "panels": { "id": "review", "title": "Review" } }"#,
+            r#"{ "panels": "review" }"#,
+        ] {
+            let scan = scan_of("panels-not-array", bad);
+            assert_eq!(scan.plugins.len(), 1, "for {bad}: {:?}", scan.plugins);
+            assert!(scan.plugins[0].panels.is_empty(), "for {bad}");
+            assert_eq!(
+                scan.logs,
+                vec!["p: ignoring the 'panels' key: it is not an array".to_owned()],
+                "for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_panel_row_that_is_not_an_object_costs_its_row() {
+        let scan = scan_of(
+            "panels-not-object",
+            r#"{ "panels": [ "review", { "id": "inbox", "title": "Inbox" } ] }"#,
+        );
+        assert_eq!(the_one_panel(&scan).id, "inbox");
+        assert_eq!(
+            scan.logs,
+            vec!["p: a declared panel is not an object; skipping the panel".to_owned()]
+        );
+    }
+
+    #[test]
+    fn an_unknown_panel_key_logs_once_and_the_row_stands() {
+        // The manifest's rule: an unknown key is logged and ignored,
+        // so a later host may add a field without breaking this one.
+        let scan = scan_of(
+            "panels-unknown-key",
+            r#"{ "panels": [
+                { "id": "review", "title": "Review", "window": true, "colour": "red" }
+            ] }"#,
+        );
+        assert_eq!(the_one_panel(&scan).id, "review");
+        assert_eq!(
+            scan.logs,
+            vec![
+                "p: ignoring unknown panel key 'colour'".to_owned(),
+                "p: ignoring unknown panel key 'window'".to_owned(),
+            ],
+            "the keys in the map's order"
+        );
+    }
     // --- declared menu rows: the `menu` key and its scan
     // (context-menu-rows, CM1) ---
 
