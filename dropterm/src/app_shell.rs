@@ -12885,13 +12885,35 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     use dropterm::core::shell_extension::Seen;
 
-    /// A shell whose two calls for the ask are doubles, and whose
+    /// A shell whose two calls for the page are doubles, and whose
     /// settings writes land in a directory of the test's own: the look
     /// answers `seen`, and the switch-on records its uuids.
     struct AskRig {
         shell: Entity<Shell>,
         store: ScratchDir,
         switched_on: Arc<Mutex<Vec<String>>>,
+        /// The held-look gate's look-side ends, moved into `held` by
+        /// [`AskRig::hold_the_next_look`]: the shell's next look then
+        /// signals and waits for the facts the test chooses.
+        held_ends: Mutex<
+            Option<(
+                std::sync::mpsc::Sender<()>,
+                std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
+            )>,
+        >,
+        /// Fires, once, when the shell ran a held look.
+        look_started: std::sync::mpsc::Receiver<()>,
+        /// Releases a held look with the facts it answers.
+        answer_the_held: std::sync::mpsc::Sender<(Seen, Option<bool>)>,
+        /// The gate the seam consults, `None` while no hold is armed.
+        held: Arc<
+            Mutex<
+                Option<(
+                    std::sync::mpsc::Sender<()>,
+                    std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
+                )>,
+            >,
+        >,
     }
 
     impl AskRig {
@@ -12904,6 +12926,32 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
                 .join(dropterm::core::config::store::SETTINGS_FILE);
             dropterm::core::config::store::load::<DropTermConfig>(&path)
                 .map(|config| config.gnome_extension_asked)
+        }
+
+        /// Releases a held look with the facts it answers.
+        fn release_the_held_look(&self, facts: (Seen, Option<bool>)) {
+            self.answer_the_held
+                .send(facts)
+                .expect("the held look waits");
+        }
+
+        /// Arms the gate: the shell's next look is held mid-flight —
+        /// it fires [`Self::started_look`] and then waits for
+        /// [`Self::release_the_held_look`].
+        fn hold_the_next_look(&self) {
+            let ends = self
+                .held_ends
+                .lock()
+                .expect("held-ends lock")
+                .take()
+                .expect("the hold is armed once");
+            *self.held.lock().expect("held-look lock") = Some(ends);
+        }
+
+        /// Fires, bounded, once the shell ran the held look: an error
+        /// here is a look the open never started.
+        fn started_look(&self, bounded: Duration) -> Result<(), std::sync::mpsc::RecvTimeoutError> {
+            self.look_started.recv_timeout(bounded)
         }
 
         /// The uuids the switch-on was asked for.
@@ -12959,11 +13007,35 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         let switched_on = Arc::new(Mutex::new(Vec::new()));
         let recording = Arc::clone(&switched_on);
         let store_dir = store.0.clone();
+        let (started_tx, look_started) = std::sync::mpsc::channel();
+        let (answer_the_held, answer_rx) = std::sync::mpsc::channel::<(Seen, Option<bool>)>();
+        let held: Arc<
+            Mutex<
+                Option<(
+                    std::sync::mpsc::Sender<()>,
+                    std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
+                )>,
+            >,
+        > = Arc::new(Mutex::new(None));
+        let held_for_seam = Arc::clone(&held);
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 shell.settings_dir = Some(store_dir);
                 shell.extension_page = ShellExtensionSeams {
-                    look: Arc::new(move || (seen, version_matches)),
+                    look: Arc::new(move || {
+                        // The held-look gate: when a test armed it, the
+                        // look signals and waits for the facts the test
+                        // chose, so the look's own thread is pinned,
+                        // not raced.
+                        if let Some((started, answer)) =
+                            held_for_seam.lock().expect("held-look lock").take()
+                        {
+                            let _ = started.send(());
+                            let facts = answer.recv().expect("the test answers the held look");
+                            return facts;
+                        }
+                        (seen, version_matches)
+                    }),
                     switch_on: Arc::new(move |uuid| {
                         recording
                             .lock()
@@ -12979,6 +13051,10 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
                 shell,
                 store,
                 switched_on,
+                held_ends: Mutex::new(Some((started_tx, answer_rx))),
+                look_started,
+                answer_the_held,
+                held,
             },
             cx,
         )
@@ -13311,10 +13387,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     fn extension_page_run_setup_again_starts_a_look_and_its_offer_joins_the_wizard(
         cx: &mut gpui::TestAppContext,
     ) {
-        // R7: the replay origin's open starts a look of its own. The
-        // flag is set here, and the Shell says off — so the offer that
-        // lands joins the standing wizard under the cursor rule
-        // (behind the summon page, where the cursor stands).
+        // R7: the replay open starts a look of its own. The pin holds
+        // that look mid-flight and reads its purpose off the answer it
+        // lands, so the auto-start itself is pinned — not a look the
+        // test armed by hand. The flag is set here and the Shell says
+        // off (PE1), and the offer joins the standing wizard under the
+        // cursor rule (behind the summon page, where the cursor
+        // stands).
+        const LOOK_TEST_TIMEOUT: Duration = Duration::from_secs(30);
         let (rig, cx) = ask_rig(
             cx,
             Verdict::PlainWindow,
@@ -13323,6 +13403,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             Seen::State(2),
             Some(true),
         );
+        rig.hold_the_next_look();
         let (wizard, _view) = cx
             .update(|_, cx| {
                 crate::onboarding::open_onboarding(
@@ -13334,12 +13415,25 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             .expect("the wizard opens over the shell");
         let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
 
-        rig.next_look(cx, LookPurpose::Replay)
-            .expect("the replay look consults the Shell despite the flag")();
-        let action = rig
-            .queued_extension_action(cx)
-            .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        rig.started_look(LOOK_TEST_TIMEOUT)
+            .expect("the replay open started a look");
+        rig.release_the_held_look((Seen::State(2), Some(true)));
+        // The decision lands on the shell's own channel; reading it
+        // here, bounded, is deterministic where pumping would race the
+        // look's thread. The drain's (replay, wizard standing) →
+        // offer mapping pumps for real in the sibling pin
+        // (`…_run_setup_again_shows_the_page_after_a_skip`).
+        let (purpose, _decision) = cx.update(|_, cx| {
+            rig.shell.update(cx, |shell, _| {
+                shell
+                    .extension_page_decisions
+                    .recv_timeout(LOOK_TEST_TIMEOUT)
+                    .expect("the held look's answer landed")
+            })
+        });
+        assert_eq!(purpose, LookPurpose::Replay);
+
+        cx.update(|_window, cx| apply_action(cx, &rig.shell, Action::OfferExtensionPage));
         cx.run_until_parked();
 
         // The page joined behind the cursor; Skip brings the wizard to
@@ -13356,6 +13450,31 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             "the joined page stands after the summon page"
         );
         assert_eq!(rig.switched_on(), Vec::<String>::new());
+    }
+
+    #[gpui::test]
+    fn extension_page_the_summon_only_opener_starts_no_look(cx: &mut gpui::TestAppContext) {
+        // R7's other half: "Set up the summon key…" never consults the
+        // Shell. No look is started at the open, so nothing ever
+        // signals.
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            true,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
+        cx.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::SummonKey)
+        })
+        .expect("the summon page alone opens over the shell");
+        cx.run_until_parked();
+
+        assert!(
+            rig.started_look(Duration::from_secs(1)).is_err(),
+            "the summon-only open starts no look"
+        );
     }
 
     #[gpui::test]
