@@ -645,13 +645,13 @@ pub struct DropTermConfig {
     /// render nothing either way. Flips apply live on the config
     /// echo.
     pub images_enabled: bool,
-    /// The first-run summon prompt's retirement flag (global-toggle-
-    /// guidance spec): set when the user ticks "Don't ask again" on
-    /// the cold-start prompt that offers to set the summon key. The
-    /// binding itself lives in the system's shortcut config — this
-    /// key owns only the nag. Defaults to `false`: the prompt shows
-    /// at cold startup while no summon binding exists, and a bound
-    /// key retires it regardless of this flag.
+    /// The wizard's summon page's settled flag (onboarding-wizard
+    /// spec, R9, 2026-11-29): set when the page is answered, by its
+    /// own button or by Skip. The binding itself lives in the
+    /// system's shortcut config — this key owns only the question.
+    /// Defaults to `false`: the wizard opens at cold startup while
+    /// the page is owed, and a bound key satisfies the page without
+    /// writing this flag.
     pub onboarding_dismissed: bool,
     /// Whether `DropTerm` already asked about its GNOME Shell extension
     /// (gnome-extension F9). Either button of the one-time ask sets
