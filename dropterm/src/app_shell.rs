@@ -23537,6 +23537,50 @@ end)";
         );
     }
 
+    /// A plugin declaring the `clipboard-watch` permission and
+    /// nothing else: no settings row, no profile.
+    const PERMISSION_ONLY_MANIFEST: &str = r#"{ "permissions": ["clipboard-watch"] }"#;
+
+    #[gpui::test]
+    fn a_permission_only_plugin_renders_its_card_and_its_line(cx: &mut gpui::TestAppContext) {
+        // The user is shown the ask: a plugin that declares only a
+        // permission still gets a card, and the card says what it
+        // asked for, under its name. A plugin with rows and no
+        // permission carries no permission line.
+        let (_shell, mut page) = plugins_page_over(
+            cx,
+            scan_of_plugins(
+                "pr-permission",
+                &[
+                    ("clip", PERMISSION_ONLY_MANIFEST),
+                    ("loud", ROWS_ONLY_MANIFEST),
+                ],
+            ),
+            vec![],
+        );
+        let name = page.debug_bounds("plugin-group-clip").expect("the card");
+        let line = page
+            .debug_bounds("plugin-permission-clip-clipboard-watch")
+            .expect("the permission's line");
+        assert!(
+            name.origin.y + name.size.height <= line.origin.y,
+            "the line stands under the plugin's name: {name:?} then {line:?}"
+        );
+        page.debug_bounds("plugin-group-loud")
+            .expect("the rows-only plugin's card");
+        assert_no_hook(
+            &mut page,
+            &["plugin-permission-loud-clipboard-watch", "plugins-empty"],
+            "a plugin with rows and no permission carries no permission line, and a page \
+             with a permission is not the empty state",
+        );
+
+        // Nothing declared: still the empty state. Its lead's sentence
+        // is pinned as text in settings.rs.
+        let (_shell, mut page) = plugins_page_over(cx, vec![], vec![]);
+        page.debug_bounds("plugins-empty").expect("the empty state");
+    }
+
     /// The spec's Never-entry, against the source the way the nav
     /// click's pin is: the accept gesture plans through the core
     /// against the live scan and list before anything else, and it

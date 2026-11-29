@@ -428,6 +428,7 @@ mod tests {
                     condition: *condition,
                 })
                 .collect(),
+            permissions: Vec::new(),
             embedded: false,
         }
     }

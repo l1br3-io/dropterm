@@ -905,7 +905,7 @@ impl SettingsWindow {
                         .text_size(gpui::px(12.))
                         .text_color(cx.theme().muted_foreground)
                         .child(
-                            "A plugin's plugin.json settings rows land here — see docs/plugins.md.",
+                            "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/plugins.md.",
                         ),
                 )
                 .into_any_element();
@@ -938,7 +938,8 @@ impl SettingsWindow {
     /// (profile-contrib PR3). The JSON rows' text areas are full-width
     /// editors, so their cards gap the tail below the label rather than
     /// holding it beside. A plugin that only offers renders no empty
-    /// rows box.
+    /// rows box. Each permission the plugin declares (clipboard-signal
+    /// spec) is a muted line under the name, the id line's own style.
     fn plugin_group_card(
         &mut self,
         group: &dropterm::core::plugins_manifest::PluginGroup,
@@ -952,6 +953,7 @@ impl SettingsWindow {
                 rows.child(self.plugin_setting_card(&group.id, row, index + 1 < count, window, cx));
         }
         let offers = (!group.profiles.is_empty()).then(|| self.offered_profiles_block(group, cx));
+        let muted = cx.theme().muted_foreground;
         v_flex()
             .gap_3()
             .min_w_0()
@@ -980,7 +982,17 @@ impl SettingsWindow {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(group.id.clone()),
                         )
-                    }),
+                    })
+                    .children(group.permissions.iter().map(|permission| {
+                        let hook = format!("plugin-permission-{}-{}", group.id, permission.slug());
+                        gpui::div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(gpui::px(12.))
+                            .text_color(muted)
+                            .debug_selector(move || hook.clone())
+                            .child(permission.line().to_owned())
+                    })),
             )
             .when(!group.rows.is_empty(), |card| {
                 card.child(
@@ -3242,9 +3254,9 @@ impl SettingsWindow {
 const OFFER_TRUST_SENTENCE: &str =
     "Profiles a plugin offers run nothing until you add them. Read the command.";
 
-/// The Plugins page's empty-state lead: nothing declared, neither a
-/// settings row nor a profile.
-const PLUGINS_EMPTY_LEAD: &str = "No plugin declares settings or profiles yet.";
+/// The Plugins page's empty-state lead: nothing declared - no settings
+/// row, no profile, no permission.
+const PLUGINS_EMPTY_LEAD: &str = "No plugin declares settings, profiles, or permissions yet.";
 
 // --- the Side panel page's copy (rail-settings RT3) ---
 
@@ -3523,7 +3535,7 @@ mod tests {
         );
         assert_eq!(
             PLUGINS_EMPTY_LEAD,
-            "No plugin declares settings or profiles yet."
+            "No plugin declares settings, profiles, or permissions yet."
         );
     }
 

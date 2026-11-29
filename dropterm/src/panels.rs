@@ -827,6 +827,7 @@ mod tests {
                 })
                 .collect(),
             menu: Vec::new(),
+            permissions: Vec::new(),
             embedded: false,
         }
     }
