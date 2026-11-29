@@ -2245,7 +2245,7 @@ impl SettingsWindow {
                 crate::onboarding::open_onboarding(
                     cx,
                     shell.clone(),
-                    crate::onboarding::Origin::Settings,
+                    crate::onboarding::Origin::SummonKey,
                 );
             },
         ));
