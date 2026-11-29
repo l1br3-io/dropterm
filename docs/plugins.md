@@ -334,6 +334,58 @@ A `permissions` that is not an array fails the manifest's parse, and
 the plugin is skipped with one line, as any structural fault of a key
 does. A manifest without the key declares no permission, at no line.
 
+### Panels
+
+`panels[]` declares the Panels a plugin groups its sections into - the
+unit a user summons, one palette row each ([Panels](#panels)). A Panel
+is a titled set of the plugin's panel views and output channels. Each
+row has three keys:
+
+```json
+{
+  "name": "Review kit",
+  "panels": [
+    { "id": "review", "title": "Review", "on_summon": "float" }
+  ]
+}
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | the Panel's id, a slug - lowercase letters, digits, hyphens, up to 64 characters; its palette row binds under `panel/<id>` |
+| `title` | yes | the text the floating window's header and the palette row show; blank is refused |
+| `on_summon` | no | `float` pops the Panel out when its row is picked; `reveal` flashes its sections where they stand (the default; absent or `null` reads `reveal`) |
+
+The id space is flat and shared: two plugins that declare one id
+declare one Panel, and the lowest plugin id's title and `on_summon`
+stand, at no line. A plugin may declare a Panel under its own id; a
+view of its that names no Panel then joins that one. Declaring needs
+no interpreter, so a Panel stands from the moment its plugin is
+installed, and its palette row with it.
+
+**The scan checks shape.** A wrong row costs one log line and the row
+- never the plugin - in the `dropterm: plugins:` namespace, after
+`<plugin-id>: `. Each of these is a whole `panels` value, and each
+costs exactly the line beside it:
+
+| A `panels` like this | The log line says | The row |
+|---|---|---|
+| `[{ "title": "Review" }]` | `a declared panel is missing its 'id'; skipping the panel` | is skipped |
+| `[{ "id": 7, "title": "Review" }]` | `a declared panel has an 'id' that is not a string; skipping the panel` | is skipped |
+| `[{ "id": "Web Prod", "title": "Review" }]` | `panel 'Web Prod' has an id that would not register: names are lowercase slugs (letters, digits, hyphens) up to 64 characters; skipping the panel` | is skipped |
+| `[{ "id": "review" }]` | `panel 'review' is missing its 'title'; skipping the panel` | is skipped |
+| `[{ "id": "review", "title": "" }]` | `panel 'review' has an empty 'title'; skipping the panel` | is skipped |
+| `[{ "id": "review", "title": "Review", "on_summon": "hide" }]` | `panel 'review' has an 'on_summon' that is not 'reveal' or 'float'; skipping the panel` | is skipped |
+| `["review", { "id": "inbox", "title": "Inbox" }]` | `a declared panel is not an object; skipping the panel` | the others stand |
+| `[{ "id": "review", "title": "Review", "window": true }]` | `ignoring unknown panel key 'window'` | stands |
+| `[{ "id": "review", "title": "Review" }, { "id": "review", "title": "Again" }]` | `panel 'review' declared twice; keeping the first` | the first stands |
+
+An unknown key in a row is one line and ignored, so a later host may
+add a field without breaking this one. A `panels` that is not an array
+is one line - `ignoring the 'panels' key: it is not an array` - and the
+plugin's other keys stand. A manifest without the key declares no
+Panel, at no line.
+
 ## Settings in ctx
 
 Every dispatch carries the dispatching plugin's current settings as a
@@ -772,6 +824,82 @@ Declared commands (the manifest section above) advertise without
 running; a runtime registration from the loaded script is what
 dispatch runs. A manifest's [`menu` rows](#menu-rows) put a declared
 command on the terminal's context menu too.
+
+## Panels
+
+A Panel is the unit a user summons: a titled group of a plugin's
+sections, its panel views and its output channels, declared in the
+manifest's `panels` list or assembled by the sections themselves.
+Summoning shows that Panel alone, never a rail of other plugins'
+sections.
+
+**Membership.** A view joins a Panel by naming it, and so does a
+channel:
+
+```lua
+dropterm.panel_view('tasks', {
+  container = 'right-rail',
+  title = 'Tasks',
+  panel = 'review',
+}, function(ctx)
+  return { kind = 'panel', rows = { { text = 'ship the spec review' } } }
+end)
+local log = dropterm.output('review-log', { panel = 'review' })
+log:line('review opened')
+```
+
+The view's `panel` key and the channel's `panel` option each take a
+Panel's id, a slug; a bad value costs the call one `dropterm:` line -
+the view takes no seat, the channel answers `nil`. A view or a channel
+that names no Panel joins its own plugin's Panel, titled with the
+plugin's display name: a plugin that declares nothing has one Panel all
+the same. A Panel that sections name and no manifest declares stands
+under its id as its title. Only a view in the right rail joins a Panel:
+a view seated in a band or the tab strip is no member whatever its
+`panel` key says, and the key costs one line saying so while the seat
+stands. Two plugins that name one Panel id share one Panel, one
+palette row, and one floating window.
+
+A plugin that declares a Panel and has no member in it holds its row
+from the moment it is installed. Summoning it wakes the plugin if it
+is lazy, and the Panel shows once its sections are in.
+
+**The rows.** Every standing Panel has one row in the
+[command palette](command-palette.md) under **Plugin panels**, titled
+with the Panel's title and listed by Panel id, unbound until the user
+binds `panel/<id>` to a chord ([keybindings](keybindings.md)); the
+Keybindings editor lists the rows under the same title.
+
+**Summoning.** Picking the row, or pressing its chord, summons the
+Panel alone, and picking it again is the other way round:
+
+- `reveal` (the default): the members that stand in the rail flash
+  where they are for about a second and a half. When the rail cannot
+  show them - it is off, the user's `panel_rail_sections` list hides
+  every member, or no member has content - the Panel floats instead,
+  and nothing is written to the config.
+- `float`: the Panel pops out of the rail into a window of its own
+  inside the drop-down.
+
+Both moves are always the user's, whatever the plugin declared: a
+pop-out icon stands on any of the Panel's rail sections while the
+pointer is over it, and a dock button on the floating window's header.
+A floating Panel's row docks it back.
+
+**The floating window.** A floated Panel is a titled window inside the
+drop-down: dragged by its header, resized from its right and bottom
+edges (never under 240 by 160 px), raised by a click, opened a step
+down and left of the one before it, and never dismissed by a click
+elsewhere. Its dock button returns the sections to the rail where they
+stood. A floating Panel shows every member, whatever the section list
+hides, keeps its place across the drop-down's hide and show, and stays
+while a reload refreshes its content in place; a deleted plugin's
+sections leave it. The terminal keeps the keyboard while a Panel
+floats; only a text field inside takes it, under [panel
+fields](#panel-fields)' rule. Each Panel's size and place are
+remembered in `panels.ron` under the state directory, beside the
+bands' arrangement ([the panel containers](panel-containers.md));
+every Panel starts docked at launch.
 
 ## Output channels
 

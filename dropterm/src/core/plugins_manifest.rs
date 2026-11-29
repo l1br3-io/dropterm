@@ -4951,4 +4951,103 @@ mod tests {
             );
         }
     }
+
+    // --- the Panels' docs pins (panel-float, PF9) ---
+
+    /// The docs' example manifest, verbatim: a plugin declaring one
+    /// Panel it floats on summon.
+    const PANELS_EXAMPLE: &str = r#"{
+  "name": "Review kit",
+  "panels": [
+    { "id": "review", "title": "Review", "on_summon": "float" }
+  ]
+}"#;
+
+    /// The `### Panels` subsection of docs/plugins.md: the
+    /// manifest's, which stands before the section of the same name
+    /// that carries the behaviour.
+    fn panels_doc_section() -> String {
+        let doc = plugins_doc();
+        let rest = &doc[doc.find("### Panels\n").expect("the Panels subsection")..];
+        rest.split_once("\n##")
+            .map_or(rest, |(section, _)| section)
+            .to_owned()
+    }
+
+    #[test]
+    fn the_docs_carry_the_panels_example_verbatim() {
+        assert!(
+            plugins_doc().contains(PANELS_EXAMPLE),
+            "docs/plugins.md's Panels example must carry the spec's JSON verbatim"
+        );
+    }
+
+    #[test]
+    fn the_docs_panels_example_parses_exactly() {
+        let scan = scan_of("docs-panels-example", PANELS_EXAMPLE);
+        assert!(scan.logs.is_empty(), "at no line: {:?}", scan.logs);
+        assert_eq!(
+            scan.plugins[0].panels,
+            vec![DeclaredPanel {
+                id: "review".to_owned(),
+                title: "Review".to_owned(),
+                on_summon: SummonAct::Float,
+            }],
+            "one Panel, titled, floating on summon"
+        );
+    }
+
+    #[test]
+    fn every_key_in_the_docs_panels_table_is_one_the_scan_reads() {
+        // The key table is an author's whole vocabulary: three keys,
+        // no more, and each one the scan reads - set to a wrong type
+        // in an otherwise sound row, it costs the row its structural
+        // line, never the "unknown key" line an ignored key draws.
+        let keys: Vec<String> = doc_table(&panels_doc_section(), "| Key |")
+            .iter()
+            .map(|row| backticked(&row[0]).to_owned())
+            .collect();
+        assert_eq!(keys.len(), 3, "the keys the scan reads: {keys:?}");
+        for key in &keys {
+            let manifest = format!(
+                r#"{{ "panels": [ {{ "id": "review", "title": "Review", "{key}": [] }} ] }}"#
+            );
+            let scan = scan_of("docs-panels-key-read", &manifest);
+            assert!(
+                !scan
+                    .logs
+                    .iter()
+                    .any(|line| line.contains("ignoring unknown panel key")),
+                "the table lists '{key}' but the scan does not read it: {:?}",
+                scan.logs
+            );
+        }
+    }
+
+    #[test]
+    fn every_documented_panel_fault_costs_exactly_the_documented_line() {
+        // The log-line table is executable: each row's first cell is a
+        // real `panels` value, and scanning it costs exactly the line
+        // the middle cell quotes, leaving the rows the last cell says.
+        for row in doc_table(&panels_doc_section(), "| A `panels` like this |") {
+            let panels: serde_json::Value = serde_json::from_str(backticked(&row[0]))
+                .expect("the cell holds a JSON value for `panels`");
+            let manifest = serde_json::json!({ "panels": panels }).to_string();
+            let scan = scan_of("docs-panels-fault-lines", &manifest);
+            assert_eq!(
+                scan.logs,
+                vec![format!("p: {}", backticked(&row[1]))],
+                "the documented line for {}",
+                row[0]
+            );
+            let standing = usize::from(row[2] != "is skipped");
+            assert_eq!(
+                scan.plugins[0].panels.len(),
+                standing,
+                "the rows {} for {}",
+                row[2],
+                row[0]
+            );
+        }
+    }
 }
