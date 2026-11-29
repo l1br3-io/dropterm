@@ -6,7 +6,7 @@ use crate::core::theme_source::scheme_names;
 fn section_keys() -> Vec<ConfigKey> {
     // Across the pages, not the sections directly: the pin the
     // settings window carries is every exposed key exactly once
-    // across the twelve pages.
+    // across the eleven pages.
     SettingsPage::ALL
         .iter()
         .filter_map(|page| page_section(*page))
@@ -18,7 +18,7 @@ fn section_keys() -> Vec<ConfigKey> {
 
 #[test]
 fn the_pages_partition_every_section_exactly_once() {
-    // The pages are a view-only regrouping: the seven section
+    // The pages are a view-only regrouping: the six section
     // pages each host exactly one Section — Profiles and
     // Keybindings host none — so every Section is exactly one
     // page's and the union is Section::ALL. Pinned so regrouping
@@ -29,10 +29,6 @@ fn the_pages_partition_every_section_exactly_once() {
     );
     assert_eq!(page_section(SettingsPage::Window), Some(Section::Window));
     assert_eq!(page_section(SettingsPage::Tabs), Some(Section::Tabs));
-    assert_eq!(
-        page_section(SettingsPage::StatusBar),
-        Some(Section::StatusBar)
-    );
     assert_eq!(
         page_section(SettingsPage::Dropdown),
         Some(Section::Dropdown)
@@ -66,7 +62,7 @@ fn the_pages_partition_every_section_exactly_once() {
 
 #[test]
 fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
-    // The sidebar's headers: the eight section pages and the Side
+    // The sidebar's headers: the seven section pages and the Side
     // panel page in page order under Terminal, the two manager pages
     // under "Profiles & keys", then the plugin-declared rows' page
     // under "Plugins". The flattened list is ALL — the page
@@ -80,7 +76,6 @@ fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
                     SettingsPage::Appearance,
                     SettingsPage::Window,
                     SettingsPage::Tabs,
-                    SettingsPage::StatusBar,
                     SettingsPage::SidePanel,
                     SettingsPage::Dropdown,
                     SettingsPage::Terminal,
@@ -122,7 +117,6 @@ fn page_titles_are_the_strip_labels() {
     assert_eq!(page_title(SettingsPage::Appearance), "Appearance");
     assert_eq!(page_title(SettingsPage::Window), "Window");
     assert_eq!(page_title(SettingsPage::Tabs), "Tabs");
-    assert_eq!(page_title(SettingsPage::StatusBar), "Status bar");
     assert_eq!(page_title(SettingsPage::SidePanel), "Side panel");
     assert_eq!(page_title(SettingsPage::Dropdown), "Dropdown");
     assert_eq!(page_title(SettingsPage::Terminal), "Terminal");
@@ -188,13 +182,29 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 }
 
 #[test]
-fn the_exactly_once_count_is_62() {
-    // The rich-input rebuild (RI-1) sat the map at 63; the shell
-    // integration's kill switch (SI-1) adds its row, and the editor's
-    // departure (suggest-overlay SO-9) takes the strip's dock and the
-    // highlight back out — one planned-write variant per exposed key,
-    // each in exactly one section.
-    assert_eq!(section_keys().len(), 62);
+fn the_exactly_once_count_is_42() {
+    // One planned-write variant per exposed key, each in exactly one
+    // section: forty-two rows across the eleven pages.
+    assert_eq!(section_keys().len(), 42);
+}
+
+/// The window lists eleven pages and no Status bar page
+/// (panel-bands PB17): the old band's rows went with the bar, and the
+/// chips band answers to no key.
+#[test]
+fn the_window_lists_eleven_pages_and_no_status_bar_page() {
+    assert_eq!(SettingsPage::ALL.len(), 11, "the pages, in page order");
+    assert!(
+        !SettingsPage::ALL
+            .iter()
+            .any(|page| page_title(*page) == "Status bar"),
+        "no page is the old band's"
+    );
+    let nav: Vec<SettingsPage> = NAV_GROUPS
+        .iter()
+        .flat_map(|(_, pages)| pages.iter().copied())
+        .collect();
+    assert_eq!(nav, SettingsPage::ALL, "the nav lists those eleven");
 }
 
 #[test]
@@ -206,7 +216,6 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::WidthPercent(100),
         PlannedWrite::HAlign(HAlign::Center),
         PlannedWrite::Edge(Edge::Top),
-        PlannedWrite::TabPosition(TabPosition::Auto),
         PlannedWrite::FontName(String::new()),
         PlannedWrite::FontSize(14),
         PlannedWrite::Opacity(100),
@@ -232,8 +241,6 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::AutosuggestionsDelayMs(0),
         PlannedWrite::ImagesEnabled(true),
         PlannedWrite::ShellIntegration(true),
-        PlannedWrite::TabTitleMode(TabTitleMode::Shell),
-        PlannedWrite::TabBarMinTabs(2),
         PlannedWrite::NewTabAfterCurrent(true),
         PlannedWrite::NewTabCwd(NewTabCwd::Inherit),
         PlannedWrite::CloseConfirmationEnabled(true),
@@ -247,23 +254,6 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::ColorSchemeDark(String::new()),
         PlannedWrite::ColorSchemeLight(String::new()),
         PlannedWrite::ThemePreference(ThemePreference::System),
-        PlannedWrite::StatusBarEnabled(true),
-        PlannedWrite::TabBarBorder(true),
-        PlannedWrite::StatusBarBorder(true),
-        PlannedWrite::StatusBarActivityMark(true),
-        PlannedWrite::StatusBarShowProcess(true),
-        PlannedWrite::StatusBarShowPath(true),
-        PlannedWrite::StatusBarShowBranch(true),
-        PlannedWrite::StatusBarShowProfile(true),
-        PlannedWrite::StatusBarShowGrid(true),
-        PlannedWrite::StatusBarShowTab(true),
-        PlannedWrite::StatusBarShowZoom(true),
-        PlannedWrite::StatusBarShowClock(true),
-        PlannedWrite::StatusBarShowDuration(true),
-        PlannedWrite::StatusBarShowExitStatus(true),
-        PlannedWrite::StatusBarShowProgress(true),
-        PlannedWrite::StatusBarShowProgramStatus(true),
-        PlannedWrite::StatusBarShowScrollback(true),
     ];
     let keys = section_keys();
     assert_eq!(keys.len(), writers.len());
@@ -290,7 +280,6 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::WidthPercent, "width_percent"),
         (ConfigKey::HAlign, "h_align"),
         (ConfigKey::Edge, "edge"),
-        (ConfigKey::TabPosition, "tab_position"),
         (ConfigKey::FontName, "font_name"),
         (ConfigKey::FontSize, "font_size"),
         (ConfigKey::Opacity, "opacity"),
@@ -354,10 +343,6 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::ColorSchemeDark, "color_scheme_dark"),
         (ConfigKey::ColorSchemeLight, "color_scheme_light"),
         (ConfigKey::ThemePreference, "theme_preference"),
-        (ConfigKey::TabBarMinTabs, "tab_bar_min_tabs"),
-        (ConfigKey::TabBarBorder, "tab_bar_border"),
-        (ConfigKey::StatusBarBorder, "status_bar_border"),
-        (ConfigKey::StatusBarActivityMark, "status_bar_activity_mark"),
         (ConfigKey::OnboardingDismissed, "onboarding_dismissed"),
         (ConfigKey::GnomeExtensionAsked, "gnome_extension_asked"),
         (
@@ -420,7 +405,7 @@ fn planned_writes_clamp_the_ranged_keys_and_pass_others_through() {
     // Keys without a documented range pass through byte-identical.
     let unchanged = PlannedWrite::FontSize(999);
     assert_eq!(unchanged.clamped(), unchanged);
-    let enum_key = PlannedWrite::TabPosition(TabPosition::Bottom);
+    let enum_key = PlannedWrite::Layer(Layer::Top);
     assert_eq!(enum_key.clamped(), enum_key);
 }
 
@@ -512,38 +497,6 @@ fn command_notify_secs_rejects_garbage_and_emptiness() {
 }
 
 #[test]
-fn tab_bar_min_tabs_parses_plain_numbers() {
-    // kitty's knob, the drawer's numeric row: plain numbers land
-    // (`1` keeps the single tab's row on), whitespace trims, and the
-    // knob's band is the type's band — the delay knob's no-clamp
-    // ruling, so a negative or absurd entry rejects instead of
-    // inventing a value the user never typed.
-    assert_eq!(parse_tab_bar_min_tabs("1"), Some(1));
-    assert_eq!(parse_tab_bar_min_tabs(" 2 \n"), Some(2));
-    assert_eq!(parse_tab_bar_min_tabs("3"), Some(3));
-    assert_eq!(parse_tab_bar_min_tabs("-1"), None);
-    assert_eq!(parse_tab_bar_min_tabs("99999999"), None);
-}
-
-#[test]
-fn tab_bar_min_tabs_rejects_garbage_and_emptiness() {
-    // Nothing numeric to commit: no write at all (the draft stays
-    // for the user to fix).
-    assert_eq!(parse_tab_bar_min_tabs(""), None);
-    assert_eq!(parse_tab_bar_min_tabs("   "), None);
-    assert_eq!(parse_tab_bar_min_tabs("2 tabs"), None);
-    assert_eq!(parse_tab_bar_min_tabs("1e2"), None);
-}
-
-#[test]
-fn a_submitted_tab_bar_min_tabs_entry_commits_its_number() {
-    assert_eq!(
-        submit_write(TextField::TabBarMinTabs, "1"),
-        Some(PlannedWrite::TabBarMinTabs(1))
-    );
-}
-
-#[test]
 fn scrollback_text_clamps_above_u32_range() {
     assert_eq!(parse_scrollback("99999999999999999999"), Some(u32::MAX));
 }
@@ -607,25 +560,12 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         ConfigKey::WidthPercent,
         ConfigKey::HAlign,
         ConfigKey::Edge,
-        ConfigKey::TabPosition,
         ConfigKey::FontName,
         ConfigKey::FontSize,
         ConfigKey::Opacity,
         ConfigKey::ColorSchemeDark,
         ConfigKey::ColorSchemeLight,
         ConfigKey::ThemePreference,
-        ConfigKey::StatusBarEnabled,
-        ConfigKey::TabBarBorder,
-        ConfigKey::StatusBarBorder,
-        ConfigKey::StatusBarShowProcess,
-        ConfigKey::StatusBarShowPath,
-        ConfigKey::StatusBarShowBranch,
-        ConfigKey::StatusBarShowProfile,
-        ConfigKey::StatusBarShowGrid,
-        ConfigKey::StatusBarShowTab,
-        ConfigKey::StatusBarShowZoom,
-        ConfigKey::StatusBarShowClock,
-        ConfigKey::StatusBarShowDuration,
         // The panel-respect flip rezones a shown surface live (the
         // `Rezone` intent); a hidden surface applies at its next show.
         ConfigKey::RespectPanel,
@@ -688,7 +628,6 @@ fn dropdown_selections_round_trip_through_their_options() {
     for key in [
         ConfigKey::HAlign,
         ConfigKey::Edge,
-        ConfigKey::TabPosition,
         ConfigKey::Layer,
         ConfigKey::KeyboardMode,
         ConfigKey::ColorSchemeDark,
@@ -716,7 +655,6 @@ fn dropdown_picks_out_of_range_reject_instead_of_panicking() {
     for key in [
         ConfigKey::HAlign,
         ConfigKey::Edge,
-        ConfigKey::TabPosition,
         ConfigKey::Layer,
         ConfigKey::KeyboardMode,
         ConfigKey::ColorSchemeDark,
@@ -1044,152 +982,6 @@ fn the_dropdown_card_hosts_the_dropdown_mechanics() {
 }
 
 #[test]
-fn the_status_bar_card_hosts_the_master_toggle_border_activity_mark_and_thirteen_show_rows() {
-    // status-segments Task 3 + bar-borders BB-3 + status-scrolled
-    // Task 2 + status-activity Task 4 + status-exit Task 6 +
-    // osc94-progress Task 4 + osc7501-status Task 4: the Status bar
-    // card grows to sixteen rows, in band order — the master toggle,
-    // the border toggle, the missed-activity halo, then one
-    // "Show …" row per segment — each under its exact file spelling,
-    // each flipping through the single planned-write path, all Live.
-    assert_eq!(
-        page_section(SettingsPage::StatusBar),
-        Some(Section::StatusBar),
-        "the Status bar page hosts its section outright"
-    );
-    assert_eq!(
-        Section::StatusBar.keys(),
-        &[
-            ConfigKey::StatusBarEnabled,
-            ConfigKey::StatusBarBorder,
-            ConfigKey::StatusBarActivityMark,
-            ConfigKey::StatusBarShowProcess,
-            ConfigKey::StatusBarShowPath,
-            ConfigKey::StatusBarShowBranch,
-            ConfigKey::StatusBarShowProfile,
-            ConfigKey::StatusBarShowGrid,
-            ConfigKey::StatusBarShowTab,
-            ConfigKey::StatusBarShowZoom,
-            ConfigKey::StatusBarShowClock,
-            ConfigKey::StatusBarShowDuration,
-            ConfigKey::StatusBarShowExitStatus,
-            ConfigKey::StatusBarShowProgress,
-            ConfigKey::StatusBarShowProgramStatus,
-            ConfigKey::StatusBarShowScrollback,
-        ]
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowProgress.key_name(),
-        "status_bar_show_progress"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowProgress.label(),
-        "Show the progress chip"
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowProgress, false),
-        Some(PlannedWrite::StatusBarShowProgress(false))
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowProgramStatus.key_name(),
-        "status_bar_show_program_status"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowProgramStatus.label(),
-        "Show the program status"
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowProgramStatus, false),
-        Some(PlannedWrite::StatusBarShowProgramStatus(false))
-    );
-    assert_eq!(ConfigKey::StatusBarEnabled.key_name(), "status_bar_enabled");
-    assert_eq!(
-        ConfigKey::StatusBarBorder.label(),
-        "Show the status band border"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarActivityMark.label(),
-        "Show the missed-activity halo"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowProcess.key_name(),
-        "status_bar_show_process"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowPath.key_name(),
-        "status_bar_show_path"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowBranch.key_name(),
-        "status_bar_show_branch"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowProfile.key_name(),
-        "status_bar_show_profile"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowGrid.key_name(),
-        "status_bar_show_grid"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowTab.key_name(),
-        "status_bar_show_tab"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowZoom.key_name(),
-        "status_bar_show_zoom"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowClock.key_name(),
-        "status_bar_show_clock"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowDuration.key_name(),
-        "status_bar_show_duration"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowDuration.label(),
-        "Show the command duration"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowExitStatus.key_name(),
-        "status_bar_show_exit_status"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowExitStatus.label(),
-        "Show the exit status"
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowExitStatus, false),
-        Some(PlannedWrite::StatusBarShowExitStatus(false))
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowScrollback.key_name(),
-        "status_bar_show_scrollback"
-    );
-    assert_eq!(
-        ConfigKey::StatusBarShowScrollback.label(),
-        "Show the scrolled-back lines"
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowBranch, false),
-        Some(PlannedWrite::StatusBarShowBranch(false))
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowBranch, true),
-        Some(PlannedWrite::StatusBarShowBranch(true))
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowDuration, false),
-        Some(PlannedWrite::StatusBarShowDuration(false))
-    );
-    assert_eq!(
-        toggle_write(ConfigKey::StatusBarShowScrollback, false),
-        Some(PlannedWrite::StatusBarShowScrollback(false))
-    );
-}
-
-#[test]
 fn close_confirmation_joins_the_tabs_card() {
     // Close-confirm criterion 1's toggle home: the "Confirm
     // closing a tab with a running process" row sits in the Tabs
@@ -1454,8 +1246,6 @@ fn theme_preference_selection_mirrors_the_config_value() {
     );
 }
 
-// --- the Geometry tab-position dropdown ---
-
 #[test]
 fn the_window_card_carries_the_geometry_four() {
     // The Window card: the four keys describing the window's
@@ -1472,183 +1262,30 @@ fn the_window_card_carries_the_geometry_four() {
     );
 }
 
-#[test]
-fn tab_position_options_are_exactly_follow_edge_top_bottom() {
-    // Follow edge first, so the default config's selection is
-    // index 0 (the Follow system pattern).
-    assert_eq!(
-        TAB_POSITION_OPTIONS,
-        &[
-            (TabPosition::Auto, "Follow edge"),
-            (TabPosition::Top, "Top"),
-            (TabPosition::Bottom, "Bottom"),
-        ]
-    );
-}
+// --- the Tabs card ---
 
+/// The Tabs card after the strip's rows left it (panel-bands PB17):
+/// new-tab placement and its default directory, close confirmation,
+/// and session persistence. The band's own rules took the strip's
+/// four.
 #[test]
-fn tab_position_picks_round_trip_and_out_of_range_rejects() {
-    // A pick commits exactly its variant — the control can never
-    // invent a value; indices past the table (including exactly
-    // len) reject instead of panicking.
-    assert_eq!(
-        dropdown_write(ConfigKey::TabPosition, 0, &[]),
-        Some(PlannedWrite::TabPosition(TabPosition::Auto))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabPosition, 1, &[]),
-        Some(PlannedWrite::TabPosition(TabPosition::Top))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabPosition, 2, &[]),
-        Some(PlannedWrite::TabPosition(TabPosition::Bottom))
-    );
-    assert_eq!(dropdown_write(ConfigKey::TabPosition, 3, &[]), None);
-    assert_eq!(dropdown_write(ConfigKey::TabPosition, 99, &[]), None);
-}
-
-#[test]
-fn tab_position_selection_mirrors_the_config_value() {
-    // Default config → Auto → Some(0); every committed variant
-    // re-selects its own position.
-    let mut config = DropTermConfig::default();
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabPosition, &config, &[]),
-        Some(0)
-    );
-    config.tab_position = TabPosition::Top;
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabPosition, &config, &[]),
-        Some(1)
-    );
-    config.tab_position = TabPosition::Bottom;
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabPosition, &config, &[]),
-        Some(2)
-    );
-}
-
-// --- the Behavior tab-titles dropdown ---
-
-#[test]
-fn the_tabs_card_groups_the_tab_strip_keys() {
-    // The Tabs card: everything about the tab strip on one card —
-    // position, titles, the row floor (kitty's `tab_bar_min_tabs`),
-    // the strip's border (bar-borders BB-3), new-tab placement and
-    // its default directory (default-spawn DS-1), close
-    // confirmation, and session persistence (restoring *tabs*). The
-    // title mode's flip applies live through the retitle loop.
+fn the_tabs_card_lists_its_four_surviving_keys() {
     assert_eq!(
         Section::Tabs.keys(),
         &[
-            ConfigKey::TabPosition,
-            ConfigKey::TabTitleMode,
-            ConfigKey::TabBarMinTabs,
-            ConfigKey::TabBarBorder,
             ConfigKey::NewTabAfterCurrent,
             ConfigKey::NewTabCwd,
             ConfigKey::CloseConfirmationEnabled,
             ConfigKey::SessionPersistenceEnabled,
         ]
     );
-    assert_eq!(ConfigKey::TabPosition.label(), "Tab bar position");
-    assert_eq!(ConfigKey::TabTitleMode.label(), "Tab titles");
-    assert_eq!(
-        ConfigKey::TabBarMinTabs.label(),
-        "Minimum tabs before tab rows"
-    );
-    assert_eq!(ConfigKey::TabBarBorder.label(), "Show the tab bar border");
     assert_eq!(
         ConfigKey::NewTabAfterCurrent.label(),
         "New tabs after current tab"
     );
-    assert_eq!(ConfigKey::TabTitleMode.key_name(), "tab_title_mode");
-    assert_eq!(apply_timing(ConfigKey::TabTitleMode), ApplyTiming::Live);
     assert_eq!(
         toggle_write(ConfigKey::NewTabAfterCurrent, false),
         Some(PlannedWrite::NewTabAfterCurrent(false))
-    );
-}
-
-#[test]
-fn tab_title_mode_options_are_exactly_the_six_modes() {
-    // Shell title first, so the default config's selection is
-    // index 0 (the Follow system pattern).
-    assert_eq!(
-        TAB_TITLE_MODE_OPTIONS,
-        &[
-            (TabTitleMode::Shell, "Shell title"),
-            (TabTitleMode::AbbreviatedPath, "Abbreviated path"),
-            (TabTitleMode::LastSegment, "Last segment"),
-            (TabTitleMode::Numbered, "Terminal number"),
-            (TabTitleMode::Profile, "Profile name"),
-            (TabTitleMode::Script, "Script provider"),
-        ]
-    );
-}
-
-#[test]
-fn tab_title_mode_picks_round_trip_and_out_of_range_rejects() {
-    // A pick commits exactly its variant — the control can never
-    // invent a value; indices past the table (including exactly
-    // len) reject instead of panicking.
-    assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 0, &[]),
-        Some(PlannedWrite::TabTitleMode(TabTitleMode::Shell))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 1, &[]),
-        Some(PlannedWrite::TabTitleMode(TabTitleMode::AbbreviatedPath))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 2, &[]),
-        Some(PlannedWrite::TabTitleMode(TabTitleMode::LastSegment))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 3, &[]),
-        Some(PlannedWrite::TabTitleMode(TabTitleMode::Numbered))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 4, &[]),
-        Some(PlannedWrite::TabTitleMode(TabTitleMode::Profile))
-    );
-    assert_eq!(
-        dropdown_write(ConfigKey::TabTitleMode, 5, &[]),
-        Some(PlannedWrite::TabTitleMode(TabTitleMode::Script))
-    );
-    assert_eq!(dropdown_write(ConfigKey::TabTitleMode, 6, &[]), None);
-    assert_eq!(dropdown_write(ConfigKey::TabTitleMode, 99, &[]), None);
-    // The write targets exactly its own key, nothing else.
-    assert_eq!(
-        PlannedWrite::TabTitleMode(TabTitleMode::Numbered).key(),
-        ConfigKey::TabTitleMode
-    );
-}
-
-#[test]
-fn tab_title_mode_selection_mirrors_the_config_value() {
-    // Default config → Shell → Some(0); every committed variant
-    // re-selects its own position, so the dropdown opens on the
-    // file's current value.
-    let mut config = DropTermConfig::default();
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
-        Some(0)
-    );
-    config.tab_title_mode = TabTitleMode::AbbreviatedPath;
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
-        Some(1)
-    );
-    config.tab_title_mode = TabTitleMode::LastSegment;
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
-        Some(2)
-    );
-    config.tab_title_mode = TabTitleMode::Numbered;
-    assert_eq!(
-        dropdown_selected(ConfigKey::TabTitleMode, &config, &[]),
-        Some(3)
     );
 }
 
@@ -3213,8 +2850,8 @@ fn apply_live_leaves_every_other_key_to_the_echo() {
     let before = DropTermConfig::default();
     let mut config = before.clone();
     assert!(
-        !PlannedWrite::StatusBarEnabled(false).apply_live(&mut config),
-        "the status band's gate is no rail key"
+        !PlannedWrite::NewTabAfterCurrent(false).apply_live(&mut config),
+        "a tabs row is no rail key"
     );
     assert_eq!(config, before, "the running config is untouched");
 }

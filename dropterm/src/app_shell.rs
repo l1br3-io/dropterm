@@ -12280,26 +12280,30 @@ mod tests {
     }
 
     /// The nav's page hooks (settings-window SW5): lowercase,
-    /// hyphenated — the static forms the debug-bounds lookups take.
-    const NAV_PAGE_HOOKS: [&str; 10] = [
+    /// hyphenated — the static forms the debug-bounds lookups take,
+    /// one per page in page order.
+    const NAV_PAGE_HOOKS: [&str; 11] = [
         "settings-nav-appearance",
         "settings-nav-window",
         "settings-nav-tabs",
-        "settings-nav-status-bar",
         "settings-nav-side-panel",
         "settings-nav-dropdown",
         "settings-nav-terminal",
+        "settings-nav-auto-complete",
         "settings-nav-advanced",
         "settings-nav-profiles",
         "settings-nav-keybindings",
+        "settings-nav-plugins",
     ];
 
     #[gpui::test]
-    fn the_window_lists_nine_pages_under_two_headers(cx: &mut gpui::TestAppContext) {
-        // The Obsidian shape's nav (settings-window SW5): nine page
-        // rows under two headers, the open page marked. Every hook
-        // resolves to real bounds in the settings window's own frame
-        // — the render proof the headless tests can actually take.
+    fn the_window_lists_eleven_pages_under_three_headers(cx: &mut gpui::TestAppContext) {
+        // The Obsidian shape's nav (settings-window SW5): eleven page
+        // rows under three headers, the open page marked, and no
+        // Status bar row (panel-bands PB17: the chips band answers to
+        // no key). Every hook resolves to real bounds in the settings
+        // window's own frame — the render proof the headless tests
+        // can actually take.
         let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
         cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
         cx.update(|_window, cx| shell.update(cx, Shell::pump));
@@ -12319,9 +12323,14 @@ mod tests {
                 "{hook} rendered no row"
             );
         }
+        assert!(
+            settings.debug_bounds("settings-nav-status-bar").is_none(),
+            "the old band's page renders no row"
+        );
         for header in [
             "settings-nav-header-terminal",
             "settings-nav-header-profiles-keys",
+            "settings-nav-header-plugins",
         ] {
             assert!(
                 settings.debug_bounds(header).is_some(),

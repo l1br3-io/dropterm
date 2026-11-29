@@ -30,10 +30,9 @@ use dropterm::core::profile::Profile;
 use dropterm::core::settings::{
     self, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX, FONT_SIZE_MIN, H_ALIGN_OPTIONS,
     INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS, NAV_GROUPS, NEW_TAB_CWD_OPTIONS,
-    ProfileField, SearchRow, SettingsBuffer, SettingsPage, TAB_POSITION_OPTIONS,
-    TAB_TITLE_MODE_OPTIONS, THEME_PREFERENCE_OPTIONS, TextField, blur_decision,
-    command_search_rows, drawer_description, dropdown_selected, etc_shells_content, page_section,
-    page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
+    ProfileField, SearchRow, SettingsBuffer, SettingsPage, THEME_PREFERENCE_OPTIONS, TextField,
+    blur_decision, command_search_rows, drawer_description, dropdown_selected, etc_shells_content,
+    page_section, page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
     shell_dropdown_selected, shell_label, shell_picker_options, toggle_write,
 };
 use gpui::prelude::*;
@@ -91,8 +90,6 @@ pub(crate) enum ControlKind {
 const DROPDOWN_KEYS: &[ConfigKey] = &[
     ConfigKey::HAlign,
     ConfigKey::Edge,
-    ConfigKey::TabPosition,
-    ConfigKey::TabTitleMode,
     ConfigKey::NewTabCwd,
     ConfigKey::Layer,
     ConfigKey::KeyboardMode,
@@ -113,8 +110,6 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::FontSize => ControlKind::Slider,
         ConfigKey::HAlign
         | ConfigKey::Edge
-        | ConfigKey::TabPosition
-        | ConfigKey::TabTitleMode
         | ConfigKey::NewTabCwd
         | ConfigKey::Layer
         | ConfigKey::KeyboardMode
@@ -124,8 +119,7 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::DefaultCwd
         | ConfigKey::ScrollbackLines
         | ConfigKey::CommandFinishNotificationAfterSecs
-        | ConfigKey::AutosuggestionsDelayMs
-        | ConfigKey::TabBarMinTabs => ControlKind::Text,
+        | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
         // exactly the toggle set.
@@ -139,14 +133,6 @@ fn dropdown_options(key: ConfigKey) -> Vec<SharedString> {
     let labels: Vec<&str> = match key {
         ConfigKey::HAlign => H_ALIGN_OPTIONS.iter().map(|(_, label)| *label).collect(),
         ConfigKey::Edge => EDGE_OPTIONS.iter().map(|(_, label)| *label).collect(),
-        ConfigKey::TabPosition => TAB_POSITION_OPTIONS
-            .iter()
-            .map(|(_, label)| *label)
-            .collect(),
-        ConfigKey::TabTitleMode => TAB_TITLE_MODE_OPTIONS
-            .iter()
-            .map(|(_, label)| *label)
-            .collect(),
         ConfigKey::NewTabCwd => NEW_TAB_CWD_OPTIONS
             .iter()
             .map(|(_, label)| *label)
@@ -326,7 +312,6 @@ fn page_word(page: dropterm::core::settings::SettingsPage) -> &'static str {
         SettingsPage::Appearance => "appearance",
         SettingsPage::Window => "window",
         SettingsPage::Tabs => "tabs",
-        SettingsPage::StatusBar => "status-bar",
         SettingsPage::Dropdown => "dropdown",
         SettingsPage::Terminal => "terminal",
         SettingsPage::AutoComplete => "auto-complete",
@@ -516,7 +501,6 @@ impl SettingsWindow {
             TextField::ScrollbackLines,
             TextField::CommandFinishNotificationAfterSecs,
             TextField::AutosuggestionsDelayMs,
-            TextField::TabBarMinTabs,
             TextField::DefaultCwd,
         ] {
             let seeded = SettingsBuffer::default().text(field, config);
@@ -1916,23 +1900,6 @@ fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
         ConfigKey::NewTabAfterCurrent => config.new_tab_after_current,
         ConfigKey::CloseConfirmationEnabled => config.close_confirmation_enabled,
         ConfigKey::RespectPanel => config.respect_panel,
-        ConfigKey::StatusBarEnabled => config.status_bar_enabled,
-        ConfigKey::TabBarBorder => config.tab_bar_border,
-        ConfigKey::StatusBarBorder => config.status_bar_border,
-        ConfigKey::StatusBarActivityMark => config.status_bar_activity_mark,
-        ConfigKey::StatusBarShowProcess => config.status_bar_show_process,
-        ConfigKey::StatusBarShowPath => config.status_bar_show_path,
-        ConfigKey::StatusBarShowBranch => config.status_bar_show_branch,
-        ConfigKey::StatusBarShowProfile => config.status_bar_show_profile,
-        ConfigKey::StatusBarShowGrid => config.status_bar_show_grid,
-        ConfigKey::StatusBarShowTab => config.status_bar_show_tab,
-        ConfigKey::StatusBarShowZoom => config.status_bar_show_zoom,
-        ConfigKey::StatusBarShowClock => config.status_bar_show_clock,
-        ConfigKey::StatusBarShowDuration => config.status_bar_show_duration,
-        ConfigKey::StatusBarShowExitStatus => config.status_bar_show_exit_status,
-        ConfigKey::StatusBarShowProgress => config.status_bar_show_progress,
-        ConfigKey::StatusBarShowProgramStatus => config.status_bar_show_program_status,
-        ConfigKey::StatusBarShowScrollback => config.status_bar_show_scrollback,
         _ => false,
     }
 }
@@ -1948,7 +1915,6 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
             TextField::CommandFinishNotificationAfterSecs
         }
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
-        ConfigKey::TabBarMinTabs => TextField::TabBarMinTabs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
         _ => return None,
     };
@@ -3134,7 +3100,7 @@ impl Render for SettingsWindow {
 
 impl SettingsWindow {
     /// The nav column's slug for a page — the test hook's suffix,
-    /// lowercase and hyphenated ("Status bar" reads `status-bar`).
+    /// lowercase and hyphenated ("Side panel" reads `side-panel`).
     fn page_slug(page: SettingsPage) -> String {
         page_title(page).to_lowercase().replace(' ', "-")
     }
@@ -3408,7 +3374,7 @@ mod tests {
     }
 
     /// The dispatch's classes spot-pinned: the pickers and the shell
-    /// control, the four sliders, the nine dropdowns, the seven texts,
+    /// control, the four sliders, the seven dropdowns, the five texts,
     /// and one toggle representative — the full partition is the
     /// section-map tests' own exactly-once pin, and the dropdown
     /// set's own partition is `every_dropdown_key_has_a_built_state`.
@@ -3437,16 +3403,11 @@ mod tests {
             ConfigKey::ScrollbackLines,
             ConfigKey::CommandFinishNotificationAfterSecs,
             ConfigKey::AutosuggestionsDelayMs,
-            ConfigKey::TabBarMinTabs,
         ] {
             assert_eq!(control_kind(key), ControlKind::Text);
         }
         assert_eq!(
             control_kind(ConfigKey::HideOnFocusLoss),
-            ControlKind::Toggle
-        );
-        assert_eq!(
-            control_kind(ConfigKey::StatusBarShowClock),
             ControlKind::Toggle
         );
     }

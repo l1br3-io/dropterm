@@ -11,21 +11,21 @@ Four ways in:
 - press `Ctrl+Shift+I` while the terminal has keyboard focus,
 - pick "Settings…" in the terminal's context menu,
 - click the gear button at the right end of the tab strip,
-- pick a `Settings: …` row in the command palette (twelve, one per page, [command palette](command-palette.md)).
+- pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)).
 
 Every trigger opens exactly one window at the requested page (Appearance when none is named) and hides the drop-down in both `hide_on_focus_loss` modes - unless `settings_coexist` is on, which skips the hide. A trigger while the window is open switches the page and asks for focus instead of opening a second window. Summoning the terminal while the window is open - the summon key, the tray toggle, any forwarded verb - closes the window first and queues no return: the show that closed it is the show. With `settings_coexist` on the summon closes nothing: both windows stand together.
 
 ## The sidebar
 
-The window's left column lists twelve pages under three headers, the open page marked:
+The window's left column lists eleven pages under three headers, the open page marked:
 
 | Header | Pages |
 |---|---|
-| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (tab bar position, tab titles, the minimum tab count, new-tab placement and directory, close confirmation, session persistence), Status bar (the master toggle plus one row per segment, [configuration](configuration.md#status-bar)), Side panel (the side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
+| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (new-tab placement and directory, close confirmation, session persistence), Side panel (the side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
 | **Profiles & keys** | Profiles (the profile manager - its own section below), Keybindings (the shortcut editor - its own section below). |
 | **Plugins** | Plugins (the plugin manager - its own section below). |
 
-Every exposed control appears exactly once across the twelve pages - none lost, none duplicated. A section page renders its title over one bordered group of its rows; nothing folds away.
+Every exposed control appears exactly once across the eleven pages - none lost, none duplicated. A section page renders its title over one bordered group of its rows; nothing folds away.
 
 Clicking a page swaps the content pane and writes nothing - navigation, never a write path. An in-flight draft elsewhere survives the turn (start typing in a field, flip pages, flip back - the text is still there); the one exception is leaving Profiles, which clears its draft and any armed delete, so a reopened Profiles page starts from the config.
 
@@ -149,11 +149,6 @@ Each control states next to it when its edit applies. With the terminal hidden w
 | Field | Applies |
 |---|---|
 | `height_percent`, `width_percent`, `h_align`, `edge` | live - reshapes the surface in place, seen on return (deferred mid-drag and mid-slide) |
-| `tab_position` | live - pure relayout, no reshape |
-| `status_bar_enabled` | live - the band joins or leaves the column and the terminal's pinned height follows the same frame |
-| `status_bar_show_*` segments | live - the hidden segment vanishes from the next render and its inputs stop being gathered |
-| `tab_bar_border`, `status_bar_border` | live - the bar's hairline appears or vanishes on the next render, nothing resizes |
-| `tab_title_mode` | live - every un-renamed tab re-titles immediately |
 | `panel_rail_enabled` | live - the rail stands or leaves on the next frame; a press in the window or the palette lands at once |
 | `panel_rail_sections` | live - the rail lays its sections in the new order on the next frame; a press in the window lands at once |
 | `font_name`, `font_size`, `opacity`, `color_scheme_dark`, `color_scheme_light`, `theme_preference` | live, applied to the running tabs at once. `font_size` and the scheme pair apply to every tab whose profile does not override that field |
