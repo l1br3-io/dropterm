@@ -274,6 +274,10 @@ pub enum ConfigKey {
     /// The side panel's section list (rail-settings spec): the Side
     /// panel page's rows write it, one whole list per press.
     PanelRailSections,
+    /// The left side panel's gate (left-rail spec): the Side panel
+    /// page's second switch writes it, and the left rail stands or
+    /// leaves on the next frame.
+    LeftRailEnabled,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -621,6 +625,7 @@ impl ConfigKey {
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
+            ConfigKey::LeftRailEnabled => "left_rail_enabled",
         }
     }
 }
@@ -708,6 +713,9 @@ pub enum PlannedWrite {
     /// The side panel's section list write (rail-settings spec): the
     /// whole list, the ticked rows in page order.
     PanelRailSections(Vec<String>),
+    /// The left side panel's gate write (left-rail spec): the left
+    /// rail stands or leaves on the next frame.
+    LeftRailEnabled(bool),
 }
 
 impl PlannedWrite {
@@ -771,6 +779,7 @@ impl PlannedWrite {
             }
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
             PlannedWrite::PanelRailSections(_) => ConfigKey::PanelRailSections,
+            PlannedWrite::LeftRailEnabled(_) => ConfigKey::LeftRailEnabled,
         }
     }
 
@@ -809,6 +818,10 @@ impl PlannedWrite {
             }
             PlannedWrite::PanelRailSections(value) => {
                 config.panel_rail_sections = Some(value.clone());
+                true
+            }
+            PlannedWrite::LeftRailEnabled(value) => {
+                config.left_rail_enabled = *value;
                 true
             }
             _ => false,
@@ -918,6 +931,7 @@ impl PlannedWrite {
             PlannedWrite::PanelRailSections(value) => {
                 section.panel_rail_sections = Some(value.clone());
             }
+            PlannedWrite::LeftRailEnabled(value) => section.left_rail_enabled = *value,
         }
         store::save_atomic(&path, &section)
     }
@@ -1164,9 +1178,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::RespectPanel
         // The side panel's keys (rail-settings spec): the rail stands
         // or leaves, or lays its sections in a new order, on the next
-        // frame.
+        // frame. The left side panel's gate rides the same frame
+        // (left-rail spec).
         | ConfigKey::PanelRailEnabled
         | ConfigKey::PanelRailSections
+        | ConfigKey::LeftRailEnabled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -2678,6 +2694,7 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
         ConfigKey::PanelRailEnabled => Some(PlannedWrite::PanelRailEnabled(checked)),
+        ConfigKey::LeftRailEnabled => Some(PlannedWrite::LeftRailEnabled(checked)),
         _ => None,
     }
 }
@@ -2742,6 +2759,7 @@ impl ConfigKey {
             ConfigKey::ThemePreference => "Application theme",
             ConfigKey::PanelRailEnabled => "Show the side panel",
             ConfigKey::PanelRailSections => "Side panel sections",
+            ConfigKey::LeftRailEnabled => "Show the left side panel",
         }
     }
 }

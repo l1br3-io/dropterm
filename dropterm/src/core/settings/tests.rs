@@ -125,10 +125,11 @@ fn page_titles_are_the_strip_labels() {
     assert_eq!(page_title(SettingsPage::Keybindings), "Keybindings");
 }
 
-/// The Side panel page (rail-settings spec) carries a switch and a
-/// list that are no section card's keys: it hosts no `Section`, and
-/// no `Section` lists either of its keys, so its arrival leaves the
-/// section partition (the exactly-once pins below) untouched.
+/// The Side panel page (rail-settings spec, left-rail spec) carries
+/// two switches and two lists that are no section card's keys: it
+/// hosts no `Section`, and no `Section` lists any of its keys, so
+/// their arrival leaves the section partition (the exactly-once pins
+/// below) untouched.
 #[test]
 fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
     assert_eq!(page_section(SettingsPage::SidePanel), None);
@@ -138,9 +139,11 @@ fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
             .flat_map(|section| section.keys())
             .any(|key| matches!(
                 key,
-                ConfigKey::PanelRailEnabled | ConfigKey::PanelRailSections
+                ConfigKey::PanelRailEnabled
+                    | ConfigKey::PanelRailSections
+                    | ConfigKey::LeftRailEnabled
             )),
-        "the rail's two keys sit outside the section map, like `onboarding_dismissed`"
+        "the rails' keys sit outside the section map, like `onboarding_dismissed`"
     );
 }
 
@@ -351,6 +354,7 @@ fn key_names_match_the_config_file_fields() {
         ),
         (ConfigKey::PanelRailEnabled, "panel_rail_enabled"),
         (ConfigKey::PanelRailSections, "panel_rail_sections"),
+        (ConfigKey::LeftRailEnabled, "left_rail_enabled"),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -579,6 +583,9 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // The rail's section list (rail-settings spec): the rail lays
         // its sections in the new order on the next frame.
         ConfigKey::PanelRailSections,
+        // The left rail's gate (left-rail spec): the left rail stands
+        // or leaves on the next frame, behind its own key.
+        ConfigKey::LeftRailEnabled,
     ] {
         assert_eq!(apply_timing(key), ApplyTiming::Live, "{key:?}");
     }
@@ -1056,6 +1063,63 @@ fn the_rail_list_s_key_is_no_toggle_and_reads_as_the_page_s_list() {
         PlannedWrite::PanelRailSections(Vec::new()).key(),
         ConfigKey::PanelRailSections
     );
+}
+
+/// The left side panel's switch (left-rail spec), the right's shape.
+/// `toggle_write` falls through to `None` for a key it does not name,
+/// so its arm is pinned: the switch would write nothing without it.
+#[test]
+fn the_left_rail_gate_s_switch_plans_its_write_under_its_own_spelling() {
+    assert_eq!(ConfigKey::LeftRailEnabled.key_name(), "left_rail_enabled");
+    assert_eq!(
+        ConfigKey::LeftRailEnabled.label(),
+        "Show the left side panel"
+    );
+    assert_eq!(apply_timing(ConfigKey::LeftRailEnabled), ApplyTiming::Live);
+    assert_eq!(
+        toggle_write(ConfigKey::LeftRailEnabled, true),
+        Some(PlannedWrite::LeftRailEnabled(true))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::LeftRailEnabled, false),
+        Some(PlannedWrite::LeftRailEnabled(false))
+    );
+    assert_eq!(
+        PlannedWrite::LeftRailEnabled(true).key(),
+        ConfigKey::LeftRailEnabled
+    );
+}
+
+/// The at-once step for the left rail's gate (left-rail spec, RT2's
+/// shape): the planned value lands on the running config, and the
+/// write answers `true`. `apply_live` answers `false` for every other
+/// key, as the pin above it holds.
+#[test]
+fn apply_live_lands_the_left_rail_gate_on_a_running_config() {
+    let mut config = DropTermConfig::default();
+    assert!(!config.left_rail_enabled, "the gate starts off");
+    assert!(
+        PlannedWrite::LeftRailEnabled(true).apply_live(&mut config),
+        "the left rail's gate is a rail key"
+    );
+    assert!(config.left_rail_enabled, "the planned value landed");
+}
+
+/// The left rail gate's write lands under its own field and keeps the
+/// rest of the section file as the file had it (left-rail spec): one
+/// switch press must never read as a reset of anything else.
+#[test]
+fn a_left_rail_gate_write_persists_its_key_and_keeps_the_rest() {
+    let dir = TempDir::new("left-rail-gate-write");
+    std::fs::write(dir.join("config.ron"), "(height_percent: 70)").expect("seed section");
+
+    PlannedWrite::LeftRailEnabled(true)
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the left rail gate");
+
+    let loaded = DropTermConfig::load_from(&dir.0);
+    assert!(loaded.left_rail_enabled, "the gate lands");
+    assert_eq!(loaded.height_percent, 70, "the file's own value is kept");
 }
 
 // --- the new-tab-directory dropdown (default-spawn DS-1) ---

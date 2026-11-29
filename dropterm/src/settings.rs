@@ -1694,10 +1694,11 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// The Side panel page (rail-settings spec): the rail's switch in
-    /// one bordered card, and under it the rail's sections, one row
-    /// each. The page holds no state; it reads the shell on every
-    /// frame, like every other page.
+    /// The Side panel page (rail-settings spec, left-rail spec): the
+    /// right rail's switch in one bordered card and under it the
+    /// right rail's sections, one row each; then the left rail's own
+    /// pair below, its switch first. The page holds no state; it reads
+    /// the shell on every frame, like every other page.
     fn side_panel_page(
         &self,
         config: &DropTermConfig,
@@ -1717,6 +1718,14 @@ impl SettingsWindow {
                 )),
             )
             .child(rail_sections(&self.shell, &rows, cx))
+            .child(
+                side_panel_card(cx, "settings-left-rail-switch").child(self.control_row(
+                    ConfigKey::LeftRailEnabled,
+                    config,
+                    window,
+                    cx,
+                )),
+            )
             .into_any_element()
     }
 }
@@ -1889,6 +1898,7 @@ fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
     match key {
         ConfigKey::HideOnFocusLoss => config.hide_on_focus_loss,
         ConfigKey::PanelRailEnabled => config.panel_rail_enabled,
+        ConfigKey::LeftRailEnabled => config.left_rail_enabled,
         ConfigKey::SettingsCoexist => config.settings_coexist,
         ConfigKey::SessionPersistenceEnabled => config.session_persistence_enabled,
         ConfigKey::SlideAnimationEnabled => config.slide_animation_enabled,
@@ -3599,6 +3609,25 @@ mod tests {
             ConfigKey::PanelRailEnabled,
             &DropTermConfig::default()
         ));
+    }
+
+    /// The gate the left side panel's switch reads (left-rail spec),
+    /// the same table's arm: a key it does not name reads off forever.
+    #[test]
+    fn toggle_state_reads_the_left_rail_gate_both_ways() {
+        let on = DropTermConfig {
+            left_rail_enabled: true,
+            ..DropTermConfig::default()
+        };
+        assert!(toggle_state(ConfigKey::LeftRailEnabled, &on));
+        assert!(!toggle_state(
+            ConfigKey::LeftRailEnabled,
+            &DropTermConfig::default()
+        ));
+        assert!(
+            !toggle_state(ConfigKey::PanelRailEnabled, &on),
+            "and the right rail's switch reads its own gate, not the left's"
+        );
     }
 
     /// The Side panel page's class word (rail-settings spec), the
