@@ -261,11 +261,15 @@ pub(crate) struct TerminalPane {
     /// at a time; the fire drives one update and re-syncs against
     /// then-current truth.
     reveal_armed: bool,
-    /// The focus/activation subscriptions, wired on the first render
-    /// (they need a window): the engine's `set_focused` rides real
-    /// focus changes, so the ghost and the menu dismiss on focus
-    /// loss and the caret state tracks the keyboard.
-    focus_wiring: Option<[gpui::Subscription; 3]>,
+    /// The focus/activation subscriptions and the window they stand
+    /// on, wired on a render (they need a window): the engine's
+    /// `set_focused` rides real focus changes, so the ghost and the
+    /// menu dismiss on focus loss and the caret state tracks the
+    /// keyboard. A listener belongs to the window it was registered
+    /// on, and every hide destroys the drop-down's window while every
+    /// show opens a new one — so the wiring follows the pane into
+    /// each window it renders into ([`Self::wire_focus`]).
+    focus_wiring: Option<(gpui::AnyWindowHandle, [gpui::Subscription; 3])>,
 }
 
 impl TerminalPane {
@@ -755,12 +759,31 @@ impl TerminalPane {
     /// the menu's open state, and the caret's swap all ride
     /// `set_focused`, so the pane's handle gaining or losing the
     /// keyboard (the drawer, a modal, the window itself) and the
-    /// window's own activation land on the engine. Wired on the
-    /// first render — the subscriptions need a window.
+    /// window's own activation land on the engine. Wired on a render
+    /// — the subscriptions need a window.
+    ///
+    /// Wired per window, never once: GPUI's focus listeners and
+    /// activation observers are the registered window's own, and a
+    /// hide destroys the drop-down's window where a show opens a new
+    /// one. Wired once, a pane's flag froze at whatever it read when
+    /// its first window died — a tab the user left before a hide
+    /// stayed unfocused for the rest of the run, its ghost and menu
+    /// silent while its caret and keys worked on (the owner's
+    /// 2026-11-29 report). So a pane rendering into a window it is
+    /// not wired to wires there, and seeds the flag with the keyboard
+    /// it holds in this window: the listeners register pending and
+    /// cannot see this frame's own focus event. A fresh pane's first
+    /// wiring is `new`'s own arming, and stands.
     fn wire_focus(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if self.focus_wiring.is_some() {
+        let window_id = window.window_handle();
+        if self
+            .focus_wiring
+            .as_ref()
+            .is_some_and(|(wired, _)| *wired == window_id)
+        {
             return;
         }
+        let rewiring = self.focus_wiring.is_some();
         let focus = self.focus.clone();
         let on_focus = cx.on_focus(&focus, window, |pane, _window, cx| {
             let mut engine = pane.terminal.lock().expect("engine lock");
@@ -780,7 +803,11 @@ impl TerminalPane {
             drop(engine);
             cx.notify();
         });
-        self.focus_wiring = Some([on_focus, on_blur, on_activation]);
+        self.focus_wiring = Some((window_id, [on_focus, on_blur, on_activation]));
+        if rewiring {
+            let mut engine = self.terminal.lock().expect("engine lock");
+            engine.set_focused(self.focus.is_focused(window));
+        }
     }
 }
 
