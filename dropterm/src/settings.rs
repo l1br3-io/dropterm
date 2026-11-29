@@ -2287,7 +2287,8 @@ impl SettingsWindow {
         // "Set up the summon key…" opens the wizard's summon page from
         // the settings panel, with a Close button and no forward
         // button. Closing from this origin persists nothing. The
-        // dropdown leaves first (the spec assumption 8): the wizard's
+        // dropdown leaves first (the summon-onboarding spec's
+        // assumption 8): the wizard's
         // window opens over the standing Settings window — nothing is
         // left to dismiss, and a commit or a "Check again" there
         // refreshes the Global group's chord through the snapshot
