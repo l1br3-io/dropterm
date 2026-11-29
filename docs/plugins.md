@@ -901,6 +901,60 @@ remembered in `panels.ron` under the state directory, beside the
 bands' arrangement ([the panel containers](panel-containers.md));
 every Panel starts docked at launch.
 
+**A plugin's own calls.** A plugin can put a Panel in front of the
+user from its own code - a finished build, a selected item, a command
+- wherever a handler runs: a command, an event, or a panel view's ask.
+
+```lua
+local dropterm = require('dropterm')
+
+-- A command that shows the plugin's panel where the plugin first wants it.
+dropterm.command('show-build', 'Show the build panel', function()
+  dropterm.panels.float('dev', { x = 40, y = 48, width = 560, height = 320 })
+end)
+```
+
+`panels` is the table's name on the port, and it has three calls:
+
+| Call | On a docked Panel | On a floating Panel |
+|---|---|---|
+| `open` | performs the Panel's declared act: a `reveal` flashes its members where they stand, or floats the Panel where the rail cannot show them; a `float` pops it out | comes to the front, and stays floating |
+| `float` | pops it out, whatever the declared act | comes to the front |
+| `dock` | nothing | returns it to the rail, as the dock button does |
+
+Each answers `true` or `false`: `true` when a Panel of that id stands
+and the call was queued, `false` when none stands, at one `dropterm:`
+line naming the call and the id. The id is a slug, the rule every
+script id follows; an id that is not a string or not a slug costs one
+line too. A call names any standing Panel, whoever declares it: the
+Panel ids are one flat space, as the palette rows are. The row's chord
+is a toggle, docking a floating Panel back into the rail; a call named
+`open` never docks, so a handler can make it again and again. There is
+no `close` call, because closing a Panel is docking it. A declared
+Panel whose plugin is still asleep wakes on `open` and on `float`, as
+its palette row does, and shows once its sections are in.
+
+Every call works from every handler, a `slot-event` handler and a
+panel view's included, where `send_text` has no tab to write to and
+drops. Nothing is gated and nothing is asked: the calls are the
+plugin's own, and the user's drag, resize, dock button, and palette
+row keep their say. All three end in the moves the user's own controls
+make, so the Panel lands exactly where they would put it.
+
+`open` and `float` take a second argument, `bounds`: a suggestion for
+where the Panel first opens, as a table of four pixel numbers - `x`,
+`y`, `width`, and `height`, the example's shape. It is a first-open
+default. It applies while `panels.ron` holds nothing for the Panel,
+and is written there once, so the place lasts across restarts; from
+then on the user's drag and resize win, and a later suggestion changes
+neither the window nor the file. The bounds are clamped like any
+geometry: never under 240 by 160 px, never off the drop-down. A
+`bounds` that is not a table answers `false` at one line. A table that
+is missing a field or holds something other than a number costs one
+line, and the Panel still opens, where the cascade puts it. A
+suggestion rides the opening alone: on a floating Panel the call only
+brings it to the front, and a `reveal` that flashes writes nothing.
+
 ## Output channels
 
 `dropterm.output(name)` gives a plugin its own visible log: one titled
