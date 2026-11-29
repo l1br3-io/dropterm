@@ -369,5 +369,6 @@ The floating Panel is that ruling given (the owner's ruling of
 plugin declares only the grouping of its sections into Panels and the
 host owns the container. `src/panel_float.rs` draws the window on the
 Kit's parts; the shell owns every move (float, dock, drag, resize,
-raise), the two section painters serve the rail and the window alike,
-and `panels.ron` remembers each Panel's geometry beside the bands'.
+raise), which `dropterm.panels` asks for and never makes; the two
+section painters serve the rail and the window alike, and `panels.ron`
+remembers each Panel's geometry beside the bands'.

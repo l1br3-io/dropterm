@@ -33,11 +33,12 @@ dock into - never a plugin surface themselves. Four kinds:
   summons while the rail cannot show it, stands as a titled window
   inside the drop-down, over the column -
   [panels](plugins.md#panels) is the author's page. The shell draws the
-  window and owns its moves (float, dock, drag, resize, raise), and no
-  config key or script governs them; the sections inside are the
-  rail's own, painted by the same painters (`src/app_shell.rs`), so a
-  view paints alike in either. The terminal keeps the keyboard around
-  a floating Panel, and a field inside holds it as a rail field does.
+  window and owns its moves (float, dock, drag, resize, raise); a plugin
+  only asks for three of them through `dropterm.panels`, and no config
+  key governs them; the sections inside are the rail's own, painted by
+  the same painters (`src/app_shell.rs`), so a view paints alike in
+  either. The terminal keeps the keyboard around a floating Panel, and
+  a field inside holds it as a rail field does.
 
 The container model's maintainer note lives in
 [development.md](development.md); the walk rows in
