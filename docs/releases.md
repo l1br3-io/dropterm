@@ -10,11 +10,12 @@ What each tagged release changed, newest first - a curated, linkable summary; th
 each setup question once, a page at a time, with a step indicator,
 Back, Skip, and a final page. On GNOME the wizard carries the Shell
 extension's question as its second page (**Turn on** or **Skip**),
-replacing the separate ask window. The summon page gains **I've set
-the key** on every desktop and shows its confirmation inline; "Don't
-ask again" is gone, because any answer, Skip included, settles a page
-for good, and closing the window answers nothing. Settings gains
-**Run setup again** on the Advanced page.
+replacing the separate ask window. A suggestions page turns on rich
+input in one press; the default stays `native`. The summon page gains
+**I've set the key** on every desktop and shows its confirmation
+inline; "Don't ask again" is gone, because any answer, Skip included,
+settles a page for good, and closing the window answers nothing.
+Settings gains **Run setup again** on the Advanced page.
 
 ## v0.5.0 (2026-11-12)
 
