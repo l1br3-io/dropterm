@@ -59,7 +59,7 @@ A fresh install has no files here at all - each appears the first time something
 | `hotkey` | `"Alt+Space"` |
 | `settings_coexist` | `false` |
 | `session_persistence_enabled` | `true` |
-| `slide_animation_enabled` | `true` |
+| `slide_animation_enabled` | `false` |
 | `bell_notification_enabled` | `true` |
 | `command_finish_notification_enabled` | `true` |
 | `command_finish_notification_after_secs` | `5` |
@@ -238,7 +238,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | `settings_coexist` | `false` | Run the [Settings window](settings.md) and the drop-down as independent windows instead of the exclusive pair ([settings](settings.md)). The default `false` keeps the shipped pairing: opening Settings hides the drop-down, summoning the drop-down closes Settings, and closing Settings brings the drop-down back. `true` severs all three: Settings opens over whatever the drop-down is doing, a summon leaves Settings standing, and closing Settings returns nothing (the drop-down never left - the return fires only when the open itself hid it, so a flip mid-open is honored correctly). To watch an edit live - drag the opacity slider with the drop-down on screen - pair this with `hide_on_focus_loss: false`; with the focus-loss hide on (the default), focusing the Settings window still retracts the shown drop-down, that rule being its own key. Applies at the next trigger: the next Settings open, drop-down show, or close. |
 | `hotkey` | Modifier+Key string | `Alt+Space` | The summon hotkey: `Modifier+…+Key`, e.g. `Alt+Space` or `Ctrl+Shift+T`, parsed by DropTerm's own truth table. On macOS it is the native in-app global summon key - pressing it anywhere toggles the drop-down, no Accessibility permission - and the Settings window's **Summon hotkey** field (the Drop-down card) edits it: submit commits, an invalid spec refuses and snaps back, and the field carries the registration state beneath it (the chord when registered, the refusal's reason when the key is taken), live re-registering on save. On Linux the key parses and is inert: the compositor's external binding stays the summon path (see [keybindings](keybindings.md)). |
 | `session_persistence_enabled` | `true` | Save the session on change and restore it on launch ([sessions](sessions.md)). `false` stops saves and skips restore; the saved file is never deleted, so re-enabling resumes over it. |
-| `slide_animation_enabled` | `true` | Animate show/hide with the 150 ms slide ([animation](animation.md)). `false` restores instant transitions. |
+| `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)). `true` opts into the animation; the default is instant transitions. |
 | `bell_notification_enabled` | `true` | Post a desktop notification when a bell rings while the terminal is hidden ([bell](bell.md)). |
 | `command_finish_notification_enabled` | `true` | Post a desktop notification when a command finishes while the terminal is hidden, carrying its duration and its name when one was sampled ([bell](bell.md)). One notification per tab per hide period; `false` silences them. |
 | `command_finish_notification_after_secs` | `5` | Minimum command duration, in seconds, that posts the finished-command notification. A hidden `ls` never pings; a finish exactly at the threshold counts. |
