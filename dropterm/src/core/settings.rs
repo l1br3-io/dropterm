@@ -338,9 +338,9 @@ pub enum ConfigKey {
     /// spec, R9, 2026-11-29) — written programmatically by the page's
     /// answers, never a drawer control row.
     OnboardingDismissed,
-    /// The GNOME Shell extension ask's retire flag (gnome-extension
-    /// F9): written programmatically from the ask's two buttons, never
-    /// a Settings row.
+    /// The setup wizard's GNOME extension page, settled
+    /// (onboarding-extension R4): written programmatically from the
+    /// page's two answers, never a Settings row.
     GnomeExtensionAsked,
 }
 
@@ -661,10 +661,11 @@ pub enum PlannedWrite {
     /// control row (it is written programmatically), so it sits
     /// outside the section map like `output`.
     OnboardingDismissed(bool),
-    /// The GNOME Shell extension ask's retire write (gnome-extension
-    /// F9): either of the ask's two buttons sets it. Not a Settings
-    /// row (it is written programmatically), so it sits outside the
-    /// section map like the flag before it.
+    /// The setup wizard's GNOME extension page, settled
+    /// (onboarding-extension R4): either of the page's two answers —
+    /// **Turn on** or **Skip** — sets it. Not a Settings row (it is
+    /// written programmatically), so it sits outside the section map
+    /// like the flag before it.
     GnomeExtensionAsked(bool),
 }
 
@@ -1161,9 +1162,9 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // persists at once; the landing re-reads it at the next cold
         // boot.
         | ConfigKey::OnboardingDismissed
-        // The extension ask's retire flag rides the same live pass
-        // (gnome-extension F9): the ask's answer persists at once, and
-        // the next cold boot reads it.
+        // The extension page's settled flag rides the same live pass
+        // (onboarding-extension R4): the page's answer persists at
+        // once, and the next cold boot reads it.
         | ConfigKey::GnomeExtensionAsked
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
@@ -2704,7 +2705,7 @@ impl ConfigKey {
         match self {
             ConfigKey::HeightPercent => "Height",
             ConfigKey::OnboardingDismissed => "Summon key page answered",
-            ConfigKey::GnomeExtensionAsked => "Don't ask about the GNOME Shell extension",
+            ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",
