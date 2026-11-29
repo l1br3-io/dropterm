@@ -78,6 +78,80 @@ has not fired. Declared and runtime registrations merge one seat per
 slug: the manifest wins the row when both stand, the runtime handler
 is what dispatch runs.
 
+### Menu rows
+
+`menu[]` puts a plugin's declared commands on the terminal's context
+menu - where the pointer is and the selection stands. Each row names
+one of the plugin's own commands:
+
+```json
+{
+  "name": "Case helpers",
+  "commands": [
+    { "id": "upper", "description": "Paste the selection in upper case" }
+  ],
+  "menu": [
+    { "label": "Upper case", "command": "upper", "when": "selection" }
+  ]
+}
+```
+
+The rows stand above "Settings…" behind a divider of their own, are
+always enabled, and a pick runs its command as a palette pick does - a
+lazy plugin loads for it the same way. Which of them show, and in what
+order, is the user's say, through `context_menu_rows` on the
+[configuration page](configuration.md#context-menu).
+
+| Key | Required | Meaning |
+|---|---|---|
+| `label` | yes | the text the row shows; blank is refused |
+| `command` | yes | the `id` of a command this manifest's `commands` declares; two rows may not share one |
+| `when` | no | `selection` shows the row only with a selection, `word` only with a word under the click; absent or `null` is always |
+
+`when` is judged each time the menu opens. A menu run's handler
+receives the keys a chord run gives it and three more beside them,
+each a string or nil:
+
+```lua
+local dropterm = require('dropterm')
+
+-- a menu run: p.selection, p.word, and p.cwd stand beside p.tab
+dropterm.command('upper', 'Paste the selection in upper case', function(p)
+  dropterm.send_text((p.selection or ''):upper())
+end)
+```
+
+`selection` is the selected text. `word` is the run of non-blank
+characters around the clicked cell, on its row alone: punctuation
+stays inside a word, and each wide character is its own. `cwd` is the
+pane's working directory.
+
+**The scan checks shape.** A wrong-shaped row costs one log line and
+the row - never a sibling row, never the plugin - in the
+`dropterm: plugins:` namespace, after `<plugin-id>: `. Each of these is
+a whole `menu` array, each scanned against a manifest that declares
+the commands `upper` and `lower`, and each costs exactly the line
+beside it:
+
+| A row like this | The log line says | The row |
+|---|---|---|
+| `[{ "command": "upper" }]` | `a menu row is missing its 'label'; skipping the row` | is skipped |
+| `[{ "label": 5, "command": "upper" }]` | `a menu row has a 'label' that is not a string; skipping the row` | is skipped |
+| `[{ "label": "  ", "command": "upper" }]` | `a menu row has a blank 'label'; skipping the row` | is skipped |
+| `[{ "label": "Upper" }]` | `menu row 'Upper' is missing its 'command'; skipping the row` | is skipped |
+| `[{ "label": "Upper", "command": 7 }]` | `menu row 'Upper' has a 'command' that is not a string; skipping the row` | is skipped |
+| `[{ "label": "Upper", "command": "nope" }]` | `menu row 'Upper' names command 'nope' the manifest does not declare; skipping the row` | is skipped |
+| `[{ "label": "Upper", "command": "upper" }, { "label": "Again", "command": "upper" }]` | `menu row 'Again' repeats command 'upper'; skipping the row` | the first stands |
+| `[{ "label": "Upper", "command": "upper", "when": "selction" }]` | `menu row 'Upper' has a 'when' that is not 'selection' or 'word'; skipping the row` | is skipped |
+| `[{ "label": "Upper", "command": "upper", "when": 1 }]` | `menu row 'Upper' has a 'when' that is not 'selection' or 'word'; skipping the row` | is skipped |
+| `[{ "label": "Upper", "command": "upper", "icon": "x" }]` | `ignoring unknown menu-row key 'icon'` | stands |
+
+A row carrying several faults costs the first line only, in the order
+of the table. A plugin with no `menu` key is untouched: it scans as
+before, at no line. A `menu` that is not an array, or an entry that is
+not an object, fails the manifest's parse: the plugin is skipped with
+one line, as any structural fault of a key does.
+
 ### Settings rows
 
 `settings[]` declares one row each: `key` (unique per plugin - the
@@ -649,7 +723,8 @@ verbs on the keyboard - [their own page](script-commands.md) covers
 the slug rules, fire-and-forget dispatch, and `dropterm.send_text`.
 Declared commands (the manifest section above) advertise without
 running; a runtime registration from the loaded script is what
-dispatch runs.
+dispatch runs. A manifest's [`menu` rows](#menu-rows) put a declared
+command on the terminal's context menu too.
 
 ## Output channels
 

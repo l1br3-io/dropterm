@@ -24,7 +24,9 @@ Bind in settings, the same capture flow every built-in row uses: click the row's
 
 A press resolves exactly as a built-in verb's does - the pane's key handler matches the chord and hands the verb up - and dispatch is fire-and-forget into the host: the handler runs there under the timeout machinery, the terminal never waits, and there is no reply to wait on. The handler receives `{ tab }` - the id of the pane the chord landed in, the same opaque number the [terminal events](plugins.md#terminal-events) carry. A handler that raises costs one log line; the terminal and sibling commands are unaffected. A command registered then reloaded away between binding and press - or never registered - dispatches to nobody with one log line.
 
-Scripts never bind chords themselves: the user binds, in settings, only. There is no other invocation surface in v1 - no palette, no CLI verb - and an unbound command simply has no invocation until bound.
+The terminal's context menu is another way in. A manifest's [`menu`](plugins.md#menu-rows) rows put a plugin's declared commands where the pointer is and the selection stands, and a pick runs its command through this same dispatch - fire-and-forget, a lazy plugin loading for it the way a chord press does. That run's handler receives the keys a chord run gives it and three more beside them, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), and `cwd` (the pane's working directory). Which rows show is the user's say, through `context_menu_rows` on the [configuration page](configuration.md#context-menu).
+
+Scripts never bind chords themselves: the user binds, in settings, only. A chord is one of three invocation surfaces: the [command palette](command-palette.md) lists a plugin's commands in its Script commands section, and a manifest's `menu` rows are the third. A command none of them reaches simply has no invocation until one does.
 
 ## `send_text` - the one verb
 
