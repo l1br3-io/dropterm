@@ -17,7 +17,7 @@ On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an 
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started.
+resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Before laying files down it `ldd`s the binary and, when a runtime library is missing (slim server images often lack the X11 pair below), installs that library's distro package — the one sudo'd step, skipped in favor of naming the packages when sudo is unavailable. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started.
 
 ### From a release
 
@@ -36,7 +36,7 @@ ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release
 
 On GNOME the extension lands in `/usr/share/gnome-shell/extensions/dropterm@l1br3-io.github.io/`. GNOME's Shell reads that directory once per session, so log out and back in after installing, and again after upgrading, before the extension (experimental) can be switched on. The first DropTerm start after that login offers to turn it on, on its setup wizard's GNOME extension page (**Turn on**, or **Skip**); with it on, the terminal opens at the edge of the screen instead of wherever the desktop puts it ([known issues](docs/known-issues.md)).
 
-The binary loads two X11 libraries on every desktop, Wayland included, because both backends are compiled into it and the session picks one at run time: `libxcb.so.1` and `libxkbcommon-x11.so.0` (`libxcb1` and `libxkbcommon-x11-0` on Debian and Ubuntu). `ldd dropterm` shows whether both are present, and its list is the whole of the X11 side: the graphics driver loads its own libraries at run time, which `ldd` cannot see.
+The binary loads two X11 libraries on every desktop, Wayland included, because both backends are compiled into it and the session picks one at run time: `libxcb.so.1` and `libxkbcommon-x11.so.0` (`libxcb1` and `libxkbcommon-x11-0` on Debian and Ubuntu). `ldd dropterm` shows whether both are present, and its list is the whole of the X11 side: the graphics driver loads its own libraries at run time, which `ldd` cannot see. The official installer runs that same check itself and installs the missing libraries' packages through apt, dnf, pacman, or zypper before writing anything; the manual tarball steps above leave the check to you.
 
 ### From source
 
