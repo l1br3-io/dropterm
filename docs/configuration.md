@@ -85,7 +85,7 @@ A fresh install has no files here at all - each appears the first time something
 | `onboarding_autocomplete_settled` | `false` |
 | `shell_integration` | `true` |
 
-The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), and `panel_rail_sections` (unset - every standing section shows, in the rail's own order). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
+The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `panel_rail_sections` (unset - every standing section shows, in the rail's own order), and `context_menu_rows` (unset - every plugin's menu rows show, as declared). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
 
 ## Geometry
 
@@ -129,6 +129,36 @@ What you do to a band is state, not config, and it lives in `panels.ron` under t
 An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. An edge you move by hand stands over the declaration.
 
 A missing file is the default state, at no line. One that does not parse, or carries another version, is one line and the defaults, and nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
+
+## Context menu
+
+A plugin can put its declared commands in the terminal's context menu
+with one manifest key, `menu` ([plugins](plugins.md) carries the
+author's side). The rows stand above "Settings…" behind a divider of
+their own, are always enabled, and a pick runs the command as a
+palette pick does.
+
+`context_menu_rows` (default unset) says which of them show, and in
+what order:
+
+```ron
+    context_menu_rows: Some(["case-helpers/upper", "ops/search"]),
+```
+
+A row is named by its plugin id and its command id joined by one
+slash (`case-helpers/upper`). Unset, the menu holds every row whose
+`when` holds, plugin by plugin in directory order and each plugin's
+rows as declared. Set, exactly the listed rows show, in the list's
+order. An empty list (`Some([])`) shows no plugin row: the menu is
+DropTerm's own.
+
+A row's `when` is judged each time the menu opens, so a listed row can
+be absent from one open to the next, and that absence costs no line.
+An address no plugin declares lays nothing and is named in one quiet
+`dropterm:` log line, each time the plugins are rescanned or the
+config reloads. An entry listed more than once keeps its first place.
+A hand edit applies on the config echo's next view pass. No script
+writes the key: the list is the user's.
 
 ## Panel rail
 

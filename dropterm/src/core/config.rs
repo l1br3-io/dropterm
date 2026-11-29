@@ -323,6 +323,17 @@ pub struct DropTermConfig {
     /// hand edit applies on the config echo. `panel_rail_enabled`
     /// stands above it.
     pub panel_rail_sections: Option<Vec<String>>,
+    /// The terminal context menu's plugin rows (context-menu-rows
+    /// spec): `None` (the default) shows every row a plugin's manifest
+    /// declares whose `when` holds at the open, plugin by plugin in
+    /// directory order and each plugin's rows as declared;
+    /// `Some(list)` shows exactly the listed rows that stand, in list
+    /// order. A row is addressed as `plugin-id/command-id`. An address
+    /// nothing declares costs one quiet log line; a row whose `when`
+    /// does not hold at an open is simply absent. A hand edit applies
+    /// on the config echo. No script writes it: the list is the
+    /// user's.
+    pub context_menu_rows: Option<Vec<String>>,
     /// Who shows the suggestions (rich-input spec): `Native` — the
     /// default, the no-regression ruling (no v1 yet) — forwards
     /// every keystroke to the PTY verbatim with the whole suggest
@@ -536,6 +547,7 @@ impl Default for DropTermConfig {
             custom_key_binds: BTreeMap::new(),
             panel_rail_enabled: false,
             panel_rail_sections: None,
+            context_menu_rows: None,
             input_mode: InputMode::default(),
             input_ghost: true,
             input_menu: true,
