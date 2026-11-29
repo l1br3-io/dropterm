@@ -9,6 +9,14 @@ The terminal slides down from the top (or bottom) edge of the screen and is togg
 
 ## Installing
 
+### One command
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
+```
+
+resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started.
+
 ### From a release
 
 Grab the tarball for your architecture from the
@@ -22,7 +30,7 @@ tar -xzf dropterm-0.5.0-x86_64.tar.gz
 sudo cp -a usr/. /usr/
 ```
 
-ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release also ships `vendor.tar`, the complete dependency snapshot for `just build-vendored` offline rebuilds. To uninstall, remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` — or, from a source checkout, `sudo just uninstall`.
+ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release also ships `vendor.tar`, the complete dependency snapshot for `just build-vendored` offline rebuilds. Releases from 0.6.0 on also ship a signed `sha256sums.sig`; download it plus [keys/allowed_signers](https://raw.githubusercontent.com/l1br3-io/dropterm/main/keys/allowed_signers) and check the checksums with `ssh-keygen -Y verify -f allowed_signers -I dropterm-release -s sha256sums.sig -n file < sha256sums` before running `sha256sum -c` — [keys/README.md](keys/README.md) carries the details. (v0.5.0 predates signing.) To uninstall, remove the two `dropterm*` binaries from `/usr/bin` and the `io.github.l1br3_io.dropterm*` files under `/usr/share/{applications,icons,metainfo}/` — or, from a source checkout, `sudo just uninstall`.
 
 ### From source
 
@@ -136,7 +144,7 @@ A few known rough edges — the surface recreate-on-hide workaround, Shift-modif
 
 ## Contributing
 
-The dev loop, the verification bar, and the module map: [Development](docs/development.md), [Testing](docs/testing.md), [Architecture](docs/architecture.md). Runtime behavior is only testable on real COSMIC hardware, so the manual checklist is the contract every change answers to.
+Start from [CONTRIBUTING.md](CONTRIBUTING.md); the dev loop, the verification bar, and the module map: [Development](docs/development.md), [Testing](docs/testing.md), [Architecture](docs/architecture.md). Runtime behavior is only testable on real COSMIC hardware, so the manual checklist is the contract every change answers to.
 
 ## Credits
 
