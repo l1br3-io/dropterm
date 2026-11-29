@@ -524,8 +524,9 @@ pub struct DropTermConfig {
     /// `false` darkens the ghost alone. Flips apply live.
     pub input_ghost: bool,
     /// Whether the completion menu computes (rich-input spec): the
-    /// candidate list over the owned line, opened by the chord and —
-    /// per `input_auto_popup` — as you type — the old
+    /// candidate list over the owned line, opened by `Ctrl+Space`,
+    /// left standing by a Tab that types letters, and — per
+    /// `input_auto_popup` — as you type — the old
     /// `autosuggestions_menu_enabled` role. Defaults to `true`;
     /// `false` removes the menu surface exactly, the ghost untouched.
     /// Flips apply live: a showing menu closes the moment the switch
@@ -537,7 +538,7 @@ pub struct DropTermConfig {
     /// — the suggest-parity OQ-4 ruling carried over (the record
     /// keeps our default, rejecting Warp's
     /// `completions_open_while_typing: false`); `false` leaves the
-    /// chord the only opener. Flips apply live.
+    /// list to Tab and the chord. Flips apply live.
     pub input_auto_popup: bool,
     /// Whether menu rows carry the corpus descriptions (rich-input
     /// spec). Defaults to `true`; `false` hides the description
