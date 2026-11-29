@@ -24,6 +24,7 @@
 
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, Styled, TitlebarOptions,
@@ -31,6 +32,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::stepper::{Stepper, StepperItem};
 use gpui_component::{Sizable, h_flex, v_flex};
 
 use dropterm::core::APP_ID;
@@ -554,7 +556,7 @@ pub(crate) fn window_options() -> WindowOptions {
         }),
         window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
             origin: point(px(0.), px(0.)),
-            size: size(px(440.), px(340.)),
+            size: size(px(540.), px(560.)),
         })),
         app_id: Some(APP_ID.to_string()),
         kind: WindowKind::Normal,
@@ -647,6 +649,25 @@ impl Render for WizardView {
         } else {
             self.render_ask(cx)
         };
+        // The step indicator (PW4): one item per question page and one
+        // for the final page, the current one selected; built
+        // disabled, the one switch that removes the Kit items' click
+        // handler and hover, so a click navigates nowhere (criterion
+        // 11). The summon-only origin renders none: one item reports
+        // nothing.
+        let indicator = gpui::div()
+            .debug_selector(|| "onboarding-indicator".to_string())
+            .child(
+                Stepper::new("onboarding-steps")
+                    .disabled(true)
+                    .selected_index(self.session.indicator_index())
+                    .items(
+                        self.session
+                            .indicator()
+                            .into_iter()
+                            .map(|label| StepperItem::new().child(label)),
+                    ),
+            );
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -655,6 +676,9 @@ impl Render for WizardView {
             .on_key_down(cx.listener(Self::on_key))
             .gap_2()
             .p_4()
+            .when(self.session.origin() != Origin::SummonKey, |root| {
+                root.child(indicator)
+            })
             .child(body)
             .child(self.render_footer(cx))
     }
