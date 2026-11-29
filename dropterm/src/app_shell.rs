@@ -2998,16 +2998,23 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
                     }
                 }
                 // The boot's offer, with no wizard standing, opens the
-                // wizard on the page (it is owed by construction).
+                // wizard on the page — or on the summon page, when that
+                // one is still owed and comes first in the walk. The
+                // line names the page that actually opened; the walks
+                // grep it.
                 None => {
-                    if crate::onboarding::open_onboarding(
+                    if let Some((_, view)) = crate::onboarding::open_onboarding(
                         cx,
                         shell,
                         crate::onboarding::Origin::FirstRun,
-                    )
-                    .is_some()
-                    {
-                        println!("dropterm: setup wizard: opened on the extension page");
+                    ) {
+                        if view.read(cx).current_page()
+                            == Some(dropterm::core::onboarding::Page::GnomeExtension)
+                        {
+                            println!("dropterm: setup wizard: opened on the extension page");
+                        } else {
+                            println!("dropterm: setup wizard: opened");
+                        }
                     }
                 }
             }
@@ -12885,6 +12892,13 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     use dropterm::core::shell_extension::Seen;
 
+    /// The held-look gate's ends: the signal the look fires once run,
+    /// and the facts the test answers it with.
+    type HeldLookEnds = (
+        std::sync::mpsc::Sender<()>,
+        std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
+    );
+
     /// A shell whose two calls for the page are doubles, and whose
     /// settings writes land in a directory of the test's own: the look
     /// answers `seen`, and the switch-on records its uuids.
@@ -12895,25 +12909,13 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         /// The held-look gate's look-side ends, moved into `held` by
         /// [`AskRig::hold_the_next_look`]: the shell's next look then
         /// signals and waits for the facts the test chooses.
-        held_ends: Mutex<
-            Option<(
-                std::sync::mpsc::Sender<()>,
-                std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
-            )>,
-        >,
+        held_ends: Mutex<Option<HeldLookEnds>>,
         /// Fires, once, when the shell ran a held look.
         look_started: std::sync::mpsc::Receiver<()>,
         /// Releases a held look with the facts it answers.
         answer_the_held: std::sync::mpsc::Sender<(Seen, Option<bool>)>,
         /// The gate the seam consults, `None` while no hold is armed.
-        held: Arc<
-            Mutex<
-                Option<(
-                    std::sync::mpsc::Sender<()>,
-                    std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
-                )>,
-            >,
-        >,
+        held: Arc<Mutex<Option<HeldLookEnds>>>,
     }
 
     impl AskRig {
@@ -13009,14 +13011,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         let store_dir = store.0.clone();
         let (started_tx, look_started) = std::sync::mpsc::channel();
         let (answer_the_held, answer_rx) = std::sync::mpsc::channel::<(Seen, Option<bool>)>();
-        let held: Arc<
-            Mutex<
-                Option<(
-                    std::sync::mpsc::Sender<()>,
-                    std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
-                )>,
-            >,
-        > = Arc::new(Mutex::new(None));
+        let held: Arc<Mutex<Option<HeldLookEnds>>> = Arc::new(Mutex::new(None));
         let held_for_seam = Arc::clone(&held);
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
@@ -13313,6 +13308,26 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             .expect("the boot asks the Shell")();
 
         assert!(!rig.queues_the_offer(cx), "no Shell, no offer");
+        assert_eq!(rig.asked_in_the_store(), None, "and nothing is set");
+    }
+
+    #[gpui::test]
+    fn extension_ask_an_unscanned_extension_skips_the_offer(cx: &mut gpui::TestAppContext) {
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::Unscanned,
+            None,
+        );
+        rig.next_look(cx, LookPurpose::Boot)
+            .expect("the boot asks the Shell")();
+
+        assert!(
+            !rig.queues_the_offer(cx),
+            "an unscanned extension offers no page"
+        );
         assert_eq!(rig.asked_in_the_store(), None, "and nothing is set");
     }
 

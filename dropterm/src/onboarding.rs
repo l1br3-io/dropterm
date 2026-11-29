@@ -204,15 +204,12 @@ impl WizardView {
     /// session advances. The press never waits on the Shell and shows
     /// no outcome line. Over a settled page the same press calls the
     /// seam and writes no flag (PW1).
-    fn turn_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn turn_on(&mut self, cx: &mut Context<Self>) {
         self.disarm();
         if let Some(write) = self.session.complete(Answer::ExtensionTurnOn) {
             (self.report)(Request::Write(write), cx);
         }
         (self.report)(Request::SwitchExtensionOn, cx);
-        if self.session.ended() {
-            window.remove_window();
-        }
         cx.notify();
     }
 
@@ -222,8 +219,11 @@ impl WizardView {
     /// Skip is the footer's forward button, as on every page.
     fn render_extension(cx: &mut Context<Self>) -> AnyElement {
         let turn_on = cx.listener(
-            |view: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
-                view.turn_on(window, cx);
+            |view: &mut Self,
+             _: &gpui::ClickEvent,
+             _window: &mut Window,
+             cx: &mut Context<Self>| {
+                view.turn_on(cx);
             },
         );
         v_flex()
@@ -550,6 +550,14 @@ impl WizardView {
             .debug_selector(|| "onboarding-final".to_string())
             .child(page)
             .into_any_element()
+    }
+
+    /// The page the wizard stands on, for the boot offer's open log:
+    /// the line names the page that actually opened, and with the
+    /// summon page still owed the landing is the summon page, not the
+    /// extension one.
+    pub(crate) fn current_page(&self) -> Option<Page> {
+        self.session.current()
     }
 
     /// The shell's offer of a page to the standing session
