@@ -19,7 +19,7 @@ use crate::core::config::store::{self, SETTINGS_FILE};
 use crate::core::config::{
     DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer,
     MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
-    ProfilesSection, TabPosition, TabTitleMode, ThemePreference,
+    ProfilesSection, ThemePreference,
 };
 use crate::core::keybinds;
 use crate::core::plugins_manifest::DeclaredProfile;
@@ -47,9 +47,6 @@ pub enum Section {
     Appearance,
     Window,
     Tabs,
-    /// The status band's one-toggle card (status-bar spec): sits on
-    /// the Behavior page right after Tabs.
-    StatusBar,
     Dropdown,
     Terminal,
     /// The prompt-line surfaces (rich-input spec): the mode and
@@ -65,11 +62,10 @@ impl Section {
     /// inline tests pin (every section exactly once, every exposed
     /// key exactly once) — a library export here, so it stood
     /// dead-code-marked only in the bin it left.
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 7] = [
         Section::Appearance,
         Section::Window,
         Section::Tabs,
-        Section::StatusBar,
         Section::Dropdown,
         Section::Terminal,
         Section::AutoComplete,
@@ -96,32 +92,10 @@ impl Section {
                 ConfigKey::Edge,
             ],
             Section::Tabs => &[
-                ConfigKey::TabPosition,
-                ConfigKey::TabTitleMode,
-                ConfigKey::TabBarMinTabs,
-                ConfigKey::TabBarBorder,
                 ConfigKey::NewTabAfterCurrent,
                 ConfigKey::NewTabCwd,
                 ConfigKey::CloseConfirmationEnabled,
                 ConfigKey::SessionPersistenceEnabled,
-            ],
-            Section::StatusBar => &[
-                ConfigKey::StatusBarEnabled,
-                ConfigKey::StatusBarBorder,
-                ConfigKey::StatusBarActivityMark,
-                ConfigKey::StatusBarShowProcess,
-                ConfigKey::StatusBarShowPath,
-                ConfigKey::StatusBarShowBranch,
-                ConfigKey::StatusBarShowProfile,
-                ConfigKey::StatusBarShowGrid,
-                ConfigKey::StatusBarShowTab,
-                ConfigKey::StatusBarShowZoom,
-                ConfigKey::StatusBarShowClock,
-                ConfigKey::StatusBarShowDuration,
-                ConfigKey::StatusBarShowExitStatus,
-                ConfigKey::StatusBarShowProgress,
-                ConfigKey::StatusBarShowProgramStatus,
-                ConfigKey::StatusBarShowScrollback,
             ],
             Section::Dropdown => &[
                 ConfigKey::HideOnFocusLoss,
@@ -176,7 +150,6 @@ pub enum ConfigKey {
     WidthPercent,
     HAlign,
     Edge,
-    TabPosition,
     FontName,
     FontSize,
     Opacity,
@@ -268,7 +241,6 @@ pub enum ConfigKey {
     /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd);
     /// `false` spawns every shell untouched. Read once per spawn.
     ShellIntegration,
-    TabTitleMode,
     NewTabAfterCurrent,
     NewTabCwd,
     CloseConfirmationEnabled,
@@ -282,60 +254,6 @@ pub enum ConfigKey {
     ColorSchemeDark,
     ColorSchemeLight,
     ThemePreference,
-    StatusBarEnabled,
-    /// Show the state disc + process name — one per band segment, in
-    /// band order (status-segments spec); the resolver drops a
-    /// hidden segment, and the app never gathers its inputs.
-    StatusBarShowProcess,
-    StatusBarShowPath,
-    StatusBarShowBranch,
-    StatusBarShowProfile,
-    StatusBarShowGrid,
-    StatusBarShowTab,
-    StatusBarShowZoom,
-    StatusBarShowClock,
-    /// The command-duration segment (command-lifecycle spec): the
-    /// toggle hides the segment and stands down its 1 s tick — the
-    /// engine's timestamps keep running, so re-enabling mid-command
-    /// shows the live elapsed immediately.
-    StatusBarShowDuration,
-    /// The exit-status chip (status-exit spec): the toggle hides the
-    /// chip and its verdict sampling — the engine's timer keeps
-    /// recording either way, so a re-enable shows whatever verdict
-    /// still stands.
-    StatusBarShowExitStatus,
-    /// The progress chip (osc94-progress spec): the toggle hides
-    /// the chip and its report sampling together — the engine's
-    /// fact and its decay clock keep running either way, so a
-    /// re-enable shows whatever report still stands.
-    StatusBarShowProgress,
-    /// The program status seats (osc7501-status spec): the toggle
-    /// hides the disc tint and the name-seat percent together with
-    /// the report's gathering — the engine's record keeps its own
-    /// lifetime either way, so a re-enable shows whatever record
-    /// still stands.
-    StatusBarShowProgramStatus,
-    /// The scrolled-back chip (status-scrolled spec): the toggle
-    /// hides the chip outright — the offset read rides the same
-    /// view-assembly lock either way, so the flip costs nothing
-    /// beyond the absent segment.
-    StatusBarShowScrollback,
-    /// The row floor (kitty's `tab_bar_min_tabs`, name and default):
-    /// the numeric row sets how many tabs the strip needs before tab
-    /// rows render — `1` keeps the single tab's row on, `2` (the
-    /// default) hides it behind the corner affordances alone. A pure
-    /// paint flip like the strip's border sibling.
-    TabBarMinTabs,
-    /// The strip's border hairline (bar-borders spec) — one per
-    /// bar, each flipping live through the single planned-write
-    /// path.
-    TabBarBorder,
-    /// The band's border hairline — the strip key's twin.
-    StatusBarBorder,
-    /// The band's missed-activity halo (status-activity spec): key
-    /// off means the fact is never gathered and never rendered —
-    /// the ring, not the latch, is what this key gates.
-    StatusBarActivityMark,
     /// The wizard's summon page's settled flag (onboarding-wizard
     /// spec, R9, 2026-11-29) — written programmatically by the page's
     /// answers, never a drawer control row.
@@ -359,7 +277,7 @@ pub enum ConfigKey {
 }
 
 /// A settings page: one sidebar entry and the rows its content
-/// pane shows. The eight section pages each host exactly one
+/// pane shows. The seven section pages each host exactly one
 /// [`Section`] ([`page_section`]); Profiles, Keybindings, Plugins, and
 /// Side panel host none (their pages are the manager, the editor, the
 /// plugin-declared rows, and the rail's switch and list).
@@ -371,8 +289,6 @@ pub enum SettingsPage {
     Window,
     /// The tab strip's rows: the Tabs section.
     Tabs,
-    /// The status band's rows: the `StatusBar` section.
-    StatusBar,
     /// The drop-down's mechanics: the Dropdown section.
     Dropdown,
     /// The terminal engine's rows: the Terminal section.
@@ -396,7 +312,7 @@ pub enum SettingsPage {
     SidePanel,
 }
 
-/// The [`Section`] a page hosts: exactly one for the eight section
+/// The [`Section`] a page hosts: exactly one for the seven section
 /// pages, none for Profiles, Keybindings, Plugins, and Side panel.
 /// Every [`Section`] is exactly one page's — the exposed-key
 /// exactly-once pin is re-expressed over this partition, so
@@ -406,7 +322,6 @@ pub const fn page_section(page: SettingsPage) -> Option<Section> {
         SettingsPage::Appearance => Some(Section::Appearance),
         SettingsPage::Window => Some(Section::Window),
         SettingsPage::Tabs => Some(Section::Tabs),
-        SettingsPage::StatusBar => Some(Section::StatusBar),
         SettingsPage::Dropdown => Some(Section::Dropdown),
         SettingsPage::Terminal => Some(Section::Terminal),
         SettingsPage::AutoComplete => Some(Section::AutoComplete),
@@ -428,7 +343,6 @@ pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
             SettingsPage::Appearance,
             SettingsPage::Window,
             SettingsPage::Tabs,
-            SettingsPage::StatusBar,
             SettingsPage::SidePanel,
             SettingsPage::Dropdown,
             SettingsPage::Terminal,
@@ -461,7 +375,6 @@ pub const fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Appearance => Section::Appearance.title(),
         SettingsPage::Window => Section::Window.title(),
         SettingsPage::Tabs => Section::Tabs.title(),
-        SettingsPage::StatusBar => Section::StatusBar.title(),
         SettingsPage::Dropdown => Section::Dropdown.title(),
         SettingsPage::Terminal => Section::Terminal.title(),
         SettingsPage::AutoComplete => Section::AutoComplete.title(),
@@ -477,11 +390,10 @@ impl SettingsPage {
     /// Every page, in page order — the nav's rows come from this
     /// list and nothing else, and the palette's Settings rows
     /// follow it too.
-    pub const ALL: [SettingsPage; 12] = [
+    pub const ALL: [SettingsPage; 11] = [
         SettingsPage::Appearance,
         SettingsPage::Window,
         SettingsPage::Tabs,
-        SettingsPage::StatusBar,
         SettingsPage::SidePanel,
         SettingsPage::Dropdown,
         SettingsPage::Terminal,
@@ -664,7 +576,6 @@ impl ConfigKey {
             ConfigKey::WidthPercent => "width_percent",
             ConfigKey::HAlign => "h_align",
             ConfigKey::Edge => "edge",
-            ConfigKey::TabPosition => "tab_position",
             ConfigKey::FontName => "font_name",
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
@@ -692,7 +603,6 @@ impl ConfigKey {
             ConfigKey::ImagesEnabled => "images_enabled",
             ConfigKey::ShellIntegration => "shell_integration",
             ConfigKey::AutosuggestionsDelayMs => "autosuggestions_delay_ms",
-            ConfigKey::TabTitleMode => "tab_title_mode",
             ConfigKey::NewTabAfterCurrent => "new_tab_after_current",
             ConfigKey::NewTabCwd => "new_tab_cwd",
             ConfigKey::CloseConfirmationEnabled => "close_confirmation_enabled",
@@ -706,24 +616,6 @@ impl ConfigKey {
             ConfigKey::ColorSchemeDark => "color_scheme_dark",
             ConfigKey::ColorSchemeLight => "color_scheme_light",
             ConfigKey::ThemePreference => "theme_preference",
-            ConfigKey::StatusBarEnabled => "status_bar_enabled",
-            ConfigKey::StatusBarShowProcess => "status_bar_show_process",
-            ConfigKey::StatusBarShowPath => "status_bar_show_path",
-            ConfigKey::StatusBarShowBranch => "status_bar_show_branch",
-            ConfigKey::StatusBarShowProfile => "status_bar_show_profile",
-            ConfigKey::StatusBarShowGrid => "status_bar_show_grid",
-            ConfigKey::StatusBarShowTab => "status_bar_show_tab",
-            ConfigKey::StatusBarShowZoom => "status_bar_show_zoom",
-            ConfigKey::StatusBarShowClock => "status_bar_show_clock",
-            ConfigKey::StatusBarShowDuration => "status_bar_show_duration",
-            ConfigKey::StatusBarShowExitStatus => "status_bar_show_exit_status",
-            ConfigKey::StatusBarShowProgress => "status_bar_show_progress",
-            ConfigKey::StatusBarShowProgramStatus => "status_bar_show_program_status",
-            ConfigKey::StatusBarShowScrollback => "status_bar_show_scrollback",
-            ConfigKey::TabBarMinTabs => "tab_bar_min_tabs",
-            ConfigKey::TabBarBorder => "tab_bar_border",
-            ConfigKey::StatusBarBorder => "status_bar_border",
-            ConfigKey::StatusBarActivityMark => "status_bar_activity_mark",
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
@@ -745,7 +637,6 @@ pub enum PlannedWrite {
     WidthPercent(u8),
     HAlign(HAlign),
     Edge(Edge),
-    TabPosition(TabPosition),
     FontName(String),
     FontSize(u16),
     Opacity(u8),
@@ -775,7 +666,6 @@ pub enum PlannedWrite {
     ImagesEnabled(bool),
     ShellIntegration(bool),
     AutosuggestionsDelayMs(u16),
-    TabTitleMode(TabTitleMode),
     NewTabAfterCurrent(bool),
     NewTabCwd(NewTabCwd),
     CloseConfirmationEnabled(bool),
@@ -793,55 +683,6 @@ pub enum PlannedWrite {
     ColorSchemeDark(String),
     ColorSchemeLight(String),
     ThemePreference(ThemePreference),
-    /// Whether the status band renders (status-bar spec): the band
-    /// leaves the column and the terminal's pinned height reclaims
-    /// its strip on the config echo.
-    StatusBarEnabled(bool),
-    /// The per-segment "Show …" rows (status-segments spec): the
-    /// hidden segment is absent from the next render and its inputs
-    /// are never gathered — the branch read and the clock tick stop
-    /// at the gate.
-    StatusBarShowProcess(bool),
-    StatusBarShowPath(bool),
-    StatusBarShowBranch(bool),
-    StatusBarShowProfile(bool),
-    StatusBarShowGrid(bool),
-    StatusBarShowTab(bool),
-    StatusBarShowZoom(bool),
-    StatusBarShowClock(bool),
-    /// The duration segment's own row (command-lifecycle spec).
-    StatusBarShowDuration(bool),
-    /// The exit chip's own row (status-exit spec) — a display flip
-    /// like its duration sibling: the echo's next view pass
-    /// re-evaluates the sampling gate and the resolver's seat
-    /// together.
-    StatusBarShowExitStatus(bool),
-    /// The progress chip's own row (osc94-progress spec) — a
-    /// display flip like its exit sibling: the echo's next view
-    /// pass re-evaluates the sampling gate and the resolver's seat
-    /// together.
-    StatusBarShowProgress(bool),
-    /// The program status's own row (osc7501-status spec) — a
-    /// display flip like its progress sibling: the echo's next view
-    /// pass re-evaluates the sampling gate and the resolver's seats
-    /// together.
-    StatusBarShowProgramStatus(bool),
-    /// The scrolled chip's own row (status-scrolled spec).
-    StatusBarShowScrollback(bool),
-    /// The strip's row floor (kitty's `tab_bar_min_tabs`): a pure
-    /// display flip like the border sibling — the echo's next view
-    /// pass re-renders the strip with the new minimum, no reshape.
-    TabBarMinTabs(u16),
-    /// The bars' border hairlines (bar-borders spec): pure display
-    /// flips — the echo's next view pass rebuilds each widget with
-    /// its flag, no reshape anywhere.
-    TabBarBorder(bool),
-    /// The band's twin of the strip's border write.
-    StatusBarBorder(bool),
-    /// The band's missed-activity halo write (status-activity spec)
-    /// — a display flip like its border sibling: the echo's next
-    /// view pass re-evaluates the sampling gate.
-    StatusBarActivityMark(bool),
     /// The wizard's summon page's settled write (onboarding-wizard
     /// spec, R9, 2026-11-29): the page's answers set it — a bound
     /// COSMIC shortcut satisfies the page without writing; the
@@ -877,7 +718,6 @@ impl PlannedWrite {
             PlannedWrite::WidthPercent(_) => ConfigKey::WidthPercent,
             PlannedWrite::HAlign(_) => ConfigKey::HAlign,
             PlannedWrite::Edge(_) => ConfigKey::Edge,
-            PlannedWrite::TabPosition(_) => ConfigKey::TabPosition,
             PlannedWrite::FontName(_) => ConfigKey::FontName,
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
@@ -911,7 +751,6 @@ impl PlannedWrite {
             PlannedWrite::ImagesEnabled(_) => ConfigKey::ImagesEnabled,
             PlannedWrite::ShellIntegration(_) => ConfigKey::ShellIntegration,
             PlannedWrite::AutosuggestionsDelayMs(_) => ConfigKey::AutosuggestionsDelayMs,
-            PlannedWrite::TabTitleMode(_) => ConfigKey::TabTitleMode,
             PlannedWrite::NewTabAfterCurrent(_) => ConfigKey::NewTabAfterCurrent,
             PlannedWrite::NewTabCwd(_) => ConfigKey::NewTabCwd,
             PlannedWrite::CloseConfirmationEnabled(_) => ConfigKey::CloseConfirmationEnabled,
@@ -925,24 +764,6 @@ impl PlannedWrite {
             PlannedWrite::ColorSchemeDark(_) => ConfigKey::ColorSchemeDark,
             PlannedWrite::ColorSchemeLight(_) => ConfigKey::ColorSchemeLight,
             PlannedWrite::ThemePreference(_) => ConfigKey::ThemePreference,
-            PlannedWrite::StatusBarEnabled(_) => ConfigKey::StatusBarEnabled,
-            PlannedWrite::StatusBarShowProcess(_) => ConfigKey::StatusBarShowProcess,
-            PlannedWrite::StatusBarShowPath(_) => ConfigKey::StatusBarShowPath,
-            PlannedWrite::StatusBarShowBranch(_) => ConfigKey::StatusBarShowBranch,
-            PlannedWrite::StatusBarShowProfile(_) => ConfigKey::StatusBarShowProfile,
-            PlannedWrite::StatusBarShowGrid(_) => ConfigKey::StatusBarShowGrid,
-            PlannedWrite::StatusBarShowTab(_) => ConfigKey::StatusBarShowTab,
-            PlannedWrite::StatusBarShowZoom(_) => ConfigKey::StatusBarShowZoom,
-            PlannedWrite::StatusBarShowClock(_) => ConfigKey::StatusBarShowClock,
-            PlannedWrite::StatusBarShowDuration(_) => ConfigKey::StatusBarShowDuration,
-            PlannedWrite::StatusBarShowExitStatus(_) => ConfigKey::StatusBarShowExitStatus,
-            PlannedWrite::StatusBarShowProgress(_) => ConfigKey::StatusBarShowProgress,
-            PlannedWrite::StatusBarShowProgramStatus(_) => ConfigKey::StatusBarShowProgramStatus,
-            PlannedWrite::StatusBarShowScrollback(_) => ConfigKey::StatusBarShowScrollback,
-            PlannedWrite::TabBarMinTabs(_) => ConfigKey::TabBarMinTabs,
-            PlannedWrite::TabBarBorder(_) => ConfigKey::TabBarBorder,
-            PlannedWrite::StatusBarBorder(_) => ConfigKey::StatusBarBorder,
-            PlannedWrite::StatusBarActivityMark(_) => ConfigKey::StatusBarActivityMark,
             PlannedWrite::OnboardingDismissed(_) => ConfigKey::OnboardingDismissed,
             PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
@@ -1018,7 +839,6 @@ impl PlannedWrite {
             PlannedWrite::WidthPercent(value) => section.width_percent = *value,
             PlannedWrite::HAlign(value) => section.h_align = *value,
             PlannedWrite::Edge(value) => section.edge = *value,
-            PlannedWrite::TabPosition(value) => section.tab_position = *value,
             PlannedWrite::FontName(value) => section.font_name.clone_from(value),
             PlannedWrite::FontSize(value) => section.font_size = *value,
             PlannedWrite::Opacity(value) => section.opacity = *value,
@@ -1062,7 +882,6 @@ impl PlannedWrite {
             PlannedWrite::AutosuggestionsDelayMs(value) => {
                 section.autosuggestions_delay_ms = *value;
             }
-            PlannedWrite::TabTitleMode(value) => section.tab_title_mode = *value,
             PlannedWrite::NewTabAfterCurrent(value) => section.new_tab_after_current = *value,
             PlannedWrite::NewTabCwd(value) => section.new_tab_cwd = *value,
             PlannedWrite::CloseConfirmationEnabled(value) => {
@@ -1086,42 +905,6 @@ impl PlannedWrite {
             PlannedWrite::ColorSchemeDark(value) => section.color_scheme_dark.clone_from(value),
             PlannedWrite::ColorSchemeLight(value) => section.color_scheme_light.clone_from(value),
             PlannedWrite::ThemePreference(value) => section.theme_preference = *value,
-            PlannedWrite::StatusBarEnabled(value) => section.status_bar_enabled = *value,
-            PlannedWrite::StatusBarShowProcess(value) => {
-                section.status_bar_show_process = *value;
-            }
-            PlannedWrite::StatusBarShowPath(value) => section.status_bar_show_path = *value,
-            PlannedWrite::StatusBarShowBranch(value) => {
-                section.status_bar_show_branch = *value;
-            }
-            PlannedWrite::StatusBarShowProfile(value) => {
-                section.status_bar_show_profile = *value;
-            }
-            PlannedWrite::StatusBarShowGrid(value) => section.status_bar_show_grid = *value,
-            PlannedWrite::StatusBarShowTab(value) => section.status_bar_show_tab = *value,
-            PlannedWrite::StatusBarShowZoom(value) => section.status_bar_show_zoom = *value,
-            PlannedWrite::StatusBarShowClock(value) => section.status_bar_show_clock = *value,
-            PlannedWrite::StatusBarShowDuration(value) => {
-                section.status_bar_show_duration = *value;
-            }
-            PlannedWrite::StatusBarShowExitStatus(value) => {
-                section.status_bar_show_exit_status = *value;
-            }
-            PlannedWrite::StatusBarShowProgress(value) => {
-                section.status_bar_show_progress = *value;
-            }
-            PlannedWrite::StatusBarShowProgramStatus(value) => {
-                section.status_bar_show_program_status = *value;
-            }
-            PlannedWrite::StatusBarShowScrollback(value) => {
-                section.status_bar_show_scrollback = *value;
-            }
-            PlannedWrite::TabBarMinTabs(value) => section.tab_bar_min_tabs = *value,
-            PlannedWrite::TabBarBorder(value) => section.tab_bar_border = *value,
-            PlannedWrite::StatusBarBorder(value) => section.status_bar_border = *value,
-            PlannedWrite::StatusBarActivityMark(value) => {
-                section.status_bar_activity_mark = *value;
-            }
             PlannedWrite::OnboardingDismissed(value) => {
                 section.onboarding_dismissed = *value;
             }
@@ -1171,7 +954,6 @@ pub enum TextField {
     ScrollbackLines,
     CommandFinishNotificationAfterSecs,
     AutosuggestionsDelayMs,
-    TabBarMinTabs,
     DefaultCwd,
 }
 
@@ -1236,15 +1018,6 @@ pub fn parse_autosuggestions_delay_ms(raw: &str) -> Option<u16> {
     raw.trim().parse::<u16>().ok()
 }
 
-/// Parse a `tab_bar_min_tabs` draft: a plain `u16` parse, the delay
-/// knob's no-clamp ruling — the knob's band is the type's band, so a
-/// negative or absurd entry rejects and the draft stays for the user
-/// to fix; saturation or a floor would invent a value the user never
-/// typed. An empty field is no write, the text-input contract.
-pub fn parse_tab_bar_min_tabs(raw: &str) -> Option<u16> {
-    raw.trim().parse::<u16>().ok()
-}
-
 /// The write a submitted text input commits (text inputs commit on
 /// submit, never per keystroke). `None` means the draft did not parse
 /// and nothing is written.
@@ -1262,7 +1035,6 @@ pub fn submit_write(field: TextField, raw: &str) -> Option<PlannedWrite> {
         TextField::AutosuggestionsDelayMs => {
             parse_autosuggestions_delay_ms(raw).map(PlannedWrite::AutosuggestionsDelayMs)
         }
-        TextField::TabBarMinTabs => parse_tab_bar_min_tabs(raw).map(PlannedWrite::TabBarMinTabs),
         // The profile form's `parse_cwd` rule: empty clears to `None`
         // (the pty default), any other path lands verbatim — a cwd can
         // never reject.
@@ -1332,37 +1104,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::WidthPercent
         | ConfigKey::HAlign
         | ConfigKey::Edge
-        | ConfigKey::TabPosition
-        | ConfigKey::TabTitleMode
         | ConfigKey::FontName
         | ConfigKey::FontSize
         | ConfigKey::Opacity
         | ConfigKey::ColorSchemeDark
         | ConfigKey::ColorSchemeLight
-        // The status band's keys: the band
-        // leaves or joins the column on the config echo (the
-        // terminal's pinned height follows the same frame), and the
-        // eight "Show …" rows drop or restore their segment on the
-        // next render — with the hidden segment's inputs never
-        // gathered.
-        | ConfigKey::StatusBarEnabled
-        | ConfigKey::TabBarMinTabs
-        | ConfigKey::TabBarBorder
-        | ConfigKey::StatusBarBorder
-        | ConfigKey::StatusBarActivityMark
-        | ConfigKey::StatusBarShowProcess
-        | ConfigKey::StatusBarShowPath
-        | ConfigKey::StatusBarShowBranch
-        | ConfigKey::StatusBarShowProfile
-        | ConfigKey::StatusBarShowGrid
-        | ConfigKey::StatusBarShowTab
-        | ConfigKey::StatusBarShowZoom
-        | ConfigKey::StatusBarShowClock
-        | ConfigKey::StatusBarShowDuration
-        | ConfigKey::StatusBarShowExitStatus
-        | ConfigKey::StatusBarShowProgress
-        | ConfigKey::StatusBarShowProgramStatus
-        | ConfigKey::StatusBarShowScrollback
         // A showing suggestion disappears the moment the kill switch
         // lands: the echo runs set_config, the next update's guard
         // chain yields None, and re-enabling suggests again at the
@@ -1461,19 +1207,6 @@ pub const H_ALIGN_OPTIONS: &[(HAlign, &str)] = &[
     (HAlign::Right, "Right"),
 ];
 pub const EDGE_OPTIONS: &[(Edge, &str)] = &[(Edge::Top, "Top"), (Edge::Bottom, "Bottom")];
-pub const TAB_POSITION_OPTIONS: &[(TabPosition, &str)] = &[
-    (TabPosition::Auto, "Follow edge"),
-    (TabPosition::Top, "Top"),
-    (TabPosition::Bottom, "Bottom"),
-];
-pub const TAB_TITLE_MODE_OPTIONS: &[(TabTitleMode, &str)] = &[
-    (TabTitleMode::Shell, "Shell title"),
-    (TabTitleMode::AbbreviatedPath, "Abbreviated path"),
-    (TabTitleMode::LastSegment, "Last segment"),
-    (TabTitleMode::Numbered, "Terminal number"),
-    (TabTitleMode::Profile, "Profile name"),
-    (TabTitleMode::Script, "Script provider"),
-];
 pub const NEW_TAB_CWD_OPTIONS: &[(NewTabCwd, &str)] = &[
     (NewTabCwd::Inherit, "Inherit active tab"),
     (NewTabCwd::Default, "Default directory"),
@@ -1519,12 +1252,6 @@ pub fn dropdown_selected(
         ConfigKey::Edge => EDGE_OPTIONS
             .iter()
             .position(|(value, _)| *value == config.edge),
-        ConfigKey::TabPosition => TAB_POSITION_OPTIONS
-            .iter()
-            .position(|(value, _)| *value == config.tab_position),
-        ConfigKey::TabTitleMode => TAB_TITLE_MODE_OPTIONS
-            .iter()
-            .position(|(value, _)| *value == config.tab_title_mode),
         ConfigKey::NewTabCwd => NEW_TAB_CWD_OPTIONS
             .iter()
             .position(|(value, _)| *value == config.new_tab_cwd),
@@ -1561,12 +1288,6 @@ pub fn dropdown_write(
         ConfigKey::Edge => EDGE_OPTIONS
             .get(index)
             .map(|(value, _)| PlannedWrite::Edge(*value)),
-        ConfigKey::TabPosition => TAB_POSITION_OPTIONS
-            .get(index)
-            .map(|(value, _)| PlannedWrite::TabPosition(*value)),
-        ConfigKey::TabTitleMode => TAB_TITLE_MODE_OPTIONS
-            .get(index)
-            .map(|(value, _)| PlannedWrite::TabTitleMode(*value)),
         ConfigKey::NewTabCwd => NEW_TAB_CWD_OPTIONS
             .get(index)
             .map(|(value, _)| PlannedWrite::NewTabCwd(*value)),
@@ -1676,7 +1397,6 @@ impl SettingsBuffer {
                 config.command_finish_notification_after_secs.to_string()
             }
             TextField::AutosuggestionsDelayMs => config.autosuggestions_delay_ms.to_string(),
-            TextField::TabBarMinTabs => config.tab_bar_min_tabs.to_string(),
             // The profile form's `cwd_text` shape: the path verbatim,
             // empty for `None`.
             TextField::DefaultCwd => config
@@ -2952,31 +2672,12 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
             Some(PlannedWrite::CloseConfirmationEnabled(checked))
         }
         ConfigKey::RespectPanel => Some(PlannedWrite::RespectPanel(checked)),
-        ConfigKey::StatusBarEnabled => Some(PlannedWrite::StatusBarEnabled(checked)),
-        ConfigKey::TabBarBorder => Some(PlannedWrite::TabBarBorder(checked)),
-        ConfigKey::StatusBarBorder => Some(PlannedWrite::StatusBarBorder(checked)),
-        ConfigKey::StatusBarActivityMark => Some(PlannedWrite::StatusBarActivityMark(checked)),
         ConfigKey::OnboardingDismissed => Some(PlannedWrite::OnboardingDismissed(checked)),
         ConfigKey::GnomeExtensionAsked => Some(PlannedWrite::GnomeExtensionAsked(checked)),
         ConfigKey::OnboardingAutocompleteSettled => {
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
         ConfigKey::PanelRailEnabled => Some(PlannedWrite::PanelRailEnabled(checked)),
-        ConfigKey::StatusBarShowProcess => Some(PlannedWrite::StatusBarShowProcess(checked)),
-        ConfigKey::StatusBarShowPath => Some(PlannedWrite::StatusBarShowPath(checked)),
-        ConfigKey::StatusBarShowBranch => Some(PlannedWrite::StatusBarShowBranch(checked)),
-        ConfigKey::StatusBarShowProfile => Some(PlannedWrite::StatusBarShowProfile(checked)),
-        ConfigKey::StatusBarShowGrid => Some(PlannedWrite::StatusBarShowGrid(checked)),
-        ConfigKey::StatusBarShowTab => Some(PlannedWrite::StatusBarShowTab(checked)),
-        ConfigKey::StatusBarShowZoom => Some(PlannedWrite::StatusBarShowZoom(checked)),
-        ConfigKey::StatusBarShowClock => Some(PlannedWrite::StatusBarShowClock(checked)),
-        ConfigKey::StatusBarShowDuration => Some(PlannedWrite::StatusBarShowDuration(checked)),
-        ConfigKey::StatusBarShowExitStatus => Some(PlannedWrite::StatusBarShowExitStatus(checked)),
-        ConfigKey::StatusBarShowProgress => Some(PlannedWrite::StatusBarShowProgress(checked)),
-        ConfigKey::StatusBarShowProgramStatus => {
-            Some(PlannedWrite::StatusBarShowProgramStatus(checked))
-        }
-        ConfigKey::StatusBarShowScrollback => Some(PlannedWrite::StatusBarShowScrollback(checked)),
         _ => None,
     }
 }
@@ -3001,7 +2702,6 @@ impl ConfigKey {
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",
-            ConfigKey::TabPosition => "Tab bar position",
             ConfigKey::FontName => "Font",
             ConfigKey::FontSize => "Font size",
             ConfigKey::Opacity => "Opacity",
@@ -3027,7 +2727,6 @@ impl ConfigKey {
             ConfigKey::ImagesEnabled => "Inline images",
             ConfigKey::ShellIntegration => "Shell integration",
             ConfigKey::AutosuggestionsDelayMs => "Suggestion delay (milliseconds)",
-            ConfigKey::TabTitleMode => "Tab titles",
             ConfigKey::NewTabAfterCurrent => "New tabs after current tab",
             ConfigKey::NewTabCwd => "New tab directory",
             ConfigKey::CloseConfirmationEnabled => "Confirm closing a tab with a running process",
@@ -3041,24 +2740,6 @@ impl ConfigKey {
             ConfigKey::ColorSchemeDark => "Dark color scheme",
             ConfigKey::ColorSchemeLight => "Light color scheme",
             ConfigKey::ThemePreference => "Application theme",
-            ConfigKey::StatusBarEnabled => "Show the status band",
-            ConfigKey::StatusBarShowProcess => "Show the process name",
-            ConfigKey::StatusBarShowPath => "Show the working directory",
-            ConfigKey::StatusBarShowBranch => "Show the git branch",
-            ConfigKey::StatusBarShowProfile => "Show the profile",
-            ConfigKey::StatusBarShowGrid => "Show the terminal size",
-            ConfigKey::StatusBarShowTab => "Show the tab position",
-            ConfigKey::StatusBarShowZoom => "Show the zoom level",
-            ConfigKey::StatusBarShowClock => "Show the clock",
-            ConfigKey::StatusBarShowDuration => "Show the command duration",
-            ConfigKey::StatusBarShowExitStatus => "Show the exit status",
-            ConfigKey::StatusBarShowProgress => "Show the progress chip",
-            ConfigKey::StatusBarShowProgramStatus => "Show the program status",
-            ConfigKey::StatusBarShowScrollback => "Show the scrolled-back lines",
-            ConfigKey::TabBarMinTabs => "Minimum tabs before tab rows",
-            ConfigKey::TabBarBorder => "Show the tab bar border",
-            ConfigKey::StatusBarBorder => "Show the status band border",
-            ConfigKey::StatusBarActivityMark => "Show the missed-activity halo",
             ConfigKey::PanelRailEnabled => "Show the side panel",
             ConfigKey::PanelRailSections => "Side panel sections",
         }
@@ -3074,7 +2755,6 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Window => "Window",
             Section::Tabs => "Tabs",
-            Section::StatusBar => "Status bar",
             Section::Dropdown => "Dropdown",
             Section::Terminal => "Terminal",
             Section::AutoComplete => "Auto complete",

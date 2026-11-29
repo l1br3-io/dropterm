@@ -517,11 +517,13 @@ mod tests {
             assert_eq!(row.label, format!("Settings: {title}"));
         }
         // The verb carries the core vocabulary the window's seam
-        // consumes. (Index follows the twelve-page ALL — the Auto
-        // complete page joined at rich-input RI-1 and the Side panel
-        // page at rail-settings.)
+        // consumes: the row at a page's own position opens that page.
+        let keybindings = SettingsPage::ALL
+            .iter()
+            .position(|page| *page == SettingsPage::Keybindings)
+            .expect("the Keybindings page stands");
         assert_eq!(
-            settings[10].verb,
+            settings[keybindings].verb,
             Verb::OpenSettings(SettingsPage::Keybindings)
         );
     }
