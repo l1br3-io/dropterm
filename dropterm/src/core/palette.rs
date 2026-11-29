@@ -14,7 +14,8 @@
 //! `docs/research/command-palette.md`; the spec at
 //! `SPEC-command-palette.md`.
 
-use crate::core::keybinds::{Binding, binding_rows, effective_binding};
+use crate::core::keybinds::{Binding, BindingRow, band_toggle_id, binding_rows, effective_binding};
+use crate::core::plugins_manifest::CHIPS_BAND_ID;
 use crate::core::profile::Profile;
 use crate::core::settings::{SettingsPage, page_title};
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
@@ -39,6 +40,10 @@ pub enum Section {
     /// declared + runtime rows, one seat per slug, appended through
     /// the caller's `extra` seam (plugin-manifest advertising).
     ScriptCommands,
+    /// The bands' toggles (panel-bands ruling 15): one row per band,
+    /// composed by the caller through [`band_rows`] and appended
+    /// through the same `extra` seam.
+    Bands,
 }
 
 impl Section {
@@ -51,6 +56,7 @@ impl Section {
             Section::Settings => "Settings",
             Section::ColorSchemes => "Color schemes",
             Section::ScriptCommands => "Script commands",
+            Section::Bands => "Bands",
         }
     }
 }
@@ -95,6 +101,10 @@ pub enum Verb {
     /// initiative's append-by-id row — the reserved seam's first
     /// consumer (plugin-manifest advertising).
     ScriptCommand(String),
+    /// Show or hide the named band (panel-bands ruling 15): the band's
+    /// own id, routed into the shell's `ToggleBand` verb, where the
+    /// band's chord lands too.
+    ToggleBand(String),
 }
 
 /// One palette row: pure data the bin renders and routes — the
@@ -114,10 +124,10 @@ pub struct Command {
     pub verb: Verb,
 }
 
-/// The V1 catalog: every registry row, the two non-keybound tab
-/// verbs, the dynamic families, and the caller's `extra` rows (the
-/// plugins initiative's append-by-id slot, unused in V1), in section
-/// order. Composition-deterministic: identical inputs render
+/// The catalog: every registry row, the two non-keybound tab verbs,
+/// the dynamic families, and the caller's `extra` rows (the script
+/// commands, then the bands'), in section order. An `extra` row with
+/// a registry row's id takes that row's seat: one row per id. Composition-deterministic: identical inputs render
 /// identically, and the dynamic rows track their live sources — the
 /// profile list in config order, the tab fleet in tab order, the
 /// merged scheme registry in its order. Cheap by design: every
@@ -141,7 +151,13 @@ pub fn compose(
     );
     // 1. The keybind registry, in its own display order, each row's
     //    chord the effective one (a custom override wins wholesale).
+    //    A row an `extra` row names by id stands where the extra puts
+    //    it: the bands' chips row is the `toggle_status_bar` row,
+    //    under `Bands`.
     for registry_row in binding_rows() {
+        if extra.iter().any(|command| command.id == registry_row.id) {
+            continue;
+        }
         commands.push(Command {
             id: registry_row.id.to_string(),
             label: registry_row.label.to_string(),
@@ -235,6 +251,47 @@ pub fn compose(
     commands
 }
 
+/// The registry row a band's palette row is, when it is one: the
+/// chips band's is the `toggle_status_bar` row (panel-bands ruling 32).
+fn registry_seat(band: &str) -> Option<&'static BindingRow> {
+    (band == CHIPS_BAND_ID)
+        .then(|| {
+            binding_rows()
+                .iter()
+                .find(|row| row.id == "toggle_status_bar")
+        })
+        .flatten()
+}
+
+/// The bands' palette rows (panel-bands ruling 15): one per band, in
+/// the order given, shown or hidden alike, since a hidden band needs
+/// its row to come back. The chips band's row is the registry's
+/// `toggle_status_bar` row, its id, its label, and its effective
+/// chord, so a binding the user customized survives. Every other
+/// band's row is `toggle_band_<id>`, unbound until the user binds it.
+pub fn band_rows<B: AsRef<str>>(
+    bands: impl IntoIterator<Item = B>,
+    custom_binds: &std::collections::BTreeMap<String, Binding>,
+) -> Vec<Command> {
+    bands
+        .into_iter()
+        .map(|band| {
+            let band = band.as_ref();
+            let (id, label) = registry_seat(band).map_or_else(
+                || (band_toggle_id(band), format!("Toggle the {band} band")),
+                |row| (row.id.to_owned(), row.label.to_owned()),
+            );
+            Command {
+                chord: effective_binding(&id, custom_binds),
+                verb: Verb::ToggleBand(band.to_owned()),
+                id,
+                label,
+                section: Section::Bands,
+            }
+        })
+        .collect()
+}
+
 /// Scores every row's label against the query: nucleo multi-word
 /// fuzzy (`Pattern::new` — each whitespace-separated word matches
 /// individually, no `fzf`-style atom syntax), `CaseMatching::Ignore`
@@ -311,6 +368,14 @@ mod tests {
             .iter()
             .position(|command| command.id == id)
             .unwrap_or_else(|| panic!("no row {id} in the catalog"))
+    }
+
+    /// Every row's id and section but the one named.
+    fn others<'a>(rows: &'a [Command], but: &str) -> Vec<(&'a str, Section)> {
+        rows.iter()
+            .filter(|command| command.id != but)
+            .map(|command| (command.id.as_str(), command.section))
+            .collect()
     }
 
     fn row(id: &str, label: &str) -> Command {
@@ -527,6 +592,116 @@ mod tests {
         assert_eq!(catalog.last(), Some(&plugin_row));
     }
 
+    // --- the bands' rows (panel-bands, PB9) ---
+
+    /// One row per band, in the order given, under the `Bands` header
+    /// (panel-bands ruling 15): `toggle_band_<id>`, unbound, the verb
+    /// carrying the band's own id.
+    #[test]
+    fn every_band_but_the_chips_band_s_gets_an_unbound_row_of_its_own() {
+        assert_eq!(Section::Bands.title(), "Bands");
+        let rows = band_rows(["build", "logs"], &no_binds());
+        assert_eq!(
+            rows,
+            vec![
+                Command {
+                    id: "toggle_band_build".to_owned(),
+                    label: "Toggle the build band".to_owned(),
+                    section: Section::Bands,
+                    chord: None,
+                    verb: Verb::ToggleBand("build".to_owned()),
+                },
+                Command {
+                    id: "toggle_band_logs".to_owned(),
+                    label: "Toggle the logs band".to_owned(),
+                    section: Section::Bands,
+                    chord: None,
+                    verb: Verb::ToggleBand("logs".to_owned()),
+                },
+            ]
+        );
+    }
+
+    /// The chips band's row is the registry's `toggle_status_bar` row
+    /// (panel-bands ruling 32): the id and the label are the
+    /// registry's, and the chord is the effective one, so the default
+    /// chord shows and a binding the user customized survives.
+    #[test]
+    fn the_chips_band_s_row_is_the_registry_s_toggle_under_its_effective_chord() {
+        let rows = band_rows([CHIPS_BAND_ID], &no_binds());
+        assert_eq!(
+            rows,
+            vec![Command {
+                id: "toggle_status_bar".to_owned(),
+                label: "Toggle the chips band".to_owned(),
+                section: Section::Bands,
+                chord: Some("Ctrl + Shift + B".to_owned()),
+                verb: Verb::ToggleBand("chips".to_owned()),
+            }]
+        );
+        let custom = std::collections::BTreeMap::from([(
+            "toggle_status_bar".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Alt],
+                key: "J".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            band_rows([CHIPS_BAND_ID], &custom)[0].chord.as_deref(),
+            Some("Alt + J"),
+            "a customized binding on the kept id shows on the row"
+        );
+    }
+
+    /// A band's row is keybindable: a custom chord on its own id
+    /// shows on the row.
+    #[test]
+    fn a_custom_chord_on_a_band_s_own_id_shows_on_its_row() {
+        let custom = std::collections::BTreeMap::from([(
+            "toggle_band_build".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Alt],
+                key: "G".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            band_rows(["build"], &custom)[0].chord.as_deref(),
+            Some("Alt + G")
+        );
+    }
+
+    /// The catalog keeps one row per id: an `extra` row with a
+    /// registry row's id takes that row's seat, so the chips band's
+    /// row stands once, under `Bands`, and no other registry row
+    /// moves.
+    #[test]
+    fn an_extra_row_with_a_registry_row_s_id_takes_that_row_s_seat() {
+        let chips_row = Command {
+            id: "toggle_status_bar".to_owned(),
+            label: "Toggle the chips band".to_owned(),
+            section: Section::Bands,
+            chord: Some("Ctrl + Shift + B".to_owned()),
+            verb: Verb::ToggleBand("chips".to_owned()),
+        };
+        let plain = compose(&no_binds(), &[], &[], &[], &[]);
+        let catalog = compose(&no_binds(), &[], &[], &[], std::slice::from_ref(&chips_row));
+        assert_eq!(
+            catalog.len(),
+            plain.len(),
+            "the catalog neither gains a row nor loses one"
+        );
+        let seats: Vec<&Command> = catalog
+            .iter()
+            .filter(|command| command.id == "toggle_status_bar")
+            .collect();
+        assert_eq!(seats, vec![&chips_row], "one row per id, the extra's");
+        assert_eq!(catalog.last(), Some(&chips_row));
+        assert_eq!(
+            others(&catalog, "toggle_status_bar"),
+            others(&plain, "toggle_status_bar"),
+            "every other row stands where it did"
+        );
+    }
     // --- scoring pins ---
 
     #[test]

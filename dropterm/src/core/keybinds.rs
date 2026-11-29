@@ -69,6 +69,28 @@ pub fn command_name_from_id(id: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
+/// The `custom_key_binds` namespace the bands' toggles bind under:
+/// `toggle_band_<id>`, the band's own id under the prefix (panel-bands
+/// ruling 15). No registry row carries the prefix (pinned by test), so
+/// the namespace cannot collide. The chips band is the exception: its
+/// row is the registry's `toggle_status_bar`, kept so a binding the
+/// user customized survives.
+pub const BAND_TOGGLE_PREFIX: &str = "toggle_band_";
+
+/// The persisted id a band's toggle binds under: `toggle_band_<id>`.
+pub fn band_toggle_id(band: &str) -> String {
+    format!("{BAND_TOGGLE_PREFIX}{band}")
+}
+
+/// The band an id names under `toggle_band_`, or `None` when the id is
+/// not in the namespace (or names no band). The band's id is taken
+/// whole, whatever it holds: a withdrawn band's id still parses, and
+/// the press is the shell's to answer.
+pub fn band_from_toggle_id(id: &str) -> Option<&str> {
+    id.strip_prefix(BAND_TOGGLE_PREFIX)
+        .filter(|band| !band.is_empty())
+}
+
 /// One script-registered command, as the host's sync reports it and
 /// the editor renders it: the slug (the registry key, the row's
 /// label), the description shown under it, and — through [`Self::id`]
@@ -194,7 +216,10 @@ const BINDING_ROWS: &[BindingRow] = &[
         defaults: &[(CS, "P")] },
     BindingRow { id: "images_panel", label: "Open the images panel", group: "Other",
         defaults: &[(CS, "O")] },
-    BindingRow { id: "toggle_status_bar", label: "Toggle the status bar", group: "Other",
+    // The chips band's toggle (panel-bands ruling 32): the status bar's
+    // id and chord, kept so a customized binding survives, under a
+    // label that names the band.
+    BindingRow { id: "toggle_status_bar", label: "Toggle the chips band", group: "Other",
         defaults: &[(CS, "B")] },
     // The side panel's toggle (rail-settings spec) ships unbound, like
     // copy_primary: a default chord was declined, so the row reads
@@ -709,6 +734,47 @@ mod registry_tests {
                 row.id
             );
         }
+    }
+
+    /// The id namespace of the bands' toggles (panel-bands ruling 15):
+    /// `toggle_band_<id>`, the band's id under the prefix, both ways,
+    /// and uncollidable with every registry row. The chips band's row
+    /// is the registry's `toggle_status_bar`, so it is not in the
+    /// namespace.
+    #[test]
+    fn a_band_toggle_s_id_names_its_band_under_an_uncollidable_prefix() {
+        assert_eq!(band_toggle_id("build"), "toggle_band_build");
+        assert_eq!(band_from_toggle_id("toggle_band_build"), Some("build"));
+        assert_eq!(
+            band_from_toggle_id("toggle_status_bar"),
+            None,
+            "the chips band's row is a registry row's"
+        );
+        assert_eq!(band_from_toggle_id("toggle_band_"), None);
+        for row in binding_rows() {
+            assert!(
+                !row.id.starts_with(BAND_TOGGLE_PREFIX),
+                "{} carries the band namespace",
+                row.id
+            );
+        }
+    }
+
+    /// The chips band's palette row is the registry's status-bar
+    /// toggle (panel-bands ruling 32 and open question 2): the id and
+    /// its chord stay, so a binding the user customized survives, and
+    /// the label names the band the row hides and shows.
+    #[test]
+    fn the_chips_band_s_row_keeps_the_status_bar_s_id_under_its_own_label() {
+        let row = binding_rows()
+            .iter()
+            .find(|row| row.id == "toggle_status_bar")
+            .expect("the registry carries the toggle");
+        assert_eq!(row.label, "Toggle the chips band");
+        assert_eq!(
+            effective_binding("toggle_status_bar", &custom(&[])).as_deref(),
+            Some("Ctrl + Shift + B")
+        );
     }
 
     #[test]

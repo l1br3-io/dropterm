@@ -3716,9 +3716,13 @@ impl Shell {
                 });
             }
             crate::terminal::input::TermAction::ImagesPanel => self.open_images_panel(cx),
+            // The chips band's toggle (panel-bands ruling 32): the
+            // chord kept the status bar's registry row, and the band's
+            // own verb meets it here.
             crate::terminal::input::TermAction::ToggleStatusBar => {
-                self.toggle_status_bar_setting(cx);
+                self.toggle_band(dropterm::core::plugins_manifest::CHIPS_BAND_ID, cx);
             }
+            crate::terminal::input::TermAction::ToggleBand(id) => self.toggle_band(id, cx),
             crate::terminal::input::TermAction::TogglePanelRail => self.toggle_panel_rail(cx),
             // A script-registered command (script-commands spec):
             // fire-and-forget into the host — the handler runs there
@@ -3755,9 +3759,9 @@ impl Shell {
         }
     }
 
-    /// The status band's toggle as one funnel — the band menu's own
-    /// verb and the `Ctrl+Shift+B` chord write through the same
-    /// planned setting.
+    /// The old status band's toggle, reached by that band's own menu
+    /// row: it writes the planned setting. The `Ctrl+Shift+B` chord is
+    /// the chips band's, through `toggle_band`.
     fn toggle_status_bar_setting(&mut self, cx: &mut Context<Self>) {
         let next = !self.config.status_bar_enabled;
         self.write_settings(&dropterm::core::settings::PlannedWrite::StatusBarEnabled(
@@ -3775,6 +3779,50 @@ impl Shell {
             next,
         ));
         cx.notify();
+    }
+
+    /// The catalog the palette opens over: the live inputs (tab
+    /// titles, profile list, scheme names, custom binds) and the two
+    /// extras, the bands' rows and the script commands'.
+    fn palette_catalog(&self) -> Vec<dropterm::core::palette::Command> {
+        let custom_binds = &self.config.custom_key_binds;
+        let tab_titles: Vec<String> = self
+            .tabs
+            .records()
+            .iter()
+            .map(|tab| tab.title.clone())
+            .collect();
+        let scheme_names = dropterm::core::theme_source::merged_scheme_names(&self.user_schemes);
+        // The extras (panel-bands ruling 15): the bands' rows, then the
+        // script commands (plugin-manifest advertising), the merged
+        // declared + runtime rows, searchable from launch. A declared
+        // lazy plugin's row stands with no interpreter alive. The
+        // label is the description (the manifest requires one); the
+        // chord hint resolves through the same effective-binding the
+        // keybind rows use, a bound `script/<name>` showing its chord.
+        let mut extra = dropterm::core::palette::band_rows(self.bands.ids(), custom_binds);
+        extra.extend(
+            self.script_commands
+                .iter()
+                .map(|row| dropterm::core::palette::Command {
+                    id: row.id(),
+                    label: if row.description.is_empty() {
+                        row.name.clone()
+                    } else {
+                        row.description.clone()
+                    },
+                    section: dropterm::core::palette::Section::ScriptCommands,
+                    chord: dropterm::core::keybinds::effective_binding(&row.id(), custom_binds),
+                    verb: dropterm::core::palette::Verb::ScriptCommand(row.name.clone()),
+                }),
+        );
+        dropterm::core::palette::compose(
+            custom_binds,
+            &self.config.profiles,
+            &tab_titles,
+            &scheme_names,
+            &extra,
+        )
     }
 
     /// The command palette's toggle — the `command_palette` chord's
@@ -3800,44 +3848,7 @@ impl Shell {
             self.close_palette(cx);
             return;
         }
-        let custom_binds = self.config.custom_key_binds.clone();
-        let profiles = self.config.profiles.clone();
-        let tab_titles: Vec<String> = self
-            .tabs
-            .records()
-            .iter()
-            .map(|tab| tab.title.clone())
-            .collect();
-        let scheme_names = dropterm::core::theme_source::merged_scheme_names(&self.user_schemes);
-        // The script commands (plugin-manifest advertising): the
-        // merged declared + runtime rows as the palette's
-        // append-by-id extras — searchable from launch, a declared
-        // lazy plugin's row standing with no interpreter alive. The
-        // label is the description (the manifest requires one); the
-        // chord hint resolves through the same effective-binding the
-        // keybind rows use, a bound `script/<name>` showing its chord.
-        let extra: Vec<dropterm::core::palette::Command> = self
-            .script_commands
-            .iter()
-            .map(|row| dropterm::core::palette::Command {
-                id: row.id(),
-                label: if row.description.is_empty() {
-                    row.name.clone()
-                } else {
-                    row.description.clone()
-                },
-                section: dropterm::core::palette::Section::ScriptCommands,
-                chord: dropterm::core::keybinds::effective_binding(&row.id(), &custom_binds),
-                verb: dropterm::core::palette::Verb::ScriptCommand(row.name.clone()),
-            })
-            .collect();
-        let catalog = dropterm::core::palette::compose(
-            &custom_binds,
-            &profiles,
-            &tab_titles,
-            &scheme_names,
-            &extra,
-        );
+        let catalog = self.palette_catalog();
         // The palette's two callbacks — the wiring only: the pick
         // closes the palette then routes, every dismissal closes.
         let shell = cx.entity();
@@ -3854,7 +3865,7 @@ impl Shell {
             shell.update(cx, Shell::close_palette);
         });
         let row_count = catalog.len();
-        let toggle = crate::palette::toggle_chord(&custom_binds);
+        let toggle = crate::palette::toggle_chord(&self.config.custom_key_binds);
         let palette = cx.new(|cx| {
             crate::palette::Palette::new(catalog, toggle, on_pick, on_dismiss, window, cx)
         });
@@ -6071,17 +6082,21 @@ impl Shell {
         cx.notify();
     }
 
-    /// A band's toggle (panel-bands): the palette's row and the chord
-    /// land here. The flag flips in the band set and the state file is
-    /// written; `config.ron` is not touched.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the palette's row and the chord land here")
-    )]
+    /// A band's toggle (panel-bands ruling 15): the `Ctrl+Shift+B`
+    /// chord for the chips band, a bound `toggle_band_<id>` chord, and
+    /// the palette's row all land here. The flag flips in the band set
+    /// and the state file is written; `config.ron` is not touched. A
+    /// band nothing declares any more plans nothing, at one line: its
+    /// id still resolves, since the ids parse structurally.
     pub(crate) fn toggle_band(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(band) = self.bands.get_mut(id) {
-            band.hidden = !band.hidden;
-        }
+        let Some(band) = self.bands.get_mut(id) else {
+            println!(
+                "dropterm: panels: no band {id} to toggle at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            return;
+        };
+        band.hidden = !band.hidden;
         self.bands_changed(Duration::ZERO);
         cx.notify();
     }
@@ -15850,6 +15865,290 @@ deploy:line('deploy started')";
             config,
             "config.ron's keys are not touched: the arrangement is host state"
         );
+    }
+
+    // --- the palette's `Bands` rows and the chord (panel-bands, PB9) ---
+
+    use dropterm::core::palette::{Command, Section, Verb};
+    use dropterm::core::plugins_manifest::CHIPS_BAND_ID;
+
+    /// A paneless Shell over a plugin dir whose one manifest declares
+    /// `bands` and nothing else: no activation, so no script ever
+    /// loads, and the bands stand by their declarations alone.
+    fn shell_over_declared_bands(cx: &mut gpui::TestAppContext, bands: &[&str]) -> Entity<Shell> {
+        let dir = ScratchDir::new("declared-bands");
+        let plugin = dir.0.join("plugins").join("toolkit");
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        let declared: Vec<String> = bands
+            .iter()
+            .map(|id| format!(r#"{{ "id": "{id}" }}"#))
+            .collect();
+        std::fs::write(
+            plugin.join("plugin.json"),
+            format!(r#"{{ "bands": [{}] }}"#, declared.join(", ")),
+        )
+        .expect("the manifest");
+        let shell =
+            shell_over_plugins_with_state(dir.0.join("plugins"), &absent_panels_state(), cx);
+        keep_scratch(dir);
+        shell
+    }
+
+    /// The catalog the palette opens over.
+    fn catalog(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<Command> {
+        cx.update(|cx| shell.read(cx).palette_catalog())
+    }
+
+    /// The catalog's `Bands` rows' ids, in catalog order.
+    fn band_row_ids(catalog: &[Command]) -> Vec<&str> {
+        catalog
+            .iter()
+            .filter(|row| row.section == Section::Bands)
+            .map(|row| row.id.as_str())
+            .collect()
+    }
+
+    /// The catalog's `Bands` rows' chord hints, in catalog order.
+    fn band_row_chords(catalog: &[Command]) -> Vec<Option<String>> {
+        catalog
+            .iter()
+            .filter(|row| row.section == Section::Bands)
+            .map(|row| row.chord.clone())
+            .collect()
+    }
+
+    /// The `Bands` row at `at`, in catalog order.
+    fn band_row(catalog: &[Command], at: usize) -> &Command {
+        catalog
+            .iter()
+            .filter(|row| row.section == Section::Bands)
+            .nth(at)
+            .unwrap_or_else(|| panic!("no Bands row {at}"))
+    }
+
+    /// Run a shell verb through the handoff the keyboard and the
+    /// palette's route share, in the probe's window.
+    fn verb(
+        visual: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+        action: &crate::terminal::input::TermAction,
+    ) {
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.shell_verb(action, TabId(0), window, cx);
+            });
+        });
+    }
+
+    /// The catalog lists one `Bands` row per band, in declaration
+    /// order: the chips band's is the registry's `toggle_status_bar`
+    /// row under its chord, the others are `toggle_band_<id>` and
+    /// unbound until bound. No id stands twice in the catalog, and a
+    /// hidden band keeps its row, since it needs it to come back.
+    #[gpui::test]
+    fn the_palette_s_catalog_lists_one_row_per_band_under_bands(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_declared_bands(cx, &["chips", "build", "logs"]);
+        let unbound = catalog(&shell, cx);
+        assert_eq!(
+            band_row_ids(&unbound),
+            ["toggle_status_bar", "toggle_band_build", "toggle_band_logs"],
+            "one row per band, in declaration order"
+        );
+        assert_eq!(
+            band_row_chords(&unbound),
+            [Some("Ctrl + Shift + B".to_owned()), None, None],
+            "the chips band's chord, and no other"
+        );
+        assert_eq!(band_row(&unbound, 0).label, "Toggle the chips band");
+        assert_eq!(
+            band_row(&unbound, 1).verb,
+            Verb::ToggleBand("build".to_owned()),
+            "the verb carries the band's own id"
+        );
+        let mut every: Vec<&str> = unbound.iter().map(|row| row.id.as_str()).collect();
+        every.sort_unstable();
+        let before = every.len();
+        every.dedup();
+        assert_eq!(
+            before,
+            every.len(),
+            "no id stands twice: the registry's row took its seat under Bands"
+        );
+
+        // A chord the user bound reaches its row through the shell's
+        // config, the chips band's on its kept id.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let alt = dropterm::core::keybinds::ModifierName::Alt;
+                shell.config.custom_key_binds.insert(
+                    "toggle_status_bar".to_owned(),
+                    dropterm::core::keybinds::Binding {
+                        modifiers: vec![alt],
+                        key: "J".to_owned(),
+                    },
+                );
+                shell.config.custom_key_binds.insert(
+                    "toggle_band_build".to_owned(),
+                    dropterm::core::keybinds::Binding {
+                        modifiers: vec![alt],
+                        key: "G".to_owned(),
+                    },
+                );
+            });
+        });
+        assert_eq!(
+            band_row_chords(&catalog(&shell, cx)),
+            [Some("Alt + J".to_owned()), Some("Alt + G".to_owned()), None],
+            "a customized binding survives on the kept id, and a band's own id is keybindable"
+        );
+
+        // The script commands follow the bands: each row searchable
+        // from launch, under the script namespace's id.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.note_script_commands(
+                    vec![dropterm::core::keybinds::CommandRow {
+                        name: "greet".to_owned(),
+                        description: "Say hello".to_owned(),
+                    }],
+                    cx,
+                );
+            });
+        });
+        let with_scripts = catalog(&shell, cx);
+        let scripts: Vec<(&str, &str)> = with_scripts
+            .iter()
+            .filter(|row| row.section == Section::ScriptCommands)
+            .map(|row| (row.id.as_str(), row.label.as_str()))
+            .collect();
+        assert_eq!(
+            scripts,
+            [("script/greet", "Say hello")],
+            "one row per script command"
+        );
+        let last_band = with_scripts
+            .iter()
+            .rposition(|row| row.section == Section::Bands)
+            .expect("the bands list");
+        let first_script = with_scripts
+            .iter()
+            .position(|row| row.section == Section::ScriptCommands)
+            .expect("the script commands list");
+        assert!(
+            last_band < first_script,
+            "the bands' rows stand before the script commands'"
+        );
+
+        // A hidden band keeps its row.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.toggle_band("build", cx));
+        });
+        assert_eq!(
+            band_row_ids(&catalog(&shell, cx)).len(),
+            3,
+            "a hidden band still lists: it needs its row to come back"
+        );
+    }
+
+    /// The palette opens over the catalog the shell composes: no test
+    /// opens it without a pane, so the one line is held by its source.
+    #[test]
+    fn the_palette_opens_over_the_catalog_the_shell_composes() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        let open = production
+            .split("fn toggle_palette(")
+            .nth(1)
+            .expect("the open stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the open's body");
+        assert!(
+            open.contains("let catalog = self.palette_catalog();"),
+            "the open composes through the one catalog:\n{open}"
+        );
+        assert_eq!(
+            production
+                .matches("dropterm::core::palette::compose(")
+                .count(),
+            1,
+            "and that catalog is the one place the catalog is composed"
+        );
+    }
+
+    /// The chord hides and shows the chips band through the state
+    /// file, never the config (panel-bands ruling 32): `Ctrl+Shift+B`
+    /// resolves to the status bar's verb, and that verb, the band's
+    /// own verb, and a palette pick's verb all land in one funnel.
+    #[gpui::test]
+    fn the_chord_s_verb_hides_and_shows_the_chips_band_through_the_state_file_never_the_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-chord");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+        let mut visual = draw_band_probe(&shell, None, cx);
+
+        // The chord's action, as the key map resolves its registry row.
+        let chord = crate::terminal::input::action_from_id("toggle_status_bar")
+            .expect("the registry row resolves");
+        assert_eq!(chord, crate::terminal::input::TermAction::ToggleStatusBar);
+        verb(&mut visual, &shell, &chord);
+        assert!(read_chips_band(&shell, cx).1, "hidden by the chord");
+        assert!(
+            !written(&state, |entry| entry.hidden),
+            "the write waits for the tick"
+        );
+        pump_bands(&shell, cx);
+        assert!(
+            written(&state, |entry| entry.hidden),
+            "written to the state file"
+        );
+
+        verb(
+            &mut visual,
+            &shell,
+            &crate::terminal::input::TermAction::ToggleBand(CHIPS_BAND_ID.to_owned()),
+        );
+        pump_bands(&shell, cx);
+        assert!(
+            !read_chips_band(&shell, cx).1,
+            "shown again by the band's own verb, the palette pick's"
+        );
+        assert!(written(&state, |entry| !entry.hidden));
+
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.clone()),
+            config,
+            "config.ron's keys are not touched"
+        );
+    }
+
+    /// A stale id, a band no plugin declares any more, plans nothing
+    /// and costs one line: no flag moves and nothing is written.
+    #[gpui::test]
+    fn a_stale_band_toggle_plans_nothing_and_costs_one_line(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("band-stale");
+        let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        verb(
+            &mut visual,
+            &shell,
+            &crate::terminal::input::TermAction::ToggleBand("gone".to_owned()),
+        );
+        assert_eq!(
+            read_chips_band(&shell, cx),
+            (DeclaredEdge::Free, false, 28),
+            "no flag moves"
+        );
+        pump_bands(&shell, cx);
+        assert!(!state.exists(), "nothing is written");
     }
 
     #[gpui::test]
