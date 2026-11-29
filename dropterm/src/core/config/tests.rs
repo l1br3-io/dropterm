@@ -1263,6 +1263,34 @@ fn panel_rail_sections_loads_absent_as_all_and_present_as_the_list() {
 }
 
 #[test]
+fn context_menu_rows_loads_absent_as_none_and_present_as_the_list() {
+    // Absent (the default): `None` - every plugin menu row whose
+    // `when` holds shows, in the plugins' own order.
+    let dir = TempDir::new("menu-rows-absent");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+    assert_eq!(load_config(&dir).context_menu_rows, None);
+    // Present: exactly the listed addresses, order preserved.
+    let dir = TempDir::new("menu-rows-present");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        r#"(context_menu_rows: Some(["case-helpers/upper", "ops/search"]))"#,
+    );
+    assert_eq!(
+        load_config(&dir).context_menu_rows,
+        Some(vec![
+            "case-helpers/upper".to_owned(),
+            "ops/search".to_owned()
+        ])
+    );
+    // An explicitly empty list is a valid state: no plugin row shows
+    // and the menu is DropTerm's own.
+    let dir = TempDir::new("menu-rows-empty");
+    write_section(&dir, store::SETTINGS_FILE, "(context_menu_rows: Some([]))");
+    assert_eq!(load_config(&dir).context_menu_rows, Some(Vec::new()));
+}
+
+#[test]
 fn a_disabled_paths_toggle_round_trips_through_the_config_store() {
     // The off state persists — history-only behavior stays across a
     // write→load cycle (a present `false` key is honored, not
