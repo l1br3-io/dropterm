@@ -6741,17 +6741,39 @@ impl Shell {
         self.left_rail_section_notices.note(&order)
     }
 
-    /// The Side panel page's rows (rail-settings spec): one read of
-    /// the running list, the registry's views, and the open channels.
-    /// Nothing is stored: the page rebuilds the rows on every render
-    /// and every press, so a second copy can never go stale.
-    pub(crate) fn rail_setting_rows(&self) -> Vec<RailSettingRow> {
-        let views = self.panel_rail.rail_views();
-        rail_setting_rows(
-            self.config.panel_rail_sections.as_deref(),
-            &views,
-            self.output_channels.sections(),
-        )
+    /// The Side panel page's rows for `seat`'s rail (rail-settings
+    /// spec, left-rail spec): one read of that rail's running list,
+    /// the registry's rows on that rail, and the open channels, which
+    /// stand on the right rail alone. Nothing is stored: the page
+    /// rebuilds the rows on every render and every press, so a second
+    /// copy can never go stale.
+    pub(crate) fn rail_setting_rows(&self, seat: PanelSeat) -> Vec<RailSettingRow> {
+        let views = self.panel_rail.views_on(seat);
+        match seat {
+            PanelSeat::RightRail => rail_setting_rows(
+                self.config.panel_rail_sections.as_deref(),
+                &views,
+                self.output_channels.sections(),
+            ),
+            PanelSeat::LeftRail => rail_setting_rows(
+                self.config.left_rail_sections.as_deref(),
+                &views,
+                std::iter::empty(),
+            ),
+        }
+    }
+
+    /// The write a rail's list press commits (left-rail spec): the
+    /// seat's own list key. Both presses write through it, so a press
+    /// can never reach the other rail's list.
+    fn rail_sections_write(
+        seat: PanelSeat,
+        list: Vec<String>,
+    ) -> dropterm::core::settings::PlannedWrite {
+        match seat {
+            PanelSeat::RightRail => dropterm::core::settings::PlannedWrite::PanelRailSections(list),
+            PanelSeat::LeftRail => dropterm::core::settings::PlannedWrite::LeftRailSections(list),
+        }
     }
 
     /// One press of a row's toggle on the Side panel page
@@ -6761,14 +6783,14 @@ impl Shell {
     /// changes nothing writes nothing.
     pub(crate) fn rail_section_toggle(
         &mut self,
+        seat: PanelSeat,
         address: &str,
         ticked: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(list) = plan_rail_section_toggle(&self.rail_setting_rows(), address, ticked) {
-            self.write_settings(&dropterm::core::settings::PlannedWrite::PanelRailSections(
-                list,
-            ));
+        if let Some(list) = plan_rail_section_toggle(&self.rail_setting_rows(seat), address, ticked)
+        {
+            self.write_settings(&Self::rail_sections_write(seat, list));
         }
         cx.notify();
     }
@@ -6778,14 +6800,15 @@ impl Shell {
     /// planner.
     pub(crate) fn rail_section_move(
         &mut self,
+        seat: PanelSeat,
         address: &str,
         direction: dropterm::core::settings::ReorderDirection,
         cx: &mut Context<Self>,
     ) {
-        if let Some(list) = plan_rail_section_move(&self.rail_setting_rows(), address, direction) {
-            self.write_settings(&dropterm::core::settings::PlannedWrite::PanelRailSections(
-                list,
-            ));
+        if let Some(list) =
+            plan_rail_section_move(&self.rail_setting_rows(seat), address, direction)
+        {
+            self.write_settings(&Self::rail_sections_write(seat, list));
         }
         cx.notify();
     }
@@ -12508,7 +12531,7 @@ mod tests {
                     .unwrap_or_else(|| panic!("{method} has no closing brace"));
             let body = &source[start..end];
             let planned_at = body
-                .find("self.rail_setting_rows()")
+                .find("self.rail_setting_rows(seat)")
                 .unwrap_or_else(|| panic!("{method} does not plan against the live rows:\n{body}"));
             let first_write = body.find("self.write_settings(").unwrap_or_else(|| {
                 panic!("{method} does not write through the one settings write path:\n{body}")
@@ -12529,6 +12552,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A rail's list press writes the rail it planned for (left-rail
+    /// spec), against the source: both presses hand the seat to one
+    /// write builder, and name neither list's variant themselves, so a
+    /// left press can never write the right list, nor the reverse.
+    #[test]
+    fn the_rail_presses_write_the_rail_they_plan_for() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        for method in ["fn rail_section_toggle(", "fn rail_section_move("] {
+            let start = source
+                .find(method)
+                .unwrap_or_else(|| panic!("{method} is gone from the shell"));
+            let end = start
+                + source[start..]
+                    .find("\n    }\n")
+                    .unwrap_or_else(|| panic!("{method} has no closing brace"));
+            let body = &source[start..end];
+            assert!(
+                body.contains("rail_sections_write(seat, "),
+                "{method} does not write through the seat's own builder:\n{body}"
+            );
+            for named in [
+                "PlannedWrite::PanelRailSections",
+                "PlannedWrite::LeftRailSections",
+            ] {
+                assert!(
+                    !body.contains(named),
+                    "{method} names a rail's list variant itself, bypassing the seat: {named}"
+                );
+            }
+        }
+    }
+
+    /// The write builder answers each rail its own key (left-rail
+    /// spec): the left seat's write is `LeftRailSections`, the right
+    /// seat's `PanelRailSections`.
+    #[test]
+    fn a_rail_list_press_writes_its_own_rail_s_key() {
+        let list = vec!["notes".to_owned()];
+        assert_eq!(
+            Shell::rail_sections_write(PanelSeat::LeftRail, list.clone()),
+            dropterm::core::settings::PlannedWrite::LeftRailSections(list.clone())
+        );
+        assert_eq!(
+            Shell::rail_sections_write(PanelSeat::RightRail, list.clone()),
+            dropterm::core::settings::PlannedWrite::PanelRailSections(list)
+        );
     }
 
     /// The side panel's toggle verb (rail-settings RT5), against the
@@ -13669,6 +13742,114 @@ mod tests {
         }
     }
 
+    // --- the page's second list (left-rail spec) ---
+
+    /// The page carries the left rail's list below the right's cards
+    /// and the left switch (left-rail spec): its card and its row
+    /// stand in page order, under the left rail's own hooks, each row
+    /// with its move pair. An unset left list ticks and loads its row.
+    #[gpui::test]
+    fn the_side_panel_page_lists_the_left_rail_s_rows_below_the_right_s(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let mut page = side_panel_page_over(&shell, cx);
+        page.debug_bounds("settings-left-rail-list")
+            .expect("the left list card");
+        assert_stacked_in_order(
+            &mut page,
+            &[
+                "settings-rail-list",
+                "settings-left-rail-switch",
+                "settings-left-rail-row-notes",
+            ],
+            "the left switch and its list below the right's cards, a row for the left view",
+        );
+        for hook in [
+            "settings-left-rail-up-notes",
+            "settings-left-rail-down-notes",
+        ] {
+            page.debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} rendered no button"));
+        }
+        assert_no_hook(
+            &mut page,
+            &[
+                "settings-left-rail-empty",
+                "settings-left-rail-unticked-notes",
+                "settings-left-rail-not-loaded-notes",
+            ],
+            "an unset left list ticks and loads its row",
+        );
+    }
+
+    /// A set left list marks its rows as the right's does (left-rail
+    /// spec): a listed id nothing stands behind is not loaded, and the
+    /// left view the list leaves out is unticked. Each mark stands on
+    /// its own kind of row alone, and the right's rows wear neither.
+    #[gpui::test]
+    fn a_set_left_list_marks_its_unticked_and_not_loaded_rows(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+            });
+        });
+        let mut page = side_panel_page_over(&shell, cx);
+        assert_stacked_in_order(
+            &mut page,
+            &[
+                "settings-left-rail-row-ghost",
+                "settings-left-rail-row-notes",
+            ],
+            "the list's order, then the unlisted left view in the rail's own order",
+        );
+        for hook in [
+            "settings-left-rail-not-loaded-ghost",
+            "settings-left-rail-unticked-notes",
+        ] {
+            page.debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} rendered no mark"));
+        }
+        assert_no_hook(
+            &mut page,
+            &[
+                "settings-left-rail-empty",
+                "settings-left-rail-unticked-ghost",
+                "settings-left-rail-not-loaded-notes",
+                "settings-rail-unticked-tasks",
+                "settings-rail-not-loaded-ghost",
+            ],
+            "each mark on its own row alone, and none on the right's rows",
+        );
+    }
+
+    /// Nothing to list on the left (left-rail spec): the page says so
+    /// in one muted line under the left switch, and lays no left card.
+    #[gpui::test]
+    fn the_side_panel_page_says_so_when_no_left_section_stands(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        let mut page = side_panel_page_over(&shell, cx);
+        assert_stacked_in_order(
+            &mut page,
+            &[
+                "settings-rail-switch",
+                "settings-rail-list",
+                "settings-left-rail-switch",
+                "settings-left-rail-empty",
+            ],
+            "the left's empty line under its switch, the right's cards untouched above",
+        );
+        assert_no_hook(
+            &mut page,
+            &["settings-left-rail-list"],
+            "no left card without a row",
+        );
+    }
+
     /// The shell's one read for the page (rail-settings RT3): the
     /// running list, the registry's views, and the open channels. With
     /// the list unset every standing section is a row in today's
@@ -13677,7 +13858,7 @@ mod tests {
     fn the_shell_lists_the_rail_s_sections_for_the_side_panel_page(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let shell = shell_with_a_view_and_a_channel(cx);
-        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows());
+        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows(PanelSeat::RightRail));
         assert_eq!(
             rows.iter()
                 .map(|row| (row.address.as_str(), row.label.as_str()))
@@ -13692,6 +13873,38 @@ mod tests {
         assert!(
             rows.iter().all(|row| row.ticked && row.loaded),
             "an unset list ticks every standing section"
+        );
+    }
+
+    /// The shell's per-rail read for the page (left-rail spec, RT3's
+    /// shape): the left rail's rows list the left view alone, by its
+    /// title; the right's list its view and its channels. A rail's
+    /// rows never cross to the other's list.
+    #[gpui::test]
+    fn the_shell_lists_each_rail_s_sections_for_its_own_list(cx: &mut gpui::TestAppContext) {
+        fn pairs(rows: &[RailSettingRow]) -> Vec<(&str, &str)> {
+            rows.iter()
+                .map(|row| (row.address.as_str(), row.label.as_str()))
+                .collect()
+        }
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let (left, right) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.rail_setting_rows(PanelSeat::LeftRail),
+                shell.rail_setting_rows(PanelSeat::RightRail),
+            )
+        });
+        assert_eq!(pairs(&left), [("notes", "Notes")], "the left rail's row");
+        assert_eq!(
+            pairs(&right),
+            [
+                ("tasks", "Tasks"),
+                ("toolkit/build", "build"),
+                ("toolkit/zz-sentinel", "zz-sentinel"),
+            ],
+            "the right rail's rows: its view, then its channels"
         );
     }
 
@@ -13888,7 +14101,7 @@ deploy:line('deploy started')";
         let shell = shell_over_rail_settings_walk(cx);
 
         // Row 1: the list is unset, so the page lists today's order.
-        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows());
+        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows(PanelSeat::RightRail));
         assert_eq!(
             rows.iter()
                 .map(|row| row.address.as_str())
@@ -13919,7 +14132,7 @@ deploy:line('deploy started')";
                 shell.config.panel_rail_sections = Some(untick);
             });
         });
-        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows());
+        let rows = cx.update(|cx| shell.read(cx).rail_setting_rows(PanelSeat::RightRail));
         let after_up = plan_rail_section_move(
             &rows,
             "rail-settings-walk/deploy",
@@ -15442,7 +15655,7 @@ deploy:line('deploy started')";
         let rows: Vec<String> = cx.update(|cx| {
             shell
                 .read(cx)
-                .rail_setting_rows()
+                .rail_setting_rows(PanelSeat::RightRail)
                 .into_iter()
                 .map(|row| row.address)
                 .collect()
@@ -25988,13 +26201,19 @@ end)";
         };
         let (docked, rows_docked) = cx.update(|cx| {
             let shell_ref = shell.read(cx);
-            (gap_lines(shell_ref), shell_ref.rail_setting_rows())
+            (
+                gap_lines(shell_ref),
+                shell_ref.rail_setting_rows(PanelSeat::RightRail),
+            )
         });
         assert_eq!(docked.len(), 2, "a gap line each: {docked:?}");
         cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
         let (floating, rows_floating) = cx.update(|cx| {
             let shell_ref = shell.read(cx);
-            (gap_lines(shell_ref), shell_ref.rail_setting_rows())
+            (
+                gap_lines(shell_ref),
+                shell_ref.rail_setting_rows(PanelSeat::RightRail),
+            )
         });
         assert_eq!(docked, floating, "the two gap lines do not change");
         assert_eq!(
