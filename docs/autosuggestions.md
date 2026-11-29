@@ -2,6 +2,8 @@
 
 Typing a repeated command finishes itself: as you type, the rest of the most recent matching command from this tab's own history shows as dim ghost text after the cursor — fish's interaction, computed entirely terminal-side. The ghost shows in [`rich` mode](rich-input.md#the-two-modes) only: `native`, the default `input_mode`, is the bare shell and shows none of it.
 
+The setup wizard's suggestions page offers to turn `rich` on in one press; the default stays `native` until you answer it ([settings](settings.md)).
+
 The rest of the most recent matching command from *this tab's own history* renders as dim ghost text after the cursor as you type. Right accepts all of it, Alt+Right accepts one shell-word, and nothing ever executes without an explicit accept. The rules:
 
 - Right accepts the whole suggestion; Alt+Right accepts one word (leading spaces included); any other key dismisses it. The ghost is inert pixels until an accept key sends it - ignore it and it does nothing.
