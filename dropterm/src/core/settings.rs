@@ -212,8 +212,8 @@ pub enum ConfigKey {
     InputMenu,
     /// The auto-popup toggle (rich-input spec) — the old
     /// `autosuggestions_menu_auto` role: with it on the menu opens as
-    /// you type behind the parity gates; `false` leaves the chord the
-    /// only opener.
+    /// you type behind the parity gates; `false` leaves the list to
+    /// Tab and the chord.
     InputAutoPopup,
     /// The menu rows' corpus descriptions (rich-input spec).
     InputDescriptions,
