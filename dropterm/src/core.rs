@@ -31,6 +31,7 @@ pub const APP_ID: &str = "io.github.l1br3_io.dropterm";
 #[cfg(feature = "dev-identity")]
 pub const APP_ID: &str = "io.github.l1br3_io.dropterm.Dev";
 
+pub mod clipboard;
 pub mod config;
 pub mod context_menu;
 pub mod dbus_state;
