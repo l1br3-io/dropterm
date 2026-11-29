@@ -311,13 +311,17 @@ pub struct BandState {
 /// its own: a file of another version is one line and the defaults.
 pub const PANELS_VERSION: u32 = 1;
 
-/// `panels.ron`'s shape (panel-bands spec): the version, and a
-/// `bands` map keyed by band id.
+/// `panels.ron`'s shape (panel-bands spec): the version, a `bands`
+/// map keyed by band id, and (panel-float) a `panels` map of each
+/// floating Panel's remembered bounds. The map rides version 1 with a
+/// default, so a file written before it parses, and nothing bumps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PanelsFile {
     pub version: u32,
     #[serde(default)]
     pub bands: BTreeMap<String, BandState>,
+    #[serde(default)]
+    pub panels: BTreeMap<String, PanelBounds>,
 }
 
 impl Default for PanelsFile {
@@ -325,6 +329,7 @@ impl Default for PanelsFile {
         Self {
             version: PANELS_VERSION,
             bands: BTreeMap::new(),
+            panels: BTreeMap::new(),
         }
     }
 }
@@ -509,6 +514,7 @@ impl BandSet {
         PanelsFile {
             version: PANELS_VERSION,
             bands,
+            panels: BTreeMap::new(),
         }
     }
 }
@@ -912,6 +918,7 @@ mod tests {
                 ("a".to_owned(), state(DeclaredEdge::Top, false, 40)),
                 ("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99)),
             ]),
+            panels: BTreeMap::new(),
         });
         assert_eq!(
             standing(&set, Edge::Top, |_| true),
@@ -945,6 +952,7 @@ mod tests {
         set.remember(PanelsFile {
             version: PANELS_VERSION,
             bands: BTreeMap::from([("chips".to_owned(), state(DeclaredEdge::Top, false, 40))]),
+            panels: BTreeMap::new(),
         });
         set.redeclare(&[banded(
             "p",
@@ -996,6 +1004,7 @@ mod tests {
         set.remember(PanelsFile {
             version: PANELS_VERSION,
             bands: BTreeMap::from([("hidden".to_owned(), state(DeclaredEdge::Top, true, 28))]),
+            panels: BTreeMap::new(),
         });
         assert_eq!(
             standing(&set, Edge::Top, |id| id != "empty"),
@@ -1036,6 +1045,7 @@ mod tests {
                     state(DeclaredEdge::Free, true, DEFAULT_BAND_HEIGHT),
                 ),
             ]),
+            panels: BTreeMap::new(),
         };
         let text = file.encode();
         assert_eq!(PanelsFile::parse(&text).expect("its own text parses"), file);
@@ -1156,6 +1166,7 @@ mod tests {
         set.remember(PanelsFile {
             version: PANELS_VERSION,
             bands: BTreeMap::from([("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99))]),
+            panels: BTreeMap::new(),
         });
         set.get_mut("chips").expect("the band").resize(56, 800);
         set.get_mut("chips").expect("the band").hide();
@@ -1163,6 +1174,7 @@ mod tests {
             set.to_file(),
             PanelsFile {
                 version: PANELS_VERSION,
+                panels: BTreeMap::new(),
                 bands: BTreeMap::from([
                     ("build".to_owned(), state(DeclaredEdge::Top, false, 28)),
                     ("chips".to_owned(), state(DeclaredEdge::Free, true, 56)),
@@ -1273,6 +1285,7 @@ mod tests {
         set.remember(PanelsFile {
             version: PANELS_VERSION,
             bands: BTreeMap::from([("tab-strip".to_owned(), state(DeclaredEdge::Top, true, 48))]),
+            panels: BTreeMap::new(),
         });
         assert_eq!(state_of(&set, SHELL_BAND_ID), (DeclaredEdge::Top, true, 48));
     }
@@ -1297,6 +1310,7 @@ mod tests {
         set.remember(PanelsFile {
             version: PANELS_VERSION,
             bands: BTreeMap::from([("build".to_owned(), state(DeclaredEdge::Top, false, 40))]),
+            panels: BTreeMap::new(),
         });
         assert_eq!(
             state_of(&set, "build"),
@@ -3578,7 +3592,8 @@ pub fn floating_members(order: &RailOrder<'_>, panel: &PanelRow) -> Vec<PanelMem
 }
 
 /// One floating window's place and size, in px (panel-float spec).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// `panels.ron` remembers it as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PanelBounds {
     pub x: f32,
     pub y: f32,
@@ -3626,9 +3641,41 @@ pub fn clamp_bounds(bounds: PanelBounds, window: PanelSize) -> PanelBounds {
     }
 }
 
+/// What a floating window's header drag carries (panel-float spec):
+/// the Panel, and where the pointer stood in the window when the drag
+/// began.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelDrag {
+    id: String,
+    /// The pointer's offset into the window at the press.
+    offset_x: f32,
+    offset_y: f32,
+    /// Whether a move changed the bounds since the press.
+    moved: bool,
+}
+
+/// The edge a floating window resizes from (panel-float spec): the
+/// right one grows the width, the bottom one the height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeAxis {
+    Width,
+    Height,
+}
+
+/// Where a resize drag began (panel-float spec): the pointer's window
+/// place and the window's size in the frame the drag began in. A drag's
+/// payload carries it, so it outlives the frames a drag repaints.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResizeStart {
+    pub axis: ResizeAxis,
+    pub pointer: (f32, f32),
+    pub size: (f32, f32),
+}
+
 /// Where a floating window stands (panel-float spec): the Panels that
-/// float, last to front, and each one's bounds. Pure state: the shell
-/// owns the transitions, this pins the decisions headless.
+/// float, last to front, each one's bounds, and what the state file
+/// remembered. Pure state: the shell owns the transitions, this pins
+/// the decisions headless.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FloatingPanels {
     /// The floating Panels' ids, last to front.
@@ -3637,9 +3684,16 @@ pub struct FloatingPanels {
     /// place, and a docked one's, reused when it floats again
     /// (decision 9).
     live: BTreeMap<String, PanelBounds>,
+    /// What `panels.ron` remembered when the shell was built, and
+    /// what it is written from: a Panel's first float of the session
+    /// takes its entry (decision 10). An entry for a Panel that no
+    /// longer stands is kept, the way a stored chord is.
+    stored: BTreeMap<String, PanelBounds>,
     /// How many Panels have taken a first float this launch (decision
     /// 9); the cascade steps by it, and it resets only at launch.
     cascade: u32,
+    /// The header drag under way.
+    drag: Option<PanelDrag>,
 }
 
 impl FloatingPanels {
@@ -3688,11 +3742,15 @@ impl FloatingPanels {
 
     /// The bounds `id`'s window paints at, clamped to `window` at
     /// every read (decision 13): the session's live entry when it has
-    /// one, else the cascade's answer for a first float, kept as live
-    /// from now on.
+    /// one; else, at the Panel's first float, what the file remembered
+    /// (decision 10) when it remembered the Panel; else the cascade's
+    /// answer, which counts a step. The answer is kept as live from
+    /// now on.
     pub fn bounds(&mut self, id: &str, window: PanelSize) -> PanelBounds {
         let bounds = if let Some(live) = self.live.get(id) {
             *live
+        } else if let Some(stored) = self.stored.get(id) {
+            *stored
         } else {
             let first = self.cascade_bounds(window);
             self.cascade += 1;
@@ -3701,6 +3759,155 @@ impl FloatingPanels {
         let bounds = clamp_bounds(bounds, window);
         self.live.entry(id.to_owned()).or_insert(bounds);
         bounds
+    }
+
+    /// `id`'s live bounds as it floats, clamped to `window`; `None`
+    /// when it holds none.
+    pub fn live(&self, id: &str, window: PanelSize) -> Option<PanelBounds> {
+        self.live.get(id).map(|live| clamp_bounds(*live, window))
+    }
+
+    /// Remember what `panels.ron` held when the shell was built.
+    /// Nothing floats for the remembering.
+    pub fn remember(&mut self, stored: BTreeMap<String, PanelBounds>) {
+        self.stored = stored;
+    }
+
+    /// What the state file is written from: every entry a release
+    /// stored, and every one the file remembered.
+    pub fn stored(&self) -> &BTreeMap<String, PanelBounds> {
+        &self.stored
+    }
+
+    /// The header drag under way.
+    pub fn drag(&self) -> Option<&PanelDrag> {
+        self.drag.as_ref()
+    }
+
+    /// Arm the header drag of the floating Panel `id`: the pointer's
+    /// offset into its window at the press. A Panel that does not
+    /// float arms nothing.
+    pub fn press(&mut self, id: &str, pointer: (f32, f32)) {
+        if !self.floats(id) {
+            return;
+        }
+        let Some(bounds) = self.live.get(id) else {
+            return;
+        };
+        self.drag = Some(PanelDrag {
+            id: id.to_owned(),
+            offset_x: pointer.0 - bounds.x,
+            offset_y: pointer.1 - bounds.y,
+            moved: false,
+        });
+    }
+
+    /// Move the dragged window so the pointer keeps its place in it,
+    /// clamped to `window` at every step. Answers whether the bounds
+    /// changed; no drag armed changes nothing.
+    pub fn move_to(&mut self, pointer: (f32, f32), window: PanelSize) -> bool {
+        let Some(drag) = &mut self.drag else {
+            return false;
+        };
+        let Some(bounds) = self.live.get_mut(&drag.id) else {
+            return false;
+        };
+        let moved_to = clamp_bounds(
+            PanelBounds {
+                x: pointer.0 - drag.offset_x,
+                y: pointer.1 - drag.offset_y,
+                w: bounds.w,
+                h: bounds.h,
+            },
+            window,
+        );
+        if *bounds == moved_to {
+            return false;
+        }
+        *bounds = moved_to;
+        drag.moved = true;
+        true
+    }
+
+    /// End the header drag. Answers the Panel and the bounds it
+    /// stored when a move changed them, `None` when none did.
+    pub fn release(&mut self) -> Option<(String, PanelBounds)> {
+        let drag = self.drag.take()?;
+        if !drag.moved {
+            return None;
+        }
+        self.settle(&drag.id)
+    }
+
+    /// Store the floating Panel `id`'s live bounds when they differ
+    /// from what the file remembers: the entry to write, `None` when
+    /// the file is already right.
+    pub fn settle(&mut self, id: &str) -> Option<(String, PanelBounds)> {
+        if !self.floats(id) {
+            return None;
+        }
+        let bounds = *self.live.get(id)?;
+        if self.stored.get(id) == Some(&bounds) {
+            return None;
+        }
+        self.stored.insert(id.to_owned(), bounds);
+        Some((id.to_owned(), bounds))
+    }
+
+    /// Size the floating Panel `id` from a resize drag's start to the
+    /// pointer: the start's size grown by the pointer's travel along
+    /// the axis, never under [`PANEL_MINIMUM`] and never past the
+    /// window's edge the handle rides. The window's place does not
+    /// move. Answers whether the bounds changed.
+    pub fn resize(
+        &mut self,
+        id: &str,
+        start: ResizeStart,
+        pointer: (f32, f32),
+        window: PanelSize,
+    ) -> bool {
+        if !self.floats(id) {
+            return false;
+        }
+        let Some(bounds) = self.live.get_mut(id) else {
+            return false;
+        };
+        let sized = match start.axis {
+            ResizeAxis::Width => {
+                let room = (window.w - bounds.x).max(PANEL_MINIMUM.0);
+                let width =
+                    (start.size.0 + (pointer.0 - start.pointer.0)).clamp(PANEL_MINIMUM.0, room);
+                PanelBounds {
+                    w: width,
+                    ..*bounds
+                }
+            }
+            ResizeAxis::Height => {
+                let room = (window.h - bounds.y).max(PANEL_MINIMUM.1);
+                let height =
+                    (start.size.1 + (pointer.1 - start.pointer.1)).clamp(PANEL_MINIMUM.1, room);
+                PanelBounds {
+                    h: height,
+                    ..*bounds
+                }
+            }
+        };
+        if *bounds == sized {
+            return false;
+        }
+        *bounds = sized;
+        true
+    }
+
+    /// Bring the floating Panel `id` to the front; the others keep
+    /// their order. Answers whether the order changed: a Panel that
+    /// does not float, or already stands at the front, raises nothing.
+    pub fn raise(&mut self, id: &str) -> bool {
+        if !self.floats(id) || self.floating.last().is_some_and(|front| front == id) {
+            return false;
+        }
+        self.float(id);
+        true
     }
 
     /// The cascade's answer for a first float (the spec's open
@@ -5650,5 +5857,253 @@ mod panel_tests {
             xywh(full),
             "the entry keeps the user's place: the clamp is a read, not a write"
         );
+    }
+
+    // --- drag, resize, raise, remember (panel-float, PF5) ---
+
+    #[test]
+    fn a_stored_entry_wins_at_the_first_float_and_a_later_float_reuses_the_session_s_bounds() {
+        let mut floating = FloatingPanels::default();
+        floating.remember(BTreeMap::from([
+            (
+                "review".to_owned(),
+                PanelBounds {
+                    x: 100.,
+                    y: 120.,
+                    w: 400.,
+                    h: 300.,
+                },
+            ),
+            (
+                "wide".to_owned(),
+                PanelBounds {
+                    x: 5_000.,
+                    y: 5_000.,
+                    w: 480.,
+                    h: 320.,
+                },
+            ),
+        ]));
+        assert!(floating.is_empty(), "remembering floats nothing");
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (100., 120., 400., 300.)
+        );
+        floating.float("review");
+        floating.dock("review");
+        floating.float("review");
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (100., 120., 400., 300.),
+            "a later float reuses the session's bounds"
+        );
+        assert_eq!(
+            xywh(floating.bounds("fresh", WINDOW)),
+            (504., 48., 480., 320.),
+            "a Panel with no stored entry takes the anchor: the stored one took no step"
+        );
+        assert_eq!(
+            xywh(floating.bounds("wide", WINDOW)),
+            (520., 480., 480., 320.),
+            "a stored bounds larger than the window reads whole and clamps"
+        );
+    }
+
+    #[test]
+    fn a_move_clamps_at_every_step_and_never_leaves_the_window() {
+        let mut floating = FloatingPanels::default();
+        floating.float("review");
+        let _ = floating.bounds("review", WINDOW);
+        floating.press("review", (600., 60.));
+        assert!(floating.drag().is_some(), "the press arms the drag");
+        assert!(floating.move_to((-500., -500.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (0., 0., 480., 320.)
+        );
+        assert!(floating.move_to((5_000., 5_000.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (520., 480., 480., 320.)
+        );
+        assert!(floating.move_to((300., 200.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (204., 188., 480., 320.),
+            "the pointer keeps its place in the window"
+        );
+        assert!(floating.release().is_some());
+    }
+
+    #[test]
+    fn release_answers_an_entry_only_when_the_bounds_moved() {
+        let mut floating = FloatingPanels::default();
+        floating.float("review");
+        let _ = floating.bounds("review", WINDOW);
+        floating.press("review", (600., 60.));
+        assert_eq!(
+            floating.release(),
+            None,
+            "a press with no move stores nothing"
+        );
+        assert!(floating.drag().is_none(), "and the drag ends");
+        floating.press("review", (600., 60.));
+        assert!(
+            !floating.move_to((600., 60.), WINDOW),
+            "a move back to the same place moves nothing"
+        );
+        assert_eq!(floating.release(), None);
+        floating.press("review", (600., 60.));
+        assert!(floating.move_to((660., 100.), WINDOW));
+        // 660 less the 96 px offset asks for x = 564; a 480-wide
+        // window in a 1000-wide surface stops at 520.
+        let moved = PanelBounds {
+            x: 520.,
+            y: 88.,
+            w: 480.,
+            h: 320.,
+        };
+        assert_eq!(floating.release(), Some(("review".to_owned(), moved)));
+        assert_eq!(
+            floating.stored().get("review").copied(),
+            Some(moved),
+            "stored, for the file"
+        );
+        // A Panel that does not float arms nothing.
+        floating.press("walk", (600., 60.));
+        assert!(floating.drag().is_none());
+    }
+
+    #[test]
+    fn a_resize_floors_at_the_minimum_and_ceilings_at_the_window() {
+        let mut floating = FloatingPanels::default();
+        floating.float("review");
+        let _ = floating.bounds("review", WINDOW);
+        let width = ResizeStart {
+            axis: ResizeAxis::Width,
+            pointer: (984., 200.),
+            size: (480., 320.),
+        };
+        assert!(floating.resize("review", width, (1_204., 200.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (504., 48., 496., 320.),
+            "the width alone, grown to the window's right edge and no further; the place unmoved"
+        );
+        assert!(floating.resize("review", width, (304., 200.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (504., 48., 240., 320.),
+            "never under 240 wide"
+        );
+        // The stored entry is the resize's own answer, unclamped: a
+        // read would clamp a missing floor away and hide it.
+        assert_eq!(
+            floating.settle("review"),
+            Some((
+                "review".to_owned(),
+                PanelBounds {
+                    x: 504.,
+                    y: 48.,
+                    w: 240.,
+                    h: 320.
+                }
+            ))
+        );
+        let height = ResizeStart {
+            axis: ResizeAxis::Height,
+            pointer: (600., 368.),
+            size: (480., 320.),
+        };
+        assert!(floating.resize("review", height, (600., 100.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (504., 48., 240., 160.),
+            "the height alone, never under 160"
+        );
+        assert_eq!(
+            floating.settle("review"),
+            Some((
+                "review".to_owned(),
+                PanelBounds {
+                    x: 504.,
+                    y: 48.,
+                    w: 240.,
+                    h: 160.
+                }
+            ))
+        );
+        assert!(floating.resize("review", height, (600., 900.), WINDOW));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (504., 48., 240., 752.),
+            "grown to the window's bottom edge"
+        );
+        assert!(
+            !floating.resize("walk", height, (600., 900.), WINDOW),
+            "a Panel that does not float resizes nothing"
+        );
+        // A release stores the entry, once.
+        assert_eq!(
+            floating.settle("review"),
+            Some((
+                "review".to_owned(),
+                PanelBounds {
+                    x: 504.,
+                    y: 48.,
+                    w: 240.,
+                    h: 752.
+                }
+            ))
+        );
+        assert_eq!(floating.settle("review"), None, "and once only");
+    }
+
+    #[test]
+    fn raise_moves_one_id_to_the_front_and_leaves_the_rest() {
+        let mut floating = FloatingPanels::default();
+        for id in ["alpha", "beta", "gamma"] {
+            floating.float(id);
+        }
+        assert!(floating.raise("beta"));
+        assert_eq!(
+            floating.floating(),
+            vec!["alpha".to_owned(), "gamma".to_owned(), "beta".to_owned()],
+            "the others keep their order"
+        );
+        assert!(floating.raise("gamma"));
+        assert_eq!(
+            floating.floating(),
+            vec!["alpha".to_owned(), "beta".to_owned(), "gamma".to_owned()]
+        );
+        assert!(!floating.raise("gamma"), "the front stays the front");
+        assert!(
+            !floating.raise("delta"),
+            "a Panel that does not float raises nothing"
+        );
+        assert_eq!(floating.floating().len(), 3);
+    }
+
+    #[test]
+    fn the_panels_file_round_trips_the_panels_map_and_a_file_without_the_key_parses_as_empty() {
+        let bounds = PanelBounds {
+            x: 100.,
+            y: 120.,
+            w: 400.,
+            h: 300.,
+        };
+        let file = PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::new(),
+            panels: BTreeMap::from([("review".to_owned(), bounds)]),
+        };
+        assert_eq!(
+            PanelsFile::parse(&file.encode()).expect("its own text parses"),
+            file
+        );
+        let hand = PanelsFile::parse(r"(version: 1, bands: {})")
+            .expect("a file written before the key parses");
+        assert!(hand.panels.is_empty(), "as empty: {:?}", hand.panels);
+        assert_eq!(PANELS_VERSION, 1, "the map rides version 1; nothing bumps");
     }
 }
