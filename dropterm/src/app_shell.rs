@@ -267,6 +267,16 @@ struct PanelInput {
     _events: gpui::Subscription,
 }
 
+/// What a parked summon waits to perform once the views report that
+/// follows its wake lands (panel-float decision 7, panel-verbs default
+/// 4): the Panel's declared act as the row summons it, or a float
+/// whatever the declared act, as `dropterm.panels.float` asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Parked {
+    Declared,
+    Float,
+}
+
 /// One resolved scheme apply (gpui-theme Task 2): everything the
 /// generator and the pane read from a config — the glue chain's name,
 /// mode, and colors in one value, resolved at the echo so the tick's
@@ -615,9 +625,10 @@ pub(crate) struct Shell {
     /// scrolls the first flashing member into view through it.
     reveal_scroll: gpui::ScrollHandle,
     /// The declared, memberless Panels whose summon waits on the views
-    /// report that follows their wake (panel-float decision 7); a
-    /// report performs each once and clears the set.
-    pending_summons: std::collections::BTreeSet<String>,
+    /// report that follows their wake (panel-float decision 7), each
+    /// with the kind of summon it waits to perform; a report performs
+    /// each once and clears the map. The last call for a Panel stands.
+    pending_summons: std::collections::BTreeMap<String, Parked>,
     /// The rail's field ledger (panel-controls spec): per field the
     /// typed text and the last `set` applied. Pure state; the pass at
     /// the head of `Shell::render` plans over it.
@@ -881,6 +892,10 @@ pub(crate) struct Shell {
     /// strip order as they last crossed to the host, the diff the
     /// push reads. The `dropterm.tabs` verbs are judged against it.
     tabs_mirror: Vec<u32>,
+    /// The Panel mirror (panel-verbs spec): the standing Panels' ids
+    /// in row order as they last crossed to the host, the diff the
+    /// push reads, `tabs_mirror`'s shape.
+    panels_mirror: Vec<String>,
     /// The live script-command set (script-commands spec): the
     /// declared + runtime merge, one seat per slug (plugin-manifest
     /// advertising) — the keybind editor's rows and the palette's
@@ -1342,7 +1357,7 @@ impl Shell {
             resizing: None,
             reveal_flash: None,
             reveal_scroll: gpui::ScrollHandle::new(),
-            pending_summons: std::collections::BTreeSet::new(),
+            pending_summons: std::collections::BTreeMap::new(),
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -1399,6 +1414,7 @@ impl Shell {
             tab_titles,
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
+            panels_mirror: Vec::new(),
             script_commands,
             hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
                 .ok()
@@ -6642,9 +6658,14 @@ impl Shell {
             self.derive_panels();
         }
         let mut performed = false;
-        for id in parked {
+        for (id, parked) in parked {
             if let Some(panel) = self.panels.row(&id) {
-                let decision = self.summon_decision(panel);
+                // The row's summon performs the declared act; a
+                // `float` call floats whatever the act says.
+                let decision = match parked {
+                    Parked::Declared => self.summon_decision(panel),
+                    Parked::Float => Summon::Float(id.clone()),
+                };
                 self.perform_summon(&id, decision, cx);
                 performed = true;
             }
@@ -6918,6 +6939,28 @@ impl Shell {
         }
     }
 
+    /// The Panel mirror's push (panel-verbs spec): the standing
+    /// Panels' ids in row order cross to the host whenever they
+    /// change, one passive command on the tick's apply point,
+    /// [`Self::push_tabs_mirror`]'s shape. Never at construction: the
+    /// host thread spawns on its first work item, and a push is not
+    /// what should spawn it in every session.
+    fn push_panels_mirror(&mut self) {
+        let ids: Vec<String> = self
+            .panels
+            .rows()
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        if ids != self.panels_mirror {
+            self.panels_mirror = ids;
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::PanelsSync {
+                    panels: self.panels_mirror.clone(),
+                });
+        }
+    }
+
     /// The watcher's shell-side half (plugin-manifest): the scan
     /// re-runs and the advertising rows re-merge, so a manifest edit
     /// or removal lands on the rows at the same reload the host's
@@ -7132,7 +7175,9 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabVerb(verb) => {
                     self.apply_plugin_tab_verb(verb, cx);
                 }
-                dropterm::core::lua_host::HostEvent::PanelVerb { .. } => {}
+                dropterm::core::lua_host::HostEvent::PanelVerb { call, panel } => {
+                    self.apply_panel_verb(call, &panel, cx);
+                }
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
@@ -8707,19 +8752,86 @@ impl Shell {
         // (decision 7): the summon parks, and the views report that
         // follows the wake performs it. A Panel with members summons
         // at once and sends nothing.
-        if panel.declared && panel.members.is_empty() {
-            println!(
-                "dropterm: panels: summoning panel '{id}' at +{}ms: waking its declarers",
-                self.boot.elapsed().as_millis()
-            );
-            self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::WakePanel { id: id.to_owned() });
-            self.pending_summons.insert(id.to_owned());
+        let declared_memberless = panel.declared && panel.members.is_empty();
+        let decision = self.summon_decision(panel);
+        if self.wake_declarers(id, declared_memberless, Parked::Declared) {
             return None;
         }
-        let decision = self.summon_decision(panel);
         self.perform_summon(id, decision, cx);
         None
+    }
+
+    /// The wake gate of a summon and of a `dropterm.panels` call on a
+    /// declared, memberless Panel (panel-float decision 7): its
+    /// declarers wake, the summon parks with its kind, and the views
+    /// report that follows the wake performs it. `declared_memberless`
+    /// is the row's fact, taken by value because the gate borrows the
+    /// shell mutably. Answers whether the summon parked; a Panel with
+    /// members, or one no manifest declares, parks nothing here.
+    fn wake_declarers(&mut self, id: &str, declared_memberless: bool, parked: Parked) -> bool {
+        if !declared_memberless {
+            return false;
+        }
+        println!(
+            "dropterm: panels: summoning panel '{id}' at +{}ms: waking its declarers",
+            self.boot.elapsed().as_millis()
+        );
+        self.lua_host
+            .send(dropterm::core::lua_host::HostCommand::WakePanel { id: id.to_owned() });
+        self.pending_summons.insert(id.to_owned(), parked);
+        true
+    }
+
+    /// One `dropterm.panels` call (panel-verbs spec), applied through
+    /// the path the user's own controls take: `open` is the row's
+    /// summon on a docked Panel and a raise on a floating one, since a
+    /// call named open never hides (decision 2); `float` is the
+    /// pop-out icon's move, whatever the declared act; `dock` is the
+    /// dock button's. A Panel gone since the mirror's last push costs
+    /// one line and moves nothing.
+    fn apply_panel_verb(
+        &mut self,
+        call: dropterm::core::lua_host::PanelCall,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use dropterm::core::lua_host::PanelCall;
+        let Some(panel) = self.panels.row(id) else {
+            println!(
+                "dropterm: panels: {} dropped: no panel '{id}' stands",
+                call.name()
+            );
+            return;
+        };
+        let declared_memberless = panel.declared && panel.members.is_empty();
+        match call {
+            PanelCall::Open => {
+                let decision = self.summon_decision(panel);
+                if self.wake_declarers(id, declared_memberless, Parked::Declared) {
+                    return;
+                }
+                match decision {
+                    Summon::Dock(_) => self.raise_panel(id, cx),
+                    Summon::Float(_) => self.pop_out(id, cx),
+                    Summon::Flash(_) => self.reveal_panel(id, cx),
+                }
+            }
+            PanelCall::Float => {
+                if !self.wake_declarers(id, declared_memberless, Parked::Float) {
+                    self.pop_out(id, cx);
+                }
+            }
+            PanelCall::Dock => self.dock_panel(id, cx),
+        }
+    }
+
+    /// Bring the floating Panel `id` to the front (panel-verbs decision
+    /// 2): what `open` does on a floating Panel, where the row's
+    /// summon docks it. One notify, on a change.
+    fn raise_panel(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.floating.raise(id) {
+            cx.notify();
+        }
     }
 
     /// What one summon of `panel` does, decided before anything moves
@@ -9796,6 +9908,9 @@ pub(crate) fn boot(
                 // apply point. The fleet's ids cross to the host
                 // whenever they change.
                 shell.update(cx, |shell, _| shell.push_tabs_mirror());
+                // panel-verbs: the Panel mirror's push, beside it. The
+                // standing Panels cross to the host whenever they change.
+                shell.update(cx, |shell, _| shell.push_panels_mirror());
                 // gpui-tabs Task 2: each pane's latched attention
                 // signals land on the same apply point.
                 shell.update(cx, Shell::poll_tab_attention);
@@ -25920,7 +26035,17 @@ end)";
     fn shell_over_a_sleeping_declarer(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
         let (dir, root) = wake_plugins("panel-float-wake");
         keep_scratch(dir);
-        let shell = shell_over_plugins(root, cx);
+        shell_over_wake_plugins(&root, cx)
+    }
+
+    /// [`shell_over_a_sleeping_declarer`] over a plugins dir the pin
+    /// added to (panel-verbs): the same drains, the caller's load
+    /// riding the boot's.
+    fn shell_over_wake_plugins(
+        root: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
+        let shell = shell_over_plugins(root.to_path_buf(), cx);
         wake_the_host(&shell, cx, 0);
         assert!(
             drain_until(cx, &shell, sentinel_stands),
@@ -25956,7 +26081,7 @@ end)";
 
     /// The ids parked on a wake, read off the shell.
     fn parked(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Vec<String> {
-        cx.update(|cx| shell.read(cx).pending_summons.iter().cloned().collect())
+        cx.update(|cx| shell.read(cx).pending_summons.keys().cloned().collect())
     }
 
     /// Hand the shell a views report carrying the rows it already
@@ -26077,5 +26202,560 @@ end)";
         assert!(reveal_seat(cx, &shell).is_none(), "and no flash after it");
         bare_report(cx, &shell);
         assert!(floats(cx, &shell, "inbox") && reveal_seat(cx, &shell).is_none());
+    }
+
+    // --- the Panel calls through the shell (panel-verbs spec) ---
+
+    /// `panel_plugins`' dir plus the eager `caller`, whose `go`
+    /// handler runs `body`.
+    fn panel_call_plugins(tag: &str, body: &str) -> (ScratchDir, std::path::PathBuf) {
+        let (dir, root) = panel_plugins(tag);
+        let caller = root.join("caller");
+        std::fs::create_dir_all(&caller).expect("the plugin dir");
+        std::fs::write(
+            caller.join("plugin.lua"),
+            format!("local d = require('dropterm')\nd.on('go', function(p)\n{body}\nend)"),
+        )
+        .expect("the fixture writes");
+        (dir, root)
+    }
+
+    /// A Shell over `panel_plugins`' dir and no state file, the rail's
+    /// gate on, never told to `go`: the twin a pin moves by hand.
+    fn shell_with_a_panel_and_no_caller(tag: &str, cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let (dir, root) = panel_plugins(tag);
+        keep_scratch(dir);
+        shell_over_panel_plugins(&root, &absent_panels_state(), cx)
+    }
+
+    /// A Shell over `panel_call_plugins` and no state file, the rail's
+    /// gate on, drained past its load.
+    fn shell_with_a_panel_caller(
+        tag: &str,
+        body: &str,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
+        let (dir, root) = panel_call_plugins(tag, body);
+        keep_scratch(dir);
+        shell_over_panel_plugins(&root, &absent_panels_state(), cx)
+    }
+
+    /// The `wake` event over the real host, with a payload: the boot's
+    /// first work item, so the loads run.
+    fn wake_the_host_with(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        payload: serde_json::Value,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload,
+                    });
+            });
+        });
+    }
+
+    /// The `go` event over the real host, with a payload.
+    fn go_with(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, payload: serde_json::Value) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "go".to_owned(),
+                        payload,
+                    });
+            });
+        });
+    }
+
+    /// The floating list, front last.
+    fn floating_list(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Vec<String> {
+        cx.update(|cx| shell.read(cx).floating.floating().to_vec())
+    }
+
+    /// What a move leaves in the shell: the floating list, the
+    /// standing Panels, the rail's views with whether each has
+    /// content, and the rail's two gap lines as the next tick would
+    /// say them.
+    type MoveLeaves = (
+        Vec<String>,
+        crate::panels::PanelRegistry,
+        Vec<(String, bool)>,
+        Vec<String>,
+    );
+
+    fn after_a_move(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> MoveLeaves {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let rail = shell
+                    .panel_rail
+                    .rail_views()
+                    .into_iter()
+                    .map(|view| {
+                        let content = shell.panel_rail.has_content(&view.id);
+                        (view.id, content)
+                    })
+                    .collect();
+                (
+                    shell.floating.floating().to_vec(),
+                    shell.panels.clone(),
+                    rail,
+                    shell.note_rail_sections(),
+                )
+            })
+        })
+    }
+
+    /// A `float` call leaves the shell as the pop-out icon's `pop_out`
+    /// does, and a `dock` call as the dock button's `dock_panel` does:
+    /// the floating list, the Panels, the rail's views and their
+    /// content, and the two gap lines all read the same on a twin
+    /// shell moved by hand.
+    #[gpui::test]
+    fn a_panel_call_leaves_the_shell_as_the_buttons_do(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let by_call = shell_with_a_panel_caller(
+            "panel-call-twins-call",
+            "if p.step == 'float' then d.panels.float('review'); d.panels.float('walk')\n\
+             elseif p.step == 'dock' then d.panels.dock('walk') end",
+            cx,
+        );
+        let by_hand = shell_with_a_panel_and_no_caller("panel-call-twins-hand", cx);
+        for shell in [&by_call, &by_hand] {
+            cx.update(|cx| {
+                shell.update(cx, |shell, _| {
+                    shell.config.panel_rail_sections =
+                        Some(section_list(&["loose", "notes", "tasks"]));
+                    // The gap lines' first word, had before the move.
+                    shell.note_rail_sections();
+                });
+            });
+        }
+        // Each batch ends on a call whose effect only it leaves, so
+        // the drain reads the batch whole.
+        let float = || serde_json::json!({ "step": "float" });
+        let dock = || serde_json::json!({ "step": "dock" });
+        go_with(&by_call, cx, float());
+        assert!(
+            drain_until(cx, &by_call, |shell| shell.floating.floating().len() == 2),
+            "the two floats landed"
+        );
+        go_with(&by_call, cx, dock());
+        assert!(
+            drain_until(cx, &by_call, |shell| shell.floating.floating().len() == 1),
+            "and the dock behind them"
+        );
+        cx.update(|cx| {
+            by_hand.update(cx, |shell, cx| {
+                shell.pop_out("review", cx);
+                shell.pop_out("walk", cx);
+                shell.dock_panel("walk", cx);
+            });
+        });
+        assert_eq!(
+            floating_list(cx, &by_call),
+            vec!["review".to_owned()],
+            "the calls float review and leave walk docked"
+        );
+        assert_eq!(
+            floating_list(cx, &by_hand),
+            vec!["review".to_owned()],
+            "so do the buttons"
+        );
+        let called = after_a_move(cx, &by_call);
+        let pressed = after_a_move(cx, &by_hand);
+        assert_eq!(
+            called, pressed,
+            "the call and the button leave the same shell"
+        );
+        assert_eq!(called.3, Vec::<String>::new(), "a float is no gap");
+    }
+
+    /// `open` performs the declared act and never docks: with the rail
+    /// on, a `reveal` Panel flashes and a `float` Panel pops out; with
+    /// the rail off, the `reveal` Panel floats. On a floating Panel
+    /// `open` raises it and leaves it floating, where the row's summon
+    /// on the same state docks it.
+    #[gpui::test]
+    fn a_panel_call_open_performs_the_declared_act_and_never_docks(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel_caller(
+            "panel-call-open",
+            "if p.act == 'review' then d.panels.open('review')\n\
+             elseif p.act == 'walk' then d.panels.open('walk') end",
+            cx,
+        );
+        let review = || serde_json::json!({ "act": "review" });
+        let walk = || serde_json::json!({ "act": "walk" });
+
+        go_with(&shell, cx, review());
+        assert!(
+            drain_until(cx, &shell, |shell| shell.reveal_flash.is_some()),
+            "the rail on, the call reveals"
+        );
+        assert_eq!(reveal_seat(cx, &shell).as_deref(), Some("review"));
+        assert!(!floats(cx, &shell, "review"), "and floats nothing");
+        // The reveal's seat outlives its ring; clear it so the next
+        // half's "nothing flashes" reads this call alone.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.reveal_flash = None));
+
+        go_with(&shell, cx, walk());
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("walk")),
+            "a `float` Panel's call floats it, the rail on"
+        );
+
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
+        go_with(&shell, cx, review());
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "the rail off, nothing could show it: the call floats"
+        );
+        assert_eq!(reveal_seat(cx, &shell), None, "and nothing flashes");
+
+        // Both floating, `walk` in front: the call raises `review`
+        // and docks nothing.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pop_out("walk", cx);
+                shell.reveal_flash = None;
+            });
+        });
+        assert_eq!(
+            floating_list(cx, &shell),
+            vec!["review".to_owned(), "walk".to_owned()],
+            "walk in front"
+        );
+        go_with(&shell, cx, review());
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .floating
+                    .floating()
+                    .last()
+                    .is_some_and(|front| front == "review")
+            }),
+            "the call raises review"
+        );
+        assert_eq!(
+            floating_list(cx, &shell),
+            vec!["walk".to_owned(), "review".to_owned()],
+            "both floating, review in front: open never docks"
+        );
+        assert_eq!(reveal_seat(cx, &shell), None);
+
+        // The row on the same state: its pick docks.
+        summon(cx, &shell, "review");
+        assert!(
+            !floats(cx, &shell, "review") && floats(cx, &shell, "walk"),
+            "where the row's summon docks it"
+        );
+    }
+
+    /// `dock` on a docked Panel changes nothing and writes nothing: no
+    /// window, no reveal, and no state file.
+    #[gpui::test]
+    fn a_panel_call_dock_on_a_docked_panel_changes_nothing_and_writes_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-call-dock");
+        let (dir, root) = panel_call_plugins(
+            "panel-call-dock",
+            "d.panels.dock('review')\nd.output('docked')",
+        );
+        keep_scratch(dir);
+        let shell = shell_over_panel_plugins(&root, &state, cx);
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| channel_stands(
+                shell, "caller", "docked"
+            )),
+            "the call landed behind the load"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(shell.floating.is_empty(), "nothing floats");
+            assert!(shell.reveal_flash.is_none(), "nothing flashes");
+            assert!(shell.bands_due.is_none(), "nothing is due to write");
+        });
+        assert!(!state.exists(), "and no state file was written");
+    }
+
+    /// A call from a `slot-event` handler (a row's press) and from a
+    /// panel view's handler (its ask) lands in the shell, where the
+    /// `send_text` beside each call has no ctx tab and drops: the
+    /// press floats the Panel, the ask docks it again.
+    #[gpui::test]
+    fn a_panel_call_from_a_press_handler_and_from_a_view_handler_lands(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (dir, root) = panel_plugins("panel-call-handlers");
+        keep_scratch(dir);
+        std::fs::create_dir_all(root.join("caller")).expect("the plugin dir");
+        std::fs::write(
+            root.join("caller").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('slot-event', function(p)\n\
+             if p.kind == 'press' then\n\
+             d.send_text('nope')\n\
+             d.panels.float('review')\n\
+             d.output('pressed')\n\
+             end\n\
+             end)\n\
+             d.panel_view('asked', { container = 'right-rail', title = 'Asked' }, function()\n\
+             d.send_text('nope')\n\
+             d.panels.dock('review')\n\
+             return { rows = { { text = 'asked row' } } }\n\
+             end)",
+        )
+        .expect("the fixture writes");
+        let shell = shell_over_plugins(root, cx);
+        // The boot's wake, as `shell_over_panel_plugins` sends it.
+        wake_the_host_with(&shell, cx, serde_json::json!({}));
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 4),
+            "the registry's report lands: the fixture's three and the caller's"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_rail.has_content("asked")),
+            "the boot ask ran the view's handler once, on a docked Panel"
+        );
+        assert!(!floats(cx, &shell, "review"));
+
+        // A row's press, the rail's own event.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.emit_slot_event(&dropterm::core::slots::SlotEvent {
+                    surface: "rail".to_owned(),
+                    slot: "tasks".to_owned(),
+                    element_id: "0".to_owned(),
+                    kind: "press".to_owned(),
+                    request_id: None,
+                    value: None,
+                });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| channel_stands(
+                shell, "caller", "pressed"
+            )),
+            "the press's handler ran to its channel"
+        );
+        assert!(
+            floats(cx, &shell, "review"),
+            "and its call floated the Panel"
+        );
+
+        // The view's ask, on the next show.
+        show_the_surface(&shell, cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| !shell.floating.floats("review")),
+            "the ask's call docks the Panel"
+        );
+    }
+
+    /// `float` on a declared, memberless Panel parks the float and
+    /// wakes its sleeping declarer; the report that follows floats
+    /// the Panel, the rail on. `dock` on the same Panel parks nothing
+    /// and wakes nobody: the declarer stays asleep.
+    #[gpui::test]
+    fn a_panel_call_float_on_a_sleeping_declarer_s_panel_parks_the_float_and_wakes_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (dir, root) = wake_plugins("panel-call-wake");
+        std::fs::create_dir_all(root.join("caller")).expect("the plugin dir");
+        std::fs::write(
+            root.join("caller").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('dock', function() d.panels.dock('inbox'); d.output('docked') end)\n\
+             d.on('float', function() d.panels.float('inbox') end)",
+        )
+        .expect("the fixture writes");
+        keep_scratch(dir);
+        let shell = shell_over_wake_plugins(&root, cx);
+
+        let docked = |shell: &Shell| channel_stands(shell, "caller", "docked");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "dock".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(drain_until(cx, &shell, docked), "the dock call landed");
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(shell.pending_summons.is_empty(), "dock parks nothing");
+            assert!(
+                shell.panel_views.is_empty(),
+                "and wakes nobody: the declarer is still asleep, no view reported"
+            );
+        });
+
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "float".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| !shell.pending_summons.is_empty()),
+            "the float parks on the wake"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell
+                    .pending_summons
+                    .iter()
+                    .map(|(id, kind)| (id.clone(), *kind))
+                    .collect::<Vec<_>>(),
+                vec![("inbox".to_owned(), Parked::Float)],
+                "parked with its kind"
+            );
+        });
+        assert!(
+            !floats(cx, &shell, "inbox"),
+            "and nothing moves before the report"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.pending_summons.is_empty()),
+            "the report that follows the wake performs the parked float"
+        );
+        assert!(
+            floats(cx, &shell, "inbox"),
+            "floated, the rail on: whatever the declared act"
+        );
+        assert_eq!(reveal_seat(cx, &shell), None, "and not flashed");
+    }
+
+    /// A call naming a Panel the registry lost costs one line and
+    /// moves nothing. The line goes to stdout, so the pin reads the
+    /// source, as the tab verbs' does.
+    #[gpui::test]
+    fn a_panel_call_naming_a_lost_panel_costs_one_line_and_moves_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel_and_no_caller("panel-call-lost", cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                for call in [
+                    dropterm::core::lua_host::PanelCall::Float,
+                    dropterm::core::lua_host::PanelCall::Open,
+                    dropterm::core::lua_host::PanelCall::Dock,
+                ] {
+                    shell.apply_panel_verb(call, "gone", cx);
+                }
+            });
+        });
+        assert!(cx.update(|cx| shell.read(cx).floating.is_empty()));
+        assert_eq!(reveal_seat(cx, &shell), None);
+        assert!(
+            cx.update(|cx| shell.read(cx).pending_summons.is_empty()),
+            "a lost Panel wakes nobody"
+        );
+        let production = include_str!("app_shell.rs")
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        assert!(
+            production.contains("dropterm: panels: {} dropped: no panel '{id}' stands"),
+            "the shell's one refusal is one line"
+        );
+    }
+
+    /// The mirror's push sends the registry's ids, in row order, when
+    /// they changed, and nothing when they did not: a hand-fed carry
+    /// survives a push with no change, and a Shell whose registry is
+    /// empty never spawns the host over it.
+    #[gpui::test]
+    fn a_panel_call_mirror_push_sends_a_change_and_nothing_otherwise(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (empty_dir, root) = panel_call_plugins("panel-push-empty", "unused");
+        std::fs::remove_dir_all(root.join("walk")).expect("the fixture's plugins leave");
+        std::fs::remove_dir_all(root.join("neighbor")).expect("the fixture's plugins leave");
+        let empty_shell = shell_over_plugins(root, cx);
+        keep_scratch(empty_dir);
+        for _ in 0..2 {
+            cx.update(|cx| empty_shell.update(cx, |shell, _| Shell::push_panels_mirror(shell)));
+        }
+        assert!(
+            !cx.update(|cx| empty_shell.read(cx).lua_host.spawned()),
+            "an empty registry pushes nothing: the host stays dormant"
+        );
+
+        let (dir, root) = panel_call_plugins(
+            "panel-push",
+            "if d.panels.open('ghost') then d.output('ghost-stands') end",
+        );
+        std::fs::remove_dir_all(root.join("walk")).expect("the fixture's plugins leave");
+        std::fs::remove_dir_all(root.join("neighbor")).expect("the fixture's plugins leave");
+        std::fs::create_dir_all(root.join("dev")).expect("the plugin dir");
+        std::fs::write(
+            root.join("dev").join("plugin.json"),
+            r#"{ "panels": [{ "id": "dev", "title": "Dev" }] }"#,
+        )
+        .expect("the fixture writes");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(root, cx);
+        assert!(
+            !cx.update(|cx| shell.read(cx).lua_host.spawned()),
+            "nothing was sent at construction"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| Shell::push_panels_mirror(shell)));
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).panels_mirror.clone()),
+            vec!["dev".to_owned()],
+            "the registry's ids, in row order: the declared Panel alone"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).lua_host.spawned()),
+            "the change crossed: the push is the host's first work item"
+        );
+        // A carry fed by hand, with an id the registry never held.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::PanelsSync {
+                        panels: vec!["dev".to_owned(), "ghost".to_owned()],
+                    });
+                // The tick's push again: no change, so nothing crosses.
+                Shell::push_panels_mirror(shell);
+            });
+        });
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| channel_stands(
+                shell,
+                "caller",
+                "ghost-stands"
+            )),
+            "no redundant push replaced the carry: the hand-fed id still stands"
+        );
     }
 }
