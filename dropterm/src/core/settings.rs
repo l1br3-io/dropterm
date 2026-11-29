@@ -334,9 +334,9 @@ pub enum ConfigKey {
     /// off means the fact is never gathered and never rendered —
     /// the ring, not the latch, is what this key gates.
     StatusBarActivityMark,
-    /// The first-run summon prompt's retire flag (global-toggle-
-    /// guidance spec) — written programmatically from the prompt's
-    /// checkbox, never a drawer control row.
+    /// The wizard's summon page's settled flag (onboarding-wizard
+    /// spec, R9, 2026-11-29) — written programmatically by the page's
+    /// answers, never a drawer control row.
     OnboardingDismissed,
     /// The GNOME Shell extension ask's retire flag (gnome-extension
     /// F9): written programmatically from the ask's two buttons, never
@@ -654,11 +654,12 @@ pub enum PlannedWrite {
     /// — a display flip like its border sibling: the echo's next
     /// view pass re-evaluates the sampling gate.
     StatusBarActivityMark(bool),
-    /// The first-run summon prompt's retire write (global-toggle-
-    /// guidance spec): the prompt's "Don't ask again" tick — the
-    /// nag flag only; the binding itself stays in the system config.
-    /// Not a drawer control row (it is written programmatically),
-    /// so it sits outside the section map like `output`.
+    /// The wizard's summon page's settled write (onboarding-wizard
+    /// spec, R9, 2026-11-29): the page's answers set it — a bound
+    /// COSMIC shortcut satisfies the page without writing; the
+    /// binding itself stays in the system config. Not a drawer
+    /// control row (it is written programmatically), so it sits
+    /// outside the section map like `output`.
     OnboardingDismissed(bool),
     /// The GNOME Shell extension ask's retire write (gnome-extension
     /// F9): either of the ask's two buttons sets it. Not a Settings
@@ -1155,9 +1156,10 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // (iterm-images spec): the echo's set_config swaps the flag,
         // the next 1337 arrival answers it.
         | ConfigKey::ImagesEnabled
-        // The summon prompt's retire flag rides the same live pass
-        // (global-toggle-guidance spec): the prompt's tick persists
-        // at once; the decision re-reads it at the next cold boot.
+        // The summon page's settled flag rides the same live pass
+        // (onboarding-wizard spec, R9, 2026-11-29): an answer
+        // persists at once; the landing re-reads it at the next cold
+        // boot.
         | ConfigKey::OnboardingDismissed
         // The extension ask's retire flag rides the same live pass
         // (gnome-extension F9): the ask's answer persists at once, and
@@ -2701,7 +2703,7 @@ impl ConfigKey {
     pub const fn label(self) -> &'static str {
         match self {
             ConfigKey::HeightPercent => "Height",
-            ConfigKey::OnboardingDismissed => "Don't ask again",
+            ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "Don't ask about the GNOME Shell extension",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
