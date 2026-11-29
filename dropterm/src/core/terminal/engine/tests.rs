@@ -5984,7 +5984,8 @@ fn menu_toggle_opens_closes_and_opens_again_over_a_recorded_line() {
     // The toggle over the isolated harness, the popup off so no press
     // but the toggle's opens the list: three presses in a row each
     // read true, and the list stands open, closed, open after them.
-    // A consumed press writes nothing, so the typed line never moves.
+    // A consumed press writes nothing: the line is read again after
+    // the three and has not moved.
     let mut terminal = overlay_terminal(false);
     record_command(&mut terminal, "sleep 30");
     type_at_prompt(&mut terminal, "sle");
@@ -5992,6 +5993,7 @@ fn menu_toggle_opens_closes_and_opens_again_over_a_recorded_line() {
         !terminal.menu_is_open(),
         "the pin's own stage: the popup is off, no list shows"
     );
+    let line = prompt_line(&terminal);
 
     assert!(
         terminal.menu_toggle(),
@@ -6021,6 +6023,19 @@ fn menu_toggle_opens_closes_and_opens_again_over_a_recorded_line() {
     assert!(
         terminal.menu_is_open(),
         "the third press opens the list again"
+    );
+
+    // An echo reaches the grid through the reader thread and an
+    // update, so let a few pass before the line is read: a byte any
+    // press wrote stands on it by then.
+    for _ in 0..5 {
+        terminal.update();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        prompt_line(&terminal),
+        line,
+        "a consumed press writes nothing: the typed line never moved"
     );
 
     terminal.menu_close();
