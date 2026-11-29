@@ -1291,6 +1291,37 @@ fn context_menu_rows_loads_absent_as_none_and_present_as_the_list() {
 }
 
 #[test]
+fn left_rail_keys_load_absent_as_their_defaults_and_present_as_written() {
+    // Absent (the default): the left rail's gate is off and its list
+    // is unset - the right rail pair's semantics, one rail over.
+    let dir = TempDir::new("left-rail-absent");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+    let absent = load_config(&dir);
+    assert!(!absent.left_rail_enabled);
+    assert_eq!(absent.left_rail_sections, None);
+    // Present: the gate as written, and exactly the listed view ids,
+    // order preserved. No channel stands on the left, so every entry
+    // is a view id.
+    let dir = TempDir::new("left-rail-present");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        r#"(left_rail_enabled: true, left_rail_sections: Some(["notes", "ghost"]))"#,
+    );
+    let present = load_config(&dir);
+    assert!(present.left_rail_enabled);
+    assert_eq!(
+        present.left_rail_sections,
+        Some(vec!["notes".to_owned(), "ghost".to_owned()])
+    );
+    // An explicitly empty list is a valid state: the rail stands and
+    // shows no section.
+    let dir = TempDir::new("left-rail-empty");
+    write_section(&dir, store::SETTINGS_FILE, "(left_rail_sections: Some([]))");
+    assert_eq!(load_config(&dir).left_rail_sections, Some(Vec::new()));
+}
+
+#[test]
 fn a_disabled_paths_toggle_round_trips_through_the_config_store() {
     // The off state persists — history-only behavior stays across a
     // write→load cycle (a present `false` key is honored, not
