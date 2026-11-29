@@ -609,6 +609,9 @@ pub(crate) struct Shell {
     /// The rail's two gap lines' memo (rail-sections spec): the gaps
     /// last said, and whether the registry has reported at all.
     rail_section_notices: RailSectionNotices,
+    /// The left rail's own memo (left-rail spec): latched by the same
+    /// report, saying its gaps in the left rail's name.
+    left_rail_section_notices: RailSectionNotices,
     /// The Panels that stand (panel-float): derived whenever the
     /// manifests, the views' report, or the open channels change. The
     /// Keybindings editor lists them.
@@ -1360,6 +1363,7 @@ impl Shell {
             panel_rail,
             output_channels: OutputChannels::default(),
             rail_section_notices: RailSectionNotices::default(),
+            left_rail_section_notices: RailSectionNotices::for_seat(PanelSeat::LeftRail),
             panels: standing,
             floating,
             section_hovered: None,
@@ -1941,7 +1945,7 @@ impl Shell {
             return false;
         };
         let views = self.panel_rail.views_on(seat);
-        let order = self.rail_order(&views, seat);
+        let order = self.rail_order(&views, &self.output_channels, seat);
         self.rail_gate(seat)
             && self
                 .rail_sections(&order)
@@ -6647,10 +6651,11 @@ impl Shell {
         views: Vec<dropterm::core::lua_host::PanelViewRow>,
         cx: &mut Context<Self>,
     ) {
-        // The rail's gap lines wait for this report (rail-sections
-        // spec). It latches before the early return, so a first
-        // report of no views counts.
+        // The rails' gap lines wait for this report (rail-sections
+        // spec, left-rail spec). Both latch before the early return,
+        // so a first report of no views counts.
         self.rail_section_notices.note_registry_report();
+        self.left_rail_section_notices.note_registry_report();
         // A parked summon performs once at the report it receives
         // (panel-float decision 7), before the early return: a bare
         // report is the one a parked summon waits for when nobody was
@@ -6708,6 +6713,16 @@ impl Shell {
             self.config.panel_rail_sections.as_deref(),
         );
         self.rail_section_notices.note(&order)
+    }
+
+    /// The left rail's two gap lines (left-rail spec): the right's
+    /// read one rail over, with no channel and the left list, latched
+    /// by the same registry report. Its lines say `left rail
+    /// sections`; the gate is not read, as the right's is not.
+    fn note_left_rail_sections(&mut self) -> Vec<String> {
+        let views = self.panel_rail.views_on(PanelSeat::LeftRail);
+        let order = self.rail_order(&views, &self.output_channels, PanelSeat::LeftRail);
+        self.left_rail_section_notices.note(&order)
     }
 
     /// The Side panel page's rows (rail-settings spec): one read of
@@ -7850,24 +7865,23 @@ impl Shell {
     }
 
     /// One rail's order (left-rail spec): [`order_rail_sections`] over
-    /// `views`, that rail's rows, and that rail's key. The channels
-    /// stand on the right rail alone. The answer borrows `views`.
+    /// `views` and that rail's key, with the channels on the right
+    /// rail alone: the left rail lays views and nothing else. The
+    /// answer borrows `views` and `channels` and nothing else of the
+    /// shell, so a caller may go on to mutate the shell while it lives.
     fn rail_order<'a>(
-        &'a self,
+        &self,
         views: &'a [dropterm::core::lua_host::PanelViewRow],
+        channels: &'a OutputChannels,
         seat: PanelSeat,
     ) -> RailOrder<'a> {
+        let key = match seat {
+            PanelSeat::RightRail => &self.config.panel_rail_sections,
+            PanelSeat::LeftRail => &self.config.left_rail_sections,
+        };
         match seat {
-            PanelSeat::RightRail => order_rail_sections(
-                views,
-                self.output_channels.sections(),
-                self.config.panel_rail_sections.as_deref(),
-            ),
-            PanelSeat::LeftRail => order_rail_sections(
-                views,
-                std::iter::empty(),
-                self.config.left_rail_sections.as_deref(),
-            ),
+            PanelSeat::RightRail => order_rail_sections(views, channels.sections(), key.as_deref()),
+            PanelSeat::LeftRail => order_rail_sections(views, std::iter::empty(), key.as_deref()),
         }
     }
 
@@ -7929,7 +7943,7 @@ impl Shell {
         });
         let sections = self.panel_rail.sections_laid(&engine);
         let views = self.panel_rail.views_on(seat);
-        let order = self.rail_order(&views, seat);
+        let order = self.rail_order(&views, &self.output_channels, seat);
         let scroll = match seat {
             PanelSeat::RightRail => &self.reveal_scroll,
             PanelSeat::LeftRail => &self.left_reveal_scroll,
@@ -8972,7 +8986,7 @@ impl Shell {
                 continue;
             }
             let views = self.panel_rail.views_on(seat);
-            let order = self.rail_order(&views, seat);
+            let order = self.rail_order(&views, &self.output_channels, seat);
             paintable.extend(
                 self.rail_paintable(&order)
                     .iter()
@@ -9059,7 +9073,7 @@ impl Shell {
                     return None;
                 }
                 let views = self.panel_rail.views_on(seat);
-                let order = self.rail_order(&views, seat);
+                let order = self.rail_order(&views, &self.output_channels, seat);
                 self.rail_paintable(&order)
                     .iter()
                     .position(|section| row.members.iter().any(|member| member.names(section)))
@@ -9132,8 +9146,8 @@ impl Shell {
         let sections = self.panel_rail.sections_laid(&engine);
         let left_views = self.panel_rail.views_on(PanelSeat::LeftRail);
         let right_views = self.panel_rail.views_on(PanelSeat::RightRail);
-        let left = self.rail_order(&left_views, PanelSeat::LeftRail);
-        let right = self.rail_order(&right_views, PanelSeat::RightRail);
+        let left = self.rail_order(&left_views, &self.output_channels, PanelSeat::LeftRail);
+        let right = self.rail_order(&right_views, &self.output_channels, PanelSeat::RightRail);
         let verb = Self::float_verb(&shared.shell);
         let windows: Vec<gpui::AnyElement> = placed
             .into_iter()
@@ -10067,9 +10081,14 @@ pub(crate) fn boot(
                 shell.update(cx, Shell::refresh_status_band);
                 // rail-sections: the rail's two gap lines, said when
                 // their lists change. Once per tick, so a burst of
-                // changes costs one line.
+                // changes costs one line. The left rail's beside them
+                // (left-rail spec), on the same tick.
                 shell.update(cx, |shell, _| {
-                    for line in shell.note_rail_sections() {
+                    for line in shell
+                        .note_rail_sections()
+                        .into_iter()
+                        .chain(shell.note_left_rail_sections())
+                    {
                         println!("{line}");
                     }
                 });
@@ -15351,6 +15370,141 @@ deploy:line('deploy started')";
                     ["dropterm: plugins: rail sections standing but not listed: \
                          [\"other\", \"toolkit/zz-sentinel\"]"],
                     "the gap line names the rail view left out, and the band's view never"
+                );
+            });
+        });
+    }
+
+    // --- the left rail's two gap lines (left-rail spec) ---
+
+    /// Nothing is said for the left rail before the registry's first
+    /// report (left-rail spec): the left memo latches on the report
+    /// the right's does, and a set left list is silent until then.
+    #[gpui::test]
+    fn nothing_is_said_for_the_left_rail_before_the_registry_reports(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_views_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+                assert!(
+                    shell.panel_views.is_empty(),
+                    "the registry has not reported"
+                );
+                assert!(
+                    shell.note_left_rail_sections().is_empty(),
+                    "no line before the registry's first report"
+                );
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the channel's events land once the load ran"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "notes")
+            }),
+            "the registry's report lands"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "the report latched, and the gaps are news"
+                );
+            });
+        });
+    }
+
+    /// A listed left id nothing stands behind costs the left line once,
+    /// and a standing left view the list leaves out costs its line
+    /// beside it (left-rail spec): both on the first evaluation, in
+    /// that order, and neither again.
+    #[gpui::test]
+    fn a_listed_left_id_nothing_stands_behind_costs_the_left_line_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "the not standing line, then the not listed line"
+                );
+                assert!(
+                    shell.note_left_rail_sections().is_empty(),
+                    "the next evaluation is quiet"
+                );
+            });
+        });
+    }
+
+    /// The two rails' lines name their own sections (left-rail spec):
+    /// with both lists set, each rail's lines name its own views and
+    /// channels alone, and the right's are RS3's, byte-identical.
+    #[gpui::test]
+    fn the_two_rails_lines_name_their_own_sections(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["toolkit/build", "ghost-right"]));
+                shell.config.left_rail_sections = Some(section_list(&["ghost-left"]));
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    [
+                        "dropterm: plugins: rail sections configured but not standing: [\"ghost-right\"]",
+                        "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"toolkit/zz-sentinel\"]",
+                    ],
+                    "the right's lines: its view, its channels, its ghost, and never the left view"
+                );
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost-left\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "the left's lines: its view and its ghost, and never a right view or a channel"
+                );
+            });
+        });
+    }
+
+    /// The left lines are said whatever the left gate says (left-rail
+    /// spec): the gate off and a set left list still say the lines once.
+    #[gpui::test]
+    fn the_left_lines_are_said_whatever_the_left_gate_says(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(!shell.config.left_rail_enabled, "the gate stands off");
+                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "said with the gate off"
+                );
+                assert!(
+                    shell.note_left_rail_sections().is_empty(),
+                    "and once"
                 );
             });
         });
@@ -21944,9 +22098,9 @@ end)";
     }
 
     /// A Shell over one plugin that docks a view on each rail and
-    /// opens two channels, drained until all stand - the registry
-    /// carrying both rails for the render pins (left-rail spec).
-    fn shell_with_a_view_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+    /// opens two channels, nothing drained: the registry's report has
+    /// not reached the shell yet (left-rail spec).
+    fn shell_over_views_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
         let (shell, _plugins) = shell_over_output_plugins(
             &[(
                 "toolkit",
@@ -21962,6 +22116,13 @@ end)";
             )],
             cx,
         );
+        shell
+    }
+
+    /// The same shell, drained until all stand - the registry carrying
+    /// both rails for the render pins (left-rail spec).
+    fn shell_with_a_view_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let shell = shell_over_views_on_each_rail(cx);
         assert!(
             drain_until(cx, &shell, sentinel_stands),
             "the channel's events land once the load ran"
