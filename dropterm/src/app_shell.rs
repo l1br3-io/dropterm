@@ -626,14 +626,10 @@ pub(crate) struct Shell {
     /// keyboard by construction — so a tab switch moves the keyboard
     /// with the mounted pane).
     panes: HashMap<TabId, Entity<TerminalPane>>,
-    /// The live config snapshot (reloaded on every config echo): the
-    /// strip's placement, border, and title mode read from it.
+    /// The live config snapshot, reloaded on every config echo.
     pub(crate) config: DropTermConfig,
     /// The hide channel's sender half — every spawned pane shares it.
     signals_tx: std::sync::mpsc::Sender<view::PaneSignal>,
-    /// The title mode the tab titles were last resolved under (the
-    /// live mode-flip detector).
-    applied_title_mode: TabTitleMode,
     /// The pane's Hide action, handed up through the channel and run
     /// through the machine's hide funnel on the tick — window work
     /// never runs inside a pane's event handler (sr-1's lesson).
@@ -839,9 +835,9 @@ pub(crate) struct Shell {
     command_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
     /// The tab-title asks' live state (tab-titles spec): the provider
     /// gate, the seen-id spawn detection, the outbound token, and the
-    /// boot arm — `sync_tab_titles` asks through it and the tick's
+    /// arrival arm — `sync_tab_titles` asks through it and the tick's
     /// drain lands replies through it. Idle by construction with no
-    /// plugins dir (no provider ever reports, no ask ever fires).
+    /// plugin (no provider ever reports, no ask ever fires).
     tab_titles: dropterm::core::tabs::TabTitleAsks,
     /// The live script-command set (script-commands spec): the
     /// declared + runtime merge, one seat per slug (plugin-manifest
@@ -1240,7 +1236,6 @@ impl Shell {
             inputs,
             tabs,
             panes,
-            applied_title_mode: config.tab_title_mode,
             config,
             signals_tx,
             pane_signals,
@@ -1372,14 +1367,15 @@ impl Shell {
         Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
         dropterm::core::plugins_manifest::StoreValues,
     ) {
-        // Every session stands the bus, arms the boot asks, and scans
-        // (panel-bands decision 11): the binary's embedded plugins
-        // are plugins too, so the gate on the plugins dir standing is
-        // gone. The host stays lazy at its own level: the first pump's
-        // startup mark is its first work item.
+        // Every session stands the bus and scans (panel-bands
+        // decision 11): the binary's embedded plugins are plugins
+        // too, so the gate on the plugins dir standing is gone. The
+        // host stays lazy at its own level: the first pump's startup
+        // mark is its first work item. The tab-title asks take no
+        // boot arm of their own: the mark's load delivers the
+        // provider sync, whose arrival asks (ruling 14).
         let lua_bus = Some(lua_host.handle());
-        let mut asks = dropterm::core::tabs::TabTitleAsks::default();
-        asks.arm_boot_ask();
+        let asks = dropterm::core::tabs::TabTitleAsks::default();
         let mut scan = dropterm::core::plugins_manifest::scan(lua_host.plugins_dir());
         dropterm::core::plugins_manifest::merge_embedded(&mut scan, lua_host.embedded());
         let plugin_manifests = scan.plugins;
@@ -4257,10 +4253,7 @@ impl Shell {
         };
         self.rename_focus_repair = Some(edit.state.read(cx).focus_handle(cx));
         let draft = edit.state.read(cx).value().to_string();
-        if self
-            .tabs
-            .commit_rename(edit.tab, &draft, self.config.tab_title_mode)
-        {
+        if self.tabs.commit_rename(edit.tab, &draft) {
             println!(
                 "dropterm: tab {:?} renamed -> {draft:?} at +{}ms",
                 edit.tab,
@@ -4898,9 +4891,7 @@ impl Shell {
             .panes
             .get(&source)
             .and_then(|pane| pane.read(cx).working_directory());
-        let id = self
-            .tabs
-            .spawn_duplicate(source, self.config.tab_title_mode);
+        let id = self.tabs.spawn_duplicate(source);
         let command = spawn::SpawnCommand::Shell(self.config.resolved_shell());
         let Some((_terminal, pane)) = view::boot_pane(
             cx,
@@ -5120,8 +5111,7 @@ impl Shell {
                 if self.rename.as_ref().is_some_and(|edit| edit.tab == id) {
                     self.rename = None;
                 }
-                self.tabs
-                    .commit_rename(id, title, self.config.tab_title_mode);
+                self.tabs.commit_rename(id, title);
                 println!(
                     "dropterm: rename-tab -> {id:?} {:?} at +{}ms",
                     title,
@@ -5265,13 +5255,7 @@ impl Shell {
         self.arm_pane_lua_bus(&pane, cx);
         drop(self.panes.insert(id, pane));
         self.respawn_focus_repair = departed_focus;
-        let fields = dropterm::core::tabs::plan_respawn(
-            self.config.tab_title_mode,
-            id,
-            respawn_cwd.as_deref(),
-            old_override.as_deref(),
-            name,
-        );
+        let fields = dropterm::core::tabs::plan_respawn(id, old_override.as_deref(), name);
         self.tabs.apply_respawn(id, fields);
         println!(
             "dropterm: tab {id:?} respawned under profile {name:?} at +{}ms",
@@ -5533,22 +5517,16 @@ impl Shell {
         write.apply_live(&mut self.config);
     }
 
-    /// One title sync (the tick's apply point): re-title every tab
-    /// through core under the live mode — the mode-flip detector
-    /// first, then each pane's polled OSC 0/2 report and cwd read.
-    /// In Script mode the same pass gathers the ask material (each
-    /// tab's latched report and whether it moved) and sends one
-    /// batched query through the Lua host — change-gated, never a
-    /// per-tick ask, and nobody asked with no provider known
-    /// (tab-titles spec).
+    /// One title sync (the tick's apply point): each pane's polled
+    /// OSC 0/2 report and cwd read are latched on its record. The
+    /// report is the ask's material and never a title's (panel-bands
+    /// ruling 33: a tab is `Terminal N` unless a plugin names it), so
+    /// the pass retitles nothing itself. The same pass gathers the
+    /// ask material (each tab's latched report and whether it moved)
+    /// and sends one batched query through the Lua host for the tabs
+    /// due one — change-gated, never a per-tick ask, and nobody asked
+    /// with no provider known (tab-titles spec).
     fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
-        let mode = self.config.tab_title_mode;
-        let flipped = mode != self.applied_title_mode;
-        if flipped {
-            println!("dropterm: tab title mode -> {mode} (re-titling live tabs)");
-            self.tabs.refresh_titles(mode);
-            self.applied_title_mode = mode;
-        }
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
         let mut titles_moved: Vec<TabId> = Vec::new();
         for id in ids {
@@ -5560,19 +5538,15 @@ impl Shell {
                 (pane.shell_title(), pane.working_directory())
             };
             // The ask gate's title-move signal: whether the poll moved
-            // the latched report — a cwd-only move re-resolves the
-            // title but re-asks nobody (the ctx carries no cwd).
+            // the latched report — a cwd-only move re-asks nobody (the
+            // ctx carries no cwd).
             let stored = self
                 .tabs
                 .records()
                 .iter()
                 .find(|tab| tab.id == id)
                 .and_then(|tab| tab.shell_title.clone());
-            if self.tabs.sync_title(id, report, cwd, mode)
-                && let Some(tab) = self.tabs.records().iter().find(|tab| tab.id == id)
-            {
-                println!("dropterm: tab {id:?} retitled -> {}", tab.title);
-            }
+            self.tabs.sync_title(id, report, cwd);
             let latched = self
                 .tabs
                 .records()
@@ -5597,7 +5571,7 @@ impl Shell {
                 )
             })
             .collect();
-        if let Some((token, tabs)) = self.tab_titles.ask_due(mode, flipped, &ask_rows) {
+        if let Some((token, tabs)) = self.tab_titles.ask_due(&ask_rows) {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::QueryTabTitles { token, tabs });
         }
@@ -6871,10 +6845,9 @@ impl Shell {
                     // a stale or superseded reply dropped whole
                     // upstream keeps every prior.
                     if let Some(values) = self.tab_titles.apply_reply(token, stale, values) {
-                        let mode = self.config.tab_title_mode;
                         for value in values {
                             let id = dropterm::core::tabs::TabId(value.tab);
-                            if self.tabs.note_script_title(id, value.title, mode)
+                            if self.tabs.note_script_title(id, value.title)
                                 && let Some(tab) =
                                     self.tabs.records().iter().find(|tab| tab.id == id)
                             {
@@ -9963,7 +9936,6 @@ mod tests {
         // — while shell-title churn stays quiet. Ids are deterministic
         // from a default list, so a fresh two-tab pair is the shared
         // baseline each mutation compares against.
-        use dropterm::core::config::TabTitleMode;
         use dropterm::core::tabs::MoveDirection;
 
         fn two_tabs() -> tab_bar::TabList {
@@ -9988,7 +9960,7 @@ mod tests {
         assert_ne!(session_shape(&pinned), baseline, "a pin marks");
 
         let mut renamed = two_tabs();
-        renamed.commit_rename(first, "work", TabTitleMode::Shell);
+        renamed.commit_rename(first, "work");
         assert_ne!(session_shape(&renamed), baseline, "a rename pin marks");
 
         let mut switched = two_tabs();
@@ -9996,7 +9968,7 @@ mod tests {
         assert_ne!(session_shape(&switched), baseline, "a switch marks");
 
         let mut retitled = two_tabs();
-        retitled.sync_title(first, Some("churn".to_string()), None, TabTitleMode::Shell);
+        retitled.sync_title(first, Some("churn".to_string()), None);
         assert_eq!(
             session_shape(&retitled),
             baseline,
@@ -10008,7 +9980,6 @@ mod tests {
             first,
             Some("elsewhere".to_string()),
             Some(std::path::PathBuf::from("/elsewhere")),
-            TabTitleMode::Shell,
         );
         assert_ne!(session_shape(&cd), baseline, "a cwd move marks");
     }
@@ -16969,13 +16940,19 @@ deploy:line('deploy started')";
         );
     }
 
+    /// The tab-title round trip, end to end over the real host
+    /// (panel-bands ruling 33 and ruling 14): out of the box no
+    /// program renames a tab; the pump's startup mark wakes the host,
+    /// its load delivers the provider, the provider's arrival asks
+    /// every tab once, and the answers land on the records. No mode
+    /// is set anywhere: there is none.
     #[gpui::test]
     fn the_tab_title_round_trip_lands_script_answers_on_the_records(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let dir = ScratchDir::new("tabtitles");
         std::fs::create_dir_all(dir.0.join("plugins").join("titles")).expect("plugin dir");
         // The spec's own success criterion as the fixture: an OSC
-        // title shows through, an empty one reads 'shell'.
+        // title shows through the provider, an empty one reads 'shell'.
         std::fs::write(
             dir.0.join("plugins").join("titles").join("plugin.lua"),
             "local d = require('dropterm')\n\
@@ -16986,54 +16963,22 @@ deploy:line('deploy started')";
         .expect("fixture script");
         let shell = shell_over_plugins(dir.0.join("plugins"), cx);
         // Two tab records (the paneless floor carries no panes; the
-        // records and the drain are the session's own), one carrying
-        // an OSC report landed through the poll's own write path
-        // while still in Shell mode — no asks fire there.
+        // records and the drain are the session's own), the second
+        // carrying an OSC report landed through the poll's own write
+        // path.
         let (first, second) = cx.update(|cx| {
-            shell.update(cx, |shell, _| {
+            shell.update(cx, |shell, cx| {
                 let first = shell.tabs.spawn(false);
                 let second = shell.tabs.spawn(false);
-                assert!(shell.tabs.sync_title(
-                    second,
-                    Some("vim main.rs".to_owned()),
-                    None,
-                    TabTitleMode::Shell
-                ));
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(second, Some("vim main.rs".to_owned()), None)
+                );
+                Shell::sync_tab_titles(shell, cx);
                 (first, second)
             })
         });
-        // The flip into Script — the same transition a config echo
-        // drives — re-titles under the new arm and sends one batched
-        // ask covering both tabs: the host's first work item, whose
-        // load delivers the provider sync and the reply.
-        cx.update(|cx| {
-            shell.update(cx, |shell, cx| {
-                shell.config.tab_title_mode = TabTitleMode::Script;
-                Shell::sync_tab_titles(shell, cx);
-            });
-        });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let answered = cx.update(|cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.drain_lua_host(cx);
-                    let title_of = |id: TabId| {
-                        shell
-                            .tabs
-                            .records()
-                            .iter()
-                            .find(|tab| tab.id == id)
-                            .map(|tab| tab.title.clone())
-                    };
-                    title_of(first).as_deref() == Some("shell")
-                        && title_of(second).as_deref() == Some("vim main.rs")
-                })
-            });
-            if answered || Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
         let title_of = |id: TabId| {
             cx.update(|cx| {
                 shell
@@ -17045,6 +16990,35 @@ deploy:line('deploy started')";
                     .map(|tab| (tab.title.clone(), tab.script_title.clone()))
             })
         };
+        // No provider is known: nobody is asked, and the tab whose
+        // shell reported a title still reads `Terminal N`.
+        assert_eq!(
+            title_of(second),
+            Some(("Terminal 2".to_owned(), None)),
+            "out of the box no program renames a tab"
+        );
+        assert_eq!(title_of(first), Some(("Terminal 1".to_owned(), None)));
+
+        // The pump's startup mark is the host's first work item
+        // (panel-bands decision 11): its load delivers the provider
+        // sync, whose arrival asks both tabs in one batched dispatch.
+        cx.update(|cx| shell.update(cx, Shell::pump));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let answered = loop {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    Shell::sync_tab_titles(shell, cx);
+                });
+            });
+            let landed = title_of(first).is_some_and(|(_, answer)| answer.is_some())
+                && title_of(second).is_some_and(|(_, answer)| answer.is_some());
+            if landed || Instant::now() >= deadline {
+                break landed;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(answered, "the arrival asks both tabs and the answers land");
         assert_eq!(
             title_of(first),
             Some(("shell".to_owned(), Some("shell".to_owned()))),
@@ -17060,11 +17034,7 @@ deploy:line('deploy started')";
         // the unit suite; here the live write path agrees).
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
-                assert!(
-                    shell
-                        .tabs
-                        .commit_rename(first, "work", TabTitleMode::Script)
-                );
+                assert!(shell.tabs.commit_rename(first, "work"));
             });
         });
         assert_eq!(
