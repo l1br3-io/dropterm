@@ -778,10 +778,13 @@ impl DialogSlot {
     }
 }
 
-/// The dialog's builtin style rules (style-engine SE2): today's
-/// accent look as an ordinary rule in the host's lowest layer — the
-/// `dialog-button.accent` class's background and color, the `accent`
-/// flag's successor. A plugin out-specifying or out-ordering it
+/// The host's builtin style rules (style-engine SE2): today's looks
+/// as ordinary rules in the host's lowest layer — the
+/// `dialog-button.accent` class's background and color (the `accent`
+/// flag's successor), and the two core chips that carry a class
+/// (panel-bands decision 14): the failed command's and the
+/// missed-activity mark's `chip.attention`, and the scrolled chip's
+/// `chip.scrolled`. A plugin out-specifying or out-ordering one
 /// replaces it by ordinary cascade.
 pub(crate) fn builtin_rules() -> Vec<dropterm::core::style_engine::Rule> {
     use dropterm::core::style_engine::{Rule, RuleOrigin, parse_declarations, parse_selector};
@@ -790,10 +793,20 @@ pub(crate) fn builtin_rules() -> Vec<dropterm::core::style_engine::Rule> {
         selector: parse_selector(selector).expect("the builtin selector parses — pinned by test"),
         declarations: parse_declarations(&declarations).declarations,
     };
-    vec![rule(
-        "dialog-button.accent",
-        serde_json::json!({ "background": "accent", "color": "fg" }),
-    )]
+    vec![
+        rule(
+            "dialog-button.accent",
+            serde_json::json!({ "background": "accent", "color": "fg" }),
+        ),
+        rule(
+            "chip.attention",
+            serde_json::json!({ "color": "attention" }),
+        ),
+        rule(
+            "chip.scrolled",
+            serde_json::json!({ "color": "bright_black" }),
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -802,6 +815,38 @@ mod tests {
     use dropterm::core::slots::{DialogButton, DialogItem};
     use gpui::{Entity, px};
     use std::cell::RefCell;
+
+    /// The host's builtin layer dresses the two core chips that carry
+    /// a class (panel-bands decision 14): the failed command's and the
+    /// missed-activity mark's `chip.attention`, and the scrolled chip's
+    /// `chip.scrolled`. Each is one rule, in the
+    /// `dialog-button.accent` rule's shape.
+    #[test]
+    fn the_builtin_layer_dresses_the_attention_and_scrolled_chips() {
+        use dropterm::core::slots::SlotColor;
+        use dropterm::core::style_engine::{Declaration, parse_selector};
+        let find = |selector: &str| {
+            let wanted = parse_selector(selector).expect("the selector parses");
+            builtin_rules()
+                .into_iter()
+                .find(|rule| rule.selector == wanted)
+                .map(|rule| rule.declarations)
+        };
+        assert_eq!(
+            find("chip.attention"),
+            Some(vec![Declaration::Color(SlotColor::Token(
+                "attention".to_owned()
+            ))]),
+            "the failed command's chip wears the attention token"
+        );
+        assert_eq!(
+            find("chip.scrolled"),
+            Some(vec![Declaration::Color(SlotColor::Token(
+                "bright_black".to_owned()
+            ))]),
+            "the scrolled chip wears the dim word"
+        );
+    }
 
     /// The fixture spec: one accent and one quiet button.
     fn fixture_spec() -> DialogSpec {

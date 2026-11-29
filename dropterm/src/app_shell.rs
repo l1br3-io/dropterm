@@ -12279,6 +12279,72 @@ mod tests {
         });
     }
 
+    /// A chip wears the rule its class names (panel-bands decision
+    /// 13): the builtin `chip.attention` rule reaches the failed
+    /// command's chip through the palette's `attention` token, a
+    /// plugin's `chip.remote` rule reaches its own chip alone, and a
+    /// chip with no class keeps the plain foreground.
+    #[test]
+    fn a_chip_wears_the_rule_its_class_names() {
+        use alacritty_terminal::term::color::Colors;
+        use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
+        use dropterm::core::slots::PanelChip;
+        use dropterm::core::style_engine::{
+            Rule, RuleOrigin, StyleSet, parse_declarations, parse_selector,
+        };
+        let mut engine = StyleSet::default();
+        engine.set_builtin(crate::dialog_slot::builtin_rules());
+        let parsed = parse_declarations(&serde_json::json!({ "color": "green" }));
+        assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
+        engine.replace_manifest(vec![Rule {
+            origin: RuleOrigin::Manifest {
+                plugin: "tabber".to_owned(),
+            },
+            selector: parse_selector("chip.remote").expect("parses"),
+            declarations: parsed.declarations,
+        }]);
+        let mut colors = Colors::default();
+        colors[NamedColor::Red] = Some(Rgb {
+            r: 200,
+            g: 40,
+            b: 40,
+        });
+        colors[NamedColor::Green] = Some(Rgb {
+            r: 40,
+            g: 200,
+            b: 40,
+        });
+        let fg = tab_bar::hsla(245, 245, 245);
+        let palette = crate::band::ScriptPalette::resolve(&colors, fg, tab_bar::hsla(10, 10, 10));
+        let chip = |class: Option<&str>| PanelChip {
+            chip: "c".to_owned(),
+            text: Some("x".to_owned()),
+            spans: None,
+            badge: None,
+            tip: None,
+            class: class.map(str::to_owned),
+            copy: None,
+            action: None,
+        };
+        let failed = chip_vm("v", &chip(Some("attention")), &engine, &palette, fg);
+        assert_eq!(
+            failed.runs[0].color,
+            tab_bar::hsla(200, 40, 40),
+            "the builtin rule's token resolves to the scheme's bright-or-plain red"
+        );
+        let remote = chip_vm("v", &chip(Some("remote")), &engine, &palette, fg);
+        assert_eq!(
+            remote.runs[0].color,
+            tab_bar::hsla(40, 200, 40),
+            "the plugin's rule reaches its own chip"
+        );
+        let plain = chip_vm("v", &chip(None), &engine, &palette, fg);
+        assert_eq!(
+            plain.runs[0].color, fg,
+            "a chip with no class keeps the look"
+        );
+    }
+
     /// The nav's page hooks (settings-window SW5): lowercase,
     /// hyphenated — the static forms the debug-bounds lookups take,
     /// one per page in page order.

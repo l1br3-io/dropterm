@@ -327,8 +327,9 @@ The vocabulary is closed - every key it declares:
 | `icon` | (removed) | was a span key; one `dropterm:` line and ignored - the `icon` declaration now |
 
 The `style` table's words resolve against the band's palette:
-`accent` (the scheme's BrightBlue), `fg` (the pane's foreground),
-`bg` (the worn scheme's background), and the ANSI words - `black`,
+`accent` (the scheme's BrightBlue), `attention` (the scheme's red),
+`fg` (the pane's foreground), `bg` (the worn scheme's background),
+and the ANSI words - `black`,
 `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and
 their `bright_black`, `bright_red`, `bright_green`,
 `bright_yellow`, `bright_blue`, `bright_magenta`, `bright_cyan`,
