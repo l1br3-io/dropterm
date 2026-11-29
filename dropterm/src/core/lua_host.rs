@@ -70,7 +70,7 @@ use crate::core::context_menu::MenuSite;
 use crate::core::keybinds::{CommandRow, MAX_COMMAND_NAME_LEN, valid_command_name};
 use crate::core::plugins_manifest;
 use crate::core::plugins_manifest::{
-    Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin, StoreValues,
+    Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin, StoreValues, clipboard_watchers,
 };
 use crate::core::plugins_manifest::{STATE_FILE_NAME, StateValues, read_state};
 use crate::core::slots;
@@ -108,6 +108,12 @@ const HOOK_EVERY_N_INSTRUCTIONS: u32 = 2_000;
 /// the tick drains into a requery, so a segment can pull its own
 /// refresh after computing new state.
 pub const STATUS_REFRESH_EVENT: &str = "status-refresh";
+
+/// The clipboard-change event name (clipboard-signal spec): delivered
+/// by the host to the handlers of the plugins that declare
+/// `clipboard-watch` alone. Not reserved: a scripted `emit` of the
+/// name is an ordinary bus emit under the documented rule.
+pub const CLIPBOARD_CHANGE_EVENT: &str = "clipboard-change";
 
 /// One item of work for the host thread. The UI never blocks on the
 /// answer: a dispatch is fire-and-forget, and a future query
@@ -262,6 +268,17 @@ pub enum HostCommand {
         view: String,
         /// The chip's own id, the event's `element_id`.
         chip: String,
+    },
+    /// The clipboard's text changed (clipboard-signal spec): delivered
+    /// to the handlers of the plugins that declare `clipboard-watch`
+    /// alone. `text` is what `clipboard.read()` would return, at most
+    /// [`CLIPBOARD_CAP`] bytes. The watch reads it off the host
+    /// thread; the host resolves the audience off its own scan. No ctx
+    /// tab rides it, so a handler's `send_text` keeps its standing
+    /// drop: an event nobody typed cannot type into a pane.
+    ClipboardChange {
+        /// The clipboard's new text, trailing newline included.
+        text: String,
     },
 }
 
@@ -1112,9 +1129,9 @@ fn host_thread(
     // plugins activate at the first idle window the queue drains
     // into (the poll in [`pull_command`] observes it).
     let mut deferred_activation = false;
-    // An Emit found while folding a Reload burst: served first on
-    // the reloaded generation — the host is serial, nothing
-    // reorders, nothing drops.
+    // An Emit or a clipboard change found while folding a Reload
+    // burst: served first on the reloaded generation — the host is
+    // serial, nothing reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
     // The item that stood when the last generation died (progress-slot
     // spec): its successor's birth clears the seat and names it once.
@@ -1538,20 +1555,74 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::ClipboardChange { text } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The payload is a table of one key, built by hand:
+                    // a string needs no serde bridge. No ctx tab is
+                    // ever set on this dispatch, so a handler's
+                    // send_text keeps its standing drop.
+                    let built = generation.lua.create_table().and_then(|table| {
+                        table.set("text", text)?;
+                        Ok(table)
+                    });
+                    let payload = match built {
+                        Ok(table) => Value::Table(table),
+                        Err(err) => {
+                            log(
+                                events,
+                                format!(
+                                    "the payload for '{CLIPBOARD_CHANGE_EVENT}' would not build: {err}"
+                                ),
+                            );
+                            continue;
+                        }
+                    };
+                    frame.begin(
+                        true,
+                        format_args!("a handler for '{CLIPBOARD_CHANGE_EVENT}'"),
+                    );
+                    // The audience is the host's own scan, the way a
+                    // handler's settings are: the plugins that declare
+                    // `clipboard-watch`, and nobody else.
+                    let permitted = clipboard_watchers(&state.plugins.borrow());
+                    dispatch(
+                        &generation.lua,
+                        events,
+                        &generation.registry,
+                        CLIPBOARD_CHANGE_EVENT,
+                        &payload,
+                        &frame,
+                        &generation.settings,
+                        &generation.manifests,
+                        Audience::Plugins(&permitted),
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::Reload => {
                     // One edit lands as a burst of events (a
                     // truncate-write is two Modifys on inotify): fold
                     // the burst into this one reload — the rescan
                     // reads current disk, so every queued follower is
-                    // redundant, and an Emit hiding among them is
-                    // held and served on the reloaded generation. The
-                    // short window catches followers still crossing
-                    // the channel.
+                    // redundant, and an Emit or a clipboard change
+                    // hiding among them is held and served on the
+                    // reloaded generation. The short window catches
+                    // followers still crossing the channel.
                     loop {
                         match commands.recv_timeout(Duration::from_millis(10)) {
                             Ok(HostCommand::Reload) => {}
-                            Ok(emit @ HostCommand::Emit { .. }) => {
-                                held = Some(emit);
+                            Ok(
+                                event @ (HostCommand::Emit { .. }
+                                | HostCommand::ClipboardChange { .. }),
+                            ) => {
+                                held = Some(event);
                                 break;
                             }
                             Ok(
@@ -11966,6 +12037,269 @@ end)
                 "clipboard\tread write".to_owned(),
             ],
             "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"
+        );
+    }
+
+    // --- the clipboard change: the permitted audience
+    // (clipboard-signal, CS2) ---
+
+    /// A permitted plugin's manifest (clipboard-signal spec): it
+    /// declares `clipboard-watch` and loads at host start, since an
+    /// event never activates a lazy plugin.
+    const WATCHER_MANIFEST: &str =
+        r#"{ "permissions": ["clipboard-watch"], "activation": ["on_startup"] }"#;
+
+    /// The two plugins of the audience pins: `clip` asks, with
+    /// `clip_handler` as its `clipboard-change` handler, and `quiet`
+    /// does not; both load at start and both answer `ping`.
+    fn watcher_and_quiet(dir: &TempDir, clip_handler: &str) {
+        manifest(dir, "clip", WATCHER_MANIFEST);
+        script(
+            dir,
+            "clip.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('ping', function() print('ping', 'clip') end)\n\
+                 {clip_handler}"
+            ),
+        );
+        manifest(dir, "quiet", r#"{ "activation": ["on_startup"] }"#);
+        script(
+            dir,
+            "quiet.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('clipboard-change', function(p) print('quiet saw', #p.text) end)\n\
+                 d.on('ping', function() print('ping', 'quiet') end)"
+            ),
+        );
+    }
+
+    /// Send one clipboard change, as the watch will (clipboard-signal
+    /// spec): the event's text riding the command.
+    fn change(host: &LuaHost, text: &str) {
+        host.send(HostCommand::ClipboardChange {
+            text: text.to_owned(),
+        });
+    }
+
+    #[test]
+    fn clipboard_change_reaches_the_permitted_plugin() {
+        let dir = TempDir::new("clipboard-change");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function(p) print('clip saw', #p.text) end)",
+        );
+        let host = LuaHost::new(&dir.0);
+        change(&host, "hello");
+        let events = events_until_quiet(&host);
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        assert!(
+            lines.iter().any(|line| line.contains("loaded clip")),
+            "the permitted plugin is loaded: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("loaded quiet")),
+            "the plain plugin is loaded too: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            ["clip saw\t5".to_owned()],
+            "the permitted plugin's handler alone prints, once: {lines:?}"
+        );
+        // The neighbor proof: both plugins answer a bus event, so the
+        // plain one's silence above is the audience's doing.
+        emit(&host, "ping");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["ping\tclip".to_owned(), "ping\tquiet".to_owned()],
+            "both answer the bus: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn the_clipboard_change_payload_is_exactly_the_text_key() {
+        let dir = TempDir::new("clipboard-change-payload");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function(p, ctx)\n\
+             local keys = {}\n\
+             for key in pairs(p) do keys[#keys + 1] = key end\n\
+             table.sort(keys)\n\
+             print('payload', table.concat(keys, ' '), #p.text, p.text == 'line\\n', type(ctx), \
+             ctx.settings ~= nil, ctx.tab)\n\
+             end)",
+        );
+        let host = LuaHost::new(&dir.0);
+        change(&host, "line\n");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["payload\ttext\t5\ttrue\ttable\ttrue\tnil".to_owned()],
+            "one key; the text verbatim, its newline included; the settings ctx second, with no tab: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_raising_clipboard_change_handler_costs_one_line_and_its_sibling_runs() {
+        let dir = TempDir::new("clipboard-change-raise");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function() error('kaboom') end)\n\
+             d.on('clipboard-change', function(p) print('sibling saw', #p.text) end)",
+        );
+        let host = LuaHost::new(&dir.0);
+        change(&host, "hello");
+        let events = events_until_quiet(&host);
+        let raises: Vec<String> = log_lines(&events)
+            .into_iter()
+            .filter(|line| line.contains("raised:"))
+            .cloned()
+            .collect();
+        assert_eq!(raises.len(), 1, "exactly one raise line: {events:?}");
+        assert!(
+            raises[0].starts_with("dropterm: plugins: a handler for 'clipboard-change' raised: "),
+            "the frame names the event: {}",
+            raises[0]
+        );
+        assert!(raises[0].contains("kaboom"), "{}", raises[0]);
+        // The raise line carries the traceback's tabs, so the sibling's
+        // print is counted by its whole text rather than through
+        // `prints`.
+        let siblings = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(bare(line)),
+                _ => None,
+            })
+            .filter(|line| *line == "sibling saw\t5")
+            .count();
+        assert_eq!(
+            siblings, 1,
+            "the sibling handler in the same plugin runs: {events:?}"
+        );
+    }
+
+    #[test]
+    fn send_text_in_a_clipboard_change_handler_drops() {
+        let dir = TempDir::new("clipboard-change-send-text");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function(p) d.send_text(p.text) end)",
+        );
+        let host = LuaHost::new(&dir.0);
+        change(&host, "typed by a plugin");
+        let events = events_until_quiet(&host);
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, HostEvent::SendText { .. })),
+            "an event nobody typed cannot type into a pane: {events:?}"
+        );
+        let drops = log_lines(&events)
+            .into_iter()
+            .filter(|line| {
+                *line == "dropterm: plugins: send_text dropped: no ctx tab on this dispatch"
+            })
+            .count();
+        assert_eq!(drops, 1, "the standing line, once: {events:?}");
+    }
+
+    #[test]
+    fn an_ownerless_handler_never_hears_a_clipboard_change() {
+        let dir = TempDir::new("clipboard-change-ownerless");
+        manifest(&dir, "clip", WATCHER_MANIFEST);
+        script(
+            &dir,
+            "clip.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('arm', function()\n\
+                 d.on('clipboard-change', function() print('ownerless', 'saw') end)\n\
+                 end)\n\
+                 d.on('clipboard-change', function(p) print('clip saw', #p.text) end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // A handler registered from inside a handler carries no owner.
+        emit(&host, "arm");
+        let _ = logs_until_quiet(&host);
+        change(&host, "hello");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["clip saw\t5".to_owned()],
+            "the load-time handler hears it; the ownerless one is in no plugin list: {lines:?}"
+        );
+        // The ownerless handler stands, and hears the bus: a scripted
+        // emit of the name is an ordinary bus emit.
+        host.send(HostCommand::Emit {
+            event: "clipboard-change".to_owned(),
+            payload: serde_json::json!({ "text": "bus" }),
+        });
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["clip saw\t3".to_owned(), "ownerless\tsaw".to_owned()],
+            "on the bus both run, in registration order: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_change_in_a_reload_burst_is_served_after_the_reload() {
+        let dir = TempDir::new("clipboard-change-reload");
+        manifest(&dir, "clip", WATCHER_MANIFEST);
+        script(
+            &dir,
+            "clip.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('clipboard-change', function() print('generation one') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        script(
+            &dir,
+            "clip.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('clipboard-change', function() print('generation two') end)"
+            ),
+        );
+        // The change lands right behind a reload: held through it, and
+        // served once on the generation it builds.
+        host.send(HostCommand::Reload);
+        change(&host, "hello");
+        let mut lines = logs_until(&host, |line| bare(line) == "generation two", LONG_WAIT);
+        lines.extend(logs_until_quiet(&host));
+        let generations: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| bare(line).strip_prefix("generation "))
+            .collect();
+        assert_eq!(
+            generations,
+            ["two"],
+            "held across the reload, served once on the reloaded generation: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_change_as_the_first_command_spawns_the_host() {
+        let dir = TempDir::new("clipboard-change-first");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function(p) print('clip saw', #p.text) end)",
+        );
+        let host = LuaHost::new(&dir.0);
+        assert!(!host.spawned(), "nothing spawned before a command");
+        change(&host, "hello");
+        assert!(host.spawned(), "the first command materialized the host");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["clip saw\t5".to_owned()],
+            "the lazy load ran, and the change reached the permitted plugin: {lines:?}"
         );
     }
 }
