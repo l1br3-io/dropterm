@@ -3834,6 +3834,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// The left side panel's toggle as one funnel (left-rail spec),
+    /// the right rail's shape: a bound chord and the palette's row
+    /// write through the same planned setting as the Side panel
+    /// page's second switch.
+    #[expect(
+        dead_code,
+        reason = "the palette entry that routes to it is not landed yet"
+    )]
+    fn toggle_left_rail_setting(&mut self, cx: &mut Context<Self>) {
+        let next = !self.config.left_rail_enabled;
+        self.write_settings(&dropterm::core::settings::PlannedWrite::LeftRailEnabled(
+            next,
+        ));
+        cx.notify();
+    }
+
     /// The catalog the palette opens over: the live inputs (tab
     /// titles, profile list, scheme names, custom binds) and the two
     /// extras, the bands' rows and the script commands'.
@@ -13533,6 +13549,80 @@ mod tests {
         draw_a_frame(&mut page);
         page.debug_bounds("settings-rail-switch")
             .expect("the rail's switch card painted");
+    }
+
+    /// The Side panel page carries the left rail's switch below the
+    /// right's cards (left-rail spec): its own switch card stands after
+    /// the right rail's switch and its section list, with the left gate
+    /// on and with it off. The page reads the shell every frame, so
+    /// the card stands whatever the config says; the switch's own
+    /// state is `toggle_state`'s pin.
+    #[gpui::test]
+    fn the_side_panel_page_paints_the_left_rail_switch_below_the_right_s(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_and_a_channel(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+        let mut page = side_panel_page_over(&shell, cx);
+        let order = [
+            "settings-rail-switch",
+            "settings-rail-list",
+            "settings-left-rail-switch",
+        ];
+        assert_stacked_in_order(
+            &mut page,
+            &order,
+            "the left rail's switch below the right rail's two cards",
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+        draw_a_frame(&mut page);
+        assert_stacked_in_order(
+            &mut page,
+            &order,
+            "and with the left gate off, on the next frame",
+        );
+    }
+
+    /// The left side panel's toggle funnel (left-rail spec), against
+    /// the source: it reads the live gate before it writes through
+    /// `Shell::write_settings` and nothing else. No pin presses the
+    /// chord or picks the row, because both write through the real
+    /// store; the verb's handoff arm is the palette entry's task.
+    #[test]
+    fn the_left_rail_toggle_funnel_reads_the_live_gate_and_writes_through_write_settings_alone() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find("fn toggle_left_rail_setting(")
+            .expect("the funnel beside its doc");
+        let end = start
+            + source[start..]
+                .find("\n    }\n")
+                .expect("the funnel's closing brace");
+        let body = &source[start..end];
+        let gate_at = body
+            .find("self.config.left_rail_enabled")
+            .unwrap_or_else(|| panic!("the funnel does not read the live gate:\n{body}"));
+        let first_write = body.find("self.write_settings(").unwrap_or_else(|| {
+            panic!("the funnel does not write through the one settings write path:\n{body}")
+        });
+        assert!(
+            gate_at < first_write,
+            "the live gate is read before the write:\n{body}"
+        );
+        assert_eq!(
+            body.matches("self.write_settings(").count(),
+            1,
+            "one write, and no second:\n{body}"
+        );
+        for other in ["store_dir", ".persist(", "write_profile", "store::save"] {
+            assert!(
+                !body.contains(other),
+                "the funnel must write through `Shell::write_settings` alone; found {other}:\n{body}"
+            );
+        }
     }
 
     /// The Side panel page of a settings window over `shell`, drawn
