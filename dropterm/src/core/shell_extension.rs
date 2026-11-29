@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The one-time ask about the GNOME Shell extension: its decision
-//! table, the Shell's extension manager over the session bus, and the
+//! The wizard's GNOME Shell extension page: its decision table, the
+//! Shell's extension manager over the session bus, and the
 //! extension's identity as this binary embeds it.
 //!
 //! The decision is pure, so the whole table is pinned with no bus
-//! ([`ask_decision`]). The Shell client is `org.gnome.Shell.Extensions`
-//! as `gnome-extensions enable` reaches it (extensions-tool
-//! `src/main.c:104-116` at gnome-48): the Shell itself at
-//! `/org/gnome/Shell`, not the activatable helper. Two members are all
-//! the ask needs, and both are plain session-bus calls, so zbus
-//! carries them and no dependency joins.
+//! ([`extension_decision`]). The Shell client is
+//! `org.gnome.Shell.Extensions` as `gnome-extensions enable` reaches
+//! it (extensions-tool `src/main.c:104-116` at gnome-48): the Shell
+//! itself at `/org/gnome/Shell`, not the activatable helper. Two
+//! members are all the page needs, and both are plain session-bus
+//! calls, so zbus carries them and no dependency joins.
 //!
 //! Everything the Shell says is another program's word. It is read
 //! with checked forms only, and an answer that cannot be read decides
@@ -89,63 +89,61 @@ pub enum Seen {
     State(u8),
 }
 
-/// The ask's whole decision, pure so it is a table test.
+/// The wizard's extension page's whole decision, pure so it is a
+/// table test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// Open the ask.
-    Ask,
+    /// The page is askable this boot: the wizard offers it. It opens
+    /// nothing by itself (onboarding-extension R2).
+    Offer,
     /// Set `gnome_extension_asked` and show nothing. The line says why.
     Retire(&'static str),
     /// Set nothing and show nothing. The line says why.
     Skip(&'static str),
 }
 
-/// Whether a cold boot asks about the extension.
+/// Whether a boot owes the wizard's GNOME Shell extension page.
 ///
 /// The cheap facts come first, so a boot they settle never looks at
-/// the Shell at all. The ask opens under four conditions together: the
-/// boot verdict is [`Verdict::PlainWindow`], the key is not set, the
-/// first-run guide is retired (the two never open together), and the
-/// Shell reports the extension `INACTIVE`. An `ACTIVE` extension was
-/// switched on by hand, which sets the key and asks nothing.
+/// the Shell at all. The page is offered under three conditions
+/// together: the boot verdict is [`Verdict::PlainWindow`], the key is
+/// not set, and the Shell reports the extension `INACTIVE`
+/// (onboarding-extension R2; the guide gate of the old ask is gone,
+/// R3). An `ACTIVE` extension was switched on by hand, which sets the
+/// key and offers nothing.
 ///
 /// `version_matches` says whether the version the Shell reported
 /// equals [`version_name`]; `None` when it reported none. A mismatch
 /// means the Shell still holds an earlier copy, which only a login
-/// replaces, so nothing is asked or set until then.
-/// What the three facts a boot already holds settle, before the Shell
+/// replaces, so nothing is offered or set until then.
+/// What the two facts a boot already holds settle, before the Shell
 /// is consulted: `Some(decision)` when they end the matter with no
 /// look, `None` when the answer depends on what the Shell says.
-/// [`ask_decision`] starts here, so a boot these settle never starts
-/// the look's thread.
-pub const fn settled_without_the_shell(
-    mode: Verdict,
-    asked: bool,
-    guide_retired: bool,
-) -> Option<Decision> {
-    match (mode, asked, guide_retired) {
-        (Verdict::X11Window, _, _) => {
+/// [`extension_decision`] starts here, so a boot these settle never
+/// starts the look's thread.
+pub const fn settled_without_the_shell(mode: Verdict, asked: bool) -> Option<Decision> {
+    match (mode, asked) {
+        (Verdict::X11Window, _) => {
             Some(Decision::Skip("an X11 session runs no GNOME Shell to ask"))
         }
-        (Verdict::LayerShell, _, _) => {
+        (Verdict::LayerShell, _) => {
             Some(Decision::Skip("a layer-shell desktop needs no extension"))
         }
-        (Verdict::PlainWindow, true, _) => Some(Decision::Skip("the question was asked before")),
-        (Verdict::PlainWindow, false, false) => Some(Decision::Skip(
-            "the first-run guide is still in use; the question waits",
-        )),
-        (Verdict::PlainWindow, false, true) => None,
+        (Verdict::PlainWindow, true) => Some(Decision::Skip("the question was asked before")),
+        (Verdict::PlainWindow, false) => None,
     }
 }
 
-pub const fn ask_decision(
+/// The one decision a look at the Shell completes, over the two facts
+/// a boot already holds (onboarding-extension R2: the page only for an
+/// extension installed, scanned, and switched off).
+pub const fn extension_decision(
     mode: Verdict,
     asked: bool,
-    guide_retired: bool,
     seen: Seen,
     version_matches: Option<bool>,
 ) -> Decision {
-    if let Some(settled) = settled_without_the_shell(mode, asked, guide_retired) {
+    if let Some(settled) = settled_without_the_shell(mode, asked) {
         return settled;
     }
     match seen {
@@ -164,7 +162,7 @@ pub const fn ask_decision(
             Some(false) => Decision::Skip(
                 "the Shell scanned an earlier copy of the extension than this build ships; log out and back in",
             ),
-            Some(true) | None => Decision::Ask,
+            Some(true) | None => Decision::Offer,
         },
         Seen::State(state) => Decision::Skip(other_state_line(state)),
     }
@@ -455,47 +453,38 @@ mod tests {
     }
 
     #[test]
-    fn the_one_ask_is_an_unasked_plain_window_boot_with_the_guide_retired_and_the_extension_off() {
+    fn the_table_offers_for_an_unasked_plain_window_with_the_extension_off() {
         for version_matches in [None, Some(true)] {
             assert_eq!(
-                ask_decision(
+                extension_decision(
                     Verdict::PlainWindow,
                     false,
-                    true,
                     Seen::State(INACTIVE),
                     version_matches
                 ),
-                Decision::Ask
+                Decision::Offer
             );
         }
     }
 
     #[test]
-    fn the_whole_table_asks_in_one_situation_only() {
+    fn the_whole_table_offers_in_one_situation_only() {
         // The product of every input: three verdicts, both values of
-        // the key and of the guide, every answer, and all three
-        // version answers. One situation asks, the row of the test
-        // above, spelled once for a Shell that reports no version and
-        // once for one that reports this build's.
-        let mut asking = Vec::new();
+        // the key, every answer, and all three version answers. One
+        // situation offers, in two rows: for a Shell that reports no
+        // version, and for one that reports this build's.
+        let mut offering = Vec::new();
         for mode in [
             Verdict::PlainWindow,
             Verdict::X11Window,
             Verdict::LayerShell,
         ] {
             for asked in [false, true] {
-                for guide_retired in [false, true] {
-                    for seen in every_seen() {
-                        for version_matches in [None, Some(true), Some(false)] {
-                            if asks(ask_decision(
-                                mode,
-                                asked,
-                                guide_retired,
-                                seen,
-                                version_matches,
-                            )) {
-                                asking.push((mode, asked, guide_retired, seen, version_matches));
-                            }
+                for seen in every_seen() {
+                    for version_matches in [None, Some(true), Some(false)] {
+                        let decision = extension_decision(mode, asked, seen, version_matches);
+                        if decision == Decision::Offer {
+                            offering.push((mode, asked, seen, version_matches));
                         }
                     }
                 }
@@ -503,19 +492,12 @@ mod tests {
         }
 
         assert_eq!(
-            asking,
+            offering,
             vec![
+                (Verdict::PlainWindow, false, Seen::State(INACTIVE), None,),
                 (
                     Verdict::PlainWindow,
                     false,
-                    true,
-                    Seen::State(INACTIVE),
-                    None,
-                ),
-                (
-                    Verdict::PlainWindow,
-                    false,
-                    true,
                     Seen::State(INACTIVE),
                     Some(true),
                 ),
@@ -523,34 +505,23 @@ mod tests {
         );
     }
 
-    fn asks(decision: Decision) -> bool {
-        decision == Decision::Ask
-    }
-
     #[test]
-    fn the_cheap_facts_settle_every_boot_but_an_unasked_plain_window_with_the_guide_retired() {
+    fn the_cheap_facts_settle_every_boot_but_an_unasked_plain_window() {
         for mode in [Verdict::X11Window, Verdict::LayerShell] {
             for asked in [false, true] {
-                for guide_retired in [false, true] {
-                    let settled = settled_without_the_shell(mode, asked, guide_retired);
-                    assert!(
-                        matches!(settled, Some(Decision::Skip(_))),
-                        "{mode:?}, asked={asked}, guide={guide_retired}: {settled:?}"
-                    );
-                }
+                let settled = settled_without_the_shell(mode, asked);
+                assert!(
+                    matches!(settled, Some(Decision::Skip(_))),
+                    "{mode:?}, asked={asked}: {settled:?}"
+                );
             }
         }
-        for (asked, guide_retired) in [(true, false), (true, true), (false, false)] {
-            let settled = settled_without_the_shell(Verdict::PlainWindow, asked, guide_retired);
-            assert!(
-                matches!(settled, Some(Decision::Skip(_))),
-                "asked={asked}, guide={guide_retired}: {settled:?}"
-            );
-        }
-        assert_eq!(
-            settled_without_the_shell(Verdict::PlainWindow, false, true),
-            None
+        let settled = settled_without_the_shell(Verdict::PlainWindow, true);
+        assert!(
+            matches!(settled, Some(Decision::Skip(_))),
+            "asked=true: {settled:?}"
         );
+        assert_eq!(settled_without_the_shell(Verdict::PlainWindow, false), None);
     }
 
     #[test]
@@ -563,15 +534,13 @@ mod tests {
             Verdict::LayerShell,
         ] {
             for asked in [false, true] {
-                for guide_retired in [false, true] {
-                    if let Some(settled) = settled_without_the_shell(mode, asked, guide_retired) {
-                        for seen in every_seen() {
-                            assert_eq!(
-                                ask_decision(mode, asked, guide_retired, seen, None),
-                                settled,
-                                "{mode:?}, asked={asked}, guide={guide_retired}, {seen:?}"
-                            );
-                        }
+                if let Some(settled) = settled_without_the_shell(mode, asked) {
+                    for seen in every_seen() {
+                        assert_eq!(
+                            extension_decision(mode, asked, seen, None),
+                            settled,
+                            "{mode:?}, asked={asked}, {seen:?}"
+                        );
                     }
                 }
             }
@@ -582,17 +551,11 @@ mod tests {
     fn another_verdict_skips_whatever_else_is_true() {
         for mode in [Verdict::X11Window, Verdict::LayerShell] {
             for asked in [false, true] {
-                for guide_retired in [false, true] {
-                    for seen in every_seen() {
-                        let Decision::Skip(line) =
-                            ask_decision(mode, asked, guide_retired, seen, None)
-                        else {
-                            panic!(
-                                "{mode:?} must skip, asked={asked}, guide={guide_retired}, {seen:?}"
-                            );
-                        };
-                        assert!(!line.is_empty(), "the skip says why");
-                    }
+                for seen in every_seen() {
+                    let Decision::Skip(line) = extension_decision(mode, asked, seen, None) else {
+                        panic!("{mode:?} must skip, asked={asked}, {seen:?}");
+                    };
+                    assert!(!line.is_empty(), "the skip says why");
                 }
             }
         }
@@ -600,25 +563,15 @@ mod tests {
 
     #[test]
     fn an_asked_key_skips() {
-        for guide_retired in [false, true] {
-            for seen in every_seen() {
-                let decision = ask_decision(Verdict::PlainWindow, true, guide_retired, seen, None);
-                assert!(matches!(decision, Decision::Skip(_)), "{decision:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn an_unretired_guide_skips_and_sets_nothing() {
         for seen in every_seen() {
-            let decision = ask_decision(Verdict::PlainWindow, false, false, seen, None);
+            let decision = extension_decision(Verdict::PlainWindow, true, seen, None);
             assert!(matches!(decision, Decision::Skip(_)), "{decision:?}");
         }
     }
 
     #[test]
     fn no_shell_on_the_bus_skips_with_one_line() {
-        let decision = ask_decision(Verdict::PlainWindow, false, true, Seen::Absent, None);
+        let decision = extension_decision(Verdict::PlainWindow, false, Seen::Absent, None);
 
         assert_eq!(
             decision,
@@ -628,7 +581,7 @@ mod tests {
 
     #[test]
     fn an_unscanned_extension_skips_and_a_login_is_the_line() {
-        let decision = ask_decision(Verdict::PlainWindow, false, true, Seen::Unscanned, None);
+        let decision = extension_decision(Verdict::PlainWindow, false, Seen::Unscanned, None);
         let Decision::Skip(line) = decision else {
             panic!("{decision:?}")
         };
@@ -639,7 +592,7 @@ mod tests {
     #[test]
     fn an_unreadable_answer_skips() {
         assert!(matches!(
-            ask_decision(Verdict::PlainWindow, false, true, Seen::Unreadable, None),
+            extension_decision(Verdict::PlainWindow, false, Seen::Unreadable, None),
             Decision::Skip(_)
         ));
     }
@@ -648,10 +601,9 @@ mod tests {
     fn an_active_extension_retires_the_key_and_asks_nothing() {
         for version_matches in [None, Some(true)] {
             assert_eq!(
-                ask_decision(
+                extension_decision(
                     Verdict::PlainWindow,
                     false,
-                    true,
                     Seen::State(ACTIVE),
                     version_matches
                 ),
@@ -662,10 +614,9 @@ mod tests {
 
     #[test]
     fn a_stale_active_extension_retires_the_key_and_says_to_log_out() {
-        let Decision::Retire(line) = ask_decision(
+        let Decision::Retire(line) = extension_decision(
             Verdict::PlainWindow,
             false,
-            true,
             Seen::State(ACTIVE),
             Some(false),
         ) else {
@@ -678,11 +629,10 @@ mod tests {
     #[test]
     fn a_stale_inactive_extension_is_not_asked_about_yet() {
         // The Shell holds an earlier copy than this build ships. The
-        // key stays unset, so the ask can open after a login.
-        let decision = ask_decision(
+        // key stays unset, so the page can be offered after a login.
+        let decision = extension_decision(
             Verdict::PlainWindow,
             false,
-            true,
             Seen::State(INACTIVE),
             Some(false),
         );
@@ -708,7 +658,7 @@ mod tests {
         ];
         for (state, word) in expected {
             let decision =
-                ask_decision(Verdict::PlainWindow, false, true, Seen::State(state), None);
+                extension_decision(Verdict::PlainWindow, false, Seen::State(state), None);
             let Decision::Skip(line) = decision else {
                 panic!("state {state} must skip: {decision:?}")
             };
