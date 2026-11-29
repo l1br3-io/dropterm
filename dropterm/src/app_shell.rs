@@ -350,9 +350,9 @@ pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     }
 }
 
-/// The one-time ask's two calls out of the process, as closures so the
-/// test platform can stand in for the GNOME Shell (gnome-extension F9).
-/// A fresh shell holds the real ones.
+/// The extension page's two calls out of the process (onboarding-
+/// extension), as closures so the test platform can stand in for the
+/// GNOME Shell (gnome-extension F9). A fresh shell holds the real ones.
 #[derive(Clone)]
 pub(crate) struct ShellExtensionSeams {
     /// Asks the GNOME Shell about the extension. It blocks until the
@@ -1305,14 +1305,10 @@ impl Shell {
         self.mode.is_window_mode()
     }
 
-    /// The three facts a cold boot already holds about the ask, as
-    /// `(verdict, asked, guide retired)`.
-    fn shell_extension_facts(&self) -> (Verdict, bool, bool) {
-        (
-            self.mode,
-            self.config.gnome_extension_asked,
-            self.config.onboarding_dismissed,
-        )
+    /// The two facts a cold boot already holds about the page, as
+    /// `(verdict, asked)`.
+    fn shell_extension_facts(&self) -> (Verdict, bool) {
+        (self.mode, self.config.gnome_extension_asked)
     }
 
     /// The two facts the wizard's landing asks about the summon page
@@ -1325,13 +1321,12 @@ impl Shell {
         }
     }
 
-    /// Arms the one-time ask (gnome-extension F9) and answers with the
-    /// whole body of the look's thread, when the boot needs one.
+    /// Arms the wizard's extension page (onboarding-extension) and
+    /// answers with the whole body of the look's thread, when the boot
+    /// needs one.
     fn shell_extension_look_to_run(&mut self) -> Option<impl FnOnce() + Send + use<>> {
-        let (mode, asked, guide_retired) = self.shell_extension_facts();
-        if let Some(decided) =
-            shell_extension::settled_without_the_shell(mode, asked, guide_retired)
-        {
+        let (mode, asked) = self.shell_extension_facts();
+        if let Some(decided) = shell_extension::settled_without_the_shell(mode, asked) {
             println!(
                 "dropterm: shell extension ask settled without the Shell: {}",
                 shell_extension_line(decided)
@@ -1343,8 +1338,7 @@ impl Shell {
         let look = Arc::clone(&self.extension_ask.look);
         Some(move || {
             let (seen, version_matches) = look();
-            let decided =
-                shell_extension::ask_decision(mode, asked, guide_retired, seen, version_matches);
+            let decided = shell_extension::extension_decision(mode, asked, seen, version_matches);
             let _ = answered.send(decided);
         })
     }
@@ -1369,7 +1363,12 @@ impl Shell {
                 shell_extension_line(decision)
             );
             match decision {
-                shell_extension::Decision::Ask => actions.push(Action::AskShellExtension),
+                shell_extension::Decision::Offer => {
+                    // Transitional (PE5): Task 2 wires the page to a
+                    // standing wizard; until then the standalone ask
+                    // opens whenever the table offers, with no gate.
+                    actions.push(Action::AskShellExtension);
+                }
                 shell_extension::Decision::Retire(_) => self.retire_shell_extension_ask(),
                 shell_extension::Decision::Skip(_) => {}
             }
@@ -2508,9 +2507,10 @@ pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>)
     }
 }
 
-/// The cold-boot consultation about the GNOME Shell extension
-/// (gnome-extension F9). The three cheap facts are read off the shell
-/// first: a boot they settle ends here, with no thread and no window.
+/// The cold-boot consultation about the wizard's GNOME Shell extension
+/// page (onboarding-extension; the old ask's gate on the summon page
+/// is gone, R3). The two cheap facts are read off the shell first: a
+/// boot they settle ends here, with no thread and no window.
 /// Otherwise the look at the Shell runs on a thread of its own, in the
 /// `system_mode` watch's shape, and boot does not wait on it: the
 /// thread hands its decision to the tick, which applies it.
@@ -2520,11 +2520,12 @@ pub(crate) fn maybe_ask_shell_extension_at_boot(cx: &mut App, shell: &Entity<She
     }
 }
 
-/// A decision about the ask in one line: the table's own words for a
-/// retire or a skip, and one of this module's for the ask itself.
+/// A decision about the page in one line: the table's own words for a
+/// retire or a skip, and one of this module's for the offer itself
+/// (PE4).
 fn shell_extension_line(decision: shell_extension::Decision) -> &'static str {
     match decision {
-        shell_extension::Decision::Ask => "the extension is off; asking",
+        shell_extension::Decision::Offer => "the extension is off; offering the setup page",
         shell_extension::Decision::Retire(line) | shell_extension::Decision::Skip(line) => line,
     }
 }
@@ -8165,10 +8166,12 @@ pub(crate) fn boot(
     // decides (`core::onboarding::landing`): the first owed page
     // opens, nothing owed opens nothing.
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
-    // The GNOME Shell extension ask (gnome-extension F9) follows the
-    // onboarding consultation: both read the shell at App level, and
-    // the two windows never open together. Boot does not wait on the
-    // Shell's answer; the tick applies it when it comes.
+    // The wizard's GNOME Shell extension page (onboarding-extension):
+    // the consultation follows the onboarding one, both read the shell
+    // at App level, and no gate stands between them — the old ask
+    // waited for the summon page to settle, which it never did off
+    // COSMIC (R3). Boot does not wait on the Shell's answer; the tick
+    // applies it when it comes.
     maybe_ask_shell_extension_at_boot(cx, &shell);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
@@ -12830,14 +12833,12 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         cx: &mut gpui::TestAppContext,
         mode: Verdict,
         asked: bool,
-        guide_retired: bool,
         seen: Seen,
         version_matches: Option<bool>,
     ) -> (AskRig, &mut gpui::VisualTestContext) {
         let config = DropTermConfig {
             session_persistence_enabled: false,
             gnome_extension_asked: asked,
-            onboarding_dismissed: guide_retired,
             ..DropTermConfig::default()
         };
         let ((shell, _verbs, _tray, _phase), cx) = shell_with_verb_wire_in_mode(cx, config, mode);
@@ -13034,9 +13035,8 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         cx: &mut gpui::TestAppContext,
         mode: Verdict,
         asked: bool,
-        guide_retired: bool,
     ) {
-        let (rig, cx) = ask_rig(cx, mode, asked, guide_retired, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(cx, mode, asked, Seen::State(2), Some(true));
         assert!(
             rig.next_look(cx).is_none(),
             "the cheap facts settle the boot"
@@ -13050,34 +13050,35 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_ask_an_x11_boot_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-        assert_boot_settled_without_a_look(cx, Verdict::X11Window, false, true);
+        assert_boot_settled_without_a_look(cx, Verdict::X11Window, false);
     }
 
     #[gpui::test]
     fn extension_ask_a_layer_shell_boot_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-        assert_boot_settled_without_a_look(cx, Verdict::LayerShell, false, true);
+        assert_boot_settled_without_a_look(cx, Verdict::LayerShell, false);
     }
 
     #[gpui::test]
     fn extension_ask_an_asked_key_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-        assert_boot_settled_without_a_look(cx, Verdict::PlainWindow, true, true);
+        assert_boot_settled_without_a_look(cx, Verdict::PlainWindow, true);
     }
 
     #[gpui::test]
-    fn extension_ask_an_unretired_guide_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-        assert_boot_settled_without_a_look(cx, Verdict::PlainWindow, false, false);
+    fn extension_page_an_unanswered_summon_page_still_looks_at_the_shell(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The guide gate is gone (onboarding-extension R3): the summon
+        // page's flag no longer decides whether the Shell is asked.
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        assert!(
+            rig.next_look(cx).is_some(),
+            "an unanswered summon page still consults the Shell"
+        );
     }
 
     #[gpui::test]
     fn extension_ask_an_inactive_extension_queues_the_ask(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
-            cx,
-            Verdict::PlainWindow,
-            false,
-            true,
-            Seen::State(2),
-            Some(true),
-        );
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
         let look = rig
             .next_look(cx)
             .expect("the boot needs the Shell's answer");
@@ -13095,7 +13096,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_ask_a_shell_that_did_not_answer_skips_the_ask(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, true, Seen::Absent, None);
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::Absent, None);
         rig.next_look(cx).expect("the boot asks the Shell")();
 
         assert!(!rig.queues_the_ask(cx), "no Shell, no ask");
@@ -13106,14 +13107,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     fn extension_ask_an_active_extension_retires_the_key_without_asking(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (rig, cx) = ask_rig(
-            cx,
-            Verdict::PlainWindow,
-            false,
-            true,
-            Seen::State(1),
-            Some(true),
-        );
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(1), Some(true));
         rig.next_look(cx).expect("the boot asks the Shell")();
 
         assert!(
@@ -13125,14 +13119,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_ask_the_action_opens_the_ask_at_app_level(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
-            cx,
-            Verdict::PlainWindow,
-            false,
-            true,
-            Seen::State(2),
-            Some(true),
-        );
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
         let before = cx.update(|_window, cx| cx.windows().len());
 
         cx.update(|_window, cx| apply_action(cx, &rig.shell, Action::AskShellExtension));
@@ -13180,14 +13167,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     fn extension_ask_turn_on_writes_the_key_and_switches_the_extension_on(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (rig, cx) = ask_rig(
-            cx,
-            Verdict::PlainWindow,
-            false,
-            true,
-            Seen::State(2),
-            Some(true),
-        );
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
         let window = opened_ask(&rig, cx);
 
         click(window, "extension-ask-turn-on", cx);
@@ -13207,14 +13187,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_ask_not_now_writes_the_key_and_switches_nothing_on(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
-            cx,
-            Verdict::PlainWindow,
-            false,
-            true,
-            Seen::State(2),
-            Some(true),
-        );
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
         let window = opened_ask(&rig, cx);
 
         click(window, "extension-ask-not-now", cx);
@@ -13234,14 +13207,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_ask_the_compositors_close_gesture_sets_nothing(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
-            cx,
-            Verdict::PlainWindow,
-            false,
-            true,
-            Seen::State(2),
-            Some(true),
-        );
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
         let window = opened_ask(&rig, cx);
 
         // The test platform's `simulate_close` runs a window's
