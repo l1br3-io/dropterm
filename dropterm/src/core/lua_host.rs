@@ -63,6 +63,7 @@ use std::time::{Duration, Instant};
 
 use notify::Watcher as _;
 
+use crate::core::context_menu::MenuSite;
 use crate::core::keybinds::{CommandRow, MAX_COMMAND_NAME_LEN, valid_command_name};
 use crate::core::plugins_manifest;
 use crate::core::plugins_manifest::{
@@ -190,6 +191,21 @@ pub enum HostCommand {
         name: String,
         /// The invoking tab's id — the handler's whole ctx.
         tab: u32,
+    },
+    /// The `RunCommand` dispatch with the menu's site beside it
+    /// (context-menu-rows spec). A new arm, never a widened
+    /// `RunCommand`: a palette's or a chord's ctx stays `{ tab,
+    /// settings }` byte for byte, and this run's gains `selection`,
+    /// `word`, and `cwd`. The lazy gate, the re-hold, and the nobody
+    /// line are `RunCommand`'s own.
+    RunMenuCommand {
+        /// The command's slug — the menu row's `command`, the registry
+        /// key.
+        name: String,
+        /// The invoking tab's id.
+        tab: u32,
+        /// What the open learned about the click, frozen into the pick.
+        site: MenuSite,
     },
     /// The shell's startup mark, sent once at the first painted
     /// frame (plugin-manifest spec): `elapsed_ms` is how long boot
@@ -1318,7 +1334,32 @@ fn host_thread(
                         reload_requested = true;
                         break;
                     }
-                    run_command(&generation, &name, tab, events, &frame);
+                    run_command(&generation, &name, tab, None, events, &frame);
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
+                HostCommand::RunMenuCommand { name, tab, site } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The palette press's own gate and re-hold, the
+                    // site riding whole into the fresh generation.
+                    if let Some(plugin_id) = state.lazy_plugin_declaring(&name) {
+                        log(
+                            events,
+                            format!("{plugin_id}: activating for command '{name}'"),
+                        );
+                        state.active.insert(plugin_id);
+                        held = Some(HostCommand::RunMenuCommand { name, tab, site });
+                        reload_requested = true;
+                        break;
+                    }
+                    run_command(&generation, &name, tab, Some(&site), events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1526,6 +1567,7 @@ fn host_thread(
                             // answers and whose carry the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
+                                | HostCommand::RunMenuCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
                                 | HostCommand::StartupMark { .. }
@@ -3692,8 +3734,11 @@ fn query_panel_views(
 
 /// Run one registered command's handler (script-commands spec):
 /// fire-and-forget — no reply arm, the sending side never waits. The
-/// handler receives `{ tab }` (the invoking pane's id) under the
-/// soft/hard bounds; an unknown name dispatches to nobody with one
+/// handler receives `{ tab, settings }` (the invoking pane's id and
+/// the settings carry) under the soft/hard bounds; a menu run's
+/// `site` adds `selection`, `word`, and `cwd` beside them
+/// (context-menu-rows spec), each a string or nil. An unknown name
+/// dispatches to nobody with one
 /// line (registered then reloaded away, or never registered — both
 /// read the same from the press); a raise costs one line and the
 /// registry keeps its siblings.
@@ -3701,6 +3746,7 @@ fn run_command(
     generation: &Generation,
     name: &str,
     tab: u32,
+    site: Option<&MenuSite>,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
@@ -3718,15 +3764,36 @@ fn run_command(
             continue;
         };
         let owner = entry.get::<Option<String>>("owner").ok().flatten();
-        let ctx = serde_json::json!({
-            "tab": tab,
-            "settings": settings_object(
-                owner.as_deref(),
-                &generation.settings,
-                &generation.manifests,
-                events,
-            ),
-        });
+        let settings = settings_object(
+            owner.as_deref(),
+            &generation.settings,
+            &generation.manifests,
+            events,
+        );
+        let ctx = match site {
+            None => serde_json::json!({
+                "tab": tab,
+                "settings": settings,
+            }),
+            Some(site) => {
+                let mut fields = serde_json::Map::new();
+                fields.insert("tab".to_owned(), tab.into());
+                fields.insert("settings".to_owned(), settings);
+                // A value the site lacks is an absent key, a real nil
+                // in the handler: a JSON null would cross as the serde
+                // bridge's null userdata, which is not nil.
+                for (key, value) in [
+                    ("selection", site.selection.as_deref()),
+                    ("word", site.word.as_deref()),
+                    ("cwd", site.cwd.as_deref()),
+                ] {
+                    if let Some(value) = value {
+                        fields.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
+                    }
+                }
+                serde_json::Value::Object(fields)
+            }
+        };
         let Ok(value) = generation.lua.to_value(&ctx) else {
             // Unreachable for JSON payloads; honest if it ever fires:
             // nobody runs, one line.
@@ -6781,6 +6848,223 @@ end)"
             name: "fine".to_owned(),
             tab: 4,
         });
+        let second = logs_until(&host, |line| line.contains("fine ran"), LONG_WAIT);
+        assert!(
+            second.iter().any(|line| line.contains("fine ran")),
+            "the sibling command answers after the raise: {second:?}"
+        );
+    }
+
+    // --- the menu run's ctx (context-menu-rows, CM3) ---
+
+    /// A plugin whose one command prints the ctx keys it saw, sorted,
+    /// and the site's three values beside the tab.
+    fn ctx_script() -> String {
+        format!(
+            "{PORT}\n\
+             local function show(p)\n\
+               local names = {{}}\n\
+               for key in pairs(p) do names[#names + 1] = key end\n\
+               table.sort(names)\n\
+               print('ctx ' .. table.concat(names, ','))\n\
+             print('site ' .. tostring(p.tab) .. '|' .. tostring(p.selection) .. '|' .. tostring(p.word) .. '|' .. tostring(p.cwd))\n\
+             end\n\
+             d.command('show', 'Show the ctx', show)"
+        )
+    }
+
+    /// A site with all three values set.
+    fn full_site() -> MenuSite {
+        MenuSite {
+            selection: Some("git status".to_owned()),
+            word: Some("status".to_owned()),
+            cwd: Some("/home/jpt/src".to_owned()),
+        }
+    }
+
+    /// A menu row's pick of `name`, run in `tab` over `site`.
+    fn menu_press(host: &LuaHost, name: &str, tab: u32, site: MenuSite) {
+        host.send(HostCommand::RunMenuCommand {
+            name: name.to_owned(),
+            tab,
+            site,
+        });
+    }
+
+    #[test]
+    fn a_menu_run_gives_the_handler_exactly_five_ctx_keys() {
+        // The handler sorts the keys it sees, so the pin never depends
+        // on a table's iteration order.
+        let dir = TempDir::new("menu-run-ctx");
+        script(&dir, "ctx.lua", &ctx_script());
+        let host = LuaHost::new(&dir.0);
+        menu_press(&host, "show", 4, full_site());
+        let lines = logs_until(&host, |line| line.contains("site 4|"), LONG_WAIT);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("ctx cwd,selection,settings,tab,word")),
+            "exactly the five keys: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("site 4|git status|status|/home/jpt/src")),
+            "each with the site's value: {lines:?}"
+        );
+        // A site with nothing set reads as nil in the handler: the
+        // key is absent, never a null userdata (the ruling's "or nil").
+        menu_press(&host, "show", 2, MenuSite::default());
+        let lines = logs_until(&host, |line| line.contains("site 2|"), LONG_WAIT);
+        assert!(
+            lines.iter().any(|line| line.contains("site 2|nil|nil|nil")),
+            "an empty site: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("ctx settings,tab")),
+            "the three keys are absent, not null: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_palette_run_keeps_its_two_key_ctx() {
+        // The same handler, run from the palette: `settings` and `tab`
+        // alone, and the three site keys nil.
+        let dir = TempDir::new("palette-run-ctx");
+        script(&dir, "ctx.lua", &ctx_script());
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "show".to_owned(),
+            tab: 7,
+        });
+        let lines = logs_until(&host, |line| line.contains("site 7|"), LONG_WAIT);
+        assert!(
+            lines.iter().any(|line| line.contains("ctx settings,tab")),
+            "exactly the two keys: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("site 7|nil|nil|nil")),
+            "no site on a palette run: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_menu_run_activates_a_lazy_plugin_like_a_palette_run() {
+        let dir = TempDir::new("menu-run-lazy");
+        manifest(
+            &dir,
+            "lazy",
+            r#"{ "commands": [ { "id": "go", "description": "Go" } ] }"#,
+        );
+        script(
+            &dir,
+            "lazy.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('go', 'Go', function(p)\n\
+                   print('go ' .. tostring(p.tab) .. '|' .. tostring(p.selection) .. '|' .. tostring(p.word) .. '|' .. tostring(p.cwd))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        mark(&host, 10);
+        let lines = logs_until_quiet(&host);
+        assert!(
+            !lines.iter().any(|line| line.contains("loaded lazy")),
+            "a lazy plugin loads nothing at the mark: {lines:?}"
+        );
+        // The menu run pays the load with the palette's own line, then
+        // runs with the five keys.
+        menu_press(
+            &host,
+            "go",
+            1,
+            MenuSite {
+                selection: Some("x".to_owned()),
+                ..MenuSite::default()
+            },
+        );
+        let lines = logs_until_quiet(&host);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("lazy: activating for command 'go'")),
+            "the gate names the activation: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("loaded lazy")),
+            "the recreation loads the activated plugin: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("go 1|x|nil|nil")),
+            "the run reaches the handler with its site: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_menu_run_riding_a_reload_burst_is_served_on_the_reloaded_generation() {
+        let dir = TempDir::new("menu-run-reload");
+        script(&dir, "ctx.lua", &ctx_script());
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        // The press lands right behind a reload: held through it, and
+        // served once on the generation it builds.
+        host.send(HostCommand::Reload);
+        menu_press(&host, "show", 3, full_site());
+        emit(&host, "wake");
+        let lines = logs_until_quiet(&host);
+        let served = lines
+            .iter()
+            .filter(|line| line.contains("site 3|git status|status|/home/jpt/src"))
+            .count();
+        assert_eq!(served, 1, "served once, site intact: {lines:?}");
+    }
+
+    #[test]
+    fn a_menu_run_of_an_unknown_command_dispatches_to_nobody_with_one_line() {
+        let dir = TempDir::new("menu-run-ghost");
+        script(&dir, "ctx.lua", &ctx_script());
+        let host = LuaHost::new(&dir.0);
+        menu_press(&host, "ghost", 1, full_site());
+        let lines = logs_until(&host, |line| line.contains("ghost"), LONG_WAIT);
+        assert_eq!(
+            lines.iter().filter(|line| line.contains("ghost")).count(),
+            1,
+            "the unknown id costs exactly one line: {lines:?}"
+        );
+        // The host and the live command are unaffected.
+        menu_press(&host, "show", 2, MenuSite::default());
+        let second = logs_until(&host, |line| line.contains("site 2|"), LONG_WAIT);
+        assert!(
+            second
+                .iter()
+                .any(|line| line.contains("site 2|nil|nil|nil")),
+            "the live command still answers: {second:?}"
+        );
+    }
+
+    #[test]
+    fn a_raising_menu_run_handler_costs_one_line() {
+        let dir = TempDir::new("menu-run-boom");
+        script(
+            &dir,
+            "cmds.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('boom', 'Raises', function(p) error('kaboom') end)\n\
+                 d.command('fine', 'Behaves', function(p) print('fine ran') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        menu_press(&host, "boom", 3, full_site());
+        let first = logs_until(&host, |line| line.contains("kaboom"), LONG_WAIT);
+        assert_eq!(
+            first.iter().filter(|line| line.contains("kaboom")).count(),
+            1,
+            "the handler's raise costs exactly one line: {first:?}"
+        );
+        menu_press(&host, "fine", 4, full_site());
         let second = logs_until(&host, |line| line.contains("fine ran"), LONG_WAIT);
         assert!(
             second.iter().any(|line| line.contains("fine ran")),
