@@ -1158,6 +1158,90 @@ fn ctrl_space_is_the_shells_nul_byte_in_native_mode(cx: &mut gpui::TestAppContex
     let _ = std::fs::remove_file(&sink);
 }
 
+#[gpui::test]
+fn ctrl_space_with_something_to_show_is_the_shells_nul_byte_in_native_mode(
+    cx: &mut gpui::TestAppContext,
+) {
+    // The guard for the arm's place in the routing: after the return
+    // that stands a not-live pane aside, and `native` is never live.
+    // The engine's opener asks no input mode, so that place alone
+    // keeps a native pane's typed line from opening the engine's list
+    // and swallowing the press. The bare-prompt pin above cannot see
+    // an arm moved above the return (nothing typed, nothing to open);
+    // this one types a word a row extends.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = dropterm::core::config::DropTermConfig {
+        input_mode: dropterm::core::config::InputMode::Native,
+        // The popup off, so the stage is plain: `native` keeps the
+        // popup's own old chain, which opens an engine list nothing
+        // paints.
+        input_auto_popup: false,
+        ..request_config()
+    };
+    let dir = tab_fixture("native-ctrl-space-row", &["Documents", "Docs"]);
+    let path = format!("{}/Doc", dir.display());
+    let sink = std::env::temp_dir().join(format!(
+        "dropterm-native-ctrl-space-row-{}.txt",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&sink);
+    let (terminal, _pane, mut visual) =
+        pane_under_kit_root(cx, &config, prompt_then_cat(&sink, &config));
+    let cx = &mut visual;
+    paint_until(
+        cx,
+        &terminal,
+        |engine| {
+            engine.with_buffer(|buffer| buffer.lines.iter().any(|line| line.text().contains("P$")))
+        },
+        "the prompt never painted",
+    );
+    // One frame past the paint: the prompt's update adopted it.
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").overlays_live(),
+        "the pin's own stage: a native pane's overlays are never live"
+    );
+
+    type_a_cd_line(cx, &path);
+    let typed = format!("cd {path}");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| {
+            engine.with_buffer(|buffer| {
+                buffer
+                    .lines
+                    .iter()
+                    .any(|line| line.text().contains(path.as_str()))
+            })
+        },
+        "the typed line never echoed",
+    );
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the pin's own stage: no list shows before the press"
+    );
+
+    cx.simulate_keystrokes("ctrl-space");
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the engine's list did not open: a native pane is never live, a row to show or not"
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        poll_witness(&sink),
+        format!("{typed}\x00\n"),
+        "a native pane's Ctrl+Space is the shell's own NUL byte, a row to show or not"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&sink);
+}
+
 // --- suggest-overlay SO-5: the switch. The overlays are the live
 // rich pane's alone ---
 
