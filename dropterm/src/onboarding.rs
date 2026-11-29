@@ -482,9 +482,10 @@ impl WizardView {
         let mut page = v_flex()
             .gap_2()
             .child(gpui::div().text_xl().child("You're set"));
-        for line in self.session.outcome_lines() {
+        for (index, line) in self.session.outcome_lines().into_iter().enumerate() {
             page = page.child(
                 gpui::div()
+                    .debug_selector(move || format!("onboarding-outcome-{index}"))
                     .text_color(cx.theme().muted_foreground)
                     .child(line),
             );

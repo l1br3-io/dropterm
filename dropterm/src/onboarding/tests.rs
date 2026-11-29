@@ -464,6 +464,25 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn the_final_page_renders_each_outcome_line(cx: &mut gpui::TestAppContext) {
+    // Criterion 10's view half: the lines the model computes actually
+    // render — the loop cannot silently render zero of them.
+    cx.update(gpui_component::init);
+    let (_window, _log, mut wizard) = opened(
+        cx,
+        Origin::FirstRun,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-outcome-0").is_some(),
+        "the final page renders the summon page's outcome line"
+    );
+}
+
+#[gpui::test]
 fn no_indicator_renders_in_the_summon_only_origin(cx: &mut gpui::TestAppContext) {
     // PW4: one item reports nothing, so the summon-only origin
     // renders no indicator at all.
