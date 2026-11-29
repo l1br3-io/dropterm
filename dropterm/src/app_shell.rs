@@ -7132,6 +7132,7 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabVerb(verb) => {
                     self.apply_plugin_tab_verb(verb, cx);
                 }
+                dropterm::core::lua_host::HostEvent::PanelVerb { .. } => {}
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }

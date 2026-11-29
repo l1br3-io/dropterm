@@ -254,6 +254,15 @@ pub enum HostCommand {
         /// The tab ids, in strip order.
         tabs: Vec<u32>,
     },
+    /// The Panel mirror's push (panel-verbs spec): the ids of the
+    /// Panels that stand in the shell's registry, one of the reads
+    /// the `dropterm.panels` calls judge their id by. Passive as
+    /// [`HostCommand::TabsSync`]: the carry replaces, no load rides
+    /// it, and the shell pushes it whenever its registry changes.
+    PanelsSync {
+        /// The Panel ids, in the registry's row order.
+        panels: Vec<String>,
+    },
     /// One rail field's event (panel-controls spec), delivered to the
     /// view's owning plugin alone. A change sends a wake with
     /// `submit: None`, its newest text waiting in the shared slot;
@@ -343,6 +352,44 @@ pub struct PanelViewRow {
 pub struct PanelAnswerRow {
     pub id: String,
     pub content: Option<crate::core::slots::PanelContent>,
+}
+
+/// One call of the `dropterm.panels` table (panel-verbs spec): what
+/// the script asked the shell to do with a Panel. The shell applies
+/// it through the path the user's own controls take, so nothing is
+/// decided twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelCall {
+    /// Perform the Panel's declared act, with `reveal`'s fallback.
+    Open,
+    /// Pop the Panel out, whatever the declared act.
+    Float,
+    /// Return the Panel to the rail.
+    Dock,
+}
+
+impl PanelCall {
+    /// The call's name, as Lua spells it and the log lines carry it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Float => "float",
+            Self::Dock => "dock",
+        }
+    }
+}
+
+/// Where a plugin suggests its Panel first opens (panel-verbs decision
+/// 8): `x`, `y`, `width`, and `height` in pixels, as the port read
+/// them. A first-open default: it applies only while the state file
+/// holds nothing for the Panel, and the clamp is the shell's, which
+/// alone knows the drop-down's size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelSuggestion {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
 #[derive(Debug)]
@@ -485,6 +532,17 @@ pub enum HostEvent {
         plugin: String,
         /// The channel's slug.
         name: String,
+    },
+    /// One `dropterm.panels` call the port took (panel-verbs spec):
+    /// the call answered `true`, and the shell applies it through the
+    /// path the user's own controls take, the palette row's and the
+    /// buttons'. A refusal only the shell can know (a Panel gone
+    /// since the mirror's last push) is said there, at one line.
+    PanelVerb {
+        /// The call the script made.
+        call: PanelCall,
+        /// The Panel it named, a slug.
+        panel: String,
     },
     /// The script progress seat's whole item (progress-slot spec):
     /// one report on every change, and `None` at every interpreter
@@ -939,6 +997,17 @@ type SharedProgress = std::rc::Rc<std::cell::RefCell<ProgressSeat>>;
 /// and every generation's port closures the settings carry's way.
 type SharedTabs = std::rc::Rc<std::cell::RefCell<Vec<u32>>>;
 
+/// The Panel mirror (panel-verbs spec): the ids of the Panels that
+/// stand as the shell last pushed them, shared between the host
+/// thread and every generation's port closures the tab mirror's way.
+type SharedPanels = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// The channels this generation opened (panel-verbs spec): each as
+/// the `(plugin, panel)` its open named, written by the `output` port
+/// beside its event and read by the `panels` port. It dies with the
+/// generation, since the shell's mirror carries what outlived one.
+type SharedChannels = std::rc::Rc<std::cell::RefCell<Vec<(String, Option<String>)>>>;
+
 /// Write the resident state back if a write marked it (plugin-storage
 /// spec): the one flush, called wherever a unit of work ends. A clean
 /// store costs nothing. A failed write costs one line and keeps the
@@ -1190,6 +1259,10 @@ fn host_thread(
     // carry: the shell pushes it, every generation's port reads it,
     // and it starts empty, before the first fleet crosses.
     let tab_mirror: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The Panel mirror (panel-verbs spec) is the tab mirror's own
+    // carry: the shell pushes it, every generation's port reads it,
+    // and it starts empty, before the first registry crosses.
+    let panel_mirror: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
     // The resident state (plugin-storage spec): loaded once, before
     // the first generation, its lines sent out here and never again —
     // every generation's port closures share this one cell, so no
@@ -1235,6 +1308,7 @@ fn host_thread(
             &manifests,
             &shared_state,
             &tab_mirror,
+            &panel_mirror,
         ) else {
             return;
         };
@@ -1507,6 +1581,10 @@ fn host_thread(
                     // replaces, and no load rides it.
                     *tab_mirror.borrow_mut() = tabs;
                 }
+                HostCommand::PanelsSync { panels } => {
+                    // Passive data, the tab mirror's push again.
+                    *panel_mirror.borrow_mut() = panels;
+                }
                 HostCommand::StartupMark { elapsed_ms } => {
                     if elapsed_ms <= STARTUP_WINDOW_MS {
                         // At or under the window: the AfterStartup
@@ -1748,8 +1826,9 @@ fn host_thread(
                             }
                             // A command press, a rail field's event, a
                             // chip's press, a startup mark, a Panel's
-                            // wake, or a passive push riding a reload
-                            // burst is held the same way — served on the
+                            // wake, or a passive push (either mirror's,
+                            // or the settings') riding a reload burst
+                            // is held the same way — served on the
                             // reloaded generation, whose registry is the
                             // truth about who answers and whose carry the
                             // push replaces.
@@ -1761,7 +1840,8 @@ fn host_thread(
                                 | HostCommand::StartupMark { .. }
                                 | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
-                                | HostCommand::TabsSync { .. }),
+                                | HostCommand::TabsSync { .. }
+                                | HostCommand::PanelsSync { .. }),
                             ) => {
                                 held = Some(run);
                                 break;
@@ -1927,6 +2007,10 @@ impl Generation {
     /// installed. `None` is the nothing-scriptable-remains case: the
     /// port or the bounds refusing to install costs one line and ends
     /// the host thread.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, and the two mirrors"
+    )]
     fn build(
         events: &Sender<HostEvent>,
         frame: &Rc<TimeoutFrame>,
@@ -1935,6 +2019,7 @@ impl Generation {
         manifests: &SharedManifests,
         state: &SharedState,
         tabs: &SharedTabs,
+        panels: &SharedPanels,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
         // That is the spec's ratified trust model (assumption 2):
@@ -1954,6 +2039,7 @@ impl Generation {
             manifests,
             state,
             tabs,
+            panels,
             &progress,
         ) {
             Ok(registries) => registries,
@@ -2055,12 +2141,13 @@ fn install_bounds(
 /// (plugin-storage spec): `dropterm.state` below. The progress
 /// table behind `dropterm.progress` (progress-slot spec) is built by
 /// [`install_progress`], the tab verbs behind `dropterm.tabs`
-/// (panel-bands decision 16) by [`install_tabs`], and the clipboard
+/// (panel-bands decision 16) by [`install_tabs`], the clipboard
 /// verbs behind `dropterm.clipboard` (clipboard-verb spec) by
-/// [`install_clipboard`].
+/// [`install_clipboard`], and the Panel calls behind
+/// `dropterm.panels` (panel-verbs spec) by [`install_panels`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "two params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
+    reason = "three params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
 )]
 fn install_port(
     lua: &Lua,
@@ -2071,6 +2158,7 @@ fn install_port(
     manifests: &SharedManifests,
     state: &SharedState,
     tabs: &SharedTabs,
+    panels: &SharedPanels,
     progress: &SharedProgress,
 ) -> mlua::Result<(Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
@@ -2519,8 +2607,14 @@ fn install_port(
     // owns, and a bad options table each cost one line and return nil.
     // The optional second argument `{ panel = '<id>' }` names the
     // Panel the channel joins (panel-float spec).
+    //
+    // The channels this generation opened (panel-verbs spec), each
+    // written beside its event: the `panels` port's read of a Panel
+    // a channel makes stand.
+    let opened_channels: SharedChannels = Rc::new(RefCell::new(Vec::new()));
     let output_events = events.clone();
     let output_frame = frame.clone();
+    let output_channels = Rc::clone(&opened_channels);
     let output = lua.create_function(move |lua, (name, options): (Value, Value)| {
         let kind = name.type_name();
         let text = match lua.coerce_string(name) {
@@ -2627,6 +2721,9 @@ fn install_port(
         let handle = lua.create_table()?;
         handle.set("line", line)?;
         handle.set("clear", clear)?;
+        output_channels
+            .borrow_mut()
+            .push((plugin.clone(), panel.clone()));
         let _ = output_events.send(HostEvent::OutputOpen {
             plugin,
             name: name.to_owned(),
@@ -2741,6 +2838,14 @@ fn install_port(
     let progress = install_progress(lua, events, progress)?;
     let tabs = install_tabs(lua, events, tabs)?;
     let clipboard = install_clipboard(lua, events, Rc::new(DataControl))?;
+    let panels = install_panels(
+        lua,
+        events,
+        manifests,
+        &panel_views,
+        &opened_channels,
+        panels,
+    )?;
 
     let module = lua.create_table()?;
     module.set("on", on)?;
@@ -2758,6 +2863,7 @@ fn install_port(
     module.set("progress", progress)?;
     module.set("tabs", tabs)?;
     module.set("clipboard", clipboard)?;
+    module.set("panels", panels)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;
@@ -3023,6 +3129,150 @@ fn tab_verb(events: &Sender<HostEvent>, verb: &str, checked: Result<TabVerb, Str
         }
         Err(reason) => {
             log(events, format!("dropterm.tabs.{verb} {reason}"));
+            false
+        }
+    }
+}
+
+/// Install the `dropterm.panels` table (panel-verbs spec): `open`,
+/// `float`, and `dock`, each naming one Panel by its id. The id is
+/// checked at the port, and so is whether a Panel of that id stands,
+/// by [`panel_stands`]' reads: a bad id, or an id nothing stands
+/// behind, costs one line and answers `false`, never a raise. A good
+/// call answers `true` and rides one outbound
+/// [`HostEvent::PanelVerb`]; the shell applies it through the path
+/// the user's own controls take, and a refusal only it can know is
+/// said there. No `close`: close is dock back, the owner's ruling.
+/// None is gated and no ctx tab is read, so every handler can call.
+fn install_panels(
+    lua: &Lua,
+    events: &Sender<HostEvent>,
+    manifests: &SharedManifests,
+    views: &Table,
+    channels: &SharedChannels,
+    mirror: &SharedPanels,
+) -> mlua::Result<Table> {
+    let call = |call: PanelCall| {
+        let events = events.clone();
+        let manifests = Rc::clone(manifests);
+        let views = views.clone();
+        let channels = Rc::clone(channels);
+        let mirror = Rc::clone(mirror);
+        lua.create_function(move |_lua, (id,): (Value,)| {
+            let checked = panel_id(&id).and_then(|id| {
+                match panel_stands(&id, &manifests, &views, &channels, &mirror) {
+                    Ok(true) => Ok(id),
+                    Ok(false) => Err(format!("dropped: no panel '{id}' stands")),
+                    Err(err) => Err(format!("dropped: the panel registry would not read: {err}")),
+                }
+            });
+            Ok(panel_verb(&events, call, checked))
+        })
+    };
+    let table = lua.create_table()?;
+    table.set("open", call(PanelCall::Open)?)?;
+    table.set("float", call(PanelCall::Float)?)?;
+    table.set("dock", call(PanelCall::Dock)?)?;
+    Ok(table)
+}
+
+/// One Panel id argument (panel-verbs spec): a slug, the rule a
+/// command name and a channel name follow. `Err` is the refusal's
+/// line, after the call's name.
+fn panel_id(arg: &Value) -> Result<String, String> {
+    let Value::String(text) = arg else {
+        return Err(format!(
+            "rejected: the panel id is of type {}, not string",
+            arg.type_name()
+        ));
+    };
+    let Ok(text) = text.to_str() else {
+        return Err("rejected: the panel id is not UTF-8 text".to_owned());
+    };
+    let text: &str = &text;
+    if !valid_command_name(text) {
+        return Err(format!("rejected: the panel id '{text}' {}", not_a_slug()));
+    }
+    Ok(text.to_owned())
+}
+
+/// Whether a member makes the Panel `id` stand (panel-verbs spec): a
+/// view's or a channel's `panel` is the id, or is absent and its
+/// plugin is, which is the auto-Panel's rule. The registry and the
+/// shell's derivation read the pair the same way.
+fn names_panel(id: &str, plugin: &str, panel: Option<&str>) -> bool {
+    panel == Some(id) || (panel.is_none() && plugin == id)
+}
+
+/// Whether a Panel of the id stands, by what the host itself knows
+/// beside the shell's mirror (panel-verbs spec): the mirror; a
+/// manifest's declaration, since a declared Panel stands from its
+/// manifest alone; a live right-rail view, by [`names_panel`] over
+/// its owner and its `panel`; and a channel this generation opened,
+/// the same way. A view seated in a band or the strip makes nothing
+/// stand. The host thread is serial and the drain reads in channel
+/// order, so the event that makes a Panel stand is always drained
+/// before a call that names it.
+fn panel_stands(
+    id: &str,
+    manifests: &SharedManifests,
+    views: &Table,
+    channels: &SharedChannels,
+    mirror: &SharedPanels,
+) -> mlua::Result<bool> {
+    let stands = mirror.borrow().iter().any(|panel| panel == id)
+        || manifests
+            .borrow()
+            .iter()
+            .any(|plugin| plugin.panels.iter().any(|panel| panel.id == id))
+        || channels
+            .borrow()
+            .iter()
+            .any(|(plugin, panel)| names_panel(id, plugin, panel.as_deref()))
+        || view_names_panel(views, id)?;
+    Ok(stands)
+}
+
+/// Whether a live view in the registry makes the Panel `id` stand: a
+/// right-rail view whose owner and `panel` [`names_panel`] accepts.
+/// The live entries are the string-keyed ones: a replaced seat leaves
+/// an empty table in its array slot, and the id key is overwritten at
+/// every re-registration.
+fn view_names_panel(views: &Table, id: &str) -> mlua::Result<bool> {
+    for pair in views.pairs::<Value, Value>() {
+        let (Value::String(_), Value::Table(entry)) = pair? else {
+            continue;
+        };
+        if entry.get::<String>("container")? != RIGHT_RAIL {
+            continue;
+        }
+        let panel = entry.get::<Option<String>>("panel")?;
+        let owner = entry.get::<Option<String>>("owner")?;
+        if owner
+            .as_deref()
+            .is_some_and(|owner| names_panel(id, owner, panel.as_deref()))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// One Panel call's answer: a good call rides its event and answers
+/// `true`; a refusal costs one line, the call's name first, and
+/// answers `false`.
+fn panel_verb(
+    events: &Sender<HostEvent>,
+    call: PanelCall,
+    checked: Result<String, String>,
+) -> bool {
+    match checked {
+        Ok(panel) => {
+            let _ = events.send(HostEvent::PanelVerb { call, panel });
+            true
+        }
+        Err(reason) => {
+            log(events, format!("dropterm.panels.{} {reason}", call.name()));
             false
         }
     }
@@ -9320,6 +9570,350 @@ end)"
         );
     }
 
+    // --- the Panel calls (panel-verbs spec) ---
+
+    /// The `PanelVerb` events of a collected run, as `(call, panel)`,
+    /// in arrival order.
+    fn panel_verbs_of(events: &[HostEvent]) -> Vec<(PanelCall, String)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::PanelVerb { call, panel, .. } => Some((*call, panel.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The `dropterm.panels.` lines of a collected run, bare.
+    fn panel_call_lines(events: &[HostEvent]) -> Vec<&str> {
+        log_lines(events)
+            .into_iter()
+            .map(|line| bare(line))
+            .filter(|line| line.starts_with("dropterm.panels."))
+            .collect()
+    }
+
+    /// The eager plugin `caller`, whose `go` handler runs `body`.
+    fn caller(dir: &TempDir, body: &str) {
+        script(
+            dir,
+            "caller.lua",
+            &format!("{PORT}\nd.on('go', function()\n{body}\nend)"),
+        );
+    }
+
+    /// The lazy plugin `dev`, declaring the Panel `dev` and seating
+    /// nothing in it: the Panel stands from its manifest, and the
+    /// plugin stays asleep.
+    fn declared_dev(dir: &TempDir) {
+        manifest(
+            dir,
+            "dev",
+            r#"{ "panels": [{ "id": "dev", "title": "Dev" }] }"#,
+        );
+    }
+
+    /// A declared Panel with no member answers `true` to each of the
+    /// three calls, each riding one event in call order, and costs no
+    /// line. The table holds three keys: `close` is not among them,
+    /// since close is dock back.
+    #[test]
+    fn the_three_panel_calls_answer_true_for_a_declared_panel_and_ride_their_events() {
+        let dir = TempDir::new("panel-calls");
+        declared_dev(&dir);
+        caller(
+            &dir,
+            "print('three', d.panels.open('dev'), d.panels.float('dev'), d.panels.dock('dev'))\n\
+             print('close', tostring(d.panels.close))\n\
+             local n = 0\n\
+             for _ in pairs(d.panels) do n = n + 1 end\n\
+             print('keys', n)",
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "three\t"),
+            Some("three\ttrue\ttrue\ttrue"),
+            "each call answers true: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "close\t"),
+            Some("close\tnil"),
+            "no close call: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "keys\t"),
+            Some("keys\t3"),
+            "the table holds three keys and no fourth: {events:?}"
+        );
+        assert_eq!(
+            panel_verbs_of(&events),
+            vec![
+                (PanelCall::Open, "dev".to_owned()),
+                (PanelCall::Float, "dev".to_owned()),
+                (PanelCall::Dock, "dev".to_owned()),
+            ],
+            "each call rides its event, in call order: {events:?}"
+        );
+        assert!(
+            panel_call_lines(&events).is_empty(),
+            "a standing Panel costs no line: {events:?}"
+        );
+    }
+
+    /// What the host itself knows makes a Panel stand, with no push
+    /// behind it: a view's auto-Panel, a bare Panel a view names, and
+    /// a Panel a channel names, from the load or from the handler the
+    /// call is made in. A view seated in the strip joins no Panel, so
+    /// the Panel it names stands not.
+    #[test]
+    fn panel_calls_stand_on_what_the_host_itself_knows() {
+        let dir = TempDir::new("panel-stands");
+        script(
+            &dir,
+            "logs.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                 d.output('build')\n\
+                 print('channel', d.panels.float('logs'))\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "tools.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('v', {{ container = 'right-rail', title = 'V' }}, function() end)\n\
+                 d.panel_view('w', {{ container = 'right-rail', title = 'W', panel = 'review' }}, function() end)\n\
+                 d.panel_view('t', {{ container = 'tab-strip', title = 'T', panel = 'x' }}, function() end)\n\
+                 d.output('review-log', {{ panel = 'review2' }})\n\
+                 d.on('go', function()\n\
+                 print('known', d.panels.open('tools'), d.panels.open('review'), d.panels.open('review2'))\n\
+                 print('strip', d.panels.open('x'))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "channel\t"),
+            Some("channel\ttrue"),
+            "a channel the handler opened makes its plugin's auto-Panel stand: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "known\t"),
+            Some("known\ttrue\ttrue\ttrue"),
+            "a view's auto-Panel, a bare Panel a view names, and a Panel a channel names: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "strip\t"),
+            Some("strip\tfalse"),
+            "a view seated in the strip makes no Panel stand: {events:?}"
+        );
+        assert_eq!(
+            panel_verbs_of(&events),
+            vec![
+                (PanelCall::Float, "logs".to_owned()),
+                (PanelCall::Open, "tools".to_owned()),
+                (PanelCall::Open, "review".to_owned()),
+                (PanelCall::Open, "review2".to_owned()),
+            ],
+            "each standing Panel rides its event: {events:?}"
+        );
+        assert_eq!(
+            panel_call_lines(&events),
+            vec!["dropterm.panels.open dropped: no panel 'x' stands"],
+            "the one call nothing stands behind costs one line: {events:?}"
+        );
+    }
+
+    /// The mirror is the pushed list and each push replaces it: a
+    /// pushed id stands until a push leaves it out. The push is
+    /// passive: the first work item loads nothing.
+    #[test]
+    fn a_panel_call_judges_the_mirror_that_each_push_replaces() {
+        let dir = TempDir::new("panels-mirror");
+        caller(
+            &dir,
+            "print('mirror', d.panels.open('ghost'), d.panels.open('wisp'))",
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::PanelsSync {
+            panels: vec!["ghost".to_owned(), "wisp".to_owned()],
+        });
+        let passive = events_until_quiet(&host);
+        assert!(
+            line_with(&passive, "host thread up").is_some(),
+            "the first work item spawns the host: {passive:?}"
+        );
+        assert!(
+            line_with(&passive, "loaded caller").is_none(),
+            "no load rides the push: {passive:?}"
+        );
+        emit(&host, "go");
+        let first = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&first, "mirror\t"),
+            Some("mirror\ttrue\ttrue"),
+            "the pushed ids stand: {first:?}"
+        );
+        assert_eq!(
+            panel_verbs_of(&first),
+            vec![
+                (PanelCall::Open, "ghost".to_owned()),
+                (PanelCall::Open, "wisp".to_owned()),
+            ],
+            "each good call rides its event: {first:?}"
+        );
+        host.send(HostCommand::PanelsSync {
+            panels: vec!["wisp".to_owned()],
+        });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let second = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&second, "mirror\t"),
+            Some("mirror\tfalse\ttrue"),
+            "the carry replaces: the ids the last push left out are refused: {second:?}"
+        );
+    }
+
+    /// A push riding a reload burst is held, as the tab mirror's is,
+    /// and served on the reloaded generation: the mirror is the
+    /// pushed list once the burst is over.
+    #[test]
+    fn a_panel_call_mirror_push_riding_a_reload_burst_is_held() {
+        let dir = TempDir::new("panels-reload");
+        caller(&dir, "print('late', d.panels.open('late'))");
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let first = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&first, "late\t"),
+            Some("late\tfalse"),
+            "nothing stands for 'late', and the generation is live: {first:?}"
+        );
+        // The burst: the reload, then the push right behind it.
+        host.send(HostCommand::Reload);
+        host.send(HostCommand::PanelsSync {
+            panels: vec!["late".to_owned()],
+        });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let after = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&after, "late\t"),
+            Some("late\ttrue"),
+            "the push behind the reload lands on the reloaded generation: {after:?}"
+        );
+    }
+
+    /// A bad call answers `false` with one line naming the call and
+    /// the reason, and nothing raises: the handler runs on to its
+    /// print. No event rides a refusal.
+    #[test]
+    fn a_bad_panel_call_answers_false_with_one_line_and_nothing_raises() {
+        let dir = TempDir::new("panels-bad");
+        caller(
+            &dir,
+            "print('bad', d.panels.open('nope'), d.panels.open(7), d.panels.float('Dev'),\n\
+             d.panels.dock(), d.panels.open({{}}), d.panels.float('\\xff'))",
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "bad\t"),
+            Some("bad\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse"),
+            "each bad call answers false, and the handler runs on: {events:?}"
+        );
+        assert_eq!(
+            panel_call_lines(&events),
+            vec![
+                "dropterm.panels.open dropped: no panel 'nope' stands",
+                "dropterm.panels.open rejected: the panel id is of type integer, not string",
+                "dropterm.panels.float rejected: the panel id 'Dev' is not a lowercase slug \
+                 (letters, digits, hyphens) up to 64 characters",
+                "dropterm.panels.dock rejected: the panel id is of type nil, not string",
+                "dropterm.panels.open rejected: the panel id is of type table, not string",
+                "dropterm.panels.float rejected: the panel id is not UTF-8 text",
+            ],
+            "one line per refusal, naming the call and the reason: {events:?}"
+        );
+        assert!(
+            panel_verbs_of(&events).is_empty(),
+            "no event rides a refusal: {events:?}"
+        );
+    }
+
+    /// The port reads no ctx tab: a call inside a `slot-event`
+    /// handler and inside a panel view's handler rides its event,
+    /// where a `send_text` in the same handler drops with its
+    /// standing line.
+    #[test]
+    fn a_panel_call_inside_a_slot_event_handler_and_inside_a_view_s_handler_rides_its_event() {
+        let dir = TempDir::new("panels-handlers");
+        declared_dev(&dir);
+        script(
+            &dir,
+            "tools.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('slot-event', function()\n\
+                 d.send_text('nope')\n\
+                 print('press', d.panels.float('dev'))\n\
+                 end)\n\
+                 d.panel_view('v', {{ container = 'right-rail', title = 'V' }}, function()\n\
+                 d.send_text('nope')\n\
+                 print('ask', d.panels.dock('dev'))\n\
+                 return {{ rows = {{ {{ text = 'row' }} }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "slot-event");
+        host.send(HostCommand::PanelAsk {
+            token: 7,
+            views: vec!["v".to_owned()],
+            mirror: serde_json::Value::Null,
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::PanelAnswer { token: 7, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            line_with(&events, "press\t"),
+            Some("press\ttrue"),
+            "the slot-event handler's call answers true: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "ask\t"),
+            Some("ask\ttrue"),
+            "the view handler's call answers true: {events:?}"
+        );
+        assert_eq!(
+            panel_verbs_of(&events),
+            vec![
+                (PanelCall::Float, "dev".to_owned()),
+                (PanelCall::Dock, "dev".to_owned()),
+            ],
+            "each call rides its event: {events:?}"
+        );
+        assert_eq!(
+            log_lines(&events)
+                .into_iter()
+                .filter(|line| bare(line).contains("send_text dropped: no ctx tab"))
+                .count(),
+            2,
+            "the send_text beside each call drops with its standing line: {events:?}"
+        );
+    }
+
     #[test]
     fn settings_ride_the_panel_ask_ctx() {
         let dir = TempDir::new("carry-panel");
@@ -10219,6 +10813,7 @@ end)
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
         let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
         let tabs: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let panels: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -10227,6 +10822,7 @@ end)
             &manifests,
             &state,
             &tabs,
+            &panels,
         ) else {
             panic!("the port installs");
         };
@@ -10693,6 +11289,7 @@ end)
         let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
         let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
         let tabs: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let panels: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -10701,6 +11298,7 @@ end)
             &manifests,
             &state,
             &tabs,
+            &panels,
         ) else {
             panic!("the port installs");
         };
@@ -12811,7 +13409,7 @@ end)
         assert_eq!(
             prints(&lines),
             [
-                "port\tclipboard command dialog emit on output panel_view progress send_text state status_segment styles tab_chips tab_title tabs".to_owned(),
+                "port\tclipboard command dialog emit on output panel_view panels progress send_text state status_segment styles tab_chips tab_title tabs".to_owned(),
                 "clipboard\tread write".to_owned(),
             ],
             "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"
