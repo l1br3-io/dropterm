@@ -13,6 +13,8 @@ This page covers the two modes, where and when the suggestions show, the keys th
 
 There is one input on screen either way - the shell's, with the shell's caret - and the shell keeps its line discipline, echo, and history. No shell integration is required.
 
+The setup wizard's suggestions page offers to turn `rich` on in one press; the default stays `native` until you answer it ([settings](settings.md)).
+
 ## Where and when the overlays show
 
 Both overlays show only in a **live** pane: focused, nothing running in the foreground (vim, ssh, cargo), scrolled to the bottom, and a prompt DropTerm can recognize. A new tab's first prompt, at the top of its still-empty screen, is live. When any of that fails the overlays stand aside and every key is the shell's: a hidden suggestion costs a little richness, a wrongly shown one would type into a program's input. The overlays return on their own when the prompt is live again, and flipping the mode in Settings applies live.
