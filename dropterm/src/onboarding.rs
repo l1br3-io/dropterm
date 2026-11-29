@@ -225,8 +225,10 @@ impl WizardView {
                     if let Some(write) = view.session.confirm(Answer::SummonConfirmed(chord)) {
                         (view.report)(Request::Write(write), cx);
                     }
-                    (view.report)(Request::Summon(snapshot), cx);
                 }
+                // The re-read's adoption is kept behavior: every press
+                // refreshes the Global row's snapshot, found or not.
+                (view.report)(Request::Summon(snapshot), cx);
                 cx.notify();
             },
         );

@@ -371,7 +371,14 @@ fn check_again_finding_nothing_keeps_the_ask_with_the_not_found_line(
     );
     click(&mut wizard, "onboarding-check-again");
     cx.run_until_parked();
-    assert_eq!(requests(&log), vec![], "nothing found reports nothing");
+    // The re-read's adoption is kept behavior: every press refreshes
+    // the Global row's snapshot, found or not, exactly as the flow it
+    // replaced did.
+    assert_eq!(
+        requests(&log),
+        vec![Request::Summon(SummonSnapshot::default())],
+        "nothing found adopts the fresh snapshot and writes nothing"
+    );
     assert!(
         wizard.debug_bounds("onboarding-not-found").is_some(),
         "the not-found line stands under the walk"
