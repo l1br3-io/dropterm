@@ -3639,6 +3639,19 @@ pub struct PanelBounds {
     pub h: f32,
 }
 
+impl From<dropterm::core::lua_host::PanelSuggestion> for PanelBounds {
+    /// A plugin's suggestion, as the shell's geometry keeps it (panel-
+    /// verbs decision 8): the four numbers as the port read them.
+    fn from(suggestion: dropterm::core::lua_host::PanelSuggestion) -> Self {
+        Self {
+            x: suggestion.x,
+            y: suggestion.y,
+            w: suggestion.w,
+            h: suggestion.h,
+        }
+    }
+}
+
 /// The drop-down's size a floating window is placed and clamped
 /// against, in px.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -3809,6 +3822,22 @@ impl FloatingPanels {
     /// Nothing floats for the remembering.
     pub fn remember(&mut self, stored: BTreeMap<String, PanelBounds>) {
         self.stored = stored;
+    }
+
+    /// Take a plugin's suggestion for where the Panel `id` first opens
+    /// (panel-verbs decision 8): it applies only while the file holds
+    /// nothing for the Panel, and then it is the Panel's geometry,
+    /// stored and live as given, until the user drags or resizes the
+    /// window. Answers whether it applied; an entry from a drag or an
+    /// earlier suggestion wins, and nothing is touched. The clamp is
+    /// the read's, as for every entry.
+    pub fn suggest(&mut self, id: &str, bounds: PanelBounds) -> bool {
+        if self.stored.contains_key(id) {
+            return false;
+        }
+        self.stored.insert(id.to_owned(), bounds);
+        self.live.insert(id.to_owned(), bounds);
+        true
     }
 
     /// What the state file is written from: every entry a release
@@ -5895,6 +5924,102 @@ mod panel_tests {
             xywh(full),
             "the entry keeps the user's place: the clamp is a read, not a write"
         );
+    }
+
+    // --- the suggestion (panel-verbs, PV3) ---
+
+    /// A suggested first-open geometry.
+    const ASKED: PanelBounds = PanelBounds {
+        x: 40.,
+        y: 48.,
+        w: 560.,
+        h: 320.,
+    };
+
+    /// A suggestion applies when nothing is stored for the Panel: both
+    /// maps read it, as given, and a later float reuses it.
+    #[test]
+    fn panel_call_suggestion_applies_when_nothing_is_stored_and_both_maps_read_it() {
+        let mut floating = FloatingPanels::default();
+        assert!(floating.suggest("review", ASKED));
+        assert_eq!(
+            floating.stored().get("review"),
+            Some(&ASKED),
+            "stored as given: the clamp is the read's"
+        );
+        assert_eq!(
+            xywh(floating.live("review", WINDOW).expect("a live entry")),
+            (40., 48., 560., 320.)
+        );
+        floating.float("review");
+        floating.dock("review");
+        floating.float("review");
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            (40., 48., 560., 320.),
+            "a later float opens at the suggestion"
+        );
+        // A place past the edge and sizes under the minimum are the
+        // clamp's at every read, and the entry keeps what was asked.
+        let odd = PanelBounds {
+            x: -50.,
+            y: 900.,
+            w: 100.,
+            h: 0.,
+        };
+        assert!(floating.suggest("odd", odd));
+        assert_eq!(floating.stored().get("odd"), Some(&odd));
+        assert_eq!(
+            xywh(floating.bounds("odd", WINDOW)),
+            (0., 640., 240., 160.),
+            "clamped at the read, never under the minimum, whole inside"
+        );
+        assert_eq!(
+            floating.stored().get("odd"),
+            Some(&odd),
+            "and the entry is as asked"
+        );
+    }
+
+    /// A suggestion is refused while an entry stands, from the file,
+    /// from an earlier suggestion, or from a drag; it never touches
+    /// another Panel.
+    #[test]
+    fn panel_call_suggestion_is_refused_while_an_entry_stands_and_never_touches_another_panel() {
+        let stored = PanelBounds {
+            x: 100.,
+            y: 120.,
+            w: 400.,
+            h: 300.,
+        };
+        let mut floating = FloatingPanels::default();
+        floating.remember(BTreeMap::from([("filed".to_owned(), stored)]));
+        assert!(!floating.suggest("filed", ASKED), "the file's entry wins");
+        assert_eq!(floating.stored().get("filed"), Some(&stored));
+        assert!(
+            floating.stored().get("review").is_none(),
+            "and no other Panel is touched"
+        );
+
+        assert!(floating.suggest("review", ASKED));
+        assert!(
+            !floating.suggest("review", stored),
+            "an earlier suggestion's entry wins the same way"
+        );
+        assert_eq!(floating.stored().get("review"), Some(&ASKED));
+
+        // A drag's entry: the release stores it, and a suggestion after
+        // it is refused.
+        floating.float("dragged");
+        let _ = floating.bounds("dragged", WINDOW);
+        floating.press("dragged", (600., 60.));
+        assert!(floating.move_to((660., 100.), WINDOW));
+        let (dragged_id, dragged) = floating.release().expect("the move stored an entry");
+        assert_eq!(dragged_id, "dragged");
+        assert!(!floating.suggest("dragged", ASKED), "the drag's entry wins");
+        assert_eq!(floating.stored().get("dragged"), Some(&dragged));
+        assert_eq!(floating.stored().get("review"), Some(&ASKED));
+        assert_eq!(floating.stored().get("filed"), Some(&stored));
     }
 
     // --- drag, resize, raise, remember (panel-float, PF5) ---
