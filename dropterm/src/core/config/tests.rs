@@ -1022,13 +1022,11 @@ fn status_bar_show_scrollback_defaults_on() {
 }
 
 #[test]
-fn status_bar_show_script_progress_defaults_on_and_folds_into_the_toggles() {
+fn status_bar_show_script_progress_defaults_on_and_an_off_key_is_honored() {
     // The chip ships visible (progress-slot spec), the default-on
-    // ruling every status-bar key follows, and the fold carries the
-    // key into the resolver's toggle set on both sides.
+    // ruling every status-bar key follows.
     let on = DropTermConfig::default();
     assert!(on.status_bar_show_script_progress);
-    assert!(on.status_toggles().script_progress);
 
     // A present off key is honored, not defaulted over, across a
     // write and load.
@@ -1040,7 +1038,7 @@ fn status_bar_show_script_progress_defaults_on_and_folds_into_the_toggles() {
     save_sections(&dir, &stored);
     let loaded = load_config(&dir);
     assert_eq!(loaded, stored);
-    assert!(!loaded.status_toggles().script_progress);
+    assert!(!loaded.status_bar_show_script_progress);
 
     // A settings section from before the key: the section's
     // `#[serde(default)]` backfills it on, so an old config sees the
@@ -1048,7 +1046,7 @@ fn status_bar_show_script_progress_defaults_on_and_folds_into_the_toggles() {
     let dir = TempDir::new("script-progress-absent");
     write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
     let before_the_key = load_config(&dir);
-    assert!(before_the_key.status_toggles().script_progress);
+    assert!(before_the_key.status_bar_show_script_progress);
 }
 
 #[test]
@@ -1191,11 +1189,10 @@ fn missing_shell_integration_key_loads_as_true() {
 }
 
 #[test]
-fn hidden_segments_round_trip_through_the_config_store() {
+fn show_keys_round_trip_their_off_state_through_the_config_store() {
     // Every off state persists across a write→load cycle (the
     // control for the missing-key pin: present `false` keys are
-    // honored, not defaulted over) — and the fold reads them
-    // back as the resolver's all-off toggle set.
+    // honored, not defaulted over), read off the loaded keys.
     let dir = TempDir::new("show-keys-off");
     let stored = DropTermConfig {
         status_bar_show_process: false,
@@ -1212,16 +1209,15 @@ fn hidden_segments_round_trip_through_the_config_store() {
 
     let loaded = load_config(&dir);
     assert_eq!(loaded, stored);
-    let toggles = loaded.status_toggles();
     assert!(
-        !toggles.process
-            && !toggles.path
-            && !toggles.branch
-            && !toggles.profile
-            && !toggles.grid
-            && !toggles.tab
-            && !toggles.zoom
-            && !toggles.clock
+        !loaded.status_bar_show_process
+            && !loaded.status_bar_show_path
+            && !loaded.status_bar_show_branch
+            && !loaded.status_bar_show_profile
+            && !loaded.status_bar_show_grid
+            && !loaded.status_bar_show_tab
+            && !loaded.status_bar_show_zoom
+            && !loaded.status_bar_show_clock
     );
 }
 

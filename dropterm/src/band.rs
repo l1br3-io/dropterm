@@ -1597,7 +1597,6 @@ mod tests {
         let runs = dropterm::core::status::script_runs(
             &styled,
             &dropterm::core::style_engine::StyleSet::default(),
-            None,
         );
         let painted = paint_script_segment(&runs, &palette);
         assert_eq!(painted.len(), 3, "one styled run per span, none dropped");
@@ -1634,7 +1633,6 @@ mod tests {
             &dropterm::core::status::script_runs(
                 &unknown,
                 &dropterm::core::style_engine::StyleSet::default(),
-                None,
             ),
             &palette,
         );
@@ -1649,7 +1647,6 @@ mod tests {
             &dropterm::core::status::script_runs(
                 &SlotContent::Text("git:1".to_owned()),
                 &dropterm::core::style_engine::StyleSet::default(),
-                None,
             ),
             &palette,
         );

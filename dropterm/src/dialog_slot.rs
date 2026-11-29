@@ -207,7 +207,6 @@ impl DialogSlot {
                     spans: spec.body.clone(),
                 },
                 engine,
-                None,
             ),
             palette,
         );

@@ -35,13 +35,6 @@ pub const MAX_PICK_ITEMS: usize = 50;
 /// without inflating them.
 pub const MAX_REQUEST_ID_CHARS: usize = 64;
 
-/// The icon vocabulary's source note: the status band's existing
-/// Lucide names — the set `segment_icon` already maps (`core/status.rs`),
-/// not a new catalog. A name outside it renders nothing (the band's
-/// degrade), never an error: the contract accepts any string and the
-/// painter decides.
-pub const ICON_VOCABULARY: &str = "the status band's Lucide names — segment_icon (core/status.rs)";
-
 /// The interactive-slot bus event's name: one event, a `kind` field
 /// in the payload (spec open-question 3's ruling) — per-slot event
 /// names never join the bus.
