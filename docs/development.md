@@ -348,12 +348,17 @@ and where the reasoning lives - is in [architecture.md](architecture.md).
 ### The panel containers
 
 `src/panels.rs` is the host-owned panel container model (the
-panel-containers spec): the edge rails and overlay panels the shell
-declares and positions - never a script. The overlays carry the open
+panel-containers spec): the edge rails, the bands, and the overlay
+panels the shell declares and positions - never a script's own layout.
+A band is the one kind a plugin may declare, and only by a row in its
+manifest (`bands`): the shell seats and positions it, and the model
+merges the scan's declarations with what `panels.ron` remembers
+(`BandSet`). The overlays carry the open
 door with its focus-return claim and the armed-pair-dies-on-close
 rule; the rails carry the shared per-edge size memory (one memory per
 edge, not per consumer) with no close door - a rail stands by its
-config gate (`panel_rail_enabled`, default off). The shell owns every
+config gate (`panel_rail_enabled`, default off); the bands carry the
+user's hide, edge, and height, one memory per band. The shell owns every
 transition: the model pins them headless, the shell's images panel is
 the first overlay consumer, and the right rail is the dormant seam
 `panel-slot` docks plugin views into. Adding a container kind is an

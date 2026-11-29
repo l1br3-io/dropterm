@@ -4,8 +4,8 @@ How the DropTerm codebase is laid out: one package with two halves, one module i
 
 ## One package, two halves
 
-- **The bin** (`dropterm/src/main.rs` + the bin's modules) - the terminal itself, a GPUI program: the surface, the terminal pane, the chrome (tab strip, status band, the Settings window, menus), and the CLI. Built on the ruled `gpui-pre` pin through the [Kit](research/kit-root-border.md).
-- **The lib** (`dropterm/src/lib.rs` + the `core` module) - the toolkit-neutral core: the config store, session, profiles, the engine, the pure models (spawn resolution, tabs, geometry, keybinds, status segments, context-menu rows), and `dbus_state`. No toolkit dependency, pinned by test; the bin consumes it by name.
+- **The bin** (`dropterm/src/main.rs` + the bin's modules) - the terminal itself, a GPUI program: the surface, the terminal pane, the chrome (tab strip, the chips band, the Settings window, menus), and the CLI. Built on the ruled `gpui-pre` pin through the [Kit](research/kit-root-border.md).
+- **The lib** (`dropterm/src/lib.rs` + the `core` module) - the toolkit-neutral core: the config store, session, profiles, the engine, the pure models (spawn resolution, tabs, geometry, keybinds, the status mirror and the chip rows behind the bands, context-menu rows), and `dbus_state`. No toolkit dependency, pinned by test; the bin consumes it by name.
 
 ## How it connects
 
@@ -24,7 +24,7 @@ flowchart LR
         EXEC["GpuiExecutor"]
         CONFIG["config store: RON sections + watcher"]
         TABS["tab fleet: core's model + the pane entities"]
-        CHROME["chrome: tab strip, status band, settings window, menus, images panel"]
+        CHROME["chrome: tab strip, chips band, settings window, menus, images panel"]
         THEME["theme_gen over theme_source: scheme registry"]
     end
     subgraph desktop["Desktop"]
@@ -66,10 +66,10 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | bin | `terminal/view.rs` | The terminal pane: the render entity over the engine's grid (per-row shaping, damage discipline, the two-pass image paint), `boot_pane` and `PaneRequest` (the one spawn construction path) |
 | bin | `terminal/` | The pane's halves: `input.rs` (key/mouse translation), `grid.rs` (the projection), `selection.rs`, `images.rs` (the render-image cache), `clipboard.rs` (the clipboard seam, by backend: on Wayland GPUI's clipboard + the data-control focus-free half; on X11 GPUI's clipboard for every text road, read on the UI thread), `host.rs` (the `TextHost` impl), `suggest.rs` (the view-model over core's completions model) |
 | bin | `tab_bar.rs` | The tab strip: view-only records over core's model, drag reorder, inline rename, the per-tab menu (the Switch Profile section included), the `+` and its dropdown |
-| bin | `status_bar.rs` | The 28 px status band: core's segments rendered through one view-model pass, the copy/jump verbs, the paste-refusal verdict |
+| bin | `band.rs` | One band of the drawer column: the `BandView` each standing band composes over the pure fit, a chip as the Kit `Tag` with its badge and tip, the click fork (`copy`, `action`, or a press to the owning plugin) routed back through the shell, the copy flash, the band's menu rows, the frame with its resize handle, and the style palette and painters a styled answer resolves through |
 | bin | `settings.rs` | The Settings window: the plain toplevel under the Kit Root, the nine pages write-through over core's control map, the profile manager form, the keybind editor |
 | bin | `context_menu.rs` | The terminal context menu: core's rows through the Kit popover, the profile folders as Kit submenus |
-| bin | `images_panel.rs` | The pasted-images panel: the band chip's door, newest-first rows, the labeled delete pair |
+| bin | `images_panel.rs` | The pasted-images panel: the band menu's Pasted Images… row, newest-first rows, the labeled delete pair |
 | bin | `pickers.rs` | The Kit Select font/scheme pickers (the libcosmic fidelity) |
 | bin | `notify.rs` | Bell → freedesktop desktop notification (direct D-Bus) |
 | bin | `theme_gen.rs` | The carried C4 generator: Alacritty scheme → Kit ThemeConfig (the spike's file, verbatim-plus-compile) |
