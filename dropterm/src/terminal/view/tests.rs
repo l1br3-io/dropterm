@@ -1314,6 +1314,200 @@ fn a_stood_aside_rich_pane_forwards_the_ghosts_accept_key(cx: &mut gpui::TestApp
     let _ = std::fs::remove_file(&sink);
 }
 
+// --- the ghost's dismiss key: the owner's 2026-11-30 report ("the
+// --- ghosty always shows up, I need to press space twice to clear it") ---
+
+#[gpui::test]
+fn a_live_rich_pane_darkens_the_ghost_on_escape(cx: &mut gpui::TestAppContext) {
+    // Escape is the ghost's dismiss key while it shows. Before: the
+    // engine re-derived the suggestion on every update over the same
+    // typed line, so no key that left the line alone could clear it -
+    // the press went to the shell and the ghost stood; only a space
+    // or an erase shook it. Now the press is DropTerm's - no byte
+    // reaches the shell - and the ghost stays dark over the untouched
+    // line, frame after frame, until a keystroke changes the line.
+    // With nothing showing, the next Escape is the shell's own.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let (terminal, sink, showing, mut visual) = ghost_showing(cx, "rich-dismiss", &config);
+    let cx = &mut visual;
+    let suffix = showing.expect("the pin's own stage: a suggestion shows");
+    let line_reads = |engine: &Terminal, text: &str| {
+        engine.with_buffer(|buffer| buffer.lines.iter().any(|line| line.text().contains(text)))
+    };
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        terminal.lock().expect("engine lock").suggestion(),
+        None,
+        "the press darkens the ghost at once"
+    );
+    paint_frame(cx);
+    paint_frame(cx);
+    assert_eq!(
+        terminal.lock().expect("engine lock").suggestion(),
+        None,
+        "the untouched line re-derives nothing: the ghost stays dark"
+    );
+
+    // The next keystroke's echo is a new line, and the ghost derives
+    // over it again - here the very line it was dismissed on, typed
+    // back after an erase.
+    cx.simulate_keystrokes("backspace");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| line_reads(engine, "P$ g") && !line_reads(engine, "P$ gi"),
+        "the backspace never echoed",
+    );
+    cx.simulate_keystrokes("i");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| line_reads(engine, "P$ gi") && engine.suggestion() == Some(suffix.as_str()),
+        "the retyped line never showed its suggestion again",
+    );
+
+    // The new line takes its own dismiss, and with nothing showing
+    // the next Escape is the shell's own byte: the witness carries
+    // that one Escape and nothing of the suffix.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        terminal.lock().expect("engine lock").suggestion(),
+        None,
+        "the retyped line's ghost dismisses too"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("enter");
+
+    assert_eq!(
+        poll_witness(&sink),
+        "gi\x1b\n",
+        "a dismiss press writes nothing; with nothing showing, Escape reaches the shell \
+         while the engine showed {suffix:?}"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
+#[gpui::test]
+fn an_escape_press_closes_the_showing_menu_and_darkens_the_ghost(cx: &mut gpui::TestAppContext) {
+    // One press, both overlays: with the menu showing, Escape is the
+    // menu's own close - and the ghost behind it falls with the list,
+    // instead of standing over the line the user just cleared.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let (terminal, sink, showing, mut visual) = ghost_showing(cx, "rich-dismiss-menu", &config);
+    let cx = &mut visual;
+    let suffix = showing.expect("the pin's own stage: a suggestion shows");
+
+    // A showing menu over the line, staged through the engine's seam;
+    // the ghost stands behind it.
+    terminal
+        .lock()
+        .expect("engine lock")
+        .stage_menu(staged_rows(2));
+    assert!(
+        terminal.lock().expect("engine lock").menu_is_open(),
+        "the pin's own stage: the menu shows"
+    );
+    assert_eq!(
+        terminal.lock().expect("engine lock").suggestion(),
+        Some(suffix.as_str()),
+        "the pin's own stage: the ghost shows behind the menu"
+    );
+
+    cx.simulate_keystrokes("escape");
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the menu closed"
+    );
+    assert_eq!(
+        terminal.lock().expect("engine lock").suggestion(),
+        None,
+        "and the ghost fell with it"
+    );
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the menu stays closed"
+    );
+    assert_eq!(
+        terminal.lock().expect("engine lock").suggestion(),
+        None,
+        "and the ghost stays dark"
+    );
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        poll_witness(&sink),
+        "gi\n",
+        "the one press spent nothing: neither the suffix nor Escape's own byte reached the shell"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
+#[gpui::test]
+fn a_stood_aside_rich_pane_forwards_escape(cx: &mut gpui::TestAppContext) {
+    // The focus gate, the accept's twin: a stood-aside rich pane
+    // routes nothing, so an Escape press with a suggestion showing is
+    // the shell's own key, byte for byte - the ghost's dismiss is the
+    // live pane's alone.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let (terminal, sink, showing, mut visual) = ghost_showing(cx, "rich-aside-escape", &config);
+    let cx = &mut visual;
+    terminal.lock().expect("engine lock").set_focused(false);
+    assert!(
+        !terminal.lock().expect("engine lock").overlays_live(),
+        "the pin's own stage: the overlays stand aside"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("enter");
+
+    assert_eq!(
+        poll_witness(&sink),
+        "gi\x1b\n",
+        "a stood-aside rich pane forwards Escape while the engine shows {showing:?}: \
+         the line gains the key's bytes and nothing of the suffix"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
+#[gpui::test]
+fn a_native_escape_press_reaches_the_shell(cx: &mut gpui::TestAppContext) {
+    // `native`, the default, claims no key: with the engine showing a
+    // suggestion (which native never paints), an Escape press is the
+    // shell's own key - the dismiss belongs to the rich overlay lane.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let mut config = request_config();
+    config.input_menu = false;
+    let (terminal, sink, showing, mut visual) = ghost_showing(cx, "native-escape", &config);
+    let cx = &mut visual;
+
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("enter");
+
+    assert_eq!(
+        poll_witness(&sink),
+        "gi\x1b\n",
+        "in native an Escape press is the shell's own key while the engine shows {showing:?}"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
 // --- the focus gate across the drop-down's windows: the owner's
 // 2026-11-29 report ("autocomplete does not work on tab 1 ... when I
 // closed the terminal and comeback, but it works with tab 2") ---

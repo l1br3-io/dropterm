@@ -318,6 +318,67 @@ fn take_suffix_yields_once_and_clears_the_showing_state() {
     assert_eq!(shown.suffix, "t status");
 }
 
+// --- the dismiss latch (the owner's 2026-11-30 report: Escape must
+// --- clear the ghost) ---
+
+#[test]
+fn a_dismissed_ghost_stays_dark_over_the_same_line() {
+    // The model re-derives the showing on every step, so a dismiss
+    // has to be remembered. Over the very line it was dismissed on
+    // nothing shows, however many updates pass; a line that differs -
+    // a keystroke, a history recall, a new prompt - releases the
+    // latch, and the ghost derives over it again.
+    let mut suggest = adopted();
+    assert!(
+        step(&obs(), &mut suggest).is_some(),
+        "the pin's own stage: the ghost shows"
+    );
+    assert!(suggest.dismiss("$ gi"), "a showing ghost dismisses");
+    assert_eq!(suggest.showing(), None);
+    assert_eq!(
+        step(&obs(), &mut suggest),
+        None,
+        "the same line re-derives nothing"
+    );
+    assert_eq!(step(&obs(), &mut suggest), None, "and stays dark");
+
+    let typed = Observation {
+        before_cursor: "$ git",
+        cursor_column: 5,
+        ..obs()
+    };
+    assert!(
+        step(&typed, &mut suggest).is_some(),
+        "a changed line shows again"
+    );
+
+    // The new line takes its own dismiss, and the line darkened
+    // before is not special any more: back on it, the latch is long
+    // released.
+    assert!(
+        suggest.dismiss("$ git"),
+        "the new line's ghost dismisses too"
+    );
+    assert_eq!(step(&typed, &mut suggest), None);
+    assert!(
+        step(&obs(), &mut suggest).is_some(),
+        "returning to the first line shows again"
+    );
+}
+
+#[test]
+fn a_dismiss_with_nothing_showing_latches_nothing() {
+    // The inert guard, the accept's twin: with nothing showing a
+    // dismiss is no one's - it answers false and leaves the next step
+    // free to show.
+    let mut suggest = adopted();
+    assert!(!suggest.dismiss("$ gi"), "nothing showed to dismiss");
+    assert!(
+        step(&obs(), &mut suggest).is_some(),
+        "the refused dismiss latched nothing"
+    );
+}
+
 // --- the idle-delay display gate (suggest-delay) ---
 
 #[test]

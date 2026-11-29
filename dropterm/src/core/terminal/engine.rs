@@ -2845,6 +2845,17 @@ impl Terminal {
             .map(|showing| showing.visible.as_str())
     }
 
+    /// Darkens a showing ghost until the line changes — Escape's
+    /// ghost half (the owner's 2026-11-30 ruling), the accept's twin:
+    /// nothing is written, the latch holds the cursor line scraped at
+    /// key-press frequency (the carve [`Self::menu_press`] reads), and
+    /// the same-typed updates keep the ghost dark. Returns whether a
+    /// ghost showed; with nothing showing the press is no one's.
+    pub fn dismiss_suggestion(&mut self) -> bool {
+        let (before_cursor, ..) = self.scrape_cursor_line();
+        self.suggest.dismiss(&before_cursor)
+    }
+
     /// The completion menu's open attempt (suggest-menu spec, the
     /// soft trigger): the ghost's own eligibility chain minus its
     /// single-choice display gates, a fresh observation, and the
