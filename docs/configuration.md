@@ -263,7 +263,7 @@ The suggestions over the prompt line. `input_mode` picks whether they show: `Nat
 | `input_menu` | `true` | The completion menu ([the menu](autosuggestions.md#the-menu)): a panel over the prompt row listing every provider's candidates for the segment being typed, shown by `Ctrl+Space` when a row has letters to add, over what is left after a Tab types the letters matching rows share, and - with `input_auto_popup` - as you type - the old `autosuggestions_menu_enabled` role. `false` removes the menu surface exactly; the ghost is untouched. Applies live: a showing menu closes the moment the switch lands. |
 | `input_auto_popup` | `true` | The menu's as-you-type path: an idle prompt whose typed segment changes - at the line end, past the two-character floor - pops the menu without a key, a single qualifying row included - the old `autosuggestions_menu_auto` role. `false` leaves the list to Tab and `Ctrl+Space`. Applies live. |
 | `input_descriptions` | `true` | Menu rows carry the completions corpus' descriptions. `false` hides the description column. Applies live. |
-| `input_badges` | `true` | Menu rows carry their type badges - cmd/flag/path/hist/env/sub. `false` hides the badges. Applies live. |
+| `input_badges` | `true` | Menu rows carry their type badges - cmd/flag/path/file/hist/env/sub (a folder's row reads path, a file's row file). `false` hides the badges. Applies live. |
 | `input_icons` | `true` | Menu rows carry their icons. `false` hides the icons. Applies live. |
 | `input_argument_hint` | `true` | The argument hint line renders above the menu. `false` hides the hint. Applies live. |
 | `input_compact_rows` | `false` | The menu's density: comfortable rows by default, `true` compact. Applies live. |

@@ -2797,7 +2797,7 @@ fn paint_menu(
         match badge {
             "cmd" => palette.cmd,
             "flag" => palette.flag,
-            "path" => palette.string,
+            "path" | "file" => palette.string,
             "env" => palette.err,
             "hist" => dim,
             _ => fg,
