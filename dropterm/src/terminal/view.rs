@@ -1040,15 +1040,16 @@ impl TerminalPane {
 
     /// The overlay lane's routing, before the byte translation
     /// (suggest-overlay spec): in rich mode with the overlays live, a
-    /// showing menu's keys and the ghost's accepts are claimed here;
-    /// every other press returns false and becomes the shell's bytes.
-    /// The list's chord, plain Ctrl+Space (the owner's 2026-11-29
-    /// ruling), is claimed ahead of a showing menu's keys, so the
-    /// closing press is consumed too; a declined open returns false
-    /// like any other press. `native` and a stood-aside rich pane
-    /// return false at once: no overlay claims a key there, whatever
-    /// the engine's suggest state holds. True when the press is
-    /// consumed.
+    /// showing menu's keys, the ghost's accepts, and the ghost's
+    /// dismiss (Escape, the owner's 2026-11-30 ruling) are claimed
+    /// here; every other press returns false and becomes the shell's
+    /// bytes. The list's chord, plain Ctrl+Space (the owner's
+    /// 2026-11-29 ruling), is claimed ahead of a showing menu's keys,
+    /// so the closing press is consumed too; a declined open returns
+    /// false like any other press. `native` and a stood-aside rich
+    /// pane return false at once: no overlay claims a key there,
+    /// whatever the engine's suggest state holds. True when the press
+    /// is consumed.
     fn route_overlay_and_claim(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -1084,11 +1085,26 @@ impl TerminalPane {
             }
             return consumed;
         }
+        // Escape is the lane's dismiss key (the owner's 2026-11-30
+        // ruling), read once for the menu's arm and the closed-menu's.
+        let dismiss = suggest::dismisses_ghost(&keystroke.key, keystroke.modifiers);
         // While the menu shows the table decides first. A press it
         // consumes ends here; one it keeps open, or closes before its
         // own meaning runs, falls through to the rest of the lane's
-        // routing (the ghost's accept), and then to the bytes.
+        // routing (the ghost's dismiss and accept), and then to the
+        // bytes.
         if menu_open && self.route_overlay_menu_press(keystroke, equal_line, cx) {
+            // The menu's own Escape closed the list: the ghost falls
+            // with it, one press clearing both overlays.
+            if dismiss {
+                self.dismiss_ghost(cx);
+            }
+            return true;
+        }
+        // Escape with the menu closed: a showing ghost darkens until
+        // the line changes and the press is DropTerm's; with nothing
+        // showing the press falls through as the shell's own Escape.
+        if dismiss && self.dismiss_ghost(cx) {
             return true;
         }
         // Tab while closed (the owner's 2026-11-29 ruling: types at
@@ -1121,6 +1137,21 @@ impl TerminalPane {
             }
         }
         false
+    }
+
+    /// The ghost's dismiss (the owner's 2026-11-30 ruling): a showing
+    /// ghost darkens until the line changes, nothing is written, and
+    /// the frame changed - the repaint now. True when a ghost showed.
+    fn dismiss_ghost(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut engine = self.terminal.lock().expect("engine lock");
+        if !engine.dismiss_suggestion() {
+            return false;
+        }
+        println!("dropterm: pane dismiss — the ghost darkens until the line changes");
+        engine.needs_update = true;
+        drop(engine);
+        cx.notify();
+        true
     }
 
     /// One press against the showing menu (suggest-overlay spec):

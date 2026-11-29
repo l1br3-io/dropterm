@@ -46,6 +46,15 @@ pub(crate) fn accept_kind(key: &str, modifiers: Modifiers) -> Option<AcceptKind>
     }
 }
 
+/// The ghost's dismiss key (the owner's 2026-11-30 ruling): bare
+/// Escape alone darkens a showing ghost while the overlays are live
+/// (checked by the caller). Every Escape chord — Shift, Ctrl, Alt,
+/// Super — and every other key is the shell's, untouched.
+pub(crate) fn dismisses_ghost(key: &str, modifiers: Modifiers) -> bool {
+    key == "escape"
+        && !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform)
+}
+
 /// The completion menu's scoped-key verdict (the libcosmic
 /// `MenuRouting`, same rules): the claimed keys — bare up/down/enter/
 /// escape and Shift+Tab — are the menu's alone while it shows; bare
@@ -887,6 +896,27 @@ mod tests {
         );
         for key in ["left", "up", "a", "space", "enter"] {
             assert_eq!(accept_kind(key, bare()), None, "only Right accepts: {key}");
+        }
+    }
+
+    #[test]
+    fn the_ghosts_dismiss_key_is_bare_escape_alone() {
+        // Bare Escape darkens a showing ghost (the owner's 2026-11-30
+        // report)...
+        assert!(dismisses_ghost("escape", bare()));
+        // ...and nothing else does: every Escape chord is the shell's,
+        // and so is every other key.
+        for modifiers in [ctrl(), shift(), alt(), super_key()] {
+            assert!(
+                !dismisses_ghost("escape", modifiers),
+                "an Escape chord is the shell's"
+            );
+        }
+        for key in ["right", "left", "up", "down", "a", "space", "enter", "tab"] {
+            assert!(
+                !dismisses_ghost(key, bare()),
+                "only Escape dismisses: {key}"
+            );
         }
     }
 

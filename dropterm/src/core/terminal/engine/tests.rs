@@ -1681,6 +1681,61 @@ fn autosuggest_accept_with_nothing_showing_writes_nothing() {
     assert_eq!(terminal.suggestion(), None);
 }
 
+#[test]
+fn a_dismissed_ghost_stays_dark_until_the_line_changes() {
+    // The owner's 2026-11-30 report: the ghost never cleared on a key
+    // that leaves the line alone - every update re-derived it over
+    // the same typed text - so Escape read dead, and a space had to
+    // be typed to shake it. The dismiss latches the line it darkened:
+    // the same-typed updates keep it dark, no byte reaches the shell,
+    // and the next keystroke's echo derives the ghost again.
+    let mut terminal = autosuggest_terminal();
+    terminal.arm_spawn_grid_next_resize();
+    resize_cols(&mut terminal, 100);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors",
+    );
+    terminal.suggest.seed_history(["sleep 30".to_string()]);
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("p 30"),
+        "the typed prefix suggests the remainder",
+    );
+    let line = bottom_line_text(&terminal);
+
+    assert!(terminal.dismiss_suggestion(), "a showing ghost dismisses");
+    assert_eq!(terminal.suggestion(), None);
+    // The repaints between keystrokes: same line, still dark.
+    terminal.update();
+    terminal.update();
+    assert_eq!(
+        terminal.suggestion(),
+        None,
+        "the same line re-derives nothing"
+    );
+    assert_eq!(
+        bottom_line_text(&terminal),
+        line,
+        "no bytes reached the shell"
+    );
+
+    // Nothing showing: the dismiss declines and latches nothing.
+    assert!(!terminal.dismiss_suggestion(), "nothing showed to dismiss");
+    terminal.update();
+    assert_eq!(terminal.suggestion(), None);
+
+    // The next keystroke's echo is a new line: the ghost derives again.
+    terminal.input_no_scroll(&b"\x7f"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("ep 30"),
+        "the changed line suggests again",
+    );
+}
+
 // --- the command timer (command-lifecycle spec) ---
 //
 // The live pins ride the foreground_check harness: a real /bin/sh

@@ -30,7 +30,7 @@ With the menu closed, every key is the shell's except the few named here:
 | Shift+Tab | the shell's | step backwards |
 | Tab | types the letters every matching row shares - a single row to its end, with a space - and otherwise is the shell's own Tab | types the letters the rows still share, the list staying over what is left; with nothing left to type, closes the list and is the shell's own Tab |
 | Enter | the shell's (runs the line) | completes the highlighted row and closes; on a line that already equals the row, closes and runs |
-| Escape | the shell's | closes the menu, the line untouched |
+| Escape | clears the ghost while it shows - it stays cleared until the line changes - and otherwise is the shell's | closes the menu and clears the ghost behind it, the line untouched |
 | Ctrl+Space | shows the list when a row has letters to add to the word you typed, otherwise the shell's | closes the list, nothing sent to the shell |
 | Right / Alt+Right | accepts the ghost whole / one word while it shows, otherwise the shell's | closes the menu first, then the same |
 | any other key | the shell's | closes the menu, then the key's own meaning |

@@ -518,7 +518,8 @@ pub struct DropTermConfig {
     pub input_mode: InputMode,
     /// Whether ghost text computes (rich-input spec): the dim
     /// rest-of-command after the cursor on the shell's line, Right
-    /// accepting it whole and Alt+Right one word — the old
+    /// accepting it whole, Alt+Right one word, and Escape darkening
+    /// it until the line changes — the old
     /// `autosuggestions_enabled` role under its decoupled name.
     /// Defaults to `true` (the fish/Warp default-on precedent);
     /// `false` darkens the ghost alone. Flips apply live.

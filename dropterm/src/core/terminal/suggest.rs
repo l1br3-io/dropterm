@@ -279,16 +279,22 @@ pub(crate) struct Observation<'a> {
 
 /// The engine-owned autosuggest state (autosuggest spec): the adopted
 /// prompt anchor, the bounded history ring, the continuous idle-line
-/// capture, the foreground-diff flag, the current showing, and the
-/// idle-delay withheld fact. One per terminal — it dies with the
-/// terminal, so a respawn (a fresh terminal) resets history by
-/// construction.
+/// capture, the foreground-diff flag, the current showing, the
+/// dismiss latch, and the idle-delay withheld fact. One per terminal
+/// — it dies with the terminal, so a respawn (a fresh terminal)
+/// resets history by construction.
 pub(crate) struct Suggest {
     anchor: Option<String>,
     capture: String,
     last_foreground_child: bool,
     ring: VecDeque<String>,
     showing: Option<Showing>,
+    /// The dismiss latch (the owner's 2026-11-30 ruling): the line a
+    /// dismiss key darkened the ghost over. The model re-derives the
+    /// showing on every step, so the latch is what keeps a dismissed
+    /// ghost dark over a line that has not changed; [`step`] releases
+    /// it on any other line.
+    dismissed: Option<String>,
     /// A qualifying candidate is waiting out the idle-delay gate
     /// (suggest-delay spec) — the engine's cue to expose a reveal
     /// deadline and arm the one-shot tick.
@@ -317,6 +323,7 @@ impl Suggest {
             last_foreground_child: false,
             ring: VecDeque::new(),
             showing: None,
+            dismissed: None,
             withheld: false,
             cwd_by_command: HashMap::new(),
             store_commit: None,
@@ -366,6 +373,19 @@ impl Suggest {
     /// one token.
     pub(crate) fn typed_segment<'a>(&self, before_cursor: &'a str) -> Option<&'a str> {
         before_cursor.strip_prefix(self.anchor.as_deref()?)
+    }
+
+    /// Darkens a showing ghost over `line` — the dismiss key's
+    /// transition (the owner's 2026-11-30 ruling), the accept's twin:
+    /// nothing is written, the latch holds the line, and the steps
+    /// over that same line stay silent. `false` when nothing shows:
+    /// the press is no one's, and nothing is latched.
+    pub(crate) fn dismiss(&mut self, line: &str) -> bool {
+        if self.showing.take().is_none() {
+            return false;
+        }
+        self.dismissed = Some(line.to_owned());
+        true
     }
 
     /// Seeds the ring before the first update (history-seed spec):
@@ -478,6 +498,19 @@ pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showi
         suggest.capture = typed.to_string();
     }
 
+    // The dismiss latch's release: a line other than the one the
+    // ghost was dismissed on is the user's next move — a keystroke, a
+    // history recall, a new prompt — and the ghost derives over it
+    // again. The dismissed line itself keeps the latch, and the guard
+    // chain below stays silent over it.
+    if suggest
+        .dismissed
+        .as_deref()
+        .is_some_and(|line| line != obs.before_cursor)
+    {
+        suggest.dismissed = None;
+    }
+
     let outcome = showing(obs, suggest);
     suggest.showing = outcome.shown().cloned();
     suggest.withheld = outcome.is_withheld();
@@ -520,8 +553,9 @@ impl Outcome {
 
 /// The guard chain (autosuggest spec): every condition must hold, and
 /// each one's failure alone means silence — config off, unfocused, a
-/// foreground child, scrolled back, unanchored, a line that left the
-/// anchor, an empty typed segment, or no candidate from any provider.
+/// foreground child, scrolled back, the dismiss latch's own line,
+/// unanchored, a line that left the anchor, an empty typed segment,
+/// or no candidate from any provider.
 /// The candidate itself comes from the merged seam's dispatch; the
 /// guards apply after the merge, unchanged. A candidate younger than
 /// the idle delay is withheld, not silent (suggest-delay spec) — the
@@ -535,6 +569,12 @@ impl Outcome {
 /// both still checked.
 fn showing(obs: &Observation<'_>, suggest: &Suggest) -> Outcome {
     if !obs.enabled || !obs.focused || obs.foreground_child || obs.display_offset != 0 {
+        return Outcome::Silent;
+    }
+    // The dismiss latch: a ghost a dismiss key darkened stays dark
+    // over the line it was dismissed on (`step` releases the latch
+    // on any other line).
+    if suggest.dismissed.is_some() {
         return Outcome::Silent;
     }
     // The cursor-at-line-end geometry: with text after the cursor the
