@@ -543,6 +543,11 @@ pub enum HostEvent {
         call: PanelCall,
         /// The Panel it named, a slug.
         panel: String,
+        /// Where the plugin suggested the Panel first opens: `None`
+        /// when it suggested nothing, or suggested a malformed table
+        /// (said at one line). The shell applies it only on an
+        /// opening, while its state file holds nothing for the Panel.
+        bounds: Option<PanelSuggestion>,
     },
     /// The script progress seat's whole item (progress-slot spec):
     /// one report on every change, and `None` at every interpreter
@@ -3134,16 +3139,51 @@ fn tab_verb(events: &Sender<HostEvent>, verb: &str, checked: Result<TabVerb, Str
     }
 }
 
+/// The reads a `dropterm.panels` call is judged by (panel-verbs
+/// spec), cloned into the table's closures: the manifests'
+/// declarations, the live view registry, this generation's channels,
+/// and the shell's mirror, the four of [`panel_stands`].
+#[derive(Clone)]
+struct PanelReads {
+    manifests: SharedManifests,
+    views: Table,
+    channels: SharedChannels,
+    mirror: SharedPanels,
+}
+
+impl PanelReads {
+    /// The call's id: a slug a Panel stands behind. `Err` is the
+    /// refusal's line, after the call's name.
+    fn standing(&self, arg: &Value) -> Result<String, String> {
+        let id = panel_id(arg)?;
+        match panel_stands(
+            &id,
+            &self.manifests,
+            &self.views,
+            &self.channels,
+            &self.mirror,
+        ) {
+            Ok(true) => Ok(id),
+            Ok(false) => Err(format!("dropped: no panel '{id}' stands")),
+            Err(err) => Err(format!("dropped: the panel registry would not read: {err}")),
+        }
+    }
+}
+
 /// Install the `dropterm.panels` table (panel-verbs spec): `open`,
-/// `float`, and `dock`, each naming one Panel by its id. The id is
-/// checked at the port, and so is whether a Panel of that id stands,
-/// by [`panel_stands`]' reads: a bad id, or an id nothing stands
-/// behind, costs one line and answers `false`, never a raise. A good
-/// call answers `true` and rides one outbound
-/// [`HostEvent::PanelVerb`]; the shell applies it through the path
-/// the user's own controls take, and a refusal only it can know is
-/// said there. No `close`: close is dock back, the owner's ruling.
-/// None is gated and no ctx tab is read, so every handler can call.
+/// `float`, and `dock`, each naming one Panel by its id; `open` and
+/// `float` take a `bounds` beside it, a suggestion for the Panel's
+/// first open. The id is checked at the port, and so is whether a
+/// Panel of that id stands, by [`panel_stands`]' reads: a bad id, or
+/// an id nothing stands behind, costs one line and answers `false`,
+/// never a raise. So does a `bounds` that is neither a table nor nil
+/// ([`parse_panel_bounds`]); a malformed table costs one line and the
+/// call goes on with no suggestion. A good call answers `true` and
+/// rides one outbound [`HostEvent::PanelVerb`]; the shell applies it
+/// through the path the user's own controls take, and a refusal only
+/// it can know is said there. No `close`: close is dock back, the
+/// owner's ruling. None is gated and no ctx tab is read, so every
+/// handler can call.
 fn install_panels(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -3152,28 +3192,132 @@ fn install_panels(
     channels: &SharedChannels,
     mirror: &SharedPanels,
 ) -> mlua::Result<Table> {
-    let call = |call: PanelCall| {
+    let reads = PanelReads {
+        manifests: Rc::clone(manifests),
+        views: views.clone(),
+        channels: Rc::clone(channels),
+        mirror: Rc::clone(mirror),
+    };
+    // `open` and `float`: an id, then the suggestion.
+    let suggestible = |call: PanelCall| {
         let events = events.clone();
-        let manifests = Rc::clone(manifests);
-        let views = views.clone();
-        let channels = Rc::clone(channels);
-        let mirror = Rc::clone(mirror);
+        let reads = reads.clone();
+        lua.create_function(move |_lua, (id, bounds): (Value, Value)| {
+            let checked = reads.standing(&id);
+            let suggestion = match &checked {
+                Err(_) => None,
+                Ok(panel) => match parse_panel_bounds(&bounds) {
+                    Ok(Bounds::None) => None,
+                    Ok(Bounds::At(suggestion)) => Some(suggestion),
+                    Ok(Bounds::Malformed(reason)) => {
+                        log(
+                            &events,
+                            format!(
+                                "dropterm.panels.{} '{panel}': the bounds are malformed \
+                                 ({reason}); the Panel opens where the cascade puts it",
+                                call.name()
+                            ),
+                        );
+                        None
+                    }
+                    Err(reason) => {
+                        log(&events, format!("dropterm.panels.{} {reason}", call.name()));
+                        return Ok(false);
+                    }
+                },
+            };
+            Ok(panel_verb(&events, call, checked, suggestion))
+        })
+    };
+    // `dock`: an id alone; anything after it is Lua's own extra
+    // argument, ignored with no line.
+    let plain = {
+        let events = events.clone();
+        let reads = reads.clone();
         lua.create_function(move |_lua, (id,): (Value,)| {
-            let checked = panel_id(&id).and_then(|id| {
-                match panel_stands(&id, &manifests, &views, &channels, &mirror) {
-                    Ok(true) => Ok(id),
-                    Ok(false) => Err(format!("dropped: no panel '{id}' stands")),
-                    Err(err) => Err(format!("dropped: the panel registry would not read: {err}")),
-                }
-            });
-            Ok(panel_verb(&events, call, checked))
+            Ok(panel_verb(
+                &events,
+                PanelCall::Dock,
+                reads.standing(&id),
+                None,
+            ))
         })
     };
     let table = lua.create_table()?;
-    table.set("open", call(PanelCall::Open)?)?;
-    table.set("float", call(PanelCall::Float)?)?;
-    table.set("dock", call(PanelCall::Dock)?)?;
+    table.set("open", suggestible(PanelCall::Open)?)?;
+    table.set("float", suggestible(PanelCall::Float)?)?;
+    table.set("dock", plain?)?;
     Ok(table)
+}
+
+/// How a call's `bounds` argument read (panel-verbs decision 8): no
+/// suggestion; a suggestion, its four numbers as given; or a table
+/// with something wrong, whose reason is said at one line while the
+/// call goes on with no suggestion. A second argument that is neither
+/// a table nor nil is none of these: the parse's `Err`, a refusal.
+#[derive(Debug, PartialEq)]
+enum Bounds {
+    None,
+    At(PanelSuggestion),
+    Malformed(String),
+}
+
+/// Read a call's `bounds` argument (panel-verbs decision 8), pure over
+/// the value: nil is no suggestion; anything but a table is the
+/// refusal; a table is read field by field, `x`, `y`, `width`, and
+/// `height`, each matched by hand as an integer or a number and each
+/// required finite (mlua's typed number read coerces a numeric
+/// string); a missing field, a non-number, and a negative size are
+/// malformed. The clamp is the shell's, which alone knows the
+/// drop-down's size, so zero and a size under the minimum parse.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a Lua integer of pixels: f32 is exact far past any drop-down"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a bounds' fraction rounds at f32's precision, the screen's own"
+)]
+fn parse_panel_bounds(arg: &Value) -> Result<Bounds, String> {
+    if matches!(arg, Value::Nil) {
+        return Ok(Bounds::None);
+    }
+    let Value::Table(table) = arg else {
+        return Err(format!(
+            "rejected: the bounds are of type {}, not table",
+            arg.type_name()
+        ));
+    };
+    let field = |name: &'static str| -> Result<f32, String> {
+        let value: Value = table
+            .get(name)
+            .map_err(|err| format!("{name} would not read: {err}"))?;
+        let number = match &value {
+            Value::Integer(number) => *number as f32,
+            Value::Number(number) if number.is_finite() => *number as f32,
+            Value::Number(_) => return Err(format!("{name} is not finite")),
+            Value::Nil => return Err(format!("{name} is missing")),
+            other => {
+                return Err(format!(
+                    "{name} is of type {}, not number",
+                    other.type_name()
+                ));
+            }
+        };
+        match (name, number) {
+            ("width" | "height", size) if size < 0. => Err(format!("{name} is negative")),
+            _ => Ok(number),
+        }
+    };
+    let read = || -> Result<PanelSuggestion, String> {
+        let (x, y) = (field("x")?, field("y")?);
+        let (w, h) = (field("width")?, field("height")?);
+        Ok(PanelSuggestion { x, y, w, h })
+    };
+    Ok(match read() {
+        Ok(suggestion) => Bounds::At(suggestion),
+        Err(reason) => Bounds::Malformed(reason),
+    })
 }
 
 /// One Panel id argument (panel-verbs spec): a slug, the rule a
@@ -3258,17 +3402,22 @@ fn view_names_panel(views: &Table, id: &str) -> mlua::Result<bool> {
     Ok(false)
 }
 
-/// One Panel call's answer: a good call rides its event and answers
-/// `true`; a refusal costs one line, the call's name first, and
-/// answers `false`.
+/// One Panel call's answer: a good call rides its event, its
+/// suggestion beside it, and answers `true`; a refusal costs one line,
+/// the call's name first, and answers `false`.
 fn panel_verb(
     events: &Sender<HostEvent>,
     call: PanelCall,
     checked: Result<String, String>,
+    bounds: Option<PanelSuggestion>,
 ) -> bool {
     match checked {
         Ok(panel) => {
-            let _ = events.send(HostEvent::PanelVerb { call, panel });
+            let _ = events.send(HostEvent::PanelVerb {
+                call,
+                panel,
+                bounds,
+            });
             true
         }
         Err(reason) => {
@@ -9572,13 +9721,17 @@ end)"
 
     // --- the Panel calls (panel-verbs spec) ---
 
-    /// The `PanelVerb` events of a collected run, as `(call, panel)`,
-    /// in arrival order.
-    fn panel_verbs_of(events: &[HostEvent]) -> Vec<(PanelCall, String)> {
+    /// The `PanelVerb` events of a collected run, as `(call, panel,
+    /// suggestion)`, in arrival order.
+    fn panel_verbs_of(events: &[HostEvent]) -> Vec<(PanelCall, String, Option<PanelSuggestion>)> {
         events
             .iter()
             .filter_map(|event| match event {
-                HostEvent::PanelVerb { call, panel, .. } => Some((*call, panel.clone())),
+                HostEvent::PanelVerb {
+                    call,
+                    panel,
+                    bounds,
+                } => Some((*call, panel.clone(), *bounds)),
                 _ => None,
             })
             .collect()
@@ -9650,9 +9803,9 @@ end)"
         assert_eq!(
             panel_verbs_of(&events),
             vec![
-                (PanelCall::Open, "dev".to_owned()),
-                (PanelCall::Float, "dev".to_owned()),
-                (PanelCall::Dock, "dev".to_owned()),
+                (PanelCall::Open, "dev".to_owned(), None),
+                (PanelCall::Float, "dev".to_owned(), None),
+                (PanelCall::Dock, "dev".to_owned(), None),
             ],
             "each call rides its event, in call order: {events:?}"
         );
@@ -9717,10 +9870,10 @@ end)"
         assert_eq!(
             panel_verbs_of(&events),
             vec![
-                (PanelCall::Float, "logs".to_owned()),
-                (PanelCall::Open, "tools".to_owned()),
-                (PanelCall::Open, "review".to_owned()),
-                (PanelCall::Open, "review2".to_owned()),
+                (PanelCall::Float, "logs".to_owned(), None),
+                (PanelCall::Open, "tools".to_owned(), None),
+                (PanelCall::Open, "review".to_owned(), None),
+                (PanelCall::Open, "review2".to_owned(), None),
             ],
             "each standing Panel rides its event: {events:?}"
         );
@@ -9764,8 +9917,8 @@ end)"
         assert_eq!(
             panel_verbs_of(&first),
             vec![
-                (PanelCall::Open, "ghost".to_owned()),
-                (PanelCall::Open, "wisp".to_owned()),
+                (PanelCall::Open, "ghost".to_owned(), None),
+                (PanelCall::Open, "wisp".to_owned(), None),
             ],
             "each good call rides its event: {first:?}"
         );
@@ -9899,8 +10052,8 @@ end)"
         assert_eq!(
             panel_verbs_of(&events),
             vec![
-                (PanelCall::Float, "dev".to_owned()),
-                (PanelCall::Dock, "dev".to_owned()),
+                (PanelCall::Float, "dev".to_owned(), None),
+                (PanelCall::Dock, "dev".to_owned(), None),
             ],
             "each call rides its event: {events:?}"
         );
@@ -9912,6 +10065,253 @@ end)"
             2,
             "the send_text beside each call drops with its standing line: {events:?}"
         );
+    }
+
+    // --- the suggestion (panel-verbs, PV3) ---
+
+    /// One Lua value, evaluated on `lua`: the parse's pure pins build
+    /// their tables this way, on an interpreter each pin keeps alive
+    /// for the value's life.
+    fn lua_value(lua: &Lua, text: &str) -> Value {
+        lua.load(text).eval().expect("the value evaluates")
+    }
+
+    /// The parsed suggestion, or the panic naming what parsed instead.
+    fn suggestion_of(parsed: Result<Bounds, String>) -> PanelSuggestion {
+        match parsed.expect("a table parses") {
+            Bounds::At(suggestion) => suggestion,
+            other => panic!("a suggestion, not {other:?}"),
+        }
+    }
+
+    /// Four numbers parse, integers and fractions alike, whichever
+    /// order the script wrote them in.
+    #[test]
+    fn panel_call_bounds_parse_four_numbers_integers_and_fractions_alike() {
+        let lua = Lua::new();
+        assert_eq!(
+            suggestion_of(parse_panel_bounds(&lua_value(
+                &lua,
+                "{ x = 40, y = 48, width = 560, height = 320 }"
+            ))),
+            PanelSuggestion {
+                x: 40.,
+                y: 48.,
+                w: 560.,
+                h: 320.
+            }
+        );
+        assert_eq!(
+            suggestion_of(parse_panel_bounds(&lua_value(
+                &lua,
+                "{ x = 40.5, y = 48, width = 560, height = 320.25 }"
+            ))),
+            PanelSuggestion {
+                x: 40.5,
+                y: 48.,
+                w: 560.,
+                h: 320.25
+            }
+        );
+        assert_eq!(
+            suggestion_of(parse_panel_bounds(&lua_value(
+                &lua,
+                "{ height = 2, width = 3, y = 1, x = 0 }"
+            ))),
+            PanelSuggestion {
+                x: 0.,
+                y: 1.,
+                w: 3.,
+                h: 2.
+            },
+            "matched by name, not by position"
+        );
+    }
+
+    /// Zero and a size under the minimum parse, and so does a place
+    /// past the drop-down's edge: the clamp is the shell's, at paint.
+    #[test]
+    fn panel_call_bounds_parse_zero_and_a_size_under_the_minimum() {
+        let lua = Lua::new();
+        assert_eq!(
+            suggestion_of(parse_panel_bounds(&lua_value(
+                &lua,
+                "{ x = -50, y = 0, width = 0, height = 100 }"
+            ))),
+            PanelSuggestion {
+                x: -50.,
+                y: 0.,
+                w: 0.,
+                h: 100.
+            }
+        );
+    }
+
+    /// A table with a missing field, a non-number, a negative size, or
+    /// a non-finite number is malformed, and the reason names the
+    /// field.
+    #[test]
+    fn panel_call_bounds_parse_a_malformed_table_names_its_field() {
+        let lua = Lua::new();
+        for (text, reason) in [
+            ("{ x = 40 }", "y is missing"),
+            (
+                "{ x = 40, y = 48, width = 560, height = nil }",
+                "height is missing",
+            ),
+            (
+                "{ x = '40', y = 48, width = 560, height = 320 }",
+                "x is of type string, not number",
+            ),
+            (
+                "{ x = true, y = 48, width = 560, height = 320 }",
+                "x is of type boolean, not number",
+            ),
+            (
+                "{ x = {}, y = 48, width = 560, height = 320 }",
+                "x is of type table, not number",
+            ),
+            (
+                "{ x = 40, y = 48, width = -560, height = 320 }",
+                "width is negative",
+            ),
+            (
+                "{ x = 40, y = 48, width = 560, height = -0.5 }",
+                "height is negative",
+            ),
+            (
+                "{ x = 0/0, y = 48, width = 560, height = 320 }",
+                "x is not finite",
+            ),
+            (
+                "{ x = 40, y = 1/0, width = 560, height = 320 }",
+                "y is not finite",
+            ),
+            (
+                "{ x = 40, y = 48, width = -1/0, height = 320 }",
+                "width is not finite",
+            ),
+        ] {
+            assert_eq!(
+                parse_panel_bounds(&lua_value(&lua, text)),
+                Ok(Bounds::Malformed(reason.to_owned())),
+                "{text}"
+            );
+        }
+    }
+
+    /// Nil is no suggestion; anything else that is not a table is the
+    /// refusal, whose line names the type.
+    #[test]
+    fn panel_call_bounds_parse_nil_is_no_suggestion_and_a_non_table_is_the_refusal() {
+        let lua = Lua::new();
+        assert_eq!(parse_panel_bounds(&Value::Nil), Ok(Bounds::None));
+        for (text, kind) in [
+            ("7", "integer"),
+            ("7.5", "number"),
+            ("'x'", "string"),
+            ("true", "boolean"),
+            ("print", "function"),
+        ] {
+            assert_eq!(
+                parse_panel_bounds(&lua_value(&lua, text)),
+                Err(format!(
+                    "rejected: the bounds are of type {kind}, not table"
+                )),
+                "{text}"
+            );
+        }
+    }
+
+    /// A good suggestion rides the event with its four numbers; a
+    /// second argument that is no table refuses the call at one line
+    /// and no event; a malformed table costs one line and the call
+    /// goes on `true`, its event carrying no suggestion.
+    #[test]
+    fn a_panel_call_suggestion_rides_its_event_and_a_bad_one_costs_one_line() {
+        let dir = TempDir::new("panel-suggestion");
+        declared_dev(&dir);
+        caller(
+            &dir,
+            "print('ride', d.panels.float('dev', { x = 40, y = 48, width = 560, height = 320 }))\n\
+             print('refused', d.panels.float('dev', 7), d.panels.open('dev', 'wide'))\n\
+             print('malformed', d.panels.open('dev', { x = 40 }), d.panels.dock('dev', { x = 40 }))",
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "ride\t"),
+            Some("ride\ttrue"),
+            "a good suggestion answers true: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "refused\t"),
+            Some("refused\tfalse\tfalse"),
+            "a second argument that is no table answers false, and the handler runs on: {events:?}"
+        );
+        assert_eq!(
+            line_with(&events, "malformed\t"),
+            Some("malformed\ttrue\ttrue"),
+            "a malformed table answers true, and `dock` reads one argument: {events:?}"
+        );
+        assert_eq!(
+            panel_verbs_of(&events),
+            vec![
+                (
+                    PanelCall::Float,
+                    "dev".to_owned(),
+                    Some(PanelSuggestion {
+                        x: 40.,
+                        y: 48.,
+                        w: 560.,
+                        h: 320.,
+                    }),
+                ),
+                (PanelCall::Open, "dev".to_owned(), None),
+                (PanelCall::Dock, "dev".to_owned(), None),
+            ],
+            "the refused calls ride no event, the malformed one rides with no suggestion: {events:?}"
+        );
+        assert_eq!(
+            panel_call_lines(&events),
+            vec![
+                "dropterm.panels.float rejected: the bounds are of type integer, not table",
+                "dropterm.panels.open rejected: the bounds are of type string, not table",
+                "dropterm.panels.open 'dev': the bounds are malformed (y is missing); the Panel \
+                 opens where the cascade puts it",
+            ],
+            "one line per bad bounds, and none for the good one or for dock's extra argument: {events:?}"
+        );
+    }
+
+    /// The refusal and the malformed line come after the id's own
+    /// refusals: a Panel nothing stands behind is dropped at one line
+    /// whatever its bounds say.
+    #[test]
+    fn a_panel_call_suggestion_never_outspeaks_a_panel_that_does_not_stand() {
+        let dir = TempDir::new("panel-suggestion-order");
+        caller(
+            &dir,
+            "print('order', d.panels.float('nope', 7), d.panels.open('nope', { x = 40 }))",
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "order\t"),
+            Some("order\tfalse\tfalse"),
+            "both answer false: {events:?}"
+        );
+        assert_eq!(
+            panel_call_lines(&events),
+            vec![
+                "dropterm.panels.float dropped: no panel 'nope' stands",
+                "dropterm.panels.open dropped: no panel 'nope' stands",
+            ],
+            "the id's line alone, for either bad bounds: {events:?}"
+        );
+        assert!(panel_verbs_of(&events).is_empty(), "no event: {events:?}");
     }
 
     #[test]

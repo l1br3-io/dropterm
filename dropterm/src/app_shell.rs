@@ -270,11 +270,12 @@ struct PanelInput {
 /// What a parked summon waits to perform once the views report that
 /// follows its wake lands (panel-float decision 7, panel-verbs default
 /// 4): the Panel's declared act as the row summons it, or a float
-/// whatever the declared act, as `dropterm.panels.float` asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// whatever the declared act, as `dropterm.panels.float` asks. Each
+/// carries the call's suggestion, for the float it may perform.
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Parked {
-    Declared,
-    Float,
+    Declared(Option<dropterm::core::lua_host::PanelSuggestion>),
+    Float(Option<dropterm::core::lua_host::PanelSuggestion>),
 }
 
 /// One resolved scheme apply (gpui-theme Task 2): everything the
@@ -6661,12 +6662,16 @@ impl Shell {
         for (id, parked) in parked {
             if let Some(panel) = self.panels.row(&id) {
                 // The row's summon performs the declared act; a
-                // `float` call floats whatever the act says.
+                // `float` call floats whatever the act says. Either
+                // carries its suggestion to the float it may open.
                 let decision = match parked {
-                    Parked::Declared => self.summon_decision(panel),
-                    Parked::Float => Summon::Float(id.clone()),
+                    Parked::Declared(_) => self.summon_decision(panel),
+                    Parked::Float(_) => Summon::Float(id.clone()),
                 };
-                self.perform_summon(&id, decision, cx);
+                let bounds = match parked {
+                    Parked::Declared(bounds) | Parked::Float(bounds) => bounds,
+                };
+                self.perform_summon(&id, decision, bounds, cx);
                 performed = true;
             }
         }
@@ -7175,9 +7180,11 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabVerb(verb) => {
                     self.apply_plugin_tab_verb(verb, cx);
                 }
-                dropterm::core::lua_host::HostEvent::PanelVerb { call, panel } => {
-                    self.apply_panel_verb(call, &panel, cx);
-                }
+                dropterm::core::lua_host::HostEvent::PanelVerb {
+                    call,
+                    panel,
+                    bounds,
+                } => self.apply_panel_verb(call, &panel, bounds, cx),
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
@@ -8541,6 +8548,35 @@ impl Shell {
         cx.notify();
     }
 
+    /// Float the Panel `id` with a plugin's suggestion for its first
+    /// open (panel-verbs decision 8): a Panel that does not float
+    /// takes the suggestion first, and an applied one goes to the
+    /// state file through the one write path; a floating Panel skips
+    /// it and comes to the front, as [`Self::pop_out`] brings it. A
+    /// window the user is looking at never moves under a call.
+    fn pop_out_at(
+        &mut self,
+        id: &str,
+        bounds: Option<dropterm::core::lua_host::PanelSuggestion>,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = bounds
+            .filter(|_| !self.floating.floats(id))
+            .and_then(|bounds| self.floating.suggest(id, bounds.into()).then_some(bounds));
+        if let Some(bounds) = opened {
+            println!(
+                "dropterm: panels: panel '{id}' placed by a suggestion at +{}ms ({}, {}, {} by {})",
+                self.boot.elapsed().as_millis(),
+                bounds.x,
+                bounds.y,
+                bounds.w,
+                bounds.h
+            );
+            self.bands_changed(Duration::ZERO);
+        }
+        self.pop_out(id, cx);
+    }
+
     /// Dock the Panel `id` (ruling 16): it leaves the floating list
     /// and keeps its session's bounds. The rail lays its members again
     /// where the list puts them.
@@ -8754,10 +8790,10 @@ impl Shell {
         // at once and sends nothing.
         let declared_memberless = panel.declared && panel.members.is_empty();
         let decision = self.summon_decision(panel);
-        if self.wake_declarers(id, declared_memberless, Parked::Declared) {
+        if self.wake_declarers(id, declared_memberless, Parked::Declared(None)) {
             return None;
         }
-        self.perform_summon(id, decision, cx);
+        self.perform_summon(id, decision, None, cx);
         None
     }
 
@@ -8787,12 +8823,15 @@ impl Shell {
     /// summon on a docked Panel and a raise on a floating one, since a
     /// call named open never hides (decision 2); `float` is the
     /// pop-out icon's move, whatever the declared act; `dock` is the
-    /// dock button's. A Panel gone since the mirror's last push costs
+    /// dock button's. The call's suggestion rides the two roads that
+    /// may open a window ([`Self::pop_out_at`]); the flash and the
+    /// raise drop it. A Panel gone since the mirror's last push costs
     /// one line and moves nothing.
     fn apply_panel_verb(
         &mut self,
         call: dropterm::core::lua_host::PanelCall,
         id: &str,
+        bounds: Option<dropterm::core::lua_host::PanelSuggestion>,
         cx: &mut Context<Self>,
     ) {
         use dropterm::core::lua_host::PanelCall;
@@ -8807,18 +8846,18 @@ impl Shell {
         match call {
             PanelCall::Open => {
                 let decision = self.summon_decision(panel);
-                if self.wake_declarers(id, declared_memberless, Parked::Declared) {
+                if self.wake_declarers(id, declared_memberless, Parked::Declared(bounds)) {
                     return;
                 }
                 match decision {
                     Summon::Dock(_) => self.raise_panel(id, cx),
-                    Summon::Float(_) => self.pop_out(id, cx),
+                    Summon::Float(_) => self.pop_out_at(id, bounds, cx),
                     Summon::Flash(_) => self.reveal_panel(id, cx),
                 }
             }
             PanelCall::Float => {
-                if !self.wake_declarers(id, declared_memberless, Parked::Float) {
-                    self.pop_out(id, cx);
+                if !self.wake_declarers(id, declared_memberless, Parked::Float(bounds)) {
+                    self.pop_out_at(id, bounds, cx);
                 }
             }
             PanelCall::Dock => self.dock_panel(id, cx),
@@ -8857,11 +8896,18 @@ impl Shell {
     }
 
     /// Perform the summon of the Panel `id` that `decision` named:
-    /// the one transition it asks.
-    fn perform_summon(&mut self, id: &str, decision: Summon, cx: &mut Context<Self>) {
+    /// the one transition it asks, the call's `bounds` riding the one
+    /// that may open a window.
+    fn perform_summon(
+        &mut self,
+        id: &str,
+        decision: Summon,
+        bounds: Option<dropterm::core::lua_host::PanelSuggestion>,
+        cx: &mut Context<Self>,
+    ) {
         match decision {
             Summon::Dock(id) => self.dock_panel(&id, cx),
-            Summon::Float(id) => self.pop_out(&id, cx),
+            Summon::Float(id) => self.pop_out_at(&id, bounds, cx),
             Summon::Flash(_) => self.reveal_panel(id, cx),
         }
     }
@@ -26631,8 +26677,8 @@ end)";
                     .iter()
                     .map(|(id, kind)| (id.clone(), *kind))
                     .collect::<Vec<_>>(),
-                vec![("inbox".to_owned(), Parked::Float)],
-                "parked with its kind"
+                vec![("inbox".to_owned(), Parked::Float(None))],
+                "parked with its kind, and no suggestion"
             );
         });
         assert!(
@@ -26666,7 +26712,7 @@ end)";
                     dropterm::core::lua_host::PanelCall::Open,
                     dropterm::core::lua_host::PanelCall::Dock,
                 ] {
-                    shell.apply_panel_verb(call, "gone", cx);
+                    shell.apply_panel_verb(call, "gone", None, cx);
                 }
             });
         });
@@ -26756,6 +26802,405 @@ end)";
                 "ghost-stands"
             )),
             "no redundant push replaced the carry: the hand-fed id still stands"
+        );
+    }
+
+    // --- the suggestion through the shell (panel-verbs, PV3) ---
+
+    /// The caller's `go` body: a `float` of `review` with the bounds
+    /// `text` suggests.
+    fn suggesting(text: &str) -> String {
+        format!("d.panels.float('review', {text})")
+    }
+
+    /// The suggested place of the pins: 40 by 48, 560 by 320.
+    const ASKED: crate::panels::PanelBounds = crate::panels::PanelBounds {
+        x: 40.,
+        y: 48.,
+        w: 560.,
+        h: 320.,
+    };
+
+    /// A Shell over `panel_call_plugins` and a chosen state file,
+    /// drained past its load.
+    fn shell_with_a_suggesting_caller(
+        tag: &str,
+        body: &str,
+        state: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<Shell> {
+        let (dir, root) = panel_call_plugins(tag, body);
+        keep_scratch(dir);
+        shell_over_panel_plugins(&root, state, cx)
+    }
+
+    /// A call that floats a docked Panel opens the window at the
+    /// suggested bounds, and the state file is written once with the
+    /// entry; the same call after a dock writes nothing and floats
+    /// the Panel at the suggestion again.
+    #[gpui::test]
+    fn a_panel_call_suggestion_places_the_first_open_and_is_written_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-place");
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-place",
+            &suggesting("{ x = 40, y = 48, width = 560, height = 320 }"),
+            &state,
+            cx,
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "the call floats review"
+        );
+        let mut visual = draw_float_probe(&shell, cx);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(40.), px(48.), px(560.), px(320.)),
+            "at the suggestion"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_some()),
+            "the entry is due to write"
+        );
+        pump_panels(&shell, cx);
+        assert_eq!(
+            written_file(&state).panels.get("review").copied(),
+            Some(ASKED),
+            "the file holds the suggestion"
+        );
+        let once = modified(&state);
+        pump_panels(&shell, cx);
+        assert_eq!(
+            modified(&state),
+            once,
+            "nothing pending after it: written once"
+        );
+
+        // Docked by the button, then the same call again.
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.dock_panel("review", cx)));
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "and floats it again"
+        );
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(40.), px(48.), px(560.), px(320.)),
+            "at the suggestion again: its entry stands"
+        );
+        pump_panels(&shell, cx);
+        assert_eq!(modified(&state), once, "and writes nothing");
+    }
+
+    /// A suggestion is clamped at paint, like every geometry, and the
+    /// file holds what the plugin asked.
+    #[gpui::test]
+    fn a_panel_call_suggestion_is_clamped_at_paint_and_the_file_holds_what_was_asked(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-clamp");
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-clamp",
+            &suggesting("{ x = -50, y = 48, width = 100, height = 320 }"),
+            &state,
+            cx,
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "the call floats review"
+        );
+        let mut visual = draw_float_probe(&shell, cx);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(0.), px(48.), px(240.), px(320.)),
+            "a place off the left edge paints at 0, a width under the minimum at 240"
+        );
+        pump_panels(&shell, cx);
+        assert_eq!(
+            written_file(&state).panels.get("review").copied(),
+            Some(crate::panels::PanelBounds {
+                x: -50.,
+                y: 48.,
+                w: 100.,
+                h: 320.
+            }),
+            "the file holds what was asked, unclamped"
+        );
+    }
+
+    /// A suggestion on a floating Panel raises it and moves nothing:
+    /// the window stays where it was and nothing is written.
+    #[gpui::test]
+    fn a_panel_call_suggestion_on_a_floating_panel_raises_it_and_moves_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-floating");
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-floating",
+            &suggesting("{ x = 40, y = 48, width = 560, height = 320 }"),
+            &state,
+            cx,
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pop_out("review", cx);
+                shell.pop_out("walk", cx);
+            });
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        let before = xywh(&mut visual, "panel-float-review");
+        assert_eq!(
+            before,
+            (px(504.), px(48.), px(480.), px(320.)),
+            "the cascade's place, `walk` in front"
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .floating
+                .floating()
+                .last()
+                .is_some_and(|front| front == "review")),
+            "raised to the front"
+        );
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            before,
+            "and never moves"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_none()),
+            "nothing to write"
+        );
+        assert!(!state.exists(), "and no file");
+    }
+
+    /// A suggestion loses to the file's entry: the window opens where
+    /// the file remembers and the file stands.
+    #[gpui::test]
+    fn a_panel_call_suggestion_loses_to_the_file_s_entry(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-filed");
+        let remembered = crate::panels::PanelBounds {
+            x: 100.,
+            y: 120.,
+            w: 400.,
+            h: 300.,
+        };
+        let mut file = crate::panels::PanelsFile::default();
+        file.panels.insert("review".to_owned(), remembered);
+        std::fs::write(&state, file.encode()).expect("the state file writes");
+        let before = modified(&state);
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-filed",
+            &suggesting("{ x = 40, y = 48, width = 560, height = 320 }"),
+            &state,
+            cx,
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "the call floats review"
+        );
+        let mut visual = draw_float_probe(&shell, cx);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(100.), px(120.), px(400.), px(300.)),
+            "the file's entry wins"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_none()),
+            "nothing to write"
+        );
+        pump_panels(&shell, cx);
+        assert_eq!(modified(&state), before, "and the file stands");
+    }
+
+    /// A suggestion loses to the user's drag: after a drag and a dock,
+    /// a call with a suggestion floats the Panel where the drag left
+    /// it.
+    #[gpui::test]
+    fn a_panel_call_suggestion_loses_to_the_user_s_drag(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-drag");
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-drag",
+            &suggesting("{ x = 40, y = 48, width = 560, height = 320 }"),
+            &state,
+            cx,
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
+        let mut visual = draw_float_probe(&shell, cx);
+        drag_window(
+            &mut visual,
+            "panel-float-review",
+            gpui::point(px(100.), px(10.)),
+            // 30 px right asks for x = 534; a 480-wide window in a
+            // 1000-wide drop-down stops at 520.
+            &[(30., 40.)],
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.dock_panel("review", cx)));
+        pump_panels(&shell, cx);
+        let after_the_drag = modified(&state);
+        assert_eq!(
+            written_file(&state).panels.get("review").copied(),
+            Some(crate::panels::PanelBounds {
+                x: 520.,
+                y: 88.,
+                w: 480.,
+                h: 320.
+            }),
+            "the drag's entry is the file's, the drag clamped at the window's edge"
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "the call floats review"
+        );
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(520.), px(88.), px(480.), px(320.)),
+            "where the drag left it, not at the suggestion"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_none()),
+            "the suggestion wrote nothing"
+        );
+        assert_eq!(modified(&state), after_the_drag, "and the file stands");
+    }
+
+    /// A suggestion on a reveal is dropped: the members flash where
+    /// they stand and no file is written.
+    #[gpui::test]
+    fn a_panel_call_suggestion_on_a_reveal_writes_no_file(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-reveal");
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-reveal",
+            "d.panels.open('review', { x = 40, y = 48, width = 560, height = 320 })",
+            &state,
+            cx,
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.reveal_flash.is_some()),
+            "the rail on, the call reveals"
+        );
+        assert!(!floats(cx, &shell, "review"), "and floats nothing");
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_none()),
+            "the suggestion wrote nothing"
+        );
+        assert!(!state.exists(), "and no file");
+    }
+
+    /// A malformed suggestion floats the Panel where the cascade puts
+    /// it and writes nothing.
+    #[gpui::test]
+    fn a_panel_call_suggestion_that_is_malformed_floats_at_the_cascade_and_writes_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("panel-suggestion-malformed");
+        let shell = shell_with_a_suggesting_caller(
+            "panel-suggestion-malformed",
+            &suggesting("{ x = 40 }"),
+            &state,
+            cx,
+        );
+        run_go(&shell, cx);
+        assert!(
+            drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+            "the call floats review"
+        );
+        let mut visual = draw_float_probe(&shell, cx);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-review"),
+            (px(504.), px(48.), px(480.), px(320.)),
+            "the cascade's first place"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_none()),
+            "nothing to write"
+        );
+        assert!(!state.exists(), "and no file");
+    }
+
+    /// A parked `float` carries its suggestion, and the report's float
+    /// opens at it.
+    #[gpui::test]
+    fn a_panel_call_parked_float_carries_its_suggestion(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (dir, root) = wake_plugins("panel-suggestion-parked");
+        std::fs::create_dir_all(root.join("caller")).expect("the plugin dir");
+        std::fs::write(
+            root.join("caller").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('float', function()\n\
+             d.panels.float('inbox', { x = 40, y = 48, width = 560, height = 320 })\n\
+             end)",
+        )
+        .expect("the fixture writes");
+        keep_scratch(dir);
+        let shell = shell_over_wake_plugins(&root, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "float".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| !shell.pending_summons.is_empty()),
+            "the float parks on the wake"
+        );
+        let parked: Vec<(String, Parked)> = cx.update(|cx| {
+            shell
+                .read(cx)
+                .pending_summons
+                .iter()
+                .map(|(id, parked)| (id.clone(), *parked))
+                .collect()
+        });
+        assert_eq!(
+            parked,
+            vec![(
+                "inbox".to_owned(),
+                Parked::Float(Some(dropterm::core::lua_host::PanelSuggestion {
+                    x: 40.,
+                    y: 48.,
+                    w: 560.,
+                    h: 320.
+                }))
+            )],
+            "parked with its kind and its suggestion"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.pending_summons.is_empty()),
+            "the report that follows the wake performs the parked float"
+        );
+        assert!(floats(cx, &shell, "inbox"), "floated");
+        let mut visual = draw_float_probe(&shell, cx);
+        assert_eq!(
+            xywh(&mut visual, "panel-float-inbox"),
+            (px(40.), px(48.), px(560.), px(320.)),
+            "the report's float opens at the suggestion"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).bands_due.is_some()),
+            "and the entry is due to write"
         );
     }
 }
