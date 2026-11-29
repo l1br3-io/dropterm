@@ -38,12 +38,13 @@ The id is the word a view seats under, and the user's controls address it. The p
 | `container` | The surface |
 |---|---|
 | `right-rail` | the right rail, the one container v1 had |
+| `left-rail` | the left rail, the right rail's twin behind its own gate |
 | `tab-strip` | the tab strip's band. The view's chips lay after the last tab row; at one tab the strip's own chrome is not shown, and the view stands alone |
 | a declared band's id, as `chips` | that band |
 
-Any other word costs one line and takes no seat: `panel_view 'x' rejected: the container 'nowhere' is not 'right-rail', 'tab-strip', or a band a manifest declares`. A missing or empty `title` is refused the same way.
+Any other word costs one line and takes no seat: `panel_view 'x' rejected: the container 'nowhere' is not 'right-rail', 'left-rail', 'tab-strip', or a band a manifest declares`. A missing or empty `title` is refused the same way.
 
-One id holds one seat across the three. Registering it again on another surface moves it, logged (`panel_view 'x' replaced (one live seat, moved from 'right-rail' to 'chips')`), and the new registration is the last of its band's views.
+One id holds one seat across the four. Registering it again on another surface moves it, logged (`panel_view 'x' replaced (one live seat, moved from 'right-rail' to 'chips')`), and the new registration is the last of its band's views.
 
 A band lays only while a view is seated in it, and then it keeps its height whether or not that view paints this round: the terminal never gains or loses rows because a chip came or went. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal. A taller band wraps its chips onto further rows.
 

@@ -3052,7 +3052,7 @@ end)";
     /// satisfy the check. The words from [`BANDS_PAGE_KEYS_FROM`] on
     /// are the bands page's (panel-bands); the rest are the
     /// typed-answers section's.
-    const DOCUMENTED_KEYS: [&str; 78] = [
+    const DOCUMENTED_KEYS: [&str; 79] = [
         // the answer table's words
         "kind",
         "spans",
@@ -3091,6 +3091,9 @@ end)";
         "panel_view",
         "container",
         "right-rail",
+        // the left rail's container word (left-rail), the second edge
+        // rail a view's `container` names
+        "left-rail",
         "rows",
         // the field row's words (panel-controls)
         "field",
@@ -3164,7 +3167,7 @@ end)";
     /// Where the bands page's words start in [`DOCUMENTED_KEYS`]: the
     /// words before it are documented in the typed-answers section,
     /// the words from it in the bands page, each in its own page.
-    const BANDS_PAGE_KEYS_FROM: usize = 57;
+    const BANDS_PAGE_KEYS_FROM: usize = 58;
 
     /// The typed-answers section of docs/plugins.md, split to its own
     /// H2 — a key named like prose elsewhere in the file cannot
