@@ -653,11 +653,12 @@ pub struct DropTermConfig {
     /// the page is owed, and a bound key satisfies the page without
     /// writing this flag.
     pub onboarding_dismissed: bool,
-    /// Whether `DropTerm` already asked about its GNOME Shell extension
-    /// (gnome-extension F9). Either button of the one-time ask sets
-    /// it, so the question is asked once per identity and never again.
-    /// It owns only the question: whether the extension is on is the
-    /// Shell's to say. Defaults to `false`.
+    /// Whether the setup wizard's GNOME extension page is settled
+    /// (onboarding-extension R4). Either of the page's two answers —
+    /// **Turn on** or **Skip** — sets it, so the page is asked once
+    /// per identity and never again at a cold start. It owns only the
+    /// question: whether the extension is on is the Shell's to say.
+    /// Defaults to `false`.
     pub gnome_extension_asked: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
