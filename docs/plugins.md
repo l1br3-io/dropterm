@@ -296,17 +296,19 @@ classes, id, and inline declarations compete by the CSS cascade, the
 glyph rides as an `icon` declaration:
 
 ```lua
-dropterm.status_segment('net', function(ctx)
-  return { kind = 'styled', spans = {
-    { text = ' 1.2 MB/s', class = 'net metric', id = 'rx',
-      style = { ['font-weight'] = 'bold', color = 'accent', icon = '↓' } },
+dropterm.panel_view('net', { container = 'chips', title = 'Net' }, function()
+  return { rows = {
+    { chip = 'net', spans = {
+      { text = ' 1.2 MB/s', class = 'net metric', id = 'rx',
+        style = { ['font-weight'] = 'bold', color = 'accent', icon = '↓' } },
+    } },
   } }
 end)
 ```
 
-The `icon` declaration's glyph is prepended like the band's builtin
-sigils (`{icon} {text}` - the band's ⎇ ⊞ ◉ shapes, not an icon
-font); a glyph works:
+The `icon` declaration's glyph is prepended like the chips band's
+builtin sigils (`{icon} {text}` - the chips band's ⎇ ⊞ ◉ shapes, not an
+icon font); a glyph works:
 
 ```lua
 { text = ' 1.2 MB/s', style = { color = 'green', icon = '↓' } }
@@ -319,14 +321,14 @@ The vocabulary is closed - every key it declares:
 | `kind` | the answer table | optional; when present it must be `'styled'` - anything else costs the answer its one log line |
 | `spans` | the answer table | the ordered span list; required for a styled answer, 16 spans at most |
 | `side` | the answer table | the side word - required for a text answer exactly as before; a styled answer may omit it and takes `left` |
-| `text` | inside each span | the span's text - the part the band renders |
+| `text` | inside each span | the span's text - the part the chips band renders |
 | `class` | inside each span | optional; space-separated class names, the rules' `.class` parts |
 | `id` | inside each span | optional; the span's `#id` |
 | `style` | inside each span | optional; the inline declarations table - one kebab-case property with one value, the engine's closed vocabulary (`color`, `background`, `font-weight`, `font-style`, `text-decoration`, `icon`) |
 | `color` | (removed) | was a span key; one `dropterm:` line and ignored - `style = { color = ... }` or a rule now |
 | `icon` | (removed) | was a span key; one `dropterm:` line and ignored - the `icon` declaration now |
 
-The `style` table's words resolve against the band's palette:
+The `style` table's words resolve against the chips band's palette:
 `accent` (the scheme's BrightBlue), `attention` (the scheme's red),
 `fg` (the pane's foreground), `bg` (the worn scheme's background),
 and the ANSI words - `black`,
@@ -335,9 +337,10 @@ their `bright_black`, `bright_red`, `bright_green`,
 `bright_yellow`, `bright_blue`, `bright_magenta`, `bright_cyan`,
 `bright_white` forms. An unknown word costs one `dropterm:` log line
 and renders unstyled (the span still paints its text, in the row's
-own color); a `#rrggbb` literal paints directly. The right side's
-dim styling is the host builtin layer's `band.right` rule now - a
-plugin overriding `color` there replaces it by ordinary cascade.
+own color); a `#rrggbb` literal paints directly. The chips band's
+builtin looks are the host's own rules in the same layer
+([styling a chip](bands.md#styling-a-chip)) - a plugin overriding
+`color` there replaces one by ordinary cascade.
 A plain-string answer renders exactly as it always did.
 
 The evolution rule, stated plainly: the keyset grows additive-only -
@@ -348,8 +351,8 @@ and the slot keeps its prior - never a raise into the terminal.
 Interactive slots report back over the bus under one event name,
 `slot-event`, with one payload shape - four keys, no others:
 `surface`, `slot`, `element_id`, `kind`. The dialog surface, the
-band's [progress chip](#progress), and the panel views produce them
-today. The shape is pinned by test on
+chips band's [progress chip](#progress), and the panel views produce
+them today. The shape is pinned by test on
 both sides. A dialog's answer can carry two more keys, `request_id`
 and `value`, and only when it has them - [the input and pick
 kinds](#input-and-pick-kinds) below; a panel field's two events carry
@@ -491,15 +494,17 @@ prompt you trust, and nothing marks it as the plugin's.
 
 ## Panel views
 
-`dropterm.panel_view(view_id, config, handler)` docks a view into
-the host-owned right rail - `panel_view` is the registration verb,
-the `panel_rail_enabled` config key's container the target, the
-`container` word naming it (`right-rail`, v1's one declared rail -
-[the panel containers' page](panel-containers.md) covers the shell
-side). The host asks:
-opening the rail (and the standing cadence - the segments' interval,
-plus a script's status-refresh pull) runs every registered view's
-handler once, batched in one interpreter trip, and the answer paints
+`dropterm.panel_view(view_id, config, handler)` docks a view into a
+panel container - `panel_view` is the registration verb and the
+`container` word names the target: `right-rail`, v1's one declared
+rail and the `panel_rail_enabled` config key's container;
+`tab-strip`, the tab strip's band; or the id of a band a manifest
+declares ([the panel containers' page](panel-containers.md) covers the
+shell side, and [bands](bands.md) the bands). The host asks every
+registered view in one batched interpreter trip: at each show of the
+drop-down, at the standing cadence while it is shown (the
+once-a-second interval, plus a script's status-refresh pull), and
+whenever the set of registered views changes. The answer paints
 as the view's titled section. One seat per view id: a replacement
 takes it, logged. An interpreter reload clears the seats; the rail
 keeps its last painted content across the gap (the stale-degrade
@@ -626,14 +631,16 @@ One style word restyles every field: `panel-input`
 ([styling](styling.md)), its `color` for the typed text (the hint
 keeps the theme's color).
 
-### Status segments and tab titles
+### Bands, chips, and tabs
 
-`dropterm.status_segment` renders in the band - [their own
-page](status-segments.md) covers the handler contract, the ctx table,
-the refresh triggers, and the ordering key. `dropterm.tab_title`
-derives the strip's names in `script` mode - [their own
-page](tab-titles.md) covers the provider contract, the ask gating, and
-the stale ladder.
+A view seated in a band lays chips, and a plugin can declare its own
+band, act on the tabs with `dropterm.tabs`, and decorate them with
+`dropterm.tab_chips` - [the bands page](bands.md) covers the manifest
+key, the chip's keys and its click, the ctx a band view receives, and
+when it is asked. `dropterm.status_segment` is retired: a chip
+replaces it. `dropterm.tab_title` names a tab whenever a provider is
+registered - [their own page](tab-titles.md) covers the provider
+contract, the ask gating, and the stale ladder.
 
 ### Commands and send_text
 
@@ -843,10 +850,9 @@ and write your files, and this is one of them.
 ## Progress
 
 A plugin running a long job across dispatches can show it in the
-[status band](status-bar.md) and offer a way to stop it.
-`dropterm.progress` is one seat: while an item is open, the band's
-right cluster carries a chip for it - `◐ Deploying 30%` with a total,
-`◐ Deploying …` without one.
+[chips band](bands.md) and offer a way to stop it. `dropterm.progress`
+is one seat: while an item is open, the chip leads the chips band -
+`◐ Deploying 30%` with a total, `◐ Deploying …` without one.
 
 ```lua
 local dropterm = require('dropterm')
@@ -910,9 +916,9 @@ item, and the reloaded script starts with an empty seat. Each call is
 its own dispatch: the host holds the item between them, so nothing has
 to keep running.
 
-`status_bar_show_script_progress` (default on) hides the chip. The
-plugin's item still stands while the key is off, so turning it back on
-shows whatever still stands.
+No key hides the chip: `Ctrl+Shift+B` hides and shows the whole
+chips band, and the plugin's item stands meanwhile, so showing it
+again shows whatever still stands.
 
 ## Timeouts and reloads
 
