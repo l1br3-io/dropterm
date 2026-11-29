@@ -819,9 +819,10 @@ impl gpui::RenderOnce for BandFrame {
 /// The styled runs' palette (styled-status-slot, style-engine SE2):
 /// the script-facing color words a chip's class resolves through. The
 /// scheme's ANSI words; `accent`, which rides the scheme's
-/// `BrightBlue` (`theme_gen`'s own accent mapping); `fg`, the
-/// pane-derived foreground an unstyled run paints with; and `bg`, the
-/// worn scheme's background (the one addition chrome rules need).
+/// `BrightBlue` (`theme_gen`'s own accent mapping); `attention`, the
+/// scheme's red by the strip's luminance; `fg`, the pane-derived
+/// foreground an unstyled run paints with; and `bg`, the worn scheme's
+/// background (the one addition chrome rules need).
 /// One source, built once per render at the band's composition site;
 /// resolution never invents a second theme path.
 pub(crate) struct ScriptPalette {
@@ -829,6 +830,9 @@ pub(crate) struct ScriptPalette {
     pub fg: gpui::Hsla,
     /// The worn scheme's background, the `bg` token's color.
     pub bg: gpui::Hsla,
+    /// The `attention` token: the scheme's red, picked by the
+    /// background's luminance ([`attention_color`]).
+    attention: gpui::Hsla,
     black: gpui::Hsla,
     red: gpui::Hsla,
     green: gpui::Hsla,
@@ -862,12 +866,14 @@ impl ScriptPalette {
             Black, Blue, BrightBlack, BrightBlue, BrightCyan, BrightGreen, BrightMagenta,
             BrightRed, BrightWhite, BrightYellow, Cyan, Green, Magenta, Red, White, Yellow,
         };
-        let pick = |named: alacritty_terminal::vte::ansi::NamedColor| {
-            colors[named].map_or(fg, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b))
+        let scheme = |named: alacritty_terminal::vte::ansi::NamedColor| {
+            colors[named].map(|rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b))
         };
+        let pick = |named: alacritty_terminal::vte::ansi::NamedColor| scheme(named).unwrap_or(fg);
         Self {
             fg,
             bg,
+            attention: attention_color(scheme(Red), scheme(BrightRed), fg, bg),
             black: pick(Black),
             red: pick(Red),
             green: pick(Green),
@@ -892,6 +898,7 @@ impl ScriptPalette {
     pub fn color(&self, token: &str) -> Option<gpui::Hsla> {
         let color = match token {
             "accent" | "bright_blue" => self.bright_blue,
+            "attention" => self.attention,
             "bg" => self.bg,
             "fg" => self.fg,
             "black" => self.black,
@@ -1712,8 +1719,9 @@ mod tests {
 
     /// The palette's known words: its docs pin's list. Additive: a
     /// word joins `color`, this list, and the docs row together.
-    const SLOT_TOKENS: [&str; 19] = [
+    const SLOT_TOKENS: [&str; 20] = [
         "accent",
+        "attention",
         "bg",
         "fg",
         "black",
@@ -1733,6 +1741,46 @@ mod tests {
         "bright_cyan",
         "bright_white",
     ];
+
+    /// The `attention` token (panel-bands decision 31): the scheme's
+    /// red through the strip's luminance flip, the rule
+    /// `attention_color` states. A dark strip takes the bright red, a
+    /// light one the plain, and a scheme with no red degrades to the
+    /// pane foreground.
+    #[test]
+    fn the_palette_answers_the_attention_token_by_the_strip_s_luminance() {
+        use alacritty_terminal::term::color::Colors;
+        use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
+        let mut colors = Colors::default();
+        colors[NamedColor::Red] = Some(Rgb {
+            r: 200,
+            g: 40,
+            b: 40,
+        });
+        colors[NamedColor::BrightRed] = Some(Rgb {
+            r: 255,
+            g: 90,
+            b: 90,
+        });
+        let fg = tab_bar::hsla(245, 245, 245);
+        let dark = tab_bar::hsla(10, 10, 10);
+        let light = tab_bar::hsla(240, 240, 240);
+        assert_eq!(
+            ScriptPalette::resolve(&colors, fg, dark).color("attention"),
+            Some(tab_bar::hsla(255, 90, 90)),
+            "a dark strip wears the bright red"
+        );
+        assert_eq!(
+            ScriptPalette::resolve(&colors, fg, light).color("attention"),
+            Some(tab_bar::hsla(200, 40, 40)),
+            "a light strip wears the plain red"
+        );
+        assert_eq!(
+            ScriptPalette::resolve(&Colors::default(), fg, dark).color("attention"),
+            Some(fg),
+            "a scheme with no red degrades to the pane foreground"
+        );
+    }
 
     /// The palette's own docs pin (the `every_..._is_documented`
     /// pattern, styled-status-slot ST3): every color word the palette

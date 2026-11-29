@@ -905,7 +905,6 @@ mod tests {
             "appearance",
             "window",
             "tabs",
-            "status-bar",
             "dropdown",
             "terminal",
             "advanced",
@@ -914,8 +913,9 @@ mod tests {
             "plugins",
         ];
         let mut nodes = vec![
-            ("band", vec!["left"], None),
-            ("band", vec!["right"], None),
+            ("chip", vec![], None),
+            ("chip", vec!["attention"], None),
+            ("chip", vec!["scrolled"], None),
             ("tabstrip", vec![], None),
             ("tab", vec![], None),
             ("tab", vec!["active"], None),
@@ -1006,19 +1006,18 @@ mod tests {
 
     /// The styling page's element+class words: the addressable
     /// tree's names, the pin's second half.
-    const DOCUMENTED_TREE_WORDS: [&str; 33] = [
-        "band",
-        "band.left",
-        "band.right",
+    const DOCUMENTED_TREE_WORDS: [&str; 32] = [
         "tabstrip",
         "tab",
         "tab.active",
+        "chip",
+        "chip.attention",
+        "chip.scrolled",
         "settings",
         "settings-page",
         "appearance",
         "window",
         "tabs",
-        "status-bar",
         "side-panel",
         "dropdown",
         "terminal",
