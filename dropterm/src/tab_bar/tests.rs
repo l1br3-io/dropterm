@@ -1,21 +1,7 @@
 use super::*;
 use std::path::Path;
 
-use dropterm::core::config::{Edge, TabTitleMode};
-
-#[test]
-fn auto_places_the_strip_opposite_the_anchor_and_pins_override() {
-    // Auto: opposite the anchored edge — a top-anchored drawer
-    // carries the strip at its bottom, a bottom-anchored one at
-    // its top.
-    assert!(bar_at_bottom(Edge::Top, TabPosition::Auto));
-    assert!(!bar_at_bottom(Edge::Bottom, TabPosition::Auto));
-    // Top/Bottom pin regardless of anchor.
-    assert!(!bar_at_bottom(Edge::Top, TabPosition::Top));
-    assert!(!bar_at_bottom(Edge::Bottom, TabPosition::Top));
-    assert!(bar_at_bottom(Edge::Top, TabPosition::Bottom));
-    assert!(bar_at_bottom(Edge::Bottom, TabPosition::Bottom));
-}
+use dropterm::core::config::TabTitleMode;
 
 #[test]
 fn every_icon_glyph_paints_at_least_24_square() {
@@ -29,27 +15,6 @@ fn every_icon_glyph_paints_at_least_24_square() {
         assert!(GLYPH_FONT_SIZE >= 24.0);
         assert!(GLYPH_SIZE >= GLYPH_FONT_SIZE);
     }
-}
-
-#[test]
-fn tab_rows_render_from_two_tabs_on() {
-    // The default minimum (kitty's `tab_bar_min_tabs` default of 2):
-    // the lone tab's row stays hidden, rows render from two on.
-    assert!(!shows_tab_buttons(1, 2));
-    assert!(shows_tab_buttons(2, 2));
-    assert!(shows_tab_buttons(7, 2));
-}
-
-#[test]
-fn the_row_floor_is_the_configured_minimum() {
-    // kitty's knob at both of its interesting values: `1` keeps the
-    // single tab's row on (the strip never fully hides either way —
-    // the corner affordances render regardless), and a higher
-    // minimum holds rows back until that many tabs exist.
-    assert!(shows_tab_buttons(1, 1));
-    assert!(shows_tab_buttons(2, 1));
-    assert!(!shows_tab_buttons(2, 3));
-    assert!(shows_tab_buttons(3, 3));
 }
 
 #[test]
@@ -1035,4 +1000,150 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
     let (_, styles) = resolve_strip_styles(&engine.borrow(), &palette, &rows);
     assert_eq!(styles[0].color, Some(hsla(200, 40, 40)));
     assert_eq!(styles[1].color, Some(hsla(40, 200, 40)));
+}
+
+// --- the strip band's section (panel-bands, PB12) ---
+
+/// The section mounted as a window root: `tabs` rows, and `docked`
+/// chips standing in for the ones the shell builds.
+struct SectionHost {
+    tabs: usize,
+    docked: usize,
+    strip: gpui::Hsla,
+    fg: gpui::Hsla,
+}
+
+impl gpui::Render for SectionHost {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let rows = (0..self.tabs)
+            .map(|k| RowVm {
+                id: TabId(u32::try_from(k).expect("a test tab") + 1),
+                label: format!("tab {k}"),
+                is_active: k == 0,
+                is_pinned: false,
+                attention: Attention::None,
+            })
+            .collect();
+        let docked = (0..self.docked)
+            .map(|k| {
+                gpui::div()
+                    .size(gpui::px(24.))
+                    .debug_selector(move || format!("docked-{k}"))
+                    .into_any_element()
+            })
+            .collect();
+        TabBarView::new(rows, self.strip, self.fg).docked(docked)
+    }
+}
+
+/// The section painted in one frame, in an 800 px window.
+fn open_section(
+    cx: &mut gpui::TestAppContext,
+    tabs: usize,
+    docked: usize,
+) -> gpui::VisualTestContext {
+    let (strip, fg) = strip_pair(None);
+    let host = cx.update(|cx| {
+        cx.new(|_| SectionHost {
+            tabs,
+            docked,
+            strip,
+            fg,
+        })
+    });
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(gpui::px(800.), gpui::px(80.)),
+                })),
+                ..Default::default()
+            },
+            |_window, _cx| host.clone(),
+        )
+        .expect("the window opens")
+    });
+    gpui::VisualTestContext::from_window(window.into(), cx)
+}
+
+/// A painted selector's right edge.
+fn right_of(visual: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Pixels {
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} painted"));
+    bounds.origin.x + bounds.size.width
+}
+
+/// A painted selector's left edge.
+fn left_of(visual: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Pixels {
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} painted"));
+    bounds.origin.x
+}
+
+/// Whether `selector` painted in the frame.
+fn paints(visual: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+    visual.debug_bounds(selector).is_some()
+}
+
+/// From two tabs the section shows its own chrome (panel-bands ruling
+/// 23): every tab row, the `+`, and the gear.
+#[gpui::test]
+fn the_section_shows_its_rows_and_corner_buttons_from_two_tabs(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut visual = open_section(cx, 2, 0);
+    assert!(paints(&mut visual, "strip-section"), "the section lays");
+    assert!(paints(&mut visual, "tab-row-1"), "the first tab's row");
+    assert!(paints(&mut visual, "tab-row-2"), "the second tab's row");
+    assert!(paints(&mut visual, "strip-plus"), "the `+`");
+    assert!(paints(&mut visual, "strip-gear"), "the gear");
+}
+
+/// At one tab the section lays no row and no corner button (panel-
+/// bands ruling 23), and a docked view stands alone in it.
+#[gpui::test]
+fn at_one_tab_the_section_lays_no_row_and_no_corner_button(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut visual = open_section(cx, 1, 0);
+    assert!(paints(&mut visual, "strip-section"), "the section lays");
+    for selector in ["tab-row-1", "strip-plus", "strip-gear"] {
+        assert!(
+            !paints(&mut visual, selector),
+            "{selector} lays nothing at one tab"
+        );
+    }
+    let mut visual = open_section(cx, 1, 1);
+    assert!(
+        paints(&mut visual, "docked-0"),
+        "a docked view stands in the section"
+    );
+    for selector in ["tab-row-1", "strip-plus", "strip-gear"] {
+        assert!(
+            !paints(&mut visual, selector),
+            "{selector} still lays nothing beside it"
+        );
+    }
+}
+
+/// A docked view lays after the last tab row and before the `+`
+/// (panel-bands decision 14), left to right with its fellows.
+#[gpui::test]
+fn a_docked_view_lays_after_the_last_tab_row_and_before_the_plus(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut visual = open_section(cx, 2, 2);
+    let last_row = right_of(&mut visual, "tab-row-2");
+    let first_chip = left_of(&mut visual, "docked-0");
+    let last_chip = right_of(&mut visual, "docked-1");
+    let plus = left_of(&mut visual, "strip-plus");
+    let gear = left_of(&mut visual, "strip-gear");
+    assert!(
+        last_row <= first_chip && first_chip < last_chip && last_chip <= plus && plus < gear,
+        "rows, then the docked chips, then the `+`, then the gear: {last_row} {first_chip} {last_chip} {plus} {gear}"
+    );
 }

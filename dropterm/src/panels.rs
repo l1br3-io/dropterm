@@ -170,7 +170,7 @@ impl EdgeRail {
 
 // --- the bands: the model and the state file (panel-bands spec) ---
 
-use dropterm::core::plugins_manifest::{DeclaredBand, DeclaredEdge, ScannedPlugin};
+use dropterm::core::plugins_manifest::{DeclaredBand, DeclaredEdge, SHELL_BAND_ID, ScannedPlugin};
 use serde::{Deserialize, Serialize};
 
 /// A band's height when nothing remembers another (panel-bands
@@ -216,6 +216,10 @@ pub struct BandContainer {
     pub edge: DeclaredEdge,
     pub height_px: u32,
     pub hidden: bool,
+    /// Whether a session moved the edge. A rescan keeps a moved edge
+    /// over the file's memory and the author's declaration; an edge
+    /// nobody moved takes the file's, else the author's.
+    edge_moved: bool,
 }
 
 impl BandContainer {
@@ -227,6 +231,38 @@ impl BandContainer {
             edge: declared.edge,
             height_px: DEFAULT_BAND_HEIGHT,
             hidden: false,
+            edge_moved: false,
+        }
+    }
+
+    /// The shell's own band, the strip (panel-bands decision 2): the
+    /// reserved id, the free edge, and its own default height.
+    pub(crate) fn strip() -> Self {
+        Self {
+            id: SHELL_BAND_ID.to_owned(),
+            edge: DeclaredEdge::Free,
+            height_px: STRIP_BAND_HEIGHT,
+            hidden: false,
+            edge_moved: false,
+        }
+    }
+
+    /// The band's height when nothing remembers another: the strip's
+    /// own, every other band's default.
+    fn default_height(&self) -> u32 {
+        if self.id == SHELL_BAND_ID {
+            STRIP_BAND_HEIGHT
+        } else {
+            DEFAULT_BAND_HEIGHT
+        }
+    }
+
+    /// What `panels.ron` remembers for the band, as it stands.
+    fn state(&self) -> BandState {
+        BandState {
+            edge: self.edge,
+            hidden: self.hidden,
+            height_px: self.height_px,
         }
     }
 
@@ -243,6 +279,7 @@ impl BandContainer {
             BandEdge::Top => DeclaredEdge::Top,
             BandEdge::Bottom => DeclaredEdge::Bottom,
         };
+        self.edge_moved = true;
     }
 
     /// Hide the band: it lays nothing and costs no height, its seat
@@ -359,23 +396,64 @@ impl BandSet {
         set
     }
 
-    /// A scan's declarations. The scan is in plugin id order, so the
-    /// lowest plugin's declaration of a shared id stands, at no line.
-    /// A band's state is what the file remembers for it, else its
-    /// declaration: a hide, a move, or a resize outlives a plugin's
-    /// reload because it is remembered, and a declaration the author
-    /// changed reaches a band the user never touched.
+    /// A scan's declarations, the strip band's own first. The scan is
+    /// in plugin id order, so the lowest plugin's declaration of a
+    /// shared id stands, at no line. A band the set already holds
+    /// keeps what the session made of it (panel-bands ruling 5): a
+    /// hide or a resize is the user's, and the edge is the user's when
+    /// a session moved it. An edge nobody moved takes what the file
+    /// remembers, else the declaration, so a declaration the author
+    /// changed reaches a band nobody touched. A band the scan no
+    /// longer declares has its state banked when the user shaped it:
+    /// it comes back as it was left, and goes back to the file
+    /// meanwhile.
     pub fn redeclare(&mut self, scan: &[ScannedPlugin]) {
+        let live = std::mem::take(&mut self.bands);
+        let declared = |id: &str| {
+            scan.iter()
+                .flat_map(|plugin| &plugin.bands)
+                .find(|band| band.id == id)
+        };
         let mut bands: Vec<BandContainer> = Vec::new();
-        for declared in scan.iter().flat_map(|plugin| &plugin.bands) {
-            if bands.iter().any(|band| band.id == declared.id) {
+        for id in std::iter::once(SHELL_BAND_ID).chain(
+            scan.iter()
+                .flat_map(|plugin| &plugin.bands)
+                .map(|band| band.id.as_str()),
+        ) {
+            if bands.iter().any(|band| band.id == id) {
                 continue;
             }
-            let mut band = BandContainer::of(declared);
-            if let Some(state) = self.remembered.get(&declared.id).copied() {
-                band.remember(state);
+            let remembered = self.remembered.get(id).copied();
+            let Some(live_band) = live.iter().find(|band| band.id == id) else {
+                let mut band = if id == SHELL_BAND_ID {
+                    BandContainer::strip()
+                } else {
+                    BandContainer::of(declared(id).expect("a scanned band is declared"))
+                };
+                if let Some(state) = remembered {
+                    band.remember(state);
+                }
+                bands.push(band);
+                continue;
+            };
+            let mut band = live_band.clone();
+            if !band.edge_moved {
+                band.edge = remembered.map_or_else(
+                    || declared(id).map_or(DeclaredEdge::Free, |band| band.edge),
+                    |state| state.edge,
+                );
             }
             bands.push(band);
+        }
+        for band in &live {
+            let withdrawn = !bands.iter().any(|standing| standing.id == band.id);
+            let shaped = band.edge_moved
+                || band.hidden
+                || band.height_px != band.default_height()
+                || self.remembered.contains_key(&band.id);
+            if withdrawn && shaped {
+                self.remembered.insert(band.id.clone(), band.state());
+            }
         }
         self.bands = bands;
     }
@@ -421,16 +499,11 @@ impl BandSet {
     /// declares, kept for the scan that declares them again.
     pub fn to_file(&self) -> PanelsFile {
         let mut bands = self.remembered.clone();
-        bands.extend(self.bands.iter().map(|band| {
-            (
-                band.id.clone(),
-                BandState {
-                    edge: band.edge,
-                    hidden: band.hidden,
-                    height_px: band.height_px,
-                },
-            )
-        }));
+        bands.extend(
+            self.bands
+                .iter()
+                .map(|band| (band.id.clone(), band.state())),
+        );
         PanelsFile {
             version: PANELS_VERSION,
             bands,
@@ -438,16 +511,31 @@ impl BandSet {
     }
 }
 
+/// The strip band's height in px when nothing remembers another
+/// (panel-bands decision 20): the height the fixed tab strip had,
+/// carried over as the band's default.
+pub const STRIP_BAND_HEIGHT: u32 = 32;
+
+/// The tabs a strip band needs before it shows its own chrome
+/// (panel-bands ruling 23): its rows, the `+`, and the gear.
+pub const STRIP_CHROME_FROM_TABS: usize = 2;
+
+/// The strip band's existence rule (panel-bands decision 2): two
+/// tabs, or one docked view. At one tab and no view it lays nothing.
+pub fn strip_stands(tab_count: usize, docked_views: usize) -> bool {
+    strip_shows_chrome(tab_count) || docked_views > 0
+}
+
+/// Whether the strip band shows its own chrome, its rows, the `+`,
+/// and the gear (panel-bands ruling 23): from two tabs on, so at one
+/// tab a docked view stands alone.
+pub fn strip_shows_chrome(tab_count: usize) -> bool {
+    tab_count >= STRIP_CHROME_FROM_TABS
+}
+
 /// One row of a column edge (panel-bands decision 4): the strip band,
 /// or a band by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the column composes its rows from the strip band's task"
-    )
-)]
 pub enum ColumnRow {
     Strip,
     Band(String),
@@ -456,45 +544,34 @@ pub enum ColumnRow {
 /// The column's two edge groups (panel-bands decision 4), each top to
 /// bottom: the bottom group under the pane, the top group above it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the column composes its rows from the strip band's task"
-    )
-)]
 pub struct ColumnRows {
     pub top: Vec<ColumnRow>,
     pub bottom: Vec<ColumnRow>,
 }
 
 /// The column's rows per edge (panel-bands decision 4) over the bands
-/// that stand, with the strip band's own edge: the strip is home, and
-/// the first declared band lays nearest it. At the bottom edge the
-/// strip leads and the bands follow in declaration order; at the top
-/// edge the bands reverse and the strip closes the group.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the column composes its rows from the strip band's task"
-    )
-)]
-pub fn column_rows(standing: &[(&BandContainer, BandEdge)], strip_edge: BandEdge) -> ColumnRows {
+/// that stand. The strip band, when it stands, is the strip row: it
+/// is home at its own edge, nearest the pane, and the first declared
+/// band lays nearest it. A strip band that does not stand (one tab
+/// and no docked view, or hidden) lays no strip row, and the other
+/// bands keep their slots.
+pub fn column_rows(standing: &[(&BandContainer, BandEdge)]) -> ColumnRows {
     let (mut top, mut bottom): (Vec<ColumnRow>, Vec<ColumnRow>) = (Vec::new(), Vec::new());
     for (band, edge) in standing {
+        let row = if band.id == SHELL_BAND_ID {
+            ColumnRow::Strip
+        } else {
+            ColumnRow::Band(band.id.clone())
+        };
         match edge {
-            BandEdge::Bottom => bottom.push(ColumnRow::Band(band.id.clone())),
-            BandEdge::Top => top.push(ColumnRow::Band(band.id.clone())),
+            BandEdge::Bottom => bottom.push(row),
+            BandEdge::Top => top.push(row),
         }
     }
-    // At the top edge the bands reverse: the first declared lays
-    // nearest the pane, and so nearest the strip when it stands below.
+    // At the top edge the rows reverse, so the band first declared
+    // lays nearest the pane, and so nearest the strip when it stands
+    // above: the strip closes its edge.
     top.reverse();
-    match strip_edge {
-        BandEdge::Bottom => bottom.insert(0, ColumnRow::Strip),
-        BandEdge::Top => top.push(ColumnRow::Strip),
-    }
     ColumnRows { top, bottom }
 }
 
@@ -656,7 +733,9 @@ pub fn fit_chips_leading<T>(
 mod tests {
     use super::*;
     use dropterm::core::config::Edge;
-    use dropterm::core::plugins_manifest::{Activation, DeclaredBand, DeclaredEdge, ScannedPlugin};
+    use dropterm::core::plugins_manifest::{
+        Activation, DeclaredBand, DeclaredEdge, SHELL_BAND_ID, ScannedPlugin,
+    };
 
     /// The overlay's open→close round trip: the claim comes back,
     /// the armed pair dies with the close (the images panel's own
@@ -760,13 +839,14 @@ mod tests {
         }
     }
 
-    /// The standing bands as `(id, edge, height)`.
+    /// The scan's standing bands as `(id, edge, height)`. The strip
+    /// band, the set's own, is left out: it has its own pins.
     fn standing(
         set: &BandSet,
         anchor: Edge,
         seated: impl Fn(&str) -> bool,
     ) -> Vec<(String, BandEdge, u32)> {
-        set.standing(anchor, seated)
+        set.standing(anchor, |id| id != SHELL_BAND_ID && seated(id))
             .into_iter()
             .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
             .collect()
@@ -787,7 +867,7 @@ mod tests {
             ),
         ]);
         let ids: Vec<(&str, DeclaredEdge)> = set
-            .standing(Edge::Top, |_| true)
+            .standing(Edge::Top, |id| id != SHELL_BAND_ID)
             .into_iter()
             .map(|(band, _)| (band.id.as_str(), band.edge))
             .collect();
@@ -806,7 +886,7 @@ mod tests {
     fn a_declared_band_with_no_entry_reads_its_defaults() {
         let mut set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
         set.remember(PanelsFile::default());
-        let (band, _) = set.standing(Edge::Top, |_| true)[0];
+        let (band, _) = set.standing(Edge::Top, |id| id != SHELL_BAND_ID)[0];
         assert_eq!(band.edge, DeclaredEdge::Free);
         assert!(!band.hidden);
         assert_eq!(band.height_px, DEFAULT_BAND_HEIGHT);
@@ -930,6 +1010,7 @@ mod tests {
             edge: DeclaredEdge::Free,
             height_px: DEFAULT_BAND_HEIGHT,
             hidden: true,
+            edge_moved: false,
         });
         assert!(!band.is_open(), "a hidden band lays nothing");
         assert!(band.armed().is_none(), "a band has no delete seat");
@@ -1055,9 +1136,9 @@ mod tests {
         );
         // Through the set: a hidden band stands on neither edge.
         let mut set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
-        assert_eq!(set.standing(Edge::Top, |_| true).len(), 1);
+        assert_eq!(standing(&set, Edge::Top, |_| true).len(), 1);
         set.get_mut("chips").expect("the band").hide();
-        assert!(set.standing(Edge::Top, |_| true).is_empty());
+        assert!(standing(&set, Edge::Top, |_| true).is_empty());
         assert!(set.get_mut("nowhere").is_none());
     }
 
@@ -1081,9 +1162,10 @@ mod tests {
                     ("build".to_owned(), state(DeclaredEdge::Top, false, 28)),
                     ("chips".to_owned(), state(DeclaredEdge::Free, true, 56)),
                     ("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99)),
+                    ("tab-strip".to_owned(), state(DeclaredEdge::Free, false, 32)),
                 ]),
             },
-            "each band as it stands, and the entry nothing declares, for the next launch"
+            "each band as it stands, the strip included, and the entry nothing declares, for the next launch"
         );
     }
 
@@ -1099,7 +1181,7 @@ mod tests {
         )]);
         // A top-anchored drawer: the free edge is the bottom, where
         // the strip stands.
-        let rows = column_rows(&set.standing(Edge::Top, |_| true), BandEdge::Bottom);
+        let rows = column_rows(&set.standing(Edge::Top, |_| true));
         assert_eq!(
             named(&rows.bottom),
             [("strip", ""), ("band", "chips"), ("band", "logs")],
@@ -1115,12 +1197,12 @@ mod tests {
         set.get_mut("logs")
             .expect("the band")
             .move_to(BandEdge::Top);
-        let rows = column_rows(&set.standing(Edge::Top, |_| true), BandEdge::Bottom);
+        let rows = column_rows(&set.standing(Edge::Top, |_| true));
         assert_eq!(named(&rows.top), [("band", "logs"), ("band", "build")]);
         // A bottom-anchored drawer: the free edge is the top, so the
         // free bands follow the anchor there, and the strip closes the
         // group.
-        let rows = column_rows(&set.standing(Edge::Bottom, |_| true), BandEdge::Top);
+        let rows = column_rows(&set.standing(Edge::Bottom, |_| true));
         assert_eq!(
             named(&rows.top),
             [
@@ -1134,11 +1216,193 @@ mod tests {
         assert!(rows.bottom.is_empty(), "the free bands followed the anchor");
         // A hidden band stands in no group.
         set.get_mut("logs").expect("the band").hide();
-        let rows = column_rows(&set.standing(Edge::Bottom, |_| true), BandEdge::Top);
+        let rows = column_rows(&set.standing(Edge::Bottom, |_| true));
         assert_eq!(
             named(&rows.top),
             [("band", "build"), ("band", "chips"), ("strip", "")]
         );
+    }
+
+    // --- the strip band joins the set (panel-bands, PB12) ---
+
+    /// The strip band's id and `(edge, hidden, height)` as the set
+    /// holds it.
+    fn strip_of(set: &BandSet) -> (String, DeclaredEdge, bool, u32) {
+        let mut set = set.clone();
+        let strip = set.get_mut(SHELL_BAND_ID).expect("the strip band");
+        (strip.id.clone(), strip.edge, strip.hidden, strip.height_px)
+    }
+
+    /// One band's state as the set holds it: `(edge, hidden,
+    /// height)`.
+    fn state_of(set: &BandSet, id: &str) -> (DeclaredEdge, bool, u32) {
+        let mut set = set.clone();
+        let band = set.get_mut(id).unwrap_or_else(|| panic!("the band `{id}`"));
+        (band.edge, band.hidden, band.height_px)
+    }
+
+    /// The strip band is the set's own instance (panel-bands decision
+    /// 2): first in declaration order, whatever the scan declares,
+    /// at the free edge and the strip's own height, and shaped by the
+    /// file's entry like any band.
+    #[test]
+    fn the_strip_band_is_the_sets_own_instance_first_in_order() {
+        let empty = BandSet::declared(&[]);
+        assert_eq!(
+            strip_of(&empty),
+            ("tab-strip".to_owned(), DeclaredEdge::Free, false, 32)
+        );
+        let set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
+        let ids: Vec<String> = set.ids().map(str::to_owned).collect();
+        assert_eq!(
+            ids,
+            ["tab-strip", "chips"],
+            "the strip leads the scan's bands"
+        );
+        assert_eq!(
+            STRIP_BAND_HEIGHT, 32,
+            "the fixed strip's height, carried as the band's default"
+        );
+        // The file's entry shapes it like any band's.
+        let mut set = BandSet::declared(&[]);
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([("tab-strip".to_owned(), state(DeclaredEdge::Top, true, 48))]),
+        });
+        assert_eq!(state_of(&set, SHELL_BAND_ID), (DeclaredEdge::Top, true, 48));
+    }
+
+    /// A rescan keeps what the session changed (panel-bands ruling 5:
+    /// a hide, a move, and a resize outlive a plugin's reload). A
+    /// hide or a resize is always the user's. The edge is the user's
+    /// when a session moved it; else the file's, when it remembers
+    /// one; else the author's, so a declaration the author changed
+    /// reaches a band nobody touched. A band the scan withdraws has
+    /// its state banked: it comes back as it was left, and goes back
+    /// to the file meanwhile.
+    #[test]
+    fn a_rescan_keeps_the_live_state_and_banks_a_withdrawn_bands() {
+        let scan = |ids: &[(&str, DeclaredEdge)]| vec![banded("p", ids)];
+        let mut set = BandSet::declared(&scan(&[
+            ("build", DeclaredEdge::Free),
+            ("gone", DeclaredEdge::Free),
+            ("fresh", DeclaredEdge::Free),
+        ]));
+        // An earlier session left `build` on the top edge.
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([("build".to_owned(), state(DeclaredEdge::Top, false, 40))]),
+        });
+        assert_eq!(
+            state_of(&set, "build"),
+            (DeclaredEdge::Top, false, 40),
+            "the file's entry shapes a declared band"
+        );
+        // This session: `build` is hidden and resized, `gone` moves.
+        if let Some(band) = set.get_mut("build") {
+            band.hide();
+            band.resize(64, 800);
+        }
+        if let Some(band) = set.get_mut("gone") {
+            band.move_to(BandEdge::Top);
+        }
+        // The author moves `fresh`; nobody touched it, so the
+        // declaration reaches it. `build` the author moves too: the
+        // file, then the session, stand over that.
+        set.redeclare(&scan(&[
+            ("build", DeclaredEdge::Bottom),
+            ("gone", DeclaredEdge::Free),
+            ("fresh", DeclaredEdge::Top),
+        ]));
+        assert_eq!(
+            state_of(&set, "build"),
+            (DeclaredEdge::Top, true, 64),
+            "the session's hide and resize stand, and the file's edge over the author's"
+        );
+        assert_eq!(
+            state_of(&set, "gone"),
+            (DeclaredEdge::Top, false, 28),
+            "the session's move stands"
+        );
+        assert_eq!(
+            state_of(&set, "fresh"),
+            (DeclaredEdge::Top, false, 28),
+            "an untouched band follows the author"
+        );
+        // The plugin withdraws `gone`: its state is banked, goes back
+        // to the file, and returns with the band.
+        set.redeclare(&scan(&[("build", DeclaredEdge::Free)]));
+        assert!(set.get_mut("gone").is_none(), "withdrawn");
+        assert_eq!(
+            set.to_file().bands.remove("gone"),
+            Some(state(DeclaredEdge::Top, false, 28)),
+            "and its state goes back to the file"
+        );
+        set.redeclare(&scan(&[
+            ("build", DeclaredEdge::Free),
+            ("gone", DeclaredEdge::Free),
+        ]));
+        assert_eq!(
+            state_of(&set, "gone"),
+            (DeclaredEdge::Top, false, 28),
+            "back as it was left"
+        );
+        assert_eq!(
+            set.to_file().bands.get("fresh").copied(),
+            None,
+            "and a band nobody shaped leaves nothing behind"
+        );
+    }
+
+    /// The strip band's existence rule (panel-bands decision 2): two
+    /// tabs, or one docked view. One tab and no view lays nothing.
+    #[test]
+    fn the_strip_band_stands_from_two_tabs_or_one_docked_view() {
+        assert!(!strip_stands(0, 0));
+        assert!(!strip_stands(1, 0), "one tab and no view lays nothing");
+        assert!(
+            strip_stands(1, 1),
+            "one tab and a docked view stands the band"
+        );
+        assert!(strip_stands(2, 0), "two tabs stand it");
+        assert!(strip_stands(7, 3));
+    }
+
+    /// The strip's own chrome renders from two tabs (panel-bands
+    /// ruling 23): its rows, the `+`, and the gear, so at one tab a
+    /// docked view stands alone.
+    #[test]
+    fn the_strips_own_chrome_renders_from_two_tabs() {
+        assert_eq!(STRIP_CHROME_FROM_TABS, 2);
+        assert!(!strip_shows_chrome(0));
+        assert!(!strip_shows_chrome(1), "one tab: no row, no `+`, no gear");
+        assert!(strip_shows_chrome(2));
+        assert!(strip_shows_chrome(9));
+    }
+
+    /// `column_rows` reads a standing strip band as the strip row at
+    /// its own edge, and lays no strip row when it does not stand.
+    #[test]
+    fn column_rows_takes_the_strip_band_for_the_strip_row_at_its_edge() {
+        let mut set = BandSet::declared(&[banded("p", &[("build", DeclaredEdge::Free)])]);
+        // Both free, a top-anchored drawer: both resolve to the bottom
+        // edge, the strip nearest the pane.
+        let rows = column_rows(&set.standing(Edge::Top, |_| true));
+        assert_eq!(named(&rows.bottom), [("strip", ""), ("band", "build")]);
+        assert!(rows.top.is_empty());
+        // The strip does not stand: the band keeps its slot and no
+        // strip row lays.
+        let rows = column_rows(&set.standing(Edge::Top, |id| id != SHELL_BAND_ID));
+        assert_eq!(named(&rows.bottom), [("band", "build")], "no strip row");
+        assert_eq!(named(&rows.top), []);
+        // The strip moved to the other edge (the band menu's door):
+        // it takes its own edge, and the band keeps the free one.
+        set.get_mut(SHELL_BAND_ID)
+            .expect("the strip band")
+            .move_to(BandEdge::Top);
+        let rows = column_rows(&set.standing(Edge::Top, |_| true));
+        assert_eq!(named(&rows.top), [("strip", "")]);
+        assert_eq!(named(&rows.bottom), [("band", "build")]);
     }
 }
 
