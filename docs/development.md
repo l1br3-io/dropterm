@@ -348,8 +348,9 @@ and where the reasoning lives - is in [architecture.md](architecture.md).
 ### The panel containers
 
 `src/panels.rs` is the host-owned panel container model (the
-panel-containers spec): the edge rails, the bands, and the overlay
-panels the shell declares and positions - never a script's own layout.
+panel-containers spec): the edge rails, the bands, the overlay
+panels, and the floating Panels the shell declares and positions -
+never a script's own layout.
 A band is the one kind a plugin may declare, and only by a row in its
 manifest (`bands`): the shell seats and positions it, and the model
 merges the scan's declarations with what `panels.ron` remembers
@@ -363,3 +364,10 @@ transition: the model pins them headless, the shell's images panel is
 the first overlay consumer, and the right rail is the dormant seam
 `panel-slot` docks plugin views into. Adding a container kind is an
 additive ruling (the spec's ask-first line), never a local addition.
+The floating Panel is that ruling given (the owner's ruling of
+2026-11-28, [panels](plugins.md#panels)): declared by nobody, since a
+plugin declares only the grouping of its sections into Panels and the
+host owns the container. `src/panel_float.rs` draws the window on the
+Kit's parts; the shell owns every move (float, dock, drag, resize,
+raise), the two section painters serve the rail and the window alike,
+and `panels.ron` remembers each Panel's geometry beside the bands'.

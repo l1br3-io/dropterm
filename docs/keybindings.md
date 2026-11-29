@@ -52,6 +52,8 @@ One binding per action, set in the [Settings window](settings.md#keybindings-pag
 
 A [script command](script-commands.md) a plugin registered binds through the same editor: its row appears under a **Script commands** section while the command is live, ships unbound, and stores its chord under the `script/<name>` key - a stored binding for a command whose script is gone stays in the file, inert, and the row returns when the command registers again.
 
+A [Panel](plugins.md#panels) binds the same way: its row appears under a **Plugin panels** section as soon as the Panel stands, ships unbound, and stores its chord under the `panel/<id>` key - a stored binding for a Panel whose plugin is gone stays in the file, inert, and the row returns when the Panel stands again. The chord summons the Panel as its palette row does.
+
 ## The summon key
 
 The key that summons DropTerm is bound outside the app, in the desktop's own shortcut settings, so it has no row in the table above. Every desktop runs the same command, `dropterm` (a bare `dropterm` is `dropterm toggle`); the per-desktop recipes are in [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut).
