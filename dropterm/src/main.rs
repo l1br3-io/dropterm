@@ -34,6 +34,7 @@ mod kit_check;
 mod notify;
 mod onboarding;
 mod palette;
+mod panel_float;
 mod panels;
 mod pickers;
 mod settings;
