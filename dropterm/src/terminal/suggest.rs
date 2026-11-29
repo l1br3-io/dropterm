@@ -146,6 +146,17 @@ pub(crate) fn opener_claims_tab(keystroke: &Keystroke) -> bool {
         && !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform)
 }
 
+/// The list's chord gate: plain Ctrl+Space alone shows or hides the
+/// list (owner ruling 2026-11-29). A fixed key of rich mode's overlay
+/// lane, like Tab and Right - never a binding - so the Shift, Alt and
+/// Super variants stay the shell's own NUL press.
+pub(crate) fn menu_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    keystroke.key == "space"
+        && modifiers.control
+        && !(modifiers.shift || modifiers.alt || modifiers.platform)
+}
+
 /// The menu overlay's visible-row window (the libcosmic shape over
 /// the pane's row budget, suggest-overlay SO-10): at most
 /// `visible_rows` rows starting at the scroll offset, fewer only when
@@ -1030,6 +1041,40 @@ mod tests {
         assert!(!opener_claims_tab(&key(ctrl(), "tab", None)));
         assert!(!opener_claims_tab(&key(alt(), "tab", None)));
         assert!(!opener_claims_tab(&key(bare(), "a", Some("a"))));
+    }
+
+    #[test]
+    fn menu_chord_is_bare_ctrl_space_alone() {
+        // Plain Ctrl+Space is the list's toggle while the menu is
+        // closed and while it shows...
+        assert!(menu_chord(&key(ctrl(), "space", Some(" "))));
+        // ...and nothing else claims: the Shift, Alt and Super
+        // variants stay the shell's own NUL press, and so does every
+        // other key under control.
+        assert!(!menu_chord(&key(bare(), "space", Some(" "))));
+        assert!(!menu_chord(&key(shift(), "space", Some(" "))));
+        assert!(!menu_chord(&key(alt(), "space", Some(" "))));
+        assert!(!menu_chord(&key(super_key(), "space", Some(" "))));
+        assert!(!menu_chord(&key(
+            Modifiers {
+                control: true,
+                shift: true,
+                ..Modifiers::default()
+            },
+            "space",
+            None
+        )));
+        assert!(!menu_chord(&key(
+            Modifiers {
+                control: true,
+                alt: true,
+                ..Modifiers::default()
+            },
+            "space",
+            None
+        )));
+        assert!(!menu_chord(&key(ctrl(), "a", None)));
+        assert!(!menu_chord(&key(bare(), "tab", None)));
     }
 
     #[test]

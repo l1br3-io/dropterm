@@ -969,6 +969,82 @@ fn a_tab_types_a_lone_rows_letters_in_rich_mode(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_file(&sink);
 }
 
+// --- Ctrl+Space on the dispatched key: shows the list or hides it (the
+// --- owner's 2026-11-29 ruling) ---
+
+#[gpui::test]
+fn ctrl_space_opens_and_closes_the_list_and_types_nothing_in_rich_mode(
+    cx: &mut gpui::TestAppContext,
+) {
+    // The chord with the popup off, so no press but its own opens the
+    // list: one Ctrl+Space shows it over the typed line, the second
+    // hides it, and neither lands a byte on the shell's line. The
+    // witness is the proof: Enter runs the line exactly as typed, with
+    // no NUL in it.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let dir = tab_fixture("rich-ctrl-space", &["Documents", "Docs"]);
+    let path = format!("{}/Doc", dir.display());
+    let (terminal, sink, mut visual) = bare_rich_pane(cx, "rich-ctrl-space-pane", &config);
+    let cx = &mut visual;
+
+    type_a_cd_line(cx, &path);
+    let typed = format!("cd {path}");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == typed,
+        "the typed line never echoed",
+    );
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the pin's own stage: the popup is off, no list shows"
+    );
+
+    cx.simulate_keystrokes("ctrl-space");
+    paint_frame(cx);
+    assert!(
+        terminal.lock().expect("engine lock").menu_is_open(),
+        "the first Ctrl+Space opens the list"
+    );
+    // The pane harness boots its pane with no specs table and nothing
+    // loads one, so the menu leads with its wait row; past it the rows
+    // are the directory's two entries.
+    let mut rows: Vec<String> = terminal
+        .lock()
+        .expect("engine lock")
+        .menu_rows()
+        .iter()
+        .filter(|row| row.label != "Loading completions…")
+        .map(|row| row.label.clone())
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        vec!["Docs/".to_string(), "Documents/".to_string()],
+        "the rows are the directory's two entries"
+    );
+
+    cx.simulate_keystrokes("ctrl-space");
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the second Ctrl+Space closes the list"
+    );
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        poll_witness(&sink),
+        format!("{typed}\n"),
+        "neither press reached the shell: the witness holds the typed line and its newline alone"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&sink);
+}
+
 // --- suggest-overlay SO-5: the switch. The overlays are the live
 // rich pane's alone ---
 
