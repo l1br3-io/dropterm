@@ -350,6 +350,19 @@ pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     }
 }
 
+/// Which consultation a look serves (onboarding-extension R6, R7): a
+/// cold boot's, or the replay one a "Run setup again" open starts. The
+/// purpose rides the look's answer back, because it decides where the
+/// answer may land: only a boot look opens a wizard by itself, and
+/// only a replay look skips the asked key's short-circuit (PE1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LookPurpose {
+    /// The cold boot's consultation.
+    Boot,
+    /// The one a replay open starts; its offer only joins.
+    Replay,
+}
+
 /// The extension page's two calls out of the process (onboarding-
 /// extension), as closures so the test platform can stand in for the
 /// GNOME Shell (gnome-extension F9). A fresh shell holds the real ones.
@@ -392,6 +405,10 @@ impl Default for ShellExtensionSeams {
 /// the pane replaced the scaffold's stand-in band — the drawer's
 /// whole content is a terminal), and logs the mapped-bounds evidence
 /// rows (first frame, every change) the walks read.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+)]
 pub(crate) struct Shell {
     pub(crate) boot: Instant,
     /// When the current surface's shaped window opened (the
@@ -451,11 +468,15 @@ pub(crate) struct Shell {
     settings_dir: Option<std::path::PathBuf>,
     /// The one-time ask's two calls out of the process (gnome-extension
     /// F9).
-    extension_ask: ShellExtensionSeams,
+    extension_page: ShellExtensionSeams,
     /// The ask's decisions, as the look's thread hands them over. The
     /// tick drains them, so nothing the thread decides runs on that
     /// thread.
-    extension_ask_decisions: Receiver<shell_extension::Decision>,
+    extension_page_decisions: Receiver<(LookPurpose, shell_extension::Decision)>,
+    /// Whether the Shell said the extension is askable in this
+    /// process (onboarding-extension R2): the drain records a look's
+    /// `Offer`. The flag alone never sets it.
+    extension_askable: bool,
     /// The wizard standing over this shell, if one does (PE2): its
     /// handle, for the one-wizard rule and the close watcher; its
     /// view, for the offers a Shell answer hands it.
@@ -1123,8 +1144,9 @@ impl Shell {
             phase,
             served_placement: None,
             settings_dir: None,
-            extension_ask: ShellExtensionSeams::default(),
-            extension_ask_decisions: std::sync::mpsc::channel().1,
+            extension_page: ShellExtensionSeams::default(),
+            extension_page_decisions: std::sync::mpsc::channel().1,
+            extension_askable: false,
             wizard: None,
             images_panel,
             rail,
@@ -1325,16 +1347,28 @@ impl Shell {
             summon_settled: self.config.onboarding_dismissed,
             // R2: the page is askable only on a look's word in this
             // process, never on the flag — the drain records that word.
-            extension_askable: false,
+            extension_askable: self.extension_askable,
             extension_settled: self.config.gnome_extension_asked,
         }
     }
 
     /// Arms the wizard's extension page (onboarding-extension) and
-    /// answers with the whole body of the look's thread, when the boot
-    /// needs one.
-    fn shell_extension_look_to_run(&mut self) -> Option<impl FnOnce() + Send + use<>> {
-        let (mode, asked) = self.shell_extension_facts();
+    /// answers with the whole body of the look's thread, when this
+    /// purpose needs one. A second look replaces the receiver, so an
+    /// answer still in flight decides nothing.
+    fn shell_extension_look_to_run(
+        &mut self,
+        purpose: LookPurpose,
+    ) -> Option<impl FnOnce() + Send + use<>> {
+        let (mode, flag) = self.shell_extension_facts();
+        // PE1: a replay look reads the key as unset — "Run setup
+        // again" must offer the page after a Skip — so both the cheap
+        // facts and the table consult without it. The verdict arms
+        // still settle a replay.
+        let asked = match purpose {
+            LookPurpose::Boot => flag,
+            LookPurpose::Replay => false,
+        };
         if let Some(decided) = shell_extension::settled_without_the_shell(mode, asked) {
             println!(
                 "dropterm: shell extension ask settled without the Shell: {}",
@@ -1343,21 +1377,13 @@ impl Shell {
             return None;
         }
         let (answered, decisions) = std::sync::mpsc::channel();
-        self.extension_ask_decisions = decisions;
-        let look = Arc::clone(&self.extension_ask.look);
+        self.extension_page_decisions = decisions;
+        let look = Arc::clone(&self.extension_page.look);
         Some(move || {
             let (seen, version_matches) = look();
             let decided = shell_extension::extension_decision(mode, asked, seen, version_matches);
-            let _ = answered.send(decided);
+            let _ = answered.send((purpose, decided));
         })
-    }
-
-    /// One answer of the ask, as the shell acts on it.
-    pub(crate) fn answered_shell_extension_ask(&mut self, answer: crate::extension_ask::Answer) {
-        self.retire_shell_extension_ask();
-        if answer == crate::extension_ask::Answer::TurnOn {
-            (self.extension_ask.switch_on)(shell_extension::uuid());
-        }
     }
 
     /// The wizard page's **Turn on** (onboarding-extension R4): the
@@ -1365,7 +1391,7 @@ impl Shell {
     /// makes its call on a thread of its own and logs what the Shell
     /// said; the page never waits on the Shell.
     pub(crate) fn switch_extension_on(&self) {
-        (self.extension_ask.switch_on)(shell_extension::uuid());
+        (self.extension_page.switch_on)(shell_extension::uuid());
     }
 
     /// The standing wizard's handle, if one does (PE2): what a second
@@ -1390,37 +1416,42 @@ impl Shell {
         self.wizard = Some((handle, view));
     }
 
-    /// Applies what the look's thread decided about the ask
-    /// (gnome-extension F9): the thread only decides, and the decision
-    /// is applied here, where a settings write and a queued window open
-    /// both have the context they need.
-    fn drain_extension_ask_decisions(&mut self, actions: &mut Vec<Action>) {
-        let decisions: Vec<_> = self.extension_ask_decisions.try_iter().collect();
-        for decision in decisions {
+    /// Applies what the look's thread decided about the page
+    /// (onboarding-extension): the thread only decides, and the
+    /// decision is applied here, where a settings write and a queued
+    /// window open both have the context they need.
+    fn drain_extension_page_decisions(&mut self, actions: &mut Vec<Action>) {
+        let decisions: Vec<_> = self.extension_page_decisions.try_iter().collect();
+        for (purpose, decision) in decisions {
             println!(
                 "dropterm: shell extension ask: {}",
                 shell_extension_line(decision)
             );
             match decision {
                 shell_extension::Decision::Offer => {
-                    if self.wizard.is_some() {
-                        // The page joins the standing wizard (R6).
-                        actions.push(Action::OfferExtensionPage);
-                    } else {
-                        // Transitional (PE5): Task 3 hands the offer
-                        // the wizard's open; until then the standalone
-                        // ask opens whenever no wizard stands.
-                        actions.push(Action::AskShellExtension);
+                    // The Shell's word, recorded for the model's facts
+                    // (R2): the page is askable in this process.
+                    self.extension_askable = true;
+                    match (purpose, self.wizard.is_some()) {
+                        // The page joins the standing wizard (R6); a
+                        // boot look with none standing opens the wizard
+                        // on the page (it is owed by construction).
+                        (_, true) | (LookPurpose::Boot, false) => {
+                            actions.push(Action::OfferExtensionPage);
+                        }
+                        // A replay look with none standing: a closed
+                        // wizard does not reopen (assumption 2).
+                        (LookPurpose::Replay, false) => {}
                     }
                 }
-                shell_extension::Decision::Retire(_) => self.retire_shell_extension_ask(),
+                shell_extension::Decision::Retire(_) => self.settle_shell_extension_page(),
                 shell_extension::Decision::Skip(_) => {}
             }
         }
     }
 
     /// Retires the question by writing the key.
-    fn retire_shell_extension_ask(&mut self) {
+    fn settle_shell_extension_page(&mut self) {
         // The shell's own copy flips at once, so nothing in this run
         // consults the Shell about the question a second time; the
         // file echo later confirms it from disk.
@@ -1645,7 +1676,7 @@ impl Shell {
                 actions.push(Action::OpenAbout);
             }
         }
-        self.drain_extension_ask_decisions(&mut actions);
+        self.drain_extension_page_decisions(&mut actions);
         // The window manager's close request (the plain strategy's X
         // button): the window's close hook queues it at whatever moment
         // it arrives, and it dispatches here so it rides the same
@@ -2551,15 +2582,19 @@ pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>)
     }
 }
 
-/// The cold-boot consultation about the wizard's GNOME Shell extension
-/// page (onboarding-extension; the old ask's gate on the summon page
-/// is gone, R3). The two cheap facts are read off the shell first: a
-/// boot they settle ends here, with no thread and no window.
+/// A consultation about the wizard's GNOME Shell extension page
+/// (onboarding-extension; the old ask's gate on the summon page is
+/// gone, R3). The two cheap facts are read off the shell first: a
+/// consultation they settle ends here, with no thread and no window.
 /// Otherwise the look at the Shell runs on a thread of its own, in the
-/// `system_mode` watch's shape, and boot does not wait on it: the
+/// `system_mode` watch's shape, and the caller never waits on it: the
 /// thread hands its decision to the tick, which applies it.
-pub(crate) fn maybe_ask_shell_extension_at_boot(cx: &mut App, shell: &Entity<Shell>) {
-    if let Some(look) = shell.update(cx, |shell, _| shell.shell_extension_look_to_run()) {
+pub(crate) fn start_shell_extension_look(
+    cx: &mut App,
+    shell: &Entity<Shell>,
+    purpose: LookPurpose,
+) {
+    if let Some(look) = shell.update(cx, |shell, _| shell.shell_extension_look_to_run(purpose)) {
         std::thread::spawn(look);
     }
 }
@@ -2949,30 +2984,32 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
                 );
             }
         }
-        Action::AskShellExtension => {
-            // The one-time ask about the GNOME Shell extension
-            // (gnome-extension F9), opened here like every window. A
-            // failed open logs and the daemon runs on; its buttons
-            // write the key and make the call, and the view reports
-            // and does nothing else.
-            if crate::extension_ask::open(cx, shell.clone()).is_some() {
-                println!(
-                    "dropterm: shell extension ask opened at +{}ms",
-                    shell.read(cx).boot.elapsed().as_millis()
-                );
-            }
-        }
         Action::OfferExtensionPage => {
             // The wizard's extension page (onboarding-extension R6):
             // the standing view decides under the cursor rule, and the
             // join's line reads here, at the App-level apply point.
             let facts = shell.read(cx).onboarding_facts();
-            if let Some(view) = shell.read(cx).wizard_view()
-                && view.update(cx, |view, cx| {
-                    view.offer(dropterm::core::onboarding::Page::GnomeExtension, facts, cx)
-                })
-            {
-                println!("dropterm: setup wizard: the extension page joined");
+            match shell.read(cx).wizard_view() {
+                Some(view) => {
+                    if view.update(cx, |view, cx| {
+                        view.offer(dropterm::core::onboarding::Page::GnomeExtension, facts, cx)
+                    }) {
+                        println!("dropterm: setup wizard: the extension page joined");
+                    }
+                }
+                // The boot's offer, with no wizard standing, opens the
+                // wizard on the page (it is owed by construction).
+                None => {
+                    if crate::onboarding::open_onboarding(
+                        cx,
+                        shell,
+                        crate::onboarding::Origin::FirstRun,
+                    )
+                    .is_some()
+                    {
+                        println!("dropterm: setup wizard: opened on the extension page");
+                    }
+                }
             }
         }
         Action::OpenAbout => {
@@ -8239,7 +8276,7 @@ pub(crate) fn boot(
     // waited for the summon page to settle, which it never did off
     // COSMIC (R3). Boot does not wait on the Shell's answer; the tick
     // applies it when it comes.
-    maybe_ask_shell_extension_at_boot(cx, &shell);
+    start_shell_extension_look(cx, &shell, LookPurpose::Boot);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
     // come and go; the shell owns the machine and must not).
@@ -12875,35 +12912,30 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         }
 
         /// What one tick of the pump queues about the extension: the
-        /// old ask while no wizard stands (PE5), the offer to a
-        /// standing one.
+        /// page's offer (the old ask is gone).
         fn queued_extension_action(&self, cx: &mut gpui::VisualTestContext) -> Option<Action> {
             let pumped = cx.update(|_window, cx| self.shell.update(cx, Shell::pump));
-            pumped.actions.into_iter().find(|action| {
-                matches!(
-                    action,
-                    Action::AskShellExtension | Action::OfferExtensionPage
-                )
-            })
+            pumped
+                .actions
+                .into_iter()
+                .find(|action| matches!(action, Action::OfferExtensionPage))
         }
 
-        /// Whether one tick of the pump queues the ask's window.
-        fn queues_the_ask(&self, cx: &mut gpui::VisualTestContext) -> bool {
-            matches!(
-                self.queued_extension_action(cx),
-                Some(Action::AskShellExtension)
-            )
+        /// Whether one tick of the pump queues the page's offer.
+        fn queues_the_offer(&self, cx: &mut gpui::VisualTestContext) -> bool {
+            self.queued_extension_action(cx).is_some()
         }
 
-        /// The next consultation, as `maybe_ask_shell_extension_at_boot`
-        /// sees it: `Some` while the boot still needs the Shell.
+        /// The next consultation, as the boot and the replay open see
+        /// it: `Some` while the purpose still needs the Shell.
         fn next_look(
             &self,
             cx: &mut gpui::VisualTestContext,
+            purpose: LookPurpose,
         ) -> Option<impl FnOnce() + Send + use<>> {
             cx.update(|_window, cx| {
                 self.shell
-                    .update(cx, |shell, _| shell.shell_extension_look_to_run())
+                    .update(cx, |shell, _| shell.shell_extension_look_to_run(purpose))
             })
         }
     }
@@ -12912,12 +12944,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         cx: &mut gpui::TestAppContext,
         mode: Verdict,
         asked: bool,
+        summon_settled: bool,
         seen: Seen,
         version_matches: Option<bool>,
     ) -> (AskRig, &mut gpui::VisualTestContext) {
         let config = DropTermConfig {
             session_persistence_enabled: false,
             gnome_extension_asked: asked,
+            onboarding_dismissed: summon_settled,
             ..DropTermConfig::default()
         };
         let ((shell, _verbs, _tray, _phase), cx) = shell_with_verb_wire_in_mode(cx, config, mode);
@@ -12928,7 +12962,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         cx.update(|_window, cx| {
             shell.update(cx, |shell, _| {
                 shell.settings_dir = Some(store_dir);
-                shell.extension_ask = ShellExtensionSeams {
+                shell.extension_page = ShellExtensionSeams {
                     look: Arc::new(move || (seen, version_matches)),
                     switch_on: Arc::new(move |uuid| {
                         recording
@@ -13112,15 +13146,15 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         mode: Verdict,
         asked: bool,
     ) {
-        let (rig, cx) = ask_rig(cx, mode, asked, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(cx, mode, asked, false, Seen::State(2), Some(true));
         assert!(
-            rig.next_look(cx).is_none(),
+            rig.next_look(cx, LookPurpose::Boot).is_none(),
             "the cheap facts settle the boot"
         );
 
-        cx.update(|_window, cx| maybe_ask_shell_extension_at_boot(cx, &rig.shell));
+        cx.update(|_window, cx| start_shell_extension_look(cx, &rig.shell, LookPurpose::Boot));
 
-        assert!(!rig.queues_the_ask(cx), "no ask is queued");
+        assert!(!rig.queues_the_offer(cx), "no offer is queued");
         assert_eq!(rig.asked_in_the_store(), None, "nothing is written");
     }
 
@@ -13145,37 +13179,64 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     ) {
         // The guide gate is gone (onboarding-extension R3): the summon
         // page's flag no longer decides whether the Shell is asked.
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         assert!(
-            rig.next_look(cx).is_some(),
+            rig.next_look(cx, LookPurpose::Boot).is_some(),
             "an unanswered summon page still consults the Shell"
         );
     }
 
     #[gpui::test]
-    fn extension_ask_an_inactive_extension_queues_the_ask(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
-        let look = rig
-            .next_look(cx)
-            .expect("the boot needs the Shell's answer");
-
-        // The whole body of the look's thread, run on the test's thread.
-        look();
-
-        assert!(
-            rig.queues_the_ask(cx),
-            "an extension that is off is asked about"
+    fn extension_page_no_boot_opens_a_standalone_ask(cx: &mut gpui::TestAppContext) {
+        // R1: the wizard is the only surface that asks. The boot's
+        // offer, with no wizard standing, is the page's offer — the
+        // action opens the wizard on it, never a second window of its
+        // own.
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
         );
-        assert_eq!(rig.asked_in_the_store(), None, "the ask writes nothing");
+        let before = cx.update(|_window, cx| cx.windows().len());
+        rig.next_look(cx, LookPurpose::Boot)
+            .expect("the boot needs the Shell's answer")();
+
+        let action = rig
+            .queued_extension_action(cx)
+            .expect("the boot queues the page's offer");
+        assert!(
+            matches!(action, Action::OfferExtensionPage),
+            "the boot offers the page, never the old ask"
+        );
+
+        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_window, cx| cx.windows().len()),
+            before + 1,
+            "the offer opens one window, the wizard's"
+        );
+        assert_eq!(rig.asked_in_the_store(), None, "the offer writes nothing");
         assert_eq!(rig.switched_on(), Vec::<String>::new());
     }
 
     #[gpui::test]
     fn extension_ask_a_shell_that_did_not_answer_skips_the_ask(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::Absent, None);
-        rig.next_look(cx).expect("the boot asks the Shell")();
+        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, false, Seen::Absent, None);
+        rig.next_look(cx, LookPurpose::Boot)
+            .expect("the boot asks the Shell")();
 
-        assert!(!rig.queues_the_ask(cx), "no Shell, no ask");
+        assert!(!rig.queues_the_offer(cx), "no Shell, no offer");
         assert_eq!(rig.asked_in_the_store(), None, "and nothing is set");
     }
 
@@ -13183,27 +13244,248 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     fn extension_ask_an_active_extension_retires_the_key_without_asking(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(1), Some(true));
-        rig.next_look(cx).expect("the boot asks the Shell")();
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(1),
+            Some(true),
+        );
+        rig.next_look(cx, LookPurpose::Boot)
+            .expect("the boot asks the Shell")();
 
         assert!(
-            !rig.queues_the_ask(cx),
-            "an extension that is on is not asked about"
+            !rig.queues_the_offer(cx),
+            "an extension that is on is not offered the page"
         );
         assert_eq!(rig.asked_in_the_store(), Some(true), "but the key is set");
     }
 
     #[gpui::test]
-    fn extension_ask_the_action_opens_the_ask_at_app_level(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+    fn extension_page_the_action_opens_the_wizard_at_app_level(cx: &mut gpui::TestAppContext) {
+        // The boot's open arm (R6): the summon page settled on an
+        // earlier run, so the extension page is the landing. The flow
+        // is the production one — the look runs, the drain records the
+        // Shell's word and queues the action, the tick applies it.
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
         let before = cx.update(|_window, cx| cx.windows().len());
+        rig.next_look(cx, LookPurpose::Boot)
+            .expect("the boot needs the Shell's answer")();
+        let action = rig
+            .queued_extension_action(cx)
+            .expect("the boot queues the page's offer");
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, Action::AskShellExtension));
+        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        cx.run_until_parked();
 
         assert_eq!(
             cx.update(|_window, cx| cx.windows().len()),
             before + 1,
-            "the action opens one window"
+            "the action opens one window, the wizard's"
+        );
+        let wizard_handle = cx
+            .update(|_, cx| {
+                cx.windows()
+                    .iter()
+                    .find_map(gpui::AnyWindowHandle::downcast::<crate::onboarding::WizardView>)
+            })
+            .expect("the opened window is the wizard");
+        let mut wizard = gpui::VisualTestContext::from_window(wizard_handle.into(), cx);
+        assert!(
+            wizard
+                .debug_bounds("onboarding-extension-turn-on")
+                .is_some(),
+            "the wizard opened on the extension page"
+        );
+    }
+
+    #[gpui::test]
+    fn extension_page_run_setup_again_starts_a_look_and_its_offer_joins_the_wizard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R7: the replay origin's open starts a look of its own. The
+        // flag is set here, and the Shell says off — so the offer that
+        // lands joins the standing wizard under the cursor rule
+        // (behind the summon page, where the cursor stands).
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            true,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
+        let (wizard, _view) = cx
+            .update(|_, cx| {
+                crate::onboarding::open_onboarding(
+                    cx,
+                    &rig.shell,
+                    crate::onboarding::Origin::Replay,
+                )
+            })
+            .expect("the wizard opens over the shell");
+        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+
+        rig.next_look(cx, LookPurpose::Replay)
+            .expect("the replay look consults the Shell despite the flag")();
+        let action = rig
+            .queued_extension_action(cx)
+            .expect("the offer is queued for the standing wizard");
+        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        cx.run_until_parked();
+
+        // The page joined behind the cursor; Skip brings the wizard to
+        // it.
+        let bounds = wizard
+            .debug_bounds("onboarding-forward")
+            .expect("Next rendered");
+        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            wizard
+                .debug_bounds("onboarding-extension-turn-on")
+                .is_some(),
+            "the joined page stands after the summon page"
+        );
+        assert_eq!(rig.switched_on(), Vec::<String>::new());
+    }
+
+    #[gpui::test]
+    fn extension_page_a_replay_look_whose_wizard_is_gone_opens_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R6, assumption 2: a closed wizard does not reopen by itself.
+        // Only the boot's look may open one.
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            true,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
+        let (wizard, _view) = cx
+            .update(|_, cx| {
+                crate::onboarding::open_onboarding(
+                    cx,
+                    &rig.shell,
+                    crate::onboarding::Origin::Replay,
+                )
+            })
+            .expect("the wizard opens over the shell");
+        cx.update(|_, cx| {
+            let _ = wizard.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        let after_close = cx.update(|_window, cx| cx.windows().len());
+
+        rig.next_look(cx, LookPurpose::Replay)
+            .expect("the replay look is armed")();
+        assert!(
+            rig.queued_extension_action(cx).is_none(),
+            "the replay look's answer queues nothing for a wizard that is gone"
+        );
+        assert_eq!(
+            cx.update(|_window, cx| cx.windows().len()),
+            after_close,
+            "nothing opens"
+        );
+    }
+
+    #[gpui::test]
+    fn extension_page_run_setup_again_shows_the_page_after_a_skip(cx: &mut gpui::TestAppContext) {
+        // OE-w2, headless: the flag is true and the Shell says off, so
+        // the replay look runs (PE1) and its offer joins the page as
+        // settled — Skip on the summon page meets it, and Turn on
+        // renders there.
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            true,
+            true,
+            Seen::State(2),
+            Some(true),
+        );
+        let (wizard, _view) = cx
+            .update(|_, cx| {
+                crate::onboarding::open_onboarding(
+                    cx,
+                    &rig.shell,
+                    crate::onboarding::Origin::Replay,
+                )
+            })
+            .expect("the wizard opens over the shell");
+        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+
+        rig.next_look(cx, LookPurpose::Replay)
+            .expect("the replay look consults the Shell despite the flag")();
+        let action = rig
+            .queued_extension_action(cx)
+            .expect("the offer is queued for the standing wizard");
+        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        cx.run_until_parked();
+
+        let bounds = wizard
+            .debug_bounds("onboarding-forward")
+            .expect("Next rendered");
+        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            wizard
+                .debug_bounds("onboarding-extension-turn-on")
+                .is_some(),
+            "the page shows as settled after a Skip"
+        );
+        // Settled earlier: skipping it writes nothing — an open page's
+        // Skip would write the flag, so an untouched store is the
+        // settled join's evidence.
+        let second = wizard
+            .debug_bounds("onboarding-forward")
+            .expect("Next rendered on the settled page");
+        wizard.simulate_click(second.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            rig.asked_in_the_store(),
+            None,
+            "the page joined settled, so its Skip wrote nothing"
+        );
+    }
+
+    #[gpui::test]
+    fn extension_page_a_replay_look_retires_as_the_boots_does(cx: &mut gpui::TestAppContext) {
+        // The Shell says the extension is already on: the replay look's
+        // Retire writes the flag as the boot's does (R5).
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(1),
+            Some(true),
+        );
+        cx.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay)
+        })
+        .expect("the wizard opens over the shell");
+        cx.run_until_parked();
+
+        rig.next_look(cx, LookPurpose::Replay)
+            .expect("the replay look consults the Shell")();
+        cx.update(|_window, cx| rig.shell.update(cx, Shell::pump));
+        cx.run_until_parked();
+
+        assert_eq!(
+            rig.asked_in_the_store(),
+            Some(true),
+            "the replay look's retire wrote the key"
         );
     }
 
@@ -13216,7 +13498,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         // wizard stands on the final page, so the joined page shows —
         // from the summon page the same offer joins ahead of the
         // cursor without moving it (the model's pin).
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         let (wizard, _view) = cx
             .update(|_, cx| {
                 crate::onboarding::open_onboarding(
@@ -13234,7 +13523,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         cx.run_until_parked();
         let before = cx.update(|_window, cx| cx.windows().len());
 
-        rig.next_look(cx)
+        rig.next_look(cx, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
             .queued_extension_action(cx)
@@ -13261,7 +13550,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     ) {
         // PE2: a second opener closes the standing wizard before
         // opening its own; one wizard stands, and the record names it.
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         let (first, _view) = cx
             .update(|_, cx| {
                 crate::onboarding::open_onboarding(
@@ -13301,7 +13597,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     fn extension_page_closing_the_wizard_clears_the_standing_record(cx: &mut gpui::TestAppContext) {
         // PE2: the record clears through the one close dispatcher, so
         // the drain never offers to a window that is gone.
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         let (wizard, _view) = cx
             .update(|_, cx| {
                 crate::onboarding::open_onboarding(
@@ -13352,7 +13655,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             .expect("Skip rendered");
         view.simulate_click(bounds.center(), gpui::Modifiers::default());
         cx.run_until_parked();
-        rig.next_look(cx)
+        rig.next_look(cx, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
             .queued_extension_action(cx)
@@ -13385,7 +13688,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
     fn extension_page_turn_on_writes_the_key_and_switches_the_extension_on(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         let wizard = wizard_with_the_extension_page(&rig, cx);
 
         click_in(wizard, "onboarding-extension-turn-on", cx);
@@ -13400,7 +13710,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_page_skip_writes_the_key_and_switches_nothing_on(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         let wizard = wizard_with_the_extension_page(&rig, cx);
 
         // Skip on the extension page: the footer's forward press
@@ -13417,7 +13734,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
 
     #[gpui::test]
     fn extension_page_the_compositors_close_gesture_sets_nothing(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, Seen::State(2), Some(true));
+        let (rig, cx) = ask_rig(
+            cx,
+            Verdict::PlainWindow,
+            false,
+            false,
+            Seen::State(2),
+            Some(true),
+        );
         let wizard = wizard_with_the_extension_page(&rig, cx);
 
         // The test platform's `simulate_close` runs a window's

@@ -747,6 +747,31 @@ fn turn_on_over_a_settled_page_calls_the_seam_and_writes_no_flag(cx: &mut gpui::
 }
 
 #[gpui::test]
+fn the_extension_page_offers_turn_on_in_replay_while_the_flag_is_set(
+    cx: &mut gpui::TestAppContext,
+) {
+    // What "Run setup again shows it" means headless (OE-w2): the
+    // walk holds the page settled-earlier, and Turn on renders there —
+    // the flag never hides a page the origin asks for on purpose.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        extension_askable: true,
+        extension_settled: true,
+        ..Facts::default()
+    };
+    let (_window, _log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard
+            .debug_bounds("onboarding-extension-turn-on")
+            .is_some(),
+        "Turn on renders over the settled page"
+    );
+}
+
+#[gpui::test]
 fn ive_set_the_key_in_the_summon_only_origin_closes_the_window(cx: &mut gpui::TestAppContext) {
     // PW5: no page follows and that origin has no final page, so the
     // press closes the window.

@@ -95,15 +95,11 @@ pub(crate) enum Action {
     /// the gpui-terminal slice; until then this applies as a logged
     /// stand-in so the intent's presence stays visible in the walks.
     FocusTerminal { handle: SurfaceHandle },
-    /// Open the one-time ask about the GNOME Shell extension
-    /// (gnome-extension F9): a small plain toplevel with two buttons.
-    /// No surface handle, like [`Action::OpenAbout`]: the tick applies
-    /// it at App level, never inside a shell update.
-    AskShellExtension,
-    /// Offer the standing wizard the GNOME Shell extension's page
-    /// (onboarding-extension R6): the page joins ahead of the cursor
-    /// when the cursor has not passed it. No surface handle — the
-    /// tick applies it at App level, never inside a shell update.
+    /// The wizard's GNOME Shell extension page (onboarding-extension
+    /// R6): the standing view joins it ahead of the cursor when the
+    /// cursor has not passed it; with none standing, the boot's offer
+    /// opens the wizard on the page. No surface handle — the tick
+    /// applies it at App level, never inside a shell update.
     OfferExtensionPage,
     /// Open the About window (tray Task T4): a small plain toplevel
     /// carrying the app's identity rows. No surface handle — it is not
