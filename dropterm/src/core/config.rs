@@ -323,6 +323,32 @@ pub struct DropTermConfig {
     /// hand edit applies on the config echo. `panel_rail_enabled`
     /// stands above it.
     pub panel_rail_sections: Option<Vec<String>>,
+    /// Whether the left edge rail stands (left-rail spec): a second
+    /// host-owned panel container at the drawer's left edge, for the
+    /// plugin views an author seats with `container = 'left-rail'`.
+    /// The author's container word decides the rail; the user decides
+    /// whether it stands. Defaults to `false` - with the gate off,
+    /// nothing in the composition changes whatever
+    /// `left_rail_sections` says; with it on, the rail stands left of
+    /// the drawer's column, beside the right rail or alone. Output
+    /// channels stay on the right rail. A write from the Settings
+    /// window lands on the running config at once and the rail stands
+    /// or leaves on the next frame; a hand edit applies on the config
+    /// echo's next view pass.
+    pub left_rail_enabled: bool,
+    /// The left rail's section list (left-rail spec), the right
+    /// rail's `panel_rail_sections` semantics one rail over: `None`
+    /// (the default) shows every standing left-seated view in
+    /// registration order; `Some(list)` shows exactly the listed
+    /// views that stand, in list order. A view is named by its view id
+    /// alone, since no channel stands on the left rail. Omission is
+    /// the toggle: an unlisted view hides on the paint side and keeps
+    /// its seat and its content. A listed id nothing stands behind,
+    /// and a standing view the list leaves out, each cost at most one
+    /// quiet log line. A write from the Settings window lands on the
+    /// running config at once; a hand edit applies on the config echo.
+    /// `left_rail_enabled` stands above it.
+    pub left_rail_sections: Option<Vec<String>>,
     /// The terminal context menu's plugin rows (context-menu-rows
     /// spec): `None` (the default) shows every row a plugin's manifest
     /// declares whose `when` holds at the open, plugin by plugin in
@@ -547,6 +573,8 @@ impl Default for DropTermConfig {
             custom_key_binds: BTreeMap::new(),
             panel_rail_enabled: false,
             panel_rail_sections: None,
+            left_rail_enabled: false,
+            left_rail_sections: None,
             context_menu_rows: None,
             input_mode: InputMode::default(),
             input_ghost: true,
