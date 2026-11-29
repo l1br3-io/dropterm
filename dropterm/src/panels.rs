@@ -170,7 +170,9 @@ impl EdgeRail {
 
 // --- the bands: the model and the state file (panel-bands spec) ---
 
-use dropterm::core::plugins_manifest::{DeclaredBand, DeclaredEdge, SHELL_BAND_ID, ScannedPlugin};
+use dropterm::core::plugins_manifest::{
+    DeclaredBand, DeclaredEdge, SHELL_BAND_ID, ScannedPlugin, SummonAct,
+};
 use serde::{Deserialize, Serialize};
 
 /// A band's height when nothing remembers another (panel-bands
@@ -3232,6 +3234,10 @@ struct Channel {
     plugin: String,
     name: String,
     lines: Vec<String>,
+    /// The Panel the channel's latest `output` call named (panel-float
+    /// spec): `None` when none, and then the channel joins its plugin's
+    /// auto-Panel.
+    panel: Option<String>,
 }
 
 /// The host-owned output channels (output-channels spec): one seat
@@ -3257,19 +3263,26 @@ pub struct OutputSection<'a> {
     pub name: &'a str,
     /// The channel's lines, oldest first.
     pub lines: &'a [String],
+    /// The Panel the channel joins (panel-float spec): the one its
+    /// latest `output` call named, `None` when none.
+    pub panel: Option<&'a str>,
 }
 
 impl OutputChannels {
     /// Take the channel's seat. Idempotent: `true` when this call
-    /// created the seat, `false` when it already stood.
-    pub fn open(&mut self, plugin: &str, name: &str) -> bool {
-        if self.channel(plugin, name).is_some() {
+    /// created the seat, `false` when it already stood. The call's
+    /// `panel` sets the channel's Panel every time (panel-float
+    /// decision 2), so a reloaded script's call stands.
+    pub fn open(&mut self, plugin: &str, name: &str, panel: Option<String>) -> bool {
+        if let Some(channel) = self.channel(plugin, name) {
+            channel.panel = panel;
             return false;
         }
         self.channels.push(Channel {
             plugin: plugin.to_owned(),
             name: name.to_owned(),
             lines: Vec::new(),
+            panel,
         });
         true
     }
@@ -3318,6 +3331,7 @@ impl OutputChannels {
             plugin: &channel.plugin,
             name: &channel.name,
             lines: channel.lines.as_slice(),
+            panel: channel.panel.as_deref(),
         })
     }
 
@@ -3325,6 +3339,396 @@ impl OutputChannels {
         self.channels
             .iter_mut()
             .find(|channel| channel.plugin == plugin && channel.name == name)
+    }
+}
+
+// --- Panels and the floating state (panel-float, PF4) ---
+
+/// One member of a Panel (panel-float spec): a rail section's address,
+/// owned. A view by its id, a channel by its plugin and its name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PanelMember {
+    View(String),
+    Channel { plugin: String, name: String },
+}
+
+impl PanelMember {
+    /// Whether `section`, as the rail's resolver names it, is this
+    /// member.
+    pub fn names(&self, section: &RailSectionRef<'_>) -> bool {
+        match (self, section) {
+            (PanelMember::View(id), RailSectionRef::View(section)) => id == section,
+            (
+                PanelMember::Channel { plugin, name },
+                RailSectionRef::Channel {
+                    plugin: section_plugin,
+                    name: section_name,
+                },
+            ) => plugin == section_plugin && name == section_name,
+            _ => false,
+        }
+    }
+
+    /// The member's address, the form the user's list and the log
+    /// lines share.
+    pub fn address(&self) -> String {
+        match self {
+            PanelMember::View(id) => RailSectionRef::View(id).address(),
+            PanelMember::Channel { plugin, name } => {
+                RailSectionRef::Channel { plugin, name }.address()
+            }
+        }
+    }
+}
+
+/// One Panel that stands (panel-float spec): the slug that names it,
+/// the title its window and its palette row show, what one summon
+/// does, whether an installed manifest declares it, and its members.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelRow {
+    pub id: String,
+    pub title: String,
+    pub on_summon: SummonAct,
+    pub declared: bool,
+    pub members: Vec<PanelMember>,
+}
+
+impl PanelRow {
+    /// Whether the view `view` is a member.
+    pub fn has_view(&self, view: &str) -> bool {
+        self.members
+            .iter()
+            .any(|member| matches!(member, PanelMember::View(id) if id == view))
+    }
+}
+
+/// One Panel while a derivation gathers it.
+#[derive(Debug, Clone)]
+struct PanelDraft {
+    title: String,
+    act: SummonAct,
+    /// The plugin that declares it; `None` for an auto-Panel and for a
+    /// bare Panel.
+    declarer: Option<String>,
+    members: Vec<PanelMember>,
+}
+
+impl PanelDraft {
+    fn declared(title: String, act: SummonAct, declarer: &str) -> Self {
+        Self {
+            title,
+            act,
+            declarer: Some(declarer.to_owned()),
+            members: Vec::new(),
+        }
+    }
+
+    /// A Panel no manifest declares: an auto-Panel takes its plugin's
+    /// display name (falling back to the id, as the Plugins page does),
+    /// and a bare Panel the last declaration that stood this session,
+    /// else its own id with `reveal`.
+    fn bare(
+        id: &str,
+        display_name: Option<&str>,
+        last_declared: Option<&(String, SummonAct)>,
+    ) -> Self {
+        let (title, act) = match (display_name, last_declared) {
+            (Some(name), _) => (name.to_owned(), SummonAct::Reveal),
+            (None, Some((title, act))) => (title.clone(), *act),
+            (None, None) => (id.to_owned(), SummonAct::Reveal),
+        };
+        Self {
+            title,
+            act,
+            declarer: None,
+            members: Vec::new(),
+        }
+    }
+}
+
+/// The Panels that stand (panel-float spec): a derivation of three
+/// inputs the shell already holds, never a store of rows of its own
+/// (decision 1). The one thing carried across derivations is each
+/// Panel's last standing declaration, so a Panel whose declarer leaves
+/// keeps its title and its act for the session (the spec's open
+/// question 14). Pure state: the shell owns the transitions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PanelRegistry {
+    rows: Vec<PanelRow>,
+    last_declared: BTreeMap<String, (String, SummonAct)>,
+}
+
+impl PanelRegistry {
+    /// The standing Panels, in id order.
+    pub fn rows(&self) -> &[PanelRow] {
+        &self.rows
+    }
+
+    /// The Panel `id`, when it stands.
+    pub fn row(&self, id: &str) -> Option<&PanelRow> {
+        self.rows.iter().find(|row| row.id == id)
+    }
+
+    /// Derive the standing Panels (decision 1). A declared Panel
+    /// stands with or without a member; an auto-Panel appears with its
+    /// plugin's first member; a view's or a channel's `panel` names its
+    /// Panel and with none it joins its plugin's auto-Panel; a shared
+    /// id is one Panel whose title and act are the lowest plugin id's,
+    /// at no line (ruling 21); a view under no plugin and no `panel`
+    /// belongs to none. The views are the right rail's rows alone (the
+    /// owner's ruling of 2026-11-30), so a view seated in a band or the
+    /// strip joins no Panel.
+    pub fn derive<'a>(
+        &mut self,
+        manifests: &[ScannedPlugin],
+        views: &[PanelViewRow],
+        channels: impl IntoIterator<Item = OutputSection<'a>>,
+    ) {
+        let display_name = |plugin: &str| {
+            manifests
+                .iter()
+                .find(|scanned| scanned.id == plugin)
+                .and_then(|scanned| scanned.display_name.as_deref())
+        };
+        let mut drafts: BTreeMap<String, PanelDraft> = BTreeMap::new();
+        for plugin in manifests {
+            for panel in &plugin.panels {
+                let lowest = drafts.get(&panel.id).is_none_or(|kept| {
+                    kept.declarer
+                        .as_deref()
+                        .is_some_and(|declarer| plugin.id.as_str() < declarer)
+                });
+                if lowest {
+                    drafts.insert(
+                        panel.id.clone(),
+                        PanelDraft::declared(panel.title.clone(), panel.on_summon, &plugin.id),
+                    );
+                }
+            }
+        }
+        for view in views
+            .iter()
+            .filter(|view| view.container == dropterm::core::lua_host::RIGHT_RAIL)
+        {
+            let Some(panel) = view.panel.clone().or_else(|| view.plugin.clone()) else {
+                continue;
+            };
+            let draft = drafts.entry(panel.clone()).or_insert_with(|| {
+                PanelDraft::bare(&panel, display_name(&panel), self.last_declared.get(&panel))
+            });
+            draft.members.push(PanelMember::View(view.id.clone()));
+        }
+        for channel in channels {
+            // A channel is always a plugin's, so it always joins one:
+            // the Panel it named, else its plugin's auto-Panel.
+            let panel = channel
+                .panel
+                .map_or_else(|| channel.plugin.to_owned(), ToOwned::to_owned);
+            let draft = drafts.entry(panel.clone()).or_insert_with(|| {
+                PanelDraft::bare(&panel, display_name(&panel), self.last_declared.get(&panel))
+            });
+            draft.members.push(PanelMember::Channel {
+                plugin: channel.plugin.to_owned(),
+                name: channel.name.to_owned(),
+            });
+        }
+        let last_declared = &mut self.last_declared;
+        self.rows = drafts
+            .into_iter()
+            .map(|(id, draft)| {
+                let declared = draft.declarer.is_some();
+                if declared {
+                    last_declared.insert(id.clone(), (draft.title.clone(), draft.act));
+                }
+                PanelRow {
+                    id,
+                    title: draft.title,
+                    on_summon: draft.act,
+                    declared,
+                    members: draft.members,
+                }
+            })
+            .collect();
+    }
+}
+
+/// The members of `panel` that paint in its window (ruling 17): those
+/// the resolver lays, in the resolver's order, then those the user's
+/// list hides, in the rail's own order. A listed view that stands
+/// without content is in neither list, and paints nothing.
+pub fn floating_members(order: &RailOrder<'_>, panel: &PanelRow) -> Vec<PanelMember> {
+    order
+        .sections
+        .iter()
+        .filter_map(|section| {
+            panel
+                .members
+                .iter()
+                .find(|member| member.names(section))
+                .cloned()
+        })
+        .chain(order.hidden.iter().filter_map(|address| {
+            panel
+                .members
+                .iter()
+                .find(|member| &member.address() == address)
+                .cloned()
+        }))
+        .collect()
+}
+
+/// One floating window's place and size, in px (panel-float spec).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelBounds {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// The drop-down's size a floating window is placed and clamped
+/// against, in px.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelSize {
+    pub w: f32,
+    pub h: f32,
+}
+
+/// A first open's size (the spec's open question 8).
+pub const PANEL_FIRST: (f32, f32) = (480., 320.);
+
+/// The smallest a floating window keeps: a clamped bounds never reads
+/// under it.
+pub const PANEL_MINIMUM: (f32, f32) = (240., 160.);
+
+/// How far a first open stands in from the drop-down's right edge: the
+/// palette's own margin.
+const PANEL_ANCHOR_INSET: f32 = 16.;
+
+/// How far a first open stands down from the drop-down's top, clearing
+/// the tab strip.
+const PANEL_ANCHOR_TOP: f32 = 48.;
+
+/// Each further first open's step: that far left, and that far down.
+const PANEL_CASCADE_STEP: f32 = 24.;
+
+/// Keep one floating window whole inside the drop-down and never under
+/// [`PANEL_MINIMUM`]. A drop-down smaller than the minimum cannot hold
+/// both rules, and the window fills it.
+pub fn clamp_bounds(bounds: PanelBounds, window: PanelSize) -> PanelBounds {
+    let w = bounds.w.max(PANEL_MINIMUM.0).min(window.w);
+    let h = bounds.h.max(PANEL_MINIMUM.1).min(window.h);
+    PanelBounds {
+        x: bounds.x.clamp(0., (window.w - w).max(0.)),
+        y: bounds.y.clamp(0., (window.h - h).max(0.)),
+        w,
+        h,
+    }
+}
+
+/// Where a floating window stands (panel-float spec): the Panels that
+/// float, last to front, and each one's bounds. Pure state: the shell
+/// owns the transitions, this pins the decisions headless.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FloatingPanels {
+    /// The floating Panels' ids, last to front.
+    floating: Vec<String>,
+    /// Each Panel's bounds for the session: a floating one's live
+    /// place, and a docked one's, reused when it floats again
+    /// (decision 9).
+    live: BTreeMap<String, PanelBounds>,
+    /// How many Panels have taken a first float this launch (decision
+    /// 9); the cascade steps by it, and it resets only at launch.
+    cascade: u32,
+}
+
+impl FloatingPanels {
+    /// Whether `id` floats.
+    pub fn floats(&self, id: &str) -> bool {
+        self.floating.iter().any(|floating| floating == id)
+    }
+
+    /// The floating Panels' ids, last to front.
+    pub fn floating(&self) -> &[String] {
+        &self.floating
+    }
+
+    /// Whether nothing floats.
+    pub fn is_empty(&self) -> bool {
+        self.floating.is_empty()
+    }
+
+    /// Float `id`: bring it to the front. Idempotent.
+    pub fn float(&mut self, id: &str) {
+        self.dock(id);
+        self.floating.push(id.to_owned());
+    }
+
+    /// Dock `id`: it leaves the floating list, and keeps its session
+    /// bounds. Idempotent.
+    pub fn dock(&mut self, id: &str) {
+        self.floating.retain(|floating| floating != id);
+    }
+
+    /// Drop every Panel that left the registry: out of the floating
+    /// list and out of the session's bounds, and nothing else (ruling
+    /// 9). Answers the ids that were floating and left, in their order.
+    pub fn retain_stand(&mut self, panels: &[PanelRow]) -> Vec<String> {
+        let stands = |id: &str| panels.iter().any(|row| row.id == id);
+        let left: Vec<String> = self
+            .floating
+            .iter()
+            .filter(|id| !stands(id))
+            .cloned()
+            .collect();
+        self.floating.retain(|id| stands(id));
+        self.live.retain(|id, _| stands(id));
+        left
+    }
+
+    /// The bounds `id`'s window paints at, clamped to `window` at
+    /// every read (decision 13): the session's live entry when it has
+    /// one, else the cascade's answer for a first float, kept as live
+    /// from now on.
+    pub fn bounds(&mut self, id: &str, window: PanelSize) -> PanelBounds {
+        let bounds = if let Some(live) = self.live.get(id) {
+            *live
+        } else {
+            let first = self.cascade_bounds(window);
+            self.cascade += 1;
+            first
+        };
+        let bounds = clamp_bounds(bounds, window);
+        self.live.entry(id.to_owned()).or_insert(bounds);
+        bounds
+    }
+
+    /// The cascade's answer for a first float (the spec's open
+    /// question 8): the anchor, each further first open a step left and
+    /// down, wrapping to the anchor once the stepped bounds would leave
+    /// the window.
+    fn cascade_bounds(&self, window: PanelSize) -> PanelBounds {
+        let anchor_x = window.w - PANEL_ANCHOR_INSET - PANEL_FIRST.0;
+        let steps_before_leaving = anchor_x.max(0.) / PANEL_CASCADE_STEP;
+        let steps_before_the_bottom =
+            (window.h - PANEL_ANCHOR_TOP - PANEL_FIRST.1).max(0.) / PANEL_CASCADE_STEP;
+        let fits = steps_before_leaving.min(steps_before_the_bottom).floor();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a launch's float count: f32's mantissa is exact far past any session"
+        )]
+        let cascade = self.cascade as f32;
+        let step = if fits == 0. {
+            0.
+        } else {
+            cascade % (fits + 1.)
+        };
+        PanelBounds {
+            x: anchor_x - PANEL_CASCADE_STEP * step,
+            y: PANEL_ANCHOR_TOP + PANEL_CASCADE_STEP * step,
+            w: PANEL_FIRST.0,
+            h: PANEL_FIRST.1,
+        }
     }
 }
 
@@ -3356,11 +3760,11 @@ mod channel_tests {
         let mut store = OutputChannels::default();
         assert!(seats(&store).is_empty(), "a fresh store holds no seat");
         assert!(
-            store.open("toolkit", "build"),
+            store.open("toolkit", "build", None),
             "the first open creates the seat"
         );
         assert!(
-            !store.open("toolkit", "build"),
+            !store.open("toolkit", "build", None),
             "the second open finds the seat standing"
         );
         assert_eq!(
@@ -3380,8 +3784,8 @@ mod channel_tests {
     #[test]
     fn two_plugins_hold_the_same_named_channel_apart() {
         let mut store = OutputChannels::default();
-        store.open("a", "build");
-        store.open("b", "build");
+        store.open("a", "build", None);
+        store.open("b", "build", None);
         store.line("a", "build", "a's line".to_owned());
         store.line("b", "build", "b's line".to_owned());
         assert_eq!(
@@ -3406,7 +3810,7 @@ mod channel_tests {
     #[test]
     fn lines_append_in_call_order() {
         let mut store = OutputChannels::default();
-        store.open("toolkit", "build");
+        store.open("toolkit", "build", None);
         store.line("toolkit", "build", "compile started".to_owned());
         store.line("toolkit", "build", "compile done in 12.4s".to_owned());
         store.line("toolkit", "build", "42".to_owned());
@@ -3425,7 +3829,7 @@ mod channel_tests {
     #[test]
     fn the_201st_line_evicts_the_oldest() {
         let mut store = OutputChannels::default();
-        store.open("toolkit", "build");
+        store.open("toolkit", "build", None);
         for number in 1..=201 {
             store.line("toolkit", "build", number.to_string());
         }
@@ -3445,7 +3849,7 @@ mod channel_tests {
     #[test]
     fn clear_empties_the_channel_and_the_seat_stands() {
         let mut store = OutputChannels::default();
-        store.open("toolkit", "build");
+        store.open("toolkit", "build", None);
         store.line("toolkit", "build", "first".to_owned());
         store.clear("toolkit", "build");
         assert_eq!(
@@ -3487,7 +3891,7 @@ mod channel_tests {
             ("a", "deploy"),
             ("c", "test"),
         ] {
-            store.open(plugin, name);
+            store.open(plugin, name, None);
             store.line(plugin, name, format!("{name}, by {plugin}"));
         }
         assert_eq!(store.sweep(["b", "c"]), 2, "a's two channels left");
@@ -3517,7 +3921,7 @@ mod channel_tests {
     #[test]
     fn a_swept_channel_is_not_resurrected_by_a_late_line() {
         let mut store = OutputChannels::default();
-        store.open("toolkit", "build");
+        store.open("toolkit", "build", None);
         assert_eq!(store.sweep(["other"]), 1, "the plugin left the scan");
         store.line("toolkit", "build", "late".to_owned());
         store.clear("toolkit", "build");
@@ -3549,9 +3953,9 @@ mod channel_tests {
     fn sections_come_in_creation_order() {
         let mut store = OutputChannels::default();
         for name in ["deploy", "build", "test"] {
-            store.open("toolkit", name);
+            store.open("toolkit", name, None);
         }
-        store.open("toolkit", "deploy");
+        store.open("toolkit", "deploy", None);
         assert_eq!(
             store
                 .sections()
@@ -3781,7 +4185,7 @@ mod rail_section_tests {
     fn channels(seats: &[(&str, &str)]) -> OutputChannels {
         let mut store = OutputChannels::default();
         for (plugin, name) in seats {
-            store.open(plugin, name);
+            store.open(plugin, name, None);
         }
         store
     }
@@ -4301,7 +4705,7 @@ mod rail_setting_tests {
     fn channels(seats: &[(&str, &str)]) -> OutputChannels {
         let mut store = OutputChannels::default();
         for (plugin, name) in seats {
-            store.open(plugin, name);
+            store.open(plugin, name, None);
         }
         store
     }
@@ -4452,8 +4856,8 @@ mod rail_setting_tests {
     fn rows_for(list: Option<&[String]>) -> Vec<RailSettingRow> {
         let views = [view("tasks", "Tasks"), view("git", "Git")];
         let mut store = OutputChannels::default();
-        store.open("ops", "build");
-        store.open("ops", "test");
+        store.open("ops", "build", None);
+        store.open("ops", "test", None);
         rail_setting_rows(list, &views, store.sections())
     }
 
@@ -4636,7 +5040,7 @@ mod rail_setting_tests {
     fn a_tick_whose_address_already_stands_in_the_list_plans_nothing() {
         let views = [view("ops/build", "Build view")];
         let mut store = OutputChannels::default();
-        store.open("ops", "build");
+        store.open("ops", "build", None);
         let list = list(&["ops/build"]);
         let rows = rail_setting_rows(Some(&list), &views, store.sections());
         assert_eq!(
@@ -4645,5 +5049,606 @@ mod rail_setting_tests {
             "the channel is listed; the view is its unticked twin"
         );
         assert_eq!(plan_rail_section_toggle(&rows, "ops/build", true), None);
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use dropterm::core::lua_host::{PanelViewRow, RIGHT_RAIL};
+    use dropterm::core::plugins_manifest::{Activation, DeclaredPanel, ScannedPlugin, SummonAct};
+
+    /// A scanned plugin `id` whose display name is `name`, declaring
+    /// the Panels `(id, title, act)`, and nothing else.
+    fn declaring(
+        id: &str,
+        name: Option<&str>,
+        panels: &[(&str, &str, SummonAct)],
+    ) -> ScannedPlugin {
+        ScannedPlugin {
+            id: id.to_owned(),
+            display_name: name.map(str::to_owned),
+            has_script: true,
+            has_manifest: true,
+            activation: Activation::Lazy,
+            commands: Vec::new(),
+            settings: Vec::new(),
+            styles: Vec::new(),
+            profiles: Vec::new(),
+            bands: Vec::new(),
+            panels: panels
+                .iter()
+                .map(|(id, title, act)| DeclaredPanel {
+                    id: (*id).to_owned(),
+                    title: (*title).to_owned(),
+                    on_summon: *act,
+                })
+                .collect(),
+            menu: Vec::new(),
+            permissions: Vec::new(),
+            embedded: false,
+        }
+    }
+
+    /// A sync row seated in the rail, under `plugin`, naming `panel`.
+    fn rail_view(id: &str, plugin: Option<&str>, panel: Option<&str>) -> PanelViewRow {
+        PanelViewRow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            container: RIGHT_RAIL.to_owned(),
+            panel: panel.map(str::to_owned),
+            plugin: plugin.map(str::to_owned),
+        }
+    }
+
+    /// An open channel of `plugin`, naming `panel`.
+    fn channel<'a>(plugin: &'a str, name: &'a str, panel: Option<&'a str>) -> OutputSection<'a> {
+        OutputSection {
+            plugin,
+            name,
+            lines: &[],
+            panel,
+        }
+    }
+
+    /// The Panels of one derivation, in order.
+    fn derived(
+        manifests: &[ScannedPlugin],
+        views: &[PanelViewRow],
+        channels: &[OutputSection<'_>],
+    ) -> Vec<PanelRow> {
+        let mut registry = PanelRegistry::default();
+        registry.derive(manifests, views, channels.iter().copied());
+        registry.rows().to_vec()
+    }
+
+    /// The member lists of `rows`, each as its addresses.
+    fn members(rows: &[PanelRow]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.members.iter().map(PanelMember::address).collect())
+            .collect()
+    }
+
+    /// `(x, y, w, h)`: the bounds as one comparable tuple.
+    fn xywh(bounds: PanelBounds) -> (f32, f32, f32, f32) {
+        (bounds.x, bounds.y, bounds.w, bounds.h)
+    }
+
+    const WINDOW: PanelSize = PanelSize { w: 1000., h: 800. };
+
+    // --- the registry ---
+
+    #[test]
+    fn an_auto_panel_holds_every_rail_view_and_channel_of_a_plugin_that_declares_nothing() {
+        let rows = derived(
+            &[declaring("toolkit", Some("Toolbox"), &[])],
+            &[
+                rail_view("tasks", Some("toolkit"), None),
+                rail_view("git", Some("toolkit"), None),
+            ],
+            &[channel("toolkit", "build", None)],
+        );
+        assert_eq!(
+            rows,
+            vec![PanelRow {
+                id: "toolkit".to_owned(),
+                title: "Toolbox".to_owned(),
+                on_summon: SummonAct::Reveal,
+                declared: false,
+                members: vec![
+                    PanelMember::View("tasks".to_owned()),
+                    PanelMember::View("git".to_owned()),
+                    PanelMember::Channel {
+                        plugin: "toolkit".to_owned(),
+                        name: "build".to_owned(),
+                    },
+                ],
+            }],
+            "one Panel, titled with the plugin's display name: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn an_auto_panel_without_a_display_name_is_titled_by_the_plugin_id() {
+        let rows = derived(
+            &[declaring("toolkit", None, &[])],
+            &[rail_view("tasks", Some("toolkit"), None)],
+            &[],
+        );
+        assert_eq!(rows[0].title, "toolkit");
+    }
+
+    #[test]
+    fn a_declared_panel_holds_the_members_that_name_it_and_an_unnamed_view_gives_two_panels() {
+        // Ruling 19: a view joins a named Panel only by naming it, so
+        // the plugin's unnamed view still makes its auto-Panel.
+        let rows = derived(
+            &[declaring(
+                "toolkit",
+                Some("Toolbox"),
+                &[("review", "Review", SummonAct::Float)],
+            )],
+            &[
+                rail_view("tasks", Some("toolkit"), Some("review")),
+                rail_view("loose", Some("toolkit"), None),
+            ],
+            &[channel("toolkit", "review-log", Some("review"))],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                PanelRow {
+                    id: "review".to_owned(),
+                    title: "Review".to_owned(),
+                    on_summon: SummonAct::Float,
+                    declared: true,
+                    members: vec![
+                        PanelMember::View("tasks".to_owned()),
+                        PanelMember::Channel {
+                            plugin: "toolkit".to_owned(),
+                            name: "review-log".to_owned(),
+                        },
+                    ],
+                },
+                PanelRow {
+                    id: "toolkit".to_owned(),
+                    title: "Toolbox".to_owned(),
+                    on_summon: SummonAct::Reveal,
+                    declared: false,
+                    members: vec![PanelMember::View("loose".to_owned())],
+                },
+            ],
+            "two Panels: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_shared_panel_takes_the_lowest_plugin_ids_title_and_act() {
+        // Ruling 21. `zed` is scanned after `alpha` here by id, but
+        // the rule is the id, not the scan's position.
+        let rows = derived(
+            &[
+                declaring("zed", None, &[("review", "Zed's", SummonAct::Float)]),
+                declaring("alpha", None, &[("review", "Alpha's", SummonAct::Reveal)]),
+            ],
+            &[
+                rail_view("zed-tasks", Some("zed"), Some("review")),
+                rail_view("alpha-tasks", Some("alpha"), Some("review")),
+            ],
+            &[],
+        );
+        assert_eq!(rows.len(), 1, "one Panel, one row: {rows:?}");
+        assert_eq!(rows[0].title, "Alpha's");
+        assert_eq!(rows[0].on_summon, SummonAct::Reveal);
+        assert!(rows[0].declared);
+        assert_eq!(
+            members(&rows),
+            vec![vec!["zed-tasks".to_owned(), "alpha-tasks".to_owned()]],
+            "a member of each plugin"
+        );
+    }
+
+    #[test]
+    fn a_bare_panel_members_name_and_nobody_declares_is_titled_by_its_id_with_reveal() {
+        let rows = derived(
+            &[declaring("toolkit", Some("Toolbox"), &[])],
+            &[rail_view("tasks", Some("toolkit"), Some("notes"))],
+            &[],
+        );
+        assert_eq!(
+            rows,
+            vec![PanelRow {
+                id: "notes".to_owned(),
+                title: "notes".to_owned(),
+                on_summon: SummonAct::Reveal,
+                declared: false,
+                members: vec![PanelMember::View("tasks".to_owned())],
+            }],
+            "the bare Panel: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_panel_whose_declarer_left_keeps_its_last_title_and_act_for_the_session() {
+        // The spec's open question 14: nothing is stored but the last
+        // declaration that stood, so the window does not rename itself
+        // under the user.
+        let mut registry = PanelRegistry::default();
+        registry.derive(
+            &[declaring(
+                "toolkit",
+                None,
+                &[("review", "Review", SummonAct::Float)],
+            )],
+            &[rail_view("tasks", Some("toolkit"), Some("review"))],
+            [],
+        );
+        assert_eq!(registry.row("review").map(|row| row.declared), Some(true));
+        // The declaring plugin leaves the scan; the view, of another
+        // plugin, still names the Panel.
+        registry.derive(
+            &[declaring("other", None, &[])],
+            &[rail_view("tasks", Some("other"), Some("review"))],
+            [],
+        );
+        assert_eq!(
+            registry.rows(),
+            vec![PanelRow {
+                id: "review".to_owned(),
+                title: "Review".to_owned(),
+                on_summon: SummonAct::Float,
+                declared: false,
+                members: vec![PanelMember::View("tasks".to_owned())],
+            }],
+            "bare now, titled and acting as it last stood: {:?}",
+            registry.rows()
+        );
+    }
+
+    #[test]
+    fn a_declared_panel_with_no_member_stands() {
+        let rows = derived(
+            &[declaring(
+                "toolkit",
+                None,
+                &[("review", "Review", SummonAct::Float)],
+            )],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            rows,
+            vec![PanelRow {
+                id: "review".to_owned(),
+                title: "Review".to_owned(),
+                on_summon: SummonAct::Float,
+                declared: true,
+                members: Vec::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_view_under_no_plugin_and_no_panel_belongs_to_none() {
+        let rows = derived(&[], &[rail_view("orphan", None, None)], &[]);
+        assert!(
+            rows.is_empty(),
+            "the case has no reachable path; the rule only names it: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn the_rows_stand_in_id_order() {
+        let rows = derived(
+            &[declaring(
+                "zed",
+                None,
+                &[
+                    ("alpha", "Alpha", SummonAct::Reveal),
+                    ("mid", "Mid", SummonAct::Reveal),
+                ],
+            )],
+            &[rail_view("v", Some("zed"), None)],
+            &[],
+        );
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, vec!["alpha", "mid", "zed"]);
+    }
+
+    #[test]
+    fn a_view_seated_outside_the_rail_joins_no_panel() {
+        // The owner's ruling of 2026-11-30: a band-seated or
+        // strip-seated view is no member, so the core chips never
+        // gain an auto-Panel.
+        let mut seated = rail_view("clock", Some("core-chips"), None);
+        seated.container = "chips".to_owned();
+        let rows = derived(&[declaring("core-chips", None, &[])], &[seated], &[]);
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[test]
+    fn a_plugin_may_declare_a_panel_under_its_own_id_and_its_unnamed_views_join_it() {
+        // The spec's open question 3: one flat id space.
+        let rows = derived(
+            &[declaring(
+                "toolkit",
+                Some("Toolbox"),
+                &[("toolkit", "Tools", SummonAct::Float)],
+            )],
+            &[rail_view("tasks", Some("toolkit"), None)],
+            &[],
+        );
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].title, "Tools");
+        assert_eq!(rows[0].on_summon, SummonAct::Float);
+        assert!(rows[0].declared);
+        assert_eq!(members(&rows), vec![vec!["tasks".to_owned()]]);
+    }
+
+    #[test]
+    fn a_derivation_with_nothing_standing_clears_the_rows_and_the_memory_stays() {
+        let mut registry = PanelRegistry::default();
+        registry.derive(
+            &[declaring(
+                "toolkit",
+                None,
+                &[("review", "Review", SummonAct::Float)],
+            )],
+            &[],
+            [],
+        );
+        assert_eq!(registry.rows().len(), 1);
+        registry.derive(&[], &[], []);
+        assert!(registry.rows().is_empty());
+        // A member naming it later finds the last declaration again.
+        registry.derive(&[], &[rail_view("tasks", Some("x"), Some("review"))], []);
+        assert_eq!(
+            registry.row("review").map(|row| row.title.as_str()),
+            Some("Review")
+        );
+    }
+
+    #[test]
+    fn floating_members_lists_the_listed_members_first_and_the_hidden_after() {
+        let row = PanelRow {
+            id: "review".to_owned(),
+            title: "Review".to_owned(),
+            on_summon: SummonAct::Reveal,
+            declared: true,
+            members: vec![
+                PanelMember::View("notes".to_owned()),
+                PanelMember::View("tasks".to_owned()),
+                PanelMember::Channel {
+                    plugin: "toolkit".to_owned(),
+                    name: "review-log".to_owned(),
+                },
+            ],
+        };
+        let order = RailOrder {
+            sections: vec![
+                RailSectionRef::View("loose"),
+                RailSectionRef::Channel {
+                    plugin: "toolkit",
+                    name: "review-log",
+                },
+                RailSectionRef::View("tasks"),
+            ],
+            hidden: vec!["zz-sentinel".to_owned(), "notes".to_owned()],
+            ..RailOrder::default()
+        };
+        assert_eq!(
+            floating_members(&order, &row)
+                .iter()
+                .map(PanelMember::address)
+                .collect::<Vec<_>>(),
+            vec!["toolkit/review-log", "tasks", "notes"],
+            "the resolver's order among the laid, then the rail's own among the hidden"
+        );
+    }
+
+    // --- the floating list ---
+
+    #[test]
+    fn nothing_floats_at_construction() {
+        let floating = FloatingPanels::default();
+        assert!(floating.is_empty());
+        assert!(!floating.floats("review"));
+    }
+
+    #[test]
+    fn float_bring_an_id_to_the_front_is_idempotent_and_dock_removes_it() {
+        let mut floating = FloatingPanels::default();
+        floating.float("alpha");
+        floating.float("beta");
+        floating.float("alpha");
+        assert_eq!(
+            floating.floating(),
+            vec!["beta".to_owned(), "alpha".to_owned()],
+            "last to front, and a second float moves rather than repeats"
+        );
+        assert!(floating.floats("alpha"));
+        floating.dock("alpha");
+        assert_eq!(floating.floating(), vec!["beta".to_owned()]);
+        floating.dock("alpha");
+        assert_eq!(
+            floating.floating(),
+            vec!["beta".to_owned()],
+            "dock is idempotent"
+        );
+    }
+
+    #[test]
+    fn retain_stand_drops_only_ids_whose_panel_left() {
+        let mut floating = FloatingPanels::default();
+        for id in ["alpha", "beta", "gamma"] {
+            floating.float(id);
+        }
+        let stands = |id: &str| PanelRow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            on_summon: SummonAct::Reveal,
+            declared: false,
+            members: Vec::new(),
+        };
+        let left = floating.retain_stand(&[stands("gamma"), stands("alpha")]);
+        assert_eq!(
+            left,
+            vec!["beta".to_owned()],
+            "the ones that left, in their order"
+        );
+        assert_eq!(
+            floating.floating(),
+            vec!["alpha".to_owned(), "gamma".to_owned()],
+            "the rest keep their order"
+        );
+    }
+
+    // --- the geometry ---
+
+    #[test]
+    fn bounds_clamp_to_the_window_and_to_the_minimum() {
+        assert_eq!(
+            xywh(clamp_bounds(
+                PanelBounds {
+                    x: -10.,
+                    y: -5.,
+                    w: 100.,
+                    h: 50.
+                },
+                WINDOW
+            )),
+            (0., 0., 240., 160.),
+            "never under the minimum, never off the top or left"
+        );
+        assert_eq!(
+            xywh(clamp_bounds(
+                PanelBounds {
+                    x: 900.,
+                    y: 700.,
+                    w: 480.,
+                    h: 320.
+                },
+                WINDOW
+            )),
+            (520., 480., 480., 320.),
+            "whole inside the drop-down"
+        );
+        assert_eq!(
+            xywh(clamp_bounds(
+                PanelBounds {
+                    x: 10_000.,
+                    y: 10_000.,
+                    w: 100.,
+                    h: 50.
+                },
+                WINDOW
+            )),
+            (760., 640., 240., 160.),
+            "a window pushed out by every side comes back at the nearest corner"
+        );
+    }
+
+    #[test]
+    fn a_window_smaller_than_the_minimum_fills_it() {
+        let tiny = PanelSize { w: 200., h: 100. };
+        assert_eq!(
+            xywh(clamp_bounds(
+                PanelBounds {
+                    x: 50.,
+                    y: 50.,
+                    w: 480.,
+                    h: 320.
+                },
+                tiny
+            )),
+            (0., 0., 200., 100.),
+            "whole inside wins when the two rules cannot both hold"
+        );
+    }
+
+    #[test]
+    fn the_first_window_takes_the_anchor_each_next_one_steps_and_wraps() {
+        let mut floating = FloatingPanels::default();
+        // The anchor: 16 px in from the right edge, 48 px down.
+        assert_eq!(
+            xywh(floating.bounds("one", WINDOW)),
+            (504., 48., 480., 320.)
+        );
+        assert_eq!(
+            xywh(floating.bounds("two", WINDOW)),
+            (480., 72., 480., 320.)
+        );
+        assert_eq!(
+            xywh(floating.bounds("three", WINDOW)),
+            (456., 96., 480., 320.)
+        );
+        // The last step that fits: 18 steps of 24 leave the bottom
+        // edge at exactly the window's.
+        for nth in 4..=19 {
+            let id = format!("window-{nth}");
+            let bounds = floating.bounds(&id, WINDOW);
+            assert!(
+                bounds.y + bounds.h <= WINDOW.h,
+                "{nth}th still inside: {bounds:?}"
+            );
+        }
+        assert_eq!(
+            xywh(floating.bounds("window-19", WINDOW)),
+            (72., 480., 480., 320.),
+            "the eighteenth step, the last that fits"
+        );
+        assert_eq!(
+            xywh(floating.bounds("twenty", WINDOW)),
+            (504., 48., 480., 320.),
+            "the next one would leave the window, and wraps to the anchor"
+        );
+        assert_eq!(
+            xywh(floating.bounds("twenty-one", WINDOW)),
+            (480., 72., 480., 320.)
+        );
+    }
+
+    #[test]
+    fn bounds_prefer_the_live_entry_and_the_cascade_does_not_advance() {
+        let mut floating = FloatingPanels::default();
+        floating.float("review");
+        let first = floating.bounds("review", WINDOW);
+        floating.float("other");
+        let others = floating.bounds("other", WINDOW);
+        assert_eq!(xywh(first), (504., 48., 480., 320.));
+        assert_eq!(xywh(others), (480., 72., 480., 320.));
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            xywh(first),
+            "a second read answers the live entry"
+        );
+        // A docked Panel's session bounds are reused when it floats
+        // again (decision 9), and the next first float takes the step
+        // after `other`'s.
+        floating.dock("review");
+        floating.float("review");
+        assert_eq!(xywh(floating.bounds("review", WINDOW)), xywh(first));
+        assert_eq!(
+            xywh(floating.bounds("third", WINDOW)),
+            (456., 96., 480., 320.)
+        );
+    }
+
+    #[test]
+    fn a_live_entry_is_clamped_at_every_read() {
+        let mut floating = FloatingPanels::default();
+        floating.float("review");
+        let full = floating.bounds("review", WINDOW);
+        let small = PanelSize { w: 600., h: 400. };
+        assert_eq!(
+            xywh(floating.bounds("review", small)),
+            (120., 48., 480., 320.),
+            "read through the smaller window, clamped to it"
+        );
+        assert_eq!(
+            xywh(floating.bounds("review", WINDOW)),
+            xywh(full),
+            "the entry keeps the user's place: the clamp is a read, not a write"
+        );
     }
 }

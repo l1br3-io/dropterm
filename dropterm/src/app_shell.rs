@@ -53,9 +53,10 @@ use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
 use crate::cli;
 use crate::executor::{Action, GpuiExecutor};
 use crate::panels::{
-    BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, LaidItem, LaidRow, OutputChannels,
-    OutputSection, OverlayPanel, PanelContainer, PanelFields, PanelRail, PanelSectionVm,
-    RailSectionNotices, RailSectionRef, RailSettingRow, order_rail_sections,
+    BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow,
+    OutputChannels, OutputSection, OverlayPanel, PanelBounds, PanelContainer, PanelFields,
+    PanelMember, PanelRail, PanelRegistry, PanelSectionVm, PanelSize, RailOrder,
+    RailSectionNotices, RailSectionRef, RailSettingRow, floating_members, order_rail_sections,
     plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
 };
 use crate::tab_bar;
@@ -587,6 +588,15 @@ pub(crate) struct Shell {
     /// The rail's two gap lines' memo (rail-sections spec): the gaps
     /// last said, and whether the registry has reported at all.
     rail_section_notices: RailSectionNotices,
+    /// The Panels that stand (panel-float): derived whenever the
+    /// manifests, the views' report, or the open channels change.
+    panels: PanelRegistry,
+    /// The floating Panels (panel-float): which float, last to front,
+    /// and each one's bounds. The shell owns the transitions.
+    floating: FloatingPanels,
+    /// The rail section under the pointer (panel-float): the pop-out
+    /// icon's hover; `None` when the pointer is over none.
+    section_hovered: Option<String>,
     /// The rail's field ledger (panel-controls spec): per field the
     /// typed text and the last `set` applied. Pure state; the pass at
     /// the head of `Shell::render` plans over it.
@@ -1235,6 +1245,13 @@ impl Shell {
         }
         let mut bands = BandSet::declared(&plugin_manifests);
         bands.remember(panels_file);
+        // The Panels a manifest declares stand from launch (panel-float):
+        // a declared Panel needs no member.
+        let standing = {
+            let mut registry = PanelRegistry::default();
+            registry.derive(&plugin_manifests, &[], []);
+            registry
+        };
         let manifest_rules: Vec<dropterm::core::style_engine::Rule> = plugin_manifests
             .iter()
             .flat_map(|plugin| plugin.styles.clone())
@@ -1291,6 +1308,9 @@ impl Shell {
             panel_rail,
             output_channels: OutputChannels::default(),
             rail_section_notices: RailSectionNotices::default(),
+            panels: standing,
+            floating: FloatingPanels::default(),
+            section_hovered: None,
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -1847,16 +1867,27 @@ impl Shell {
     /// sections, and content to paint. The paint's own three
     /// conditions, read by the keyboard repair.
     fn view_paints(&self, view: &str) -> bool {
+        let has_content = self.panel_rail.has_content(view);
+        // A floating member paints in its window whatever the rail's
+        // gate and the user's list say (ruling 17), so a focused field
+        // in it keeps the keyboard.
+        if self
+            .panel_of_view(view)
+            .is_some_and(|panel| self.floating.floats(panel))
+        {
+            return has_content;
+        }
+        let views = self.panel_rail.rail_views();
+        let order = order_rail_sections(
+            &views,
+            self.output_channels.sections(),
+            self.config.panel_rail_sections.as_deref(),
+        );
         self.config.panel_rail_enabled
-            && order_rail_sections(
-                &self.panel_rail.rail_views(),
-                self.output_channels.sections(),
-                self.config.panel_rail_sections.as_deref(),
-            )
-            .sections
-            .iter()
-            .any(|section| matches!(section, RailSectionRef::View(id) if *id == view))
-            && self.panel_rail.has_content(view)
+            && self
+                .rail_sections(&order)
+                .any(|section| matches!(section, RailSectionRef::View(id) if id == view))
+            && has_content
     }
 
     /// Tab's rule for one rail field (panel-controls spec): the
@@ -3339,20 +3370,32 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     }
 }
 
-/// What one paint of a section has in hand (panel-float spec): the
-/// `rail_column` pieces the two section painters read, borrowed, so
-/// the rail and a floating Panel build a section the same way. The
-/// two styles are resolved once in the rail for every section.
+/// What one paint of the rail's sections has in hand (panel-float
+/// spec): the standing palette, the theme, and the two style nodes
+/// every section shares, resolved once per paint.
+/// [`Shell::section_paint`] builds it; the rail and the floating
+/// Panels both read it, so a section builds the same way in either.
 struct SectionPaint<'a> {
     engine: &'a dropterm::core::style_engine::StyleSet,
-    palette: &'a crate::band::ScriptPalette,
-    paint: &'a dyn Fn(Option<&dropterm::core::slots::SlotColor>) -> Option<gpui::Hsla>,
+    palette: crate::band::ScriptPalette,
     theme: &'a gpui_component::Theme,
     /// The `panel-input` node, every field's.
-    input_style: &'a dropterm::core::style_engine::ResolvedStyle,
+    input_style: dropterm::core::style_engine::ResolvedStyle,
     /// The `output-line` node, every channel line's.
-    line_style: &'a dropterm::core::style_engine::ResolvedStyle,
+    line_style: dropterm::core::style_engine::ResolvedStyle,
     shell: Entity<Shell>,
+}
+
+impl SectionPaint<'_> {
+    /// A resolved slot color through the standing palette: a token by
+    /// its name, a hex as written, and unset as `None`.
+    fn color(&self, value: Option<&dropterm::core::slots::SlotColor>) -> Option<gpui::Hsla> {
+        match value {
+            Some(dropterm::core::slots::SlotColor::Token(token)) => self.palette.color(token),
+            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
+            None => None,
+        }
+    }
 }
 
 impl Shell {
@@ -6521,6 +6564,7 @@ impl Shell {
         );
         self.panel_views.clone_from(&views);
         self.panel_rail.note_views(views);
+        self.derive_panels();
         self.close_dialog(cx);
         cx.notify();
     }
@@ -6597,9 +6641,14 @@ impl Shell {
     /// line, on the seat's first open only, and — once per session —
     /// the notice that the rail's gate is off, since a section may
     /// stand where nothing shows it.
-    fn open_output_channel(&mut self, plugin: &str, name: &str) -> Vec<String> {
+    fn open_output_channel(
+        &mut self,
+        plugin: &str,
+        name: &str,
+        panel: Option<String>,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
-        if self.output_channels.open(plugin, name) {
+        if self.output_channels.open(plugin, name, panel) {
             lines.push(format!(
                 "dropterm: plugins: output channel '{name}' opened by '{plugin}'"
             ));
@@ -6610,6 +6659,7 @@ impl Shell {
                 );
             }
         }
+        self.derive_panels();
         lines
     }
 
@@ -6622,6 +6672,7 @@ impl Shell {
                 .iter()
                 .map(|plugin| plugin.id.as_str()),
         );
+        self.derive_panels();
         (swept > 0).then(|| {
             format!(
                 "dropterm: plugins: {swept} output channel{} swept: their plugins left the scan",
@@ -6806,6 +6857,11 @@ impl Shell {
             println!("{line}");
             cx.notify();
         }
+        // The Panels follow the fresh scan (panel-float): a declared
+        // Panel stands from its manifest alone.
+        if self.derive_panels() {
+            cx.notify();
+        }
         // The manifest sheets feed the engine (style-engine SE3):
         // the whole scan's rules, dir order — chrome restyles from
         // launch and on every watcher reload, no interpreter.
@@ -6946,8 +7002,12 @@ impl Shell {
                     self.pending_dialog = Some(spec);
                     cx.notify();
                 }
-                dropterm::core::lua_host::HostEvent::OutputOpen { plugin, name, .. } => {
-                    let lines = self.open_output_channel(&plugin, &name);
+                dropterm::core::lua_host::HostEvent::OutputOpen {
+                    plugin,
+                    name,
+                    panel,
+                } => {
+                    let lines = self.open_output_channel(&plugin, &name, panel);
                     for line in &lines {
                         println!("{line}");
                     }
@@ -7593,6 +7653,41 @@ impl Shell {
         }
     }
 
+    /// What one paint of the rail's sections has in hand (panel-float
+    /// spec): built once per paint of the rail and once per paint of
+    /// the floating layer, so every section of either shares the
+    /// resolves.
+    fn section_paint<'a>(
+        &'a self,
+        engine: &'a dropterm::core::style_engine::StyleSet,
+        cx: &'a Context<Self>,
+    ) -> SectionPaint<'a> {
+        // The rail's rules resolve through the standing palette (SE4):
+        // the scheme words the declarations carry, one color source
+        // with the band's. Unset values leave today's look.
+        fn node(element: &str) -> dropterm::core::style_engine::StyleNode<'_> {
+            dropterm::core::style_engine::StyleNode {
+                element,
+                classes: &[],
+                id: None,
+                inline: &[],
+            }
+        }
+        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let scheme_pair = tab_bar::strip_pair(None);
+        SectionPaint {
+            engine,
+            palette: crate::band::ScriptPalette::resolve(&colors, scheme_pair.0, scheme_pair.1),
+            theme: cx.theme(),
+            // Every field is the same `panel-input` node
+            // (panel-controls), and every channel line the same
+            // `output-line` node: each resolved once for them all.
+            input_style: engine.resolve(&node("panel-input")),
+            line_style: engine.resolve(&node("output-line")),
+            shell: cx.entity(),
+        }
+    }
+
     /// The rail's mount decision (panel-containers PC3): gate-off
     /// passes the column through byte-identically (the composition
     /// pin's law); gate-on lays the column beside the empty rail at
@@ -7608,37 +7703,10 @@ impl Shell {
         let PanelContainer::Edge(rail) = &self.rail else {
             return column.into_any_element();
         };
-        let theme = cx.theme();
-        // The rail's rules resolve through the standing palette (SE4):
-        // the scheme words the declarations carry, one color source
-        // with the band's. Unset values leave today's look.
-        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
-        let scheme_pair = tab_bar::strip_pair(None);
-        let palette = crate::band::ScriptPalette::resolve(&colors, scheme_pair.0, scheme_pair.1);
         let engine = self.style_engine.borrow();
-        let paint = |value: Option<&dropterm::core::slots::SlotColor>| match value {
-            Some(dropterm::core::slots::SlotColor::Token(token)) => palette.color(token),
-            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
-            None => None,
-        };
+        let shared = self.section_paint(&engine, cx);
         let panel = engine.resolve(&dropterm::core::style_engine::StyleNode {
             element: "panel",
-            classes: &[],
-            id: None,
-            inline: &[],
-        });
-        // Every channel line is the same `output-line` node: resolved
-        // once for them all.
-        let line_style = engine.resolve(&dropterm::core::style_engine::StyleNode {
-            element: "output-line",
-            classes: &[],
-            id: None,
-            inline: &[],
-        });
-        // Every field is the same `panel-input` node
-        // (panel-controls): resolved once for them all.
-        let input_style = engine.resolve(&dropterm::core::style_engine::StyleNode {
-            element: "panel-input",
             classes: &[],
             id: None,
             inline: &[],
@@ -7653,45 +7721,47 @@ impl Shell {
         // One painter per tenant. The list decides which sections lay
         // and in what order (rail-sections spec); neither painter
         // sorts, and a section the list leaves out is never painted,
-        // though its seat and its content stand.
-        let shared = SectionPaint {
-            engine: &engine,
-            palette: &palette,
-            paint: &paint,
-            theme,
-            input_style: &input_style,
-            line_style: &line_style,
-            shell: cx.entity(),
-        };
+        // though its seat and its content stand. A member of a
+        // floating Panel paints in its window and not here
+        // ([`Shell::rail_sections`]).
         let rail = div()
             .id("panel-rail")
             .h_full()
             .overflow_y_scroll()
             .w(gpui::px(rail.width_px()))
             .border_l_1()
-            .border_color(theme.border)
-            .bg(paint(panel.background.as_ref()).unwrap_or(theme.background))
-            .text_color(paint(panel.color.as_ref()).unwrap_or(theme.foreground))
+            .border_color(shared.theme.border)
+            .bg(shared
+                .color(panel.background.as_ref())
+                .unwrap_or(shared.theme.background))
+            .text_color(
+                shared
+                    .color(panel.color.as_ref())
+                    .unwrap_or(shared.theme.foreground),
+            )
             .text_size(gpui::px(13.))
             .p(gpui::px(8.))
             .flex()
             .flex_col()
             .gap(gpui::px(8.))
-            .children(order.sections.iter().filter_map(|section| match *section {
-                // A listed view that stands without content this round
-                // has no laid section, so it paints nothing.
-                RailSectionRef::View(id) => {
-                    let section = sections.iter().find(|laid| laid.id == id)?;
-                    Some(self.paint_panel_view(&shared, section))
-                }
-                RailSectionRef::Channel { plugin, name } => {
-                    let section = self
-                        .output_channels
-                        .sections()
-                        .find(|channel| channel.plugin == plugin && channel.name == name)?;
-                    Some(Self::paint_output_section(&shared, section))
-                }
-            }));
+            .children(
+                self.rail_sections(&order)
+                    .filter_map(|section| match section {
+                        // A listed view that stands without content this round
+                        // has no laid section, so it paints nothing.
+                        RailSectionRef::View(id) => {
+                            let section = sections.iter().find(|laid| laid.id == id)?;
+                            Some(self.paint_panel_view(&shared, section).into_any_element())
+                        }
+                        RailSectionRef::Channel { plugin, name } => {
+                            let section = self
+                                .output_channels
+                                .sections()
+                                .find(|channel| channel.plugin == plugin && channel.name == name)?;
+                            Some(Self::paint_output_section(&shared, section).into_any_element())
+                        }
+                    }),
+            );
         drop(engine);
         div()
             .size_full()
@@ -7711,12 +7781,16 @@ impl Shell {
         clippy::too_many_lines,
         reason = "one view's whole section: its node's resolve, the rows, the fields, the chips, each with its own painter"
     )]
-    fn paint_panel_view(&self, shared: &SectionPaint<'_>, section: &PanelSectionVm) -> gpui::Div {
+    fn paint_panel_view(
+        &self,
+        shared: &SectionPaint<'_>,
+        section: &PanelSectionVm,
+    ) -> gpui::Stateful<gpui::Div> {
         let engine = shared.engine;
-        let palette = shared.palette;
-        let paint = shared.paint;
+        let palette = &shared.palette;
+        let paint = |value: Option<&dropterm::core::slots::SlotColor>| shared.color(value);
         let theme = shared.theme;
-        let input_style = shared.input_style;
+        let input_style = &shared.input_style;
         let shell = &shared.shell;
         // The section is one `panel-view` node: its id the
         // view's registration id, its resolved values on the
@@ -7727,10 +7801,7 @@ impl Shell {
             id: Some(&section.id),
             inline: &[],
         });
-        let title = gpui::div()
-            .text_size(gpui::px(11.))
-            .text_color(theme.muted_foreground)
-            .child(section.title.clone());
+        let title = self.panel_section_title(section, theme, shell);
         let view_id = section.id.clone();
         let paint_row = |row: &LaidRow| {
             // The row resolves its own `row` node (SE4):
@@ -7905,11 +7976,21 @@ impl Shell {
                     LaidItem::Chip(chip) => paint_chip(chip).into_any_element(),
                 }));
         let section_id = section.id.clone();
+        let hover_shell = shell.clone();
+        let hover_view = section.id.clone();
         let mut section_div = gpui::div()
+            .id(gpui::ElementId::Name(
+                format!("panel-section-{section_id}").into(),
+            ))
             .debug_selector(move || format!("panel-view-{section_id}"))
             .flex()
             .flex_col()
             .gap(gpui::px(4.))
+            .on_hover(move |hovered: &bool, _window, cx| {
+                hover_shell.update(cx, |shell, cx| {
+                    shell.note_section_hover(hovered.then_some(hover_view.clone()), cx);
+                });
+            })
             .child(title)
             .child(rows);
         if let Some(background) = paint(view.background.as_ref()) {
@@ -7927,9 +8008,9 @@ impl Shell {
     /// associated function: nothing of the shell's is read here.
     fn paint_output_section(shared: &SectionPaint<'_>, section: OutputSection<'_>) -> gpui::Div {
         let engine = shared.engine;
-        let paint = shared.paint;
+        let paint = |value: Option<&dropterm::core::slots::SlotColor>| shared.color(value);
         let theme = shared.theme;
-        let line_style = shared.line_style;
+        let line_style = &shared.line_style;
         // The section is one `output-channel` node: its id the
         // channel's name, its resolved values on the container.
         let node = engine.resolve(&dropterm::core::style_engine::StyleNode {
@@ -8259,6 +8340,9 @@ impl gpui::Render for Shell {
         Self::repair_modal_focus_many(dialog_focus_repair, pane_focus.as_ref(), window, cx);
         let pending = self.pending_close;
         let mut band = self.sliding_band(cx).into_any_element();
+        if !self.floating.is_empty() {
+            band = self.floating_overlay(band, cx);
+        }
         if self.dialog.is_some() {
             band = self.dialog_overlay(band);
         }
@@ -8301,6 +8385,208 @@ impl Shell {
     /// top-centered panel; its occlusion keeps the panel's presses
     /// off the scrim). In-window chrome, identical in layer-shell
     /// and plain-window modes.
+    /// Float the Panel `id` (panel-float): the one transition every
+    /// door rides, the pop-out icon here and the palette row to come.
+    /// A floating Panel comes to the front. Nothing else moves: the
+    /// rail's state keeps every member's content and its ask.
+    fn pop_out(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.floating.float(id);
+        cx.notify();
+    }
+
+    /// Dock the Panel `id` (ruling 16): it leaves the floating list
+    /// and keeps its session's bounds. The rail lays its members again
+    /// where the list puts them.
+    fn dock_panel(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.floating.dock(id);
+        cx.notify();
+    }
+
+    /// Perform one floating-window verb: the shell owns the transitions.
+    fn float_verb_fired(&mut self, verb: crate::panel_float::FloatVerb, cx: &mut Context<Self>) {
+        match verb {
+            crate::panel_float::FloatVerb::PopOut(id) => self.pop_out(&id, cx),
+            crate::panel_float::FloatVerb::Dock(id) => self.dock_panel(&id, cx),
+        }
+    }
+
+    /// The floating windows' one verb callback (panel-float), the
+    /// images panel's shape: every door rides it.
+    fn float_verb(shell: &Entity<Shell>) -> crate::panel_float::FloatVerbFn {
+        let shell = shell.clone();
+        Rc::new(move |verb, _window, cx| {
+            shell.update(cx, |shell, cx| shell.float_verb_fired(verb, cx));
+        })
+    }
+
+    /// The pointer entered or left the rail section `hovered`
+    /// (panel-float): the pop-out icon's rule. One notify, on a change,
+    /// so a hover never asks for frames without end.
+    fn note_section_hover(&mut self, hovered: Option<String>, cx: &mut Context<Self>) {
+        if self.section_hovered != hovered {
+            self.section_hovered = hovered;
+            cx.notify();
+        }
+    }
+
+    /// A view section's title row (panel-float): the title, and, in
+    /// the rail alone, the pop-out icon while the pointer is over the
+    /// section. The icon is absolute at the row's right end, so it
+    /// takes no space and no section's bounds move (the spec's open
+    /// question 10). A view that belongs to no Panel carries no icon,
+    /// and a floating member's section has the window's dock button
+    /// instead (decision 9).
+    fn panel_section_title(
+        &self,
+        section: &PanelSectionVm,
+        theme: &gpui_component::Theme,
+        shell: &Entity<Shell>,
+    ) -> gpui::AnyElement {
+        let title = gpui::div()
+            .text_size(gpui::px(11.))
+            .text_color(theme.muted_foreground)
+            .child(section.title.clone());
+        let Some(panel) = self
+            .panel_of_view(&section.id)
+            .filter(|panel| !self.floating.floats(panel))
+        else {
+            return title.into_any_element();
+        };
+        if self.section_hovered.as_deref() != Some(section.id.as_str()) {
+            return title.into_any_element();
+        }
+        let verb = Self::float_verb(shell);
+        gpui::div()
+            .relative()
+            .child(title)
+            .child(
+                gpui::div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .child(crate::panel_float::pop_out_icon(&section.id, panel, &verb)),
+            )
+            .into_any_element()
+    }
+
+    /// The Panel the view `view` is a member of, when it is one.
+    fn panel_of_view(&self, view: &str) -> Option<&str> {
+        self.panels
+            .rows()
+            .iter()
+            .find(|row| row.has_view(view))
+            .map(|row| row.id.as_str())
+    }
+
+    /// Whether `section` is a member of a floating Panel (decision 8):
+    /// such a section paints in its window and nowhere in the rail.
+    fn section_floats(&self, section: &RailSectionRef<'_>) -> bool {
+        self.floating
+            .floating()
+            .iter()
+            .filter_map(|id| self.panels.row(id))
+            .any(|panel| panel.members.iter().any(|member| member.names(section)))
+    }
+
+    /// The sections the rail lays: the resolver's order minus every
+    /// member of a floating Panel. The list, the hidden set, and the
+    /// two gap lines are computed before this step, so nothing in
+    /// `rail-sections` changes when a Panel floats or docks (default
+    /// 11).
+    fn rail_sections<'a>(
+        &'a self,
+        order: &'a RailOrder<'a>,
+    ) -> impl Iterator<Item = RailSectionRef<'a>> + 'a {
+        order
+            .sections
+            .iter()
+            .copied()
+            .filter(move |section| !self.section_floats(section))
+    }
+
+    /// Derive the standing Panels (decision 1) and drop every floating
+    /// Panel whose Panel left (ruling 9). Answers whether one left,
+    /// since its window goes with it.
+    fn derive_panels(&mut self) -> bool {
+        self.panels.derive(
+            &self.plugin_manifests,
+            &self.panel_views,
+            self.output_channels.sections(),
+        );
+        !self.floating.retain_stand(self.panels.rows()).is_empty()
+    }
+
+    /// The floating Panels over the band (panel-float decision 11):
+    /// the dialog overlay's shape with no scrim, so the terminal stays
+    /// usable around the windows; the palette and every dialog are
+    /// composed over it. Each window paints its Panel's members
+    /// through the rail's own two painters, in the resolver's order
+    /// (ruling 17), or the empty state when nothing paints. Every
+    /// bounds is clamped to the surface at every paint (decision 13).
+    fn floating_overlay(&mut self, band: impl IntoElement, cx: &Context<Self>) -> gpui::AnyElement {
+        if self.floating.is_empty() {
+            return band.into_any_element();
+        }
+        // The surface `Shell::render` stamps before its tail composes.
+        // Before a first frame its width falls back as the images
+        // panel's does.
+        let window = self
+            .last_bounds
+            .map_or(PanelSize { w: 1280., h: 720. }, |bounds| PanelSize {
+                w: bounds.size.width.as_f32(),
+                h: bounds.size.height.as_f32(),
+            });
+        let ids: Vec<String> = self.floating.floating().to_vec();
+        let placed: Vec<(String, PanelBounds)> = ids
+            .iter()
+            .map(|id| {
+                let bounds = self.floating.bounds(id, window);
+                (id.clone(), bounds)
+            })
+            .collect();
+        let engine = self.style_engine.borrow();
+        let shared = self.section_paint(&engine, cx);
+        let sections = self.panel_rail.sections_laid(&engine);
+        let views = self.panel_rail.rail_views();
+        let order = order_rail_sections(
+            &views,
+            self.output_channels.sections(),
+            self.config.panel_rail_sections.as_deref(),
+        );
+        let verb = Self::float_verb(&shared.shell);
+        let windows: Vec<gpui::AnyElement> = placed
+            .into_iter()
+            .filter_map(|(id, bounds)| {
+                let panel = self.panels.row(&id)?;
+                let content: Vec<gpui::AnyElement> = floating_members(&order, panel)
+                    .into_iter()
+                    .filter_map(|member| match member {
+                        PanelMember::View(view) => {
+                            let section = sections.iter().find(|laid| laid.id == view)?;
+                            Some(self.paint_panel_view(&shared, section).into_any_element())
+                        }
+                        PanelMember::Channel { plugin, name } => {
+                            let section = self
+                                .output_channels
+                                .sections()
+                                .find(|channel| channel.plugin == plugin && channel.name == name)?;
+                            Some(Self::paint_output_section(&shared, section).into_any_element())
+                        }
+                    })
+                    .collect();
+                Some(crate::panel_float::window(
+                    &id,
+                    &panel.title,
+                    bounds,
+                    content,
+                    &verb,
+                    cx,
+                ))
+            })
+            .collect();
+        crate::panel_float::overlay(band.into_any_element(), windows)
+    }
+
     fn dialog_overlay(&self, band: impl IntoElement) -> gpui::AnyElement {
         let Some(dialog) = self.dialog.as_ref() else {
             return band.into_any_element();
@@ -9261,15 +9547,15 @@ mod tests {
             production
                 .matches("self.paint_panel_view(&shared, ")
                 .count(),
-            1,
-            "one caller of the view painter today: the rail"
+            2,
+            "two callers of the view painter: the rail, and the floating layer"
         );
         assert_eq!(
             production
                 .matches("Self::paint_output_section(&shared, ")
                 .count(),
-            1,
-            "one caller of the channel painter today: the rail"
+            2,
+            "two callers of the channel painter: the rail, and the floating layer"
         );
         for selector in [
             "panel-view-{",
@@ -20815,18 +21101,20 @@ end)";
                 // own pin.
                 shell.config.panel_rail_enabled = true;
                 assert_eq!(
-                    shell.open_output_channel("toolkit", "build"),
+                    shell.open_output_channel("toolkit", "build", None),
                     vec![
                         "dropterm: plugins: output channel 'build' opened by 'toolkit'".to_owned()
                     ],
                     "the first open says so"
                 );
                 assert!(
-                    shell.open_output_channel("toolkit", "build").is_empty(),
+                    shell
+                        .open_output_channel("toolkit", "build", None)
+                        .is_empty(),
                     "a standing seat costs no second line"
                 );
                 assert_eq!(
-                    shell.open_output_channel("toolkit", "deploy").len(),
+                    shell.open_output_channel("toolkit", "deploy", None).len(),
                     1,
                     "another channel is another creation"
                 );
@@ -20919,6 +21207,9 @@ end)";
     /// pins read the column's bounds from.
     struct RailProbe {
         shell: Entity<Shell>,
+        /// Whether the floating Panels paint over the rail, the way
+        /// `Shell::render` composes them (panel-float).
+        floating: bool,
     }
 
     impl gpui::Render for RailProbe {
@@ -20926,11 +21217,20 @@ end)";
             let column = div()
                 .size_full()
                 .debug_selector(|| "probe-column".to_string());
+            let bounds = window.bounds();
+            let with_floating = self.floating;
             let rail_column = self.shell.update(cx, |shell, cx| {
                 // The shell's own head step (panel-controls): the
                 // fields follow the content before the rail paints.
                 shell.mount_panel_fields(window, cx);
-                shell.rail_column(column, cx)
+                let column = shell.rail_column(column, cx);
+                if !with_floating {
+                    return column;
+                }
+                // `Shell::render` stamps the surface before its tail
+                // composes; the probe stamps it the same way.
+                shell.last_bounds = Some(bounds);
+                shell.floating_overlay(column, cx)
             });
             div()
                 .size_full()
@@ -20953,9 +21253,26 @@ end)";
         shell: &Entity<Shell>,
         cx: &mut gpui::TestAppContext,
     ) -> gpui::VisualTestContext {
+        draw_probe(shell, cx, false)
+    }
+
+    /// The rail's probe with the floating Panels over it (panel-float).
+    fn draw_float_probe(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        draw_probe(shell, cx, true)
+    }
+
+    fn draw_probe(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        floating: bool,
+    ) -> gpui::VisualTestContext {
         let probe = cx.update(|cx| {
             cx.new(|_| RailProbe {
                 shell: shell.clone(),
+                floating,
             })
         });
         let window = cx.update(|cx| {
@@ -21938,10 +22255,30 @@ end)";
         shell: &Entity<Shell>,
         cx: &mut gpui::TestAppContext,
     ) -> gpui::VisualTestContext {
+        draw_probe_rooted(shell, cx, false)
+    }
+
+    /// The shell's gate on, and its rail and floating Panels painted
+    /// once under the Kit Root (panel-float): the keyboard pins'
+    /// harness.
+    fn float_on_rooted(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        draw_probe_rooted(shell, cx, true)
+    }
+
+    fn draw_probe_rooted(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        floating: bool,
+    ) -> gpui::VisualTestContext {
         let probe = cx.update(|cx| {
             bind_panel_input_keys(cx);
             cx.new(|_| RailProbe {
                 shell: shell.clone(),
+                floating,
             })
         });
         let window = cx.update(|cx| {
@@ -22740,7 +23077,7 @@ end)";
                     "the two unlisted channels, in creation order"
                 );
                 assert_eq!(
-                    shell.open_output_channel("toolkit", "deploy"),
+                    shell.open_output_channel("toolkit", "deploy", None),
                     vec!["dropterm: plugins: output channel 'deploy' opened by 'toolkit'".to_owned()],
                     "the opening says its own line"
                 );
@@ -22762,7 +23099,7 @@ end)";
                     "a gap that empties is stored, never said"
                 );
                 assert_eq!(
-                    shell.open_output_channel("toolkit", "deploy"),
+                    shell.open_output_channel("toolkit", "deploy", None),
                     vec!["dropterm: plugins: output channel 'deploy' opened by 'toolkit'".to_owned()],
                 );
                 assert_eq!(
@@ -23037,7 +23374,7 @@ end)";
             shell.update(cx, |shell, _| {
                 assert!(!shell.config.panel_rail_enabled, "the gate stands off");
                 assert_eq!(
-                    shell.open_output_channel("toolkit", "build"),
+                    shell.open_output_channel("toolkit", "build", None),
                     vec![
                         "dropterm: plugins: output channel 'build' opened by 'toolkit'".to_owned(),
                         "dropterm: plugins: output channels are not visible: the rail is off (panel_rail_enabled)".to_owned(),
@@ -23045,14 +23382,14 @@ end)";
                     "the creation line, then the notice"
                 );
                 assert_eq!(
-                    shell.open_output_channel("toolkit", "deploy"),
+                    shell.open_output_channel("toolkit", "deploy", None),
                     vec![
                         "dropterm: plugins: output channel 'deploy' opened by 'toolkit'".to_owned()
                     ],
                     "the next creation says its line; the notice is spent"
                 );
                 assert!(
-                    shell.open_output_channel("toolkit", "build").is_empty(),
+                    shell.open_output_channel("toolkit", "build", None).is_empty(),
                     "a standing seat costs nothing"
                 );
             });
@@ -23110,7 +23447,7 @@ end)";
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 shell.plugin_manifests.clear();
-                shell.open_output_channel("a", "deploy");
+                shell.open_output_channel("a", "deploy", None);
                 assert_eq!(
                     shell.sweep_output_channels().as_deref(),
                     Some("dropterm: plugins: 2 output channels swept: their plugins left the scan"),
@@ -23896,5 +24233,572 @@ end)";
         write_manifest(&plugins, "clip", watcher);
         rescan(&plain_shell, cx);
         assert_eq!(permitted(&plain_shell, cx).len(), 1);
+    }
+
+    // --- floating Panels (panel-float, PF4) ---
+
+    /// A Shell over the `walk` plugin, whose views `tasks` and `notes`
+    /// name the Panel `review` and whose `loose` view names none, and
+    /// the `neighbor` plugin, which names every `press` it hears in a
+    /// channel; drained until every answer lands, the rail's gate on.
+    fn shell_with_a_panel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let walk = format!(
+            "d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ text = 'ship the review' }} }} }}\n\
+             end)\n\
+             d.panel_view('notes', {{ container = 'right-rail', title = 'Notes', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ text = 'a note' }} }} }}\n\
+             end)\n\
+             d.panel_view('loose', {{ container = 'right-rail', title = 'Loose' }}, function()\n\
+             return {{ rows = {{ {{ text = 'loose row' }} }} }}\n\
+             end)\n\
+             d.output('{OUTPUT_SENTINEL}')"
+        );
+        let neighbor = "d.on('slot-event', function(p)\n\
+                         if p.kind == 'press' then d.output('saw-press-' .. p.element_id) end\n\
+                         end)\n\
+                         d.on('wake', function(p)\n\
+                         if p.n then d.output('woke-' .. tostring(p.n)) end\n\
+                         end)";
+        let (shell, _plugins) =
+            shell_over_output_plugins(&[("neighbor", neighbor), ("walk", &walk)], cx);
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 3),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                ["tasks", "notes", "loose"]
+                    .iter()
+                    .all(|view| shell.panel_rail.has_content(view))
+            }),
+            "the views' answers land"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        shell
+    }
+
+    /// A Shell over the `toolkit` plugin, whose `search` view carries
+    /// the one field `q` and names the Panel `review`; drained until
+    /// the answer lands, the rail's gate on.
+    fn shell_with_a_field_in_a_panel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let script = format!(
+            "d.panel_view('search', {{ container = 'right-rail', title = 'Search', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ field = 'q', placeholder = 'Filter…' }} }} }}\n\
+             end)\n\
+             d.output('{OUTPUT_SENTINEL}')"
+        );
+        let (shell, _plugins) = shell_over_output_plugins(&[("toolkit", &script)], cx);
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the load ran: the sentinel channel stands"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panel_views
+                .iter()
+                .any(|view| view.id == "search")),
+            "the registry's report lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panel_rail
+                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                .iter()
+                .any(|section| section.id == "search")),
+            "the view's answer lands"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        shell
+    }
+
+    /// The rail's three sections' bounds in the last frame.
+    fn three_sections(visual: &mut gpui::VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
+        ["panel-view-tasks", "panel-view-notes", "panel-view-loose"]
+            .map(|selector| {
+                visual
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{selector} painted"))
+            })
+            .to_vec()
+    }
+
+    /// Whether `inner` lies whole inside `outer`.
+    fn inside(inner: gpui::Bounds<gpui::Pixels>, outer: gpui::Bounds<gpui::Pixels>) -> bool {
+        inner.origin.x >= outer.origin.x
+            && inner.origin.y >= outer.origin.y
+            && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width
+            && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height
+    }
+
+    /// Move the pointer onto `selector`'s center, and paint what
+    /// follows: two frames, since the hover's notify repaints.
+    fn hover(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"));
+        visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+        visual.run_until_parked();
+        draw_a_frame(visual);
+        draw_a_frame(visual);
+    }
+
+    /// Whether `panel` floats, read off the shell.
+    fn floats(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> bool {
+        cx.update(|cx| shell.read(cx).floating.floats(panel))
+    }
+
+    /// Every Panel is docked at construction (ruling 10), the Panels
+    /// that stand are the declared one and the loose view's auto-Panel,
+    /// and the rail shows every view with no icon until a hover.
+    #[gpui::test]
+    fn nothing_floats_at_construction_and_the_rail_shows_every_view(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let ids: Vec<&str> = shell
+                .panels
+                .rows()
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect();
+            assert_eq!(
+                ids,
+                vec!["review", "walk"],
+                "the declared, and the auto-Panel"
+            );
+            let review = shell.panels.row("review").expect("review stands");
+            assert_eq!(review.title, "review", "a bare Panel, titled by its id");
+            assert_eq!(review.members.len(), 2, "tasks and notes");
+            assert!(shell.floating.is_empty(), "every Panel is docked");
+        });
+        let mut visual = draw_float_probe(&shell, cx);
+        for selector in ["panel-view-tasks", "panel-view-notes", "panel-view-loose"] {
+            assert!(
+                visual.debug_bounds(selector).is_some(),
+                "{selector} paints in the rail"
+            );
+        }
+        assert!(visual.debug_bounds("panel-float-review").is_none());
+        assert!(
+            visual.debug_bounds("panel-pop-out-tasks").is_none(),
+            "no pointer over the section, no icon"
+        );
+    }
+
+    /// The pop-out icon stands on its section's title row while the
+    /// pointer is over that section alone, and takes no space (the
+    /// spec's open question 10).
+    #[gpui::test]
+    fn the_pop_out_icon_paints_only_while_its_section_is_hovered_and_nothing_moves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let mut visual = draw_float_probe(&shell, cx);
+        let before = three_sections(&mut visual);
+        hover(&mut visual, "panel-view-tasks");
+        let icon = visual
+            .debug_bounds("panel-pop-out-tasks")
+            .expect("the icon paints under the pointer");
+        let after = three_sections(&mut visual);
+        assert_eq!(before, after, "no section's bounds move");
+        assert!(
+            inside(icon, after[0]),
+            "the icon stands on its section: {icon:?} in {:?}",
+            after[0]
+        );
+        assert!(
+            visual.debug_bounds("panel-pop-out-notes").is_none(),
+            "and on no other section"
+        );
+        hover(&mut visual, "probe-column");
+        assert!(
+            visual.debug_bounds("panel-pop-out-tasks").is_none(),
+            "the icon leaves with the pointer"
+        );
+    }
+
+    /// The icon's press floats the whole Panel: its members leave the
+    /// rail while the rail's state keeps their content and the ask
+    /// still names them, the loose view stays, and a window paints at
+    /// the anchor with the two in order and the dock button, whose
+    /// press returns both where they stood.
+    #[gpui::test]
+    fn the_icon_s_press_floats_the_panel_and_the_dock_button_returns_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let mut visual = draw_float_probe(&shell, cx);
+        let before = three_sections(&mut visual);
+        hover(&mut visual, "panel-view-tasks");
+        click_selector(&mut visual, "panel-pop-out-tasks");
+        draw_a_frame(&mut visual);
+        draw_a_frame(&mut visual);
+        assert!(floats(cx, &shell, "review"), "the press floats the Panel");
+
+        let window = visual
+            .debug_bounds("panel-float-review")
+            .expect("the window paints");
+        assert_eq!(
+            (
+                window.origin.x,
+                window.origin.y,
+                window.size.width,
+                window.size.height
+            ),
+            (px(504.), px(48.), px(480.), px(320.)),
+            "at the anchor, 16 in from the right of the 1000-wide window and 48 down: {window:?}"
+        );
+        let loose = visual
+            .debug_bounds("panel-view-loose")
+            .expect("the loose view still paints in the rail");
+        assert_eq!(
+            loose.origin.y, before[0].origin.y,
+            "the two members take no room in the rail: the loose view lays where the first did: {loose:?}"
+        );
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("tasks paints in the window");
+        let notes = visual
+            .debug_bounds("panel-view-notes")
+            .expect("notes paints in the window");
+        assert!(
+            inside(tasks, window) && inside(notes, window),
+            "both members inside the window: {tasks:?} {notes:?} in {window:?}"
+        );
+        assert!(
+            notes.origin.y >= tasks.origin.y + tasks.size.height,
+            "Tasks above Notes: {tasks:?} {notes:?}"
+        );
+        let dock = visual
+            .debug_bounds("panel-float-dock-review")
+            .expect("the dock button paints");
+        assert!(
+            inside(dock, window),
+            "the dock button inside the window: {dock:?}"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell.panel_rail.has_content("tasks") && shell.panel_rail.has_content("notes"),
+                "the rail's state keeps their content"
+            );
+            let asked = shell.panel_rail.due_views();
+            assert!(
+                asked.iter().any(|view| view == "tasks")
+                    && asked.iter().any(|view| view == "notes"),
+                "and the ask still names them: {asked:?}"
+            );
+        });
+
+        click_selector(&mut visual, "panel-float-dock-review");
+        draw_a_frame(&mut visual);
+        draw_a_frame(&mut visual);
+        assert!(
+            cx.update(|cx| shell.read(cx).floating.is_empty()),
+            "the dock button docks it"
+        );
+        assert_eq!(
+            three_sections(&mut visual),
+            before,
+            "both sections stand in the rail where they stood"
+        );
+    }
+
+    /// A row press inside the window reaches the owner as the rail's
+    /// own does: the `slot-event` is unchanged.
+    #[gpui::test]
+    fn a_row_press_inside_the_window_reaches_the_owner_as_the_rail_s_does(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let mut visual = draw_float_probe(&shell, cx);
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("panel-float-review").is_some(),
+            "the window paints"
+        );
+        // A row carries an element id and no debug selector (the
+        // standing pins reach the owner through `panel_row_pressed`);
+        // the row is its section's last child, so a point just above
+        // the section's bottom edge lands on it.
+        let tasks = visual
+            .debug_bounds("panel-view-tasks")
+            .expect("tasks paints in the window");
+        visual.simulate_click(
+            gpui::point(
+                tasks.origin.x + tasks.size.width / 2.,
+                tasks.origin.y + tasks.size.height - px(4.),
+            ),
+            gpui::Modifiers::default(),
+        );
+        visual.run_until_parked();
+        wake_the_host(&shell, cx, 1);
+        assert!(
+            drain_until(&mut visual, &shell, |shell| channel_stands(
+                shell, "neighbor", "woke-1"
+            )),
+            "the wake behind the click is served"
+        );
+        let heard: Vec<String> = cx.update(|cx| {
+            output_seats(shell.read(cx))
+                .into_iter()
+                .map(|(_, name)| name)
+                .filter(|name| name.starts_with("saw-press"))
+                .collect()
+        });
+        assert_eq!(
+            heard,
+            vec!["saw-press-0".to_owned()],
+            "the row's press carries its element id, the rail's own event"
+        );
+    }
+
+    /// The two gap lines and the Side panel page's rows are the same
+    /// with a member floating as with it docked (decision 11, success
+    /// criterion 13): both read the unfiltered order.
+    #[gpui::test]
+    fn the_gap_lines_and_the_side_panel_page_do_not_change_when_a_panel_floats(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections = Some(section_list(&["loose", "ghost"]));
+            });
+        });
+        let gap_lines = |shell: &Shell| {
+            let mut lines = Vec::new();
+            with_rail_order(shell, |order| {
+                let mut notices = RailSectionNotices::default();
+                notices.note_registry_report();
+                lines = notices.note(order);
+            });
+            lines
+        };
+        let (docked, rows_docked) = cx.update(|cx| {
+            let shell_ref = shell.read(cx);
+            (gap_lines(shell_ref), shell_ref.rail_setting_rows())
+        });
+        assert_eq!(docked.len(), 2, "a gap line each: {docked:?}");
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
+        let (floating, rows_floating) = cx.update(|cx| {
+            let shell_ref = shell.read(cx);
+            (gap_lines(shell_ref), shell_ref.rail_setting_rows())
+        });
+        assert_eq!(docked, floating, "the two gap lines do not change");
+        assert_eq!(
+            rows_docked, rows_floating,
+            "the Side panel page's rows are the same"
+        );
+    }
+
+    /// A focused field whose view floats keeps the keyboard (the
+    /// window claims no focus, decision 12), and one whose view
+    /// neither floats nor paints hands it on.
+    #[gpui::test]
+    fn a_focused_field_whose_view_floats_keeps_the_keyboard_and_one_that_paints_nowhere_hands_it_on(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_field_in_a_panel(cx);
+        let mut visual = float_on_rooted(&shell, cx);
+        click_the_field(&mut visual);
+        assert_eq!(holder(&mut visual, &shell), "q");
+
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("panel-float-review").is_some(),
+            "the view paints in the window"
+        );
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "q",
+            "a focused field whose view floats keeps the keyboard"
+        );
+
+        // Docked while the rail's gate is off, the view paints nowhere.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.dock_panel("review", cx)));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("panel-view-search").is_none(),
+            "the view paints nowhere"
+        );
+        assert_eq!(
+            holder(&mut visual, &shell),
+            "none",
+            "and hands the keyboard on"
+        );
+    }
+
+    /// The floating layer is its own `if` between the band and the
+    /// dialog (decision 11), so the palette and every dialog cover it,
+    /// and it stands outside the palette's `else if` chain: a Panel
+    /// stays under a palette the way the rail does.
+    #[test]
+    fn the_floating_layer_sits_between_the_band_and_the_dialog() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the production half");
+        let render = production
+            .split("impl gpui::Render for Shell {\n")
+            .nth(1)
+            .expect("the Shell's render")
+            .split("\nimpl Shell {\n")
+            .next()
+            .expect("the render's own");
+        let band = render
+            .find("let mut band = self.sliding_band(cx).into_any_element();")
+            .expect("the band");
+        let floating = render
+            .find("            band = self.floating_overlay(band, cx);\n")
+            .expect("the floating layer stands");
+        let dialog = render
+            .find("            band = self.dialog_overlay(band);\n")
+            .expect("the dialog layer");
+        let palette = render
+            .find("            band = self.palette_overlay(band);\n")
+            .expect("the palette layer");
+        assert!(
+            band < floating && floating < dialog && dialog < palette,
+            "band, then the floating layer, then the dialog, then the palette"
+        );
+        assert_eq!(
+            render[band..floating].trim_end(),
+            "let mut band = self.sliding_band(cx).into_any_element();\n        if !self.floating.is_empty() {",
+            "the floating layer is its own `if`, on anything floating"
+        );
+        assert_eq!(
+            render[floating..dialog].trim(),
+            "band = self.floating_overlay(band, cx);\n        }\n        if self.dialog.is_some() {",
+            "and it closes before the dialog's `if`: not in the palette's `else if` chain"
+        );
+    }
+
+    /// A views report that brings the views back leaves the Panel
+    /// floating (decision 5); a report, or a sweep, that takes its
+    /// last member removes it (ruling 9); `reset_show_watch` leaves it
+    /// floating (ruling 22).
+    #[gpui::test]
+    fn a_floating_panel_stays_through_a_report_that_keeps_a_member_and_leaves_with_the_last(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        let rows = cx.update(|cx| shell.read(cx).panel_views.clone());
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pop_out("review", cx);
+                shell.note_panel_views(rows, cx);
+            });
+        });
+        assert!(
+            floats(cx, &shell, "review"),
+            "the same rows again leave it floating"
+        );
+        cx.update(|cx| reset_show_watch(cx, &shell));
+        assert!(
+            floats(cx, &shell, "review"),
+            "and so does the drop-down's hide and show"
+        );
+
+        // A sweep alone takes no member while the views stand.
+        cx.update(|cx| shell.update(cx, |shell, _| shell.sweep_output_channels()));
+        assert!(floats(cx, &shell, "review"));
+        // The report that takes the last member.
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.note_panel_views(Vec::new(), cx)));
+        assert!(
+            !floats(cx, &shell, "review"),
+            "it leaves with its last member"
+        );
+
+        // A channel's Panel, floated, leaves with the sweep that takes it.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_output_channel("walk", "log", Some("review".to_owned()));
+                shell.pop_out("review", cx);
+            });
+        });
+        assert!(
+            floats(cx, &shell, "review"),
+            "the channel keeps it standing"
+        );
+        // The plugin leaves the scan, as a rescan sees: the sweep
+        // that drops its channel drops the Panel.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.plugin_manifests.retain(|plugin| plugin.id != "walk");
+                shell.sweep_output_channels();
+            });
+        });
+        assert!(
+            !floats(cx, &shell, "review"),
+            "and the sweep that drops the channel drops the Panel"
+        );
+    }
+
+    /// A declared Panel with no member, floated, shows the Kit's empty
+    /// state and its line (decision 10, the spec's open question 12).
+    #[gpui::test]
+    fn a_declared_memberless_panel_floated_shows_the_empty_state(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("panel-float-empty");
+        let root = dir.0.join("plugins");
+        let inbox = root.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("the plugin dir");
+        std::fs::write(
+            inbox.join("plugin.json"),
+            r#"{ "activation": ["on_startup"], "panels": [{ "id": "inbox", "title": "Inbox" }] }"#,
+        )
+        .expect("the manifest writes");
+        std::fs::write(inbox.join("plugin.lua"), "local d = require('dropterm')")
+            .expect("the script writes");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(root, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
+                    });
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| shell
+                .panels
+                .row("inbox")
+                .is_some_and(|row| row.declared && row.members.is_empty())),
+            "the declared Panel stands from its manifest, with no member"
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("inbox", cx)));
+        let mut visual = draw_float_probe(&shell, cx);
+        let window = visual
+            .debug_bounds("panel-float-inbox")
+            .expect("the window paints");
+        assert!(
+            visual.debug_bounds("panel-float-content-inbox").is_some()
+                && visual
+                    .debug_bounds("panel-float-empty-inbox")
+                    .is_some_and(|empty| inside(empty, window)),
+            "the content area shows the empty state inside the window"
+        );
     }
 }
