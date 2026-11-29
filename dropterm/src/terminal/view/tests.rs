@@ -780,11 +780,16 @@ fn a_right_press_closes_the_showing_menu_and_still_accepts_the_ghost(
     let cx = &mut visual;
     let suffix = showing.expect("the pin's own stage: a suggestion shows");
 
-    // A bare Tab opens the menu; the ghost stands behind it.
-    cx.simulate_keystrokes("tab");
+    // A showing menu over the line, staged through the engine's seam
+    // (a Tab no longer opens one: it types, or steps aside); the
+    // ghost stands behind it.
+    terminal
+        .lock()
+        .expect("engine lock")
+        .stage_menu(staged_rows(2));
     assert!(
         terminal.lock().expect("engine lock").menu_is_open(),
-        "the pin's own stage: the menu opened"
+        "the pin's own stage: the menu shows"
     );
     assert_eq!(
         terminal.lock().expect("engine lock").suggestion(),
@@ -806,6 +811,161 @@ fn a_right_press_closes_the_showing_menu_and_still_accepts_the_ghost(
          and Right's own bytes never reach the shell"
     );
     std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
+// --- Tab on the dispatched key: types at once, or steps aside (the
+// --- owner's 2026-11-29 ruling) ---
+
+/// A focused rich pane over [`prompt_then_cat`] at its bare prompt:
+/// the prompt adopted, the overlays live, nothing typed.
+fn bare_rich_pane(
+    cx: &mut gpui::TestAppContext,
+    name: &str,
+    config: &dropterm::core::config::DropTermConfig,
+) -> (
+    Arc<Mutex<Terminal>>,
+    std::path::PathBuf,
+    gpui::VisualTestContext,
+) {
+    let sink = std::env::temp_dir().join(format!("dropterm-{name}-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&sink);
+    let (terminal, _pane, mut visual) =
+        pane_under_kit_root(cx, config, prompt_then_cat(&sink, config));
+    let cx = &mut visual;
+    paint_until(
+        cx,
+        &terminal,
+        |engine| {
+            engine.with_buffer(|buffer| buffer.lines.iter().any(|line| line.text().contains("P$")))
+        },
+        "the prompt never painted",
+    );
+    // One frame past the paint: the prompt's update adopted it.
+    paint_frame(cx);
+    assert!(
+        terminal.lock().expect("engine lock").overlays_live(),
+        "the pin's own stage: the overlays are live at the prompt"
+    );
+    (terminal, sink, visual)
+}
+
+/// A private directory for the Tab pins: a path under it was in no
+/// history when the test began, and the view harness seeds its panes
+/// from the real history store, so nothing but the path provider can
+/// extend a token inside it.
+fn tab_fixture(name: &str, entries: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("dropterm-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for entry in entries {
+        std::fs::create_dir_all(dir.join(entry)).expect("fixture entry");
+    }
+    dir
+}
+
+/// Dispatch `line` at the prompt: `cd` and the space as keystrokes,
+/// the path as typed characters.
+fn type_a_cd_line(cx: &mut gpui::VisualTestContext, path: &str) {
+    cx.simulate_keystrokes("c");
+    cx.simulate_keystrokes("d");
+    cx.simulate_keystrokes("space");
+    cx.simulate_input(path);
+}
+
+#[gpui::test]
+fn a_tab_with_nothing_to_type_reaches_the_shell_in_rich_mode(cx: &mut gpui::TestAppContext) {
+    // The ruling's yield half, on the dispatched key: a token no row
+    // extends leaves the menu closed, and the shell gets its own Tab
+    // byte. The opener used to swallow the press into a list it could
+    // only cycle.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let dir = tab_fixture("rich-tab-yield", &[]);
+    let path = format!("{}/Docx", dir.display());
+    let (terminal, sink, mut visual) = bare_rich_pane(cx, "rich-tab-yield-pane", &config);
+    let cx = &mut visual;
+
+    type_a_cd_line(cx, &path);
+    let typed = format!("cd {path}");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == typed,
+        "the typed line never echoed",
+    );
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the pin's own stage: the popup is off, no list shows"
+    );
+
+    cx.simulate_keystrokes("tab");
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "nothing to type: no list opened"
+    );
+    // Enter flushes the witness's canonical line.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        poll_witness(&sink),
+        format!("{typed}\t\n"),
+        "a Tab with nothing to type is the shell's own byte"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&sink);
+}
+
+#[gpui::test]
+fn a_tab_types_a_lone_rows_letters_in_rich_mode(cx: &mut gpui::TestAppContext) {
+    // The ruling's typing half: the directory holds one entry,
+    // `Documents/`, and one Tab completes `Doc` to it. No list is
+    // left to show, no space follows a path separator, and the shell
+    // never sees the Tab byte.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let dir = tab_fixture("rich-tab-fill", &["Documents"]);
+    let path = format!("{}/Doc", dir.display());
+    let (terminal, sink, mut visual) = bare_rich_pane(cx, "rich-tab-fill-pane", &config);
+    let cx = &mut visual;
+
+    type_a_cd_line(cx, &path);
+    let typed = format!("cd {path}");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == typed,
+        "the typed line never echoed",
+    );
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the pin's own stage: the popup is off, no list shows"
+    );
+
+    cx.simulate_keystrokes("tab");
+    let filled = format!("cd {path}uments/");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == filled,
+        "the Tab never typed the row's letters",
+    );
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "one row standing: no list left to show"
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        poll_witness(&sink),
+        format!("{filled}\n"),
+        "the Tab typed the row's letters; the Tab byte never reached the shell"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&sink);
 }
 
@@ -1316,10 +1476,12 @@ fn an_ellipsized_run_never_exceeds_its_box_nor_splits_a_character(cx: &mut gpui:
 #[gpui::test]
 #[ignore = "a live PTY reader thread cannot satisfy the gpui test scheduler's thread-affinity gate at teardown: every assertion runs and prints its evidence, then the harness may panic at drop — read the stdout, not the exit code (V=1 just test the_overlays_paint_over_the_shells_line -- --ignored --nocapture)"]
 fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
-    // The evidence pin, pty-driven: bash in rich mode, `sleep 30`
-    // run, then `sl` dispatched. The echo lands on the shell's own
-    // row, the ghost's walk-log row appears, the menu opens on a
-    // bare Tab, and the panel's quad is in the scene. The store's
+    // The evidence pin, pty-driven: bash in rich mode, `sleep 15`
+    // then `sleep 30` run, `sl` dispatched for the ghost, then `slee`
+    // and Tab. The echo lands on the shell's own row, the ghost's
+    // walk-log row appears, the Tab types the shared letter and
+    // leaves the menu standing over the rows left, and the panel's
+    // quad is in the scene. The store's
     // toggle is off, so the run commits to the tab's ring alone and
     // never to the owner's history file.
     cx.update(|cx| cx.background_executor().allow_parking());
@@ -1401,40 +1563,53 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
     );
     paint_frame(cx);
 
-    // `sleep 30` typed, its echo landed, then run and interrupted:
+    // Each command typed, its echo landed, then run and interrupted:
     // the run commits to the tab's ring (the capture refreshes on an
     // idle update that observes the echoed line, so the Enter is its
-    // own write), and the prompt returns.
-    terminal
-        .lock()
-        .expect("engine lock")
-        .input_no_scroll(&b"sleep 30"[..]);
-    paint_until(
-        cx,
-        &terminal,
-        |engine| engine.typed_text() == "sleep 30",
-        "the typed command never echoed",
-    );
-    terminal
-        .lock()
-        .expect("engine lock")
-        .input_no_scroll(&b"\r"[..]);
-    paint_until(
-        cx,
-        &terminal,
-        Terminal::foreground_child_running,
-        "sleep never took the foreground",
-    );
-    terminal
-        .lock()
-        .expect("engine lock")
-        .input_no_scroll(&b"\x03"[..]);
-    paint_until(
-        cx,
-        &terminal,
-        |engine| !engine.foreground_child_running(),
-        "SIGINT never returned the prompt",
-    );
+    // own write), and the prompt returns. Two commands share `sleep
+    // `, so the Tab below types their shared letters and leaves both
+    // rows standing (at `slee`, where the PATH name `sleep` shares
+    // the letter too; at `sl` the catalog's other names disagree, and
+    // a Tab there is the shell's own).
+    let run_and_interrupt = |cx: &mut gpui::VisualTestContext, command: &'static str| {
+        terminal
+            .lock()
+            .expect("engine lock")
+            .input_no_scroll(command.as_bytes().to_vec());
+        paint_until(
+            cx,
+            &terminal,
+            |engine| engine.typed_text() == command,
+            "the typed command never echoed",
+        );
+        terminal
+            .lock()
+            .expect("engine lock")
+            .input_no_scroll(&b"\r"[..]);
+        paint_until(
+            cx,
+            &terminal,
+            Terminal::foreground_child_running,
+            "sleep never took the foreground",
+        );
+        // One frame past the poll's first sight of the child: the
+        // history commit rides an update that observes it running, and
+        // the poll can return before any frame has looked (the engine
+        // harness's own lesson).
+        paint_frame(cx);
+        terminal
+            .lock()
+            .expect("engine lock")
+            .input_no_scroll(&b"\x03"[..]);
+        paint_until(
+            cx,
+            &terminal,
+            |engine| !engine.foreground_child_running(),
+            "SIGINT never returned the prompt",
+        );
+    };
+    run_and_interrupt(cx, "sleep 15");
+    run_and_interrupt(cx, "sleep 30");
     paint_until(
         cx,
         &terminal,
@@ -1461,12 +1636,34 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
     );
     println!("dropterm: evidence: pane ghost now \"eep 30\" (6 cells past the caret)");
 
+    cx.simulate_keystrokes("e");
+    cx.simulate_keystrokes("e");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == "slee",
+        "`slee` never echoed",
+    );
     cx.simulate_keystrokes("tab");
+    // The Tab typed `p` and left the list over the rows left.
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == "sleep",
+        "the Tab never typed the shared letter",
+    );
     let (rows, selected) = {
         let engine = terminal.lock().expect("engine lock");
-        assert!(engine.menu_is_open(), "a bare Tab opened the menu");
+        assert!(
+            engine.menu_is_open(),
+            "the Tab's fill left the menu standing over the rows left"
+        );
         (engine.menu_rows().len(), engine.menu_selected())
     };
+    assert!(
+        rows >= 2,
+        "both recorded commands stand in the list ({rows} rows)"
+    );
     paint_frame(cx);
     assert_eq!(
         menu_logged(cx),
