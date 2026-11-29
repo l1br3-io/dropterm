@@ -13,7 +13,7 @@
 //! vocabularies fail-to-default — one bad row costs its row, one bad
 //! manifest costs its plugin, never a sibling.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -187,6 +187,41 @@ pub enum Activation {
     AfterStartup,
 }
 
+/// One permission a manifest declares (clipboard-signal spec): a
+/// closed vocabulary, one slug per arm. A permission is a declaration
+/// the user sees on the plugin's card, not a boundary: scripts have
+/// the full standard library and there is no sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    /// Receive the `clipboard-change` event.
+    ClipboardWatch,
+}
+
+impl Permission {
+    /// The slug the manifest declares.
+    pub fn slug(&self) -> &'static str {
+        match self {
+            Self::ClipboardWatch => "clipboard-watch",
+        }
+    }
+
+    /// The line the Plugins page shows for it.
+    pub fn line(&self) -> &'static str {
+        match self {
+            Self::ClipboardWatch => "Can watch the clipboard",
+        }
+    }
+}
+
+/// The permission a manifest's slug names, or `None` for a word the
+/// vocabulary does not know: the vocabulary's one door.
+pub fn permission_of(slug: &str) -> Option<Permission> {
+    match slug {
+        "clipboard-watch" => Some(Permission::ClipboardWatch),
+        _ => None,
+    }
+}
+
 /// One scanned plugin: the dir name is the persistent key (log lines,
 /// settings grouping, later modules' storage keys); the manifest
 /// `"name"` overrides display only. `has_manifest` distinguishes the
@@ -216,6 +251,9 @@ pub struct ScannedPlugin {
     /// order. Which of them show, and in what order, is the user's
     /// list, judged when the menu opens.
     pub menu: Vec<DeclaredMenuRow>,
+    /// The manifest's `permissions` (clipboard-signal spec): what the
+    /// plugin asks to be told, in declaration order.
+    pub permissions: Vec<Permission>,
     /// The script is the binary's own (panel-bands spec): an embedded
     /// plugin, whose text is read from memory where a dir plugin's is
     /// read from its file.
@@ -291,6 +329,7 @@ struct ManifestData {
     profiles: Vec<DeclaredProfile>,
     bands: Vec<DeclaredBand>,
     menu: Vec<DeclaredMenuRow>,
+    permissions: Vec<Permission>,
     activation: Activation,
 }
 
@@ -364,6 +403,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                     profiles: Vec::new(),
                     bands: Vec::new(),
                     menu: Vec::new(),
+                    permissions: Vec::new(),
                     embedded: false,
                 });
                 continue;
@@ -390,6 +430,7 @@ pub fn scan(dir: &Path) -> PluginScan {
                 profiles: data.profiles,
                 bands: data.bands,
                 menu: data.menu,
+                permissions: data.permissions,
                 embedded: false,
             });
         }
@@ -429,6 +470,7 @@ pub fn merge_embedded(scan: &mut PluginScan, embedded: &[EmbeddedPlugin]) {
                 profiles: data.profiles,
                 bands: data.bands,
                 menu: data.menu,
+                permissions: data.permissions,
                 embedded: true,
             });
         }
@@ -464,6 +506,12 @@ struct RawManifest {
     /// does. Only a wrong-typed field inside an entry costs its row.
     #[serde(default)]
     menu: Vec<RawMenuRow>,
+    /// An array of anything (clipboard-signal spec): a wrong entry
+    /// costs the entry and never the plugin, where a typed list would
+    /// fail the manifest's whole parse. A `permissions` that is not an
+    /// array is a structural fault of the key, and skips the plugin.
+    #[serde(default)]
+    permissions: Vec<serde_json::Value>,
     #[serde(default)]
     styles: Vec<RawStyleRule>,
     #[serde(default)]
@@ -704,6 +752,9 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
     let (menu, menu_logs) = declared_menu(id, raw.menu, &commands);
     logs.extend(menu_logs);
 
+    let (permissions, permission_logs) = declared_permissions(id, raw.permissions);
+    logs.extend(permission_logs);
+
     // The manifest's styles (style-engine SE3): each rule object
     // parses by the engine's shared rule parse — a rule object
     // outside the vocabulary, an empty selector or declarations, or
@@ -756,6 +807,7 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
             profiles,
             bands,
             menu,
+            permissions,
             activation,
         }),
         logs,
@@ -982,6 +1034,40 @@ fn build_menu_row(
         command,
         condition,
     })
+}
+
+/// The `permissions` array's scan (clipboard-signal spec): one entry
+/// in, one permission out, or one line. An unknown slug grants nothing,
+/// and so does an entry that is not a string; a slug declared twice
+/// keeps the first entry that stood, the scan's rule for a duplicate
+/// command id.
+fn declared_permissions(
+    plugin_id: &str,
+    raw_permissions: Vec<serde_json::Value>,
+) -> (Vec<Permission>, Vec<String>) {
+    let mut logs = Vec::new();
+    let mut permissions: Vec<Permission> = Vec::new();
+    for raw in raw_permissions {
+        let serde_json::Value::String(slug) = raw else {
+            logs.push(format!(
+                "{plugin_id}: ignoring a permission that is not a string"
+            ));
+            continue;
+        };
+        let Some(permission) = permission_of(&slug) else {
+            logs.push(format!("{plugin_id}: ignoring unknown permission '{slug}'"));
+            continue;
+        };
+        if permissions.contains(&permission) {
+            logs.push(format!(
+                "{plugin_id}: permission '{}' declared twice; keeping the first",
+                permission.slug()
+            ));
+            continue;
+        }
+        permissions.push(permission);
+    }
+    (permissions, logs)
 }
 
 /// One declared profile from its raw row; `Err` is the row's whole log
@@ -1373,17 +1459,20 @@ pub struct PluginGroup {
     /// The profiles the plugin offers (profile-contrib PR3), in
     /// declaration order, each read against the user's live profiles.
     pub profiles: Vec<ProfileOffer>,
+    /// The permissions the plugin declares (clipboard-signal spec), in
+    /// declaration order: the card's lines under its name.
+    pub permissions: Vec<Permission>,
 }
 
 /// The Plugins page's row source (PM5): the scan's declared rows over
 /// the store's current values, one group per plugin that declares at
-/// least one row or one offered profile (profile-contrib PR3), in dir
-/// order — no interpreter, no host state. The offers' statuses read
-/// the user's live `profiles`, `default`, and `user_schemes` — the
-/// profile form's planner's own arguments — so the page never holds a
-/// status the list has moved past. The page renders from this and
-/// nothing else, so the headless pins cover everything the window can
-/// show.
+/// least one row, one offered profile (profile-contrib PR3), or one
+/// permission (clipboard-signal spec), in dir order — no interpreter,
+/// no host state. The offers' statuses read the user's live
+/// `profiles`, `default`, and `user_schemes` — the profile form's
+/// planner's own arguments — so the page never holds a status the list
+/// has moved past. The page renders from this and nothing else, so the
+/// headless pins cover everything the window can show.
 pub fn settings_rows(
     manifests: &[ScannedPlugin],
     values: &StoreValues,
@@ -1393,7 +1482,11 @@ pub fn settings_rows(
 ) -> Vec<PluginGroup> {
     manifests
         .iter()
-        .filter(|plugin| !plugin.settings.is_empty() || !plugin.profiles.is_empty())
+        .filter(|plugin| {
+            !plugin.settings.is_empty()
+                || !plugin.profiles.is_empty()
+                || !plugin.permissions.is_empty()
+        })
         .map(|plugin| {
             let stored = values.get(&plugin.id);
             let rows = plugin
@@ -1418,8 +1511,21 @@ pub fn settings_rows(
                     .unwrap_or_else(|| plugin.id.clone()),
                 rows,
                 profiles: plugin_offers(plugin, profiles, default, user_schemes),
+                permissions: plugin.permissions.clone(),
             }
         })
+        .collect()
+}
+
+/// The permitted set (clipboard-signal spec): the ids of the plugins
+/// that declare `clipboard-watch`, in dir order. Pure, and the only
+/// place the set is computed: the shell feeds it to the host's watch,
+/// and the host reads its audience off its own scan.
+pub fn clipboard_watchers(manifests: &[ScannedPlugin]) -> BTreeSet<String> {
+    manifests
+        .iter()
+        .filter(|plugin| plugin.permissions.contains(&Permission::ClipboardWatch))
+        .map(|plugin| plugin.id.clone())
         .collect()
 }
 
@@ -2472,6 +2578,7 @@ mod tests {
             profiles: Vec::new(),
             bands: Vec::new(),
             menu: Vec::new(),
+            permissions: Vec::new(),
             embedded: false,
             settings: vec![DeclaredSetting {
                 key: key.to_owned(),
@@ -3237,6 +3344,7 @@ mod tests {
                 .collect(),
             bands: Vec::new(),
             menu: Vec::new(),
+            permissions: Vec::new(),
             embedded: false,
         }
     }
@@ -4267,5 +4375,165 @@ mod tests {
                 row[0]
             );
         }
+    }
+
+    // --- declared permissions: the `permissions` key and its scan
+    // (clipboard-signal, CS1) ---
+
+    /// The spec's example manifest, verbatim (the Objective's; from
+    /// CS5 on docs/plugins.md's "Permissions" carries the same text):
+    /// a plugin asking to be told of each clipboard change.
+    const PERMISSIONS_EXAMPLE: &str = r#"{
+  "name": "Clipboard echo",
+  "permissions": ["clipboard-watch"],
+  "activation": ["on_startup"]
+}"#;
+
+    /// The slugs of the permissions a one-plugin scan's plugin
+    /// declares, in declaration order.
+    fn permission_slugs(scan: &PluginScan) -> Vec<&'static str> {
+        assert_eq!(scan.plugins.len(), 1, "{:?}", scan.plugins);
+        scan.plugins[0]
+            .permissions
+            .iter()
+            .map(Permission::slug)
+            .collect()
+    }
+
+    #[test]
+    fn a_permission_knows_its_slug_and_its_page_line() {
+        // The vocabulary's one door: a slug it knows is its permission,
+        // and any other word is none. Green beside its types from the
+        // first run; a constant's pin has no other red.
+        assert_eq!(Permission::ClipboardWatch.slug(), "clipboard-watch");
+        assert_eq!(Permission::ClipboardWatch.line(), "Can watch the clipboard");
+        assert_eq!(
+            permission_of("clipboard-watch"),
+            Some(Permission::ClipboardWatch)
+        );
+        assert_eq!(permission_of("read-terminal"), None);
+    }
+
+    #[test]
+    fn the_specs_example_scans_into_its_permission() {
+        // The spec's example is what a plugin author copies: it scans
+        // into its one permission at no line, and its other keys read.
+        let scan = scan_of("permissions-example", PERMISSIONS_EXAMPLE);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert_eq!(permission_slugs(&scan), ["clipboard-watch"]);
+        assert_eq!(scan.plugins[0].activation, Activation::AtStartup);
+        assert_eq!(
+            scan.plugins[0].display_name.as_deref(),
+            Some("Clipboard echo")
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_permissions_declares_none() {
+        // A plugin written before the key is today's manifest, line for
+        // line: no permission, and no new line. An empty array is the
+        // same silence.
+        let scan = scan_of("permissions-absent", FULL_MANIFEST);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert!(scan.plugins[0].permissions.is_empty());
+        let scan = scan_of("permissions-empty", r#"{ "permissions": [] }"#);
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert!(scan.plugins[0].permissions.is_empty());
+    }
+
+    /// The scan's fault table: each a whole `permissions` value, the
+    /// one line it costs (after `p: `), and the slugs that stand.
+    const PERMISSION_FAULTS: [(&str, &str, &[&str]); 4] = [
+        (
+            r#"["read-terminal"]"#,
+            "ignoring unknown permission 'read-terminal'",
+            &[],
+        ),
+        (r"[7]", "ignoring a permission that is not a string", &[]),
+        (
+            r#"["clipboard-watch", "clipboard-watch"]"#,
+            "permission 'clipboard-watch' declared twice; keeping the first",
+            &["clipboard-watch"],
+        ),
+        (
+            r#"["clipboard-watch", "read-terminal"]"#,
+            "ignoring unknown permission 'read-terminal'",
+            &["clipboard-watch"],
+        ),
+    ];
+
+    #[test]
+    fn a_permission_fault_costs_exactly_one_line_and_its_cell() {
+        for (value, line, standing) in PERMISSION_FAULTS {
+            let manifest = format!(r#"{{ "permissions": {value} }}"#);
+            let scan = scan_of("permission-faults", &manifest);
+            assert_eq!(scan.logs, [format!("p: {line}")], "the line for {value}");
+            assert_eq!(
+                permission_slugs(&scan),
+                standing,
+                "the permissions that stand for {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn permissions_that_are_not_an_array_skip_the_plugin() {
+        // A `permissions` that is not an array is a manifest of the
+        // wrong shape: the parse's own line, and the plugin skipped.
+        let scan = scan_of(
+            "permissions-not-an-array",
+            r#"{ "permissions": "clipboard-watch" }"#,
+        );
+        assert!(scan.plugins.is_empty());
+        assert_eq!(scan.logs.len(), 1, "{:?}", scan.logs);
+        assert!(
+            scan.logs[0].starts_with("skipped p: plugin.json: "),
+            "{:?}",
+            scan.logs[0]
+        );
+    }
+
+    #[test]
+    fn clipboard_watchers_are_the_plugins_that_declare_the_permission() {
+        // Three plugins in one dir, the outer two asking: the set is
+        // those two ids, in dir order, and the plain one is out.
+        let dir = TempDir::new("clipboard-watchers");
+        for (id, manifest) in [
+            ("aaa-watch", PERMISSIONS_EXAMPLE),
+            ("bbb-plain", r#"{ "activation": ["on_startup"] }"#),
+            ("ccc-watch", r#"{ "permissions": ["clipboard-watch"] }"#),
+        ] {
+            let plugin = dir.plugin(id);
+            fs::write(plugin.join(MANIFEST_FILE_NAME), manifest).expect("write manifest");
+        }
+        let scan = scan(&dir.0);
+        assert_eq!(scan.plugins.len(), 3, "{:?}", scan.logs);
+        assert_eq!(
+            clipboard_watchers(&scan.plugins),
+            BTreeSet::from(["aaa-watch".to_owned(), "ccc-watch".to_owned()])
+        );
+    }
+
+    #[test]
+    fn the_row_source_includes_a_permission_only_plugin() {
+        // A plugin that declares only a permission still gets a card: a
+        // group with no rows, no offers, and the permission. A plugin
+        // with rows and no permission carries none.
+        let mut watcher =
+            plugin_with_row("clip", None, "k", SettingKind::Boolean { default: false });
+        watcher.settings.clear();
+        watcher.permissions = vec![Permission::ClipboardWatch];
+        let loud = plugin_with_row("loud", None, "k", SettingKind::Boolean { default: false });
+        let groups = settings_rows(&[watcher, loud], &StoreValues::new(), &[], None, &[]);
+        let ids: Vec<&str> = groups.iter().map(|group| group.id.as_str()).collect();
+        assert_eq!(ids, ["clip", "loud"], "both plugins get a group");
+        assert!(groups[0].rows.is_empty());
+        assert!(groups[0].profiles.is_empty());
+        assert_eq!(groups[0].permissions, [Permission::ClipboardWatch]);
+        assert!(
+            groups[1].permissions.is_empty(),
+            "rows and no permission carry none: {:?}",
+            groups[1].permissions
+        );
     }
 }
