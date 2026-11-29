@@ -55,14 +55,21 @@ use crate::status_bar;
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
 
-// The close-confirm modal's Escape (bound in the `close-confirm`
-// key context; the modal's Tab and Enter ride its own key-down
-// listener — the verbs — and every other key is swallowed — no
-// binds fire, nothing types).
+// The close-confirm modal's keyboard (gpui-tabs Task 2, re-claimed
+// 2026-11-30): every verb key is a binding in the modal's own
+// `close-confirm` context — deeper than the Kit Root's `Root`
+// context, whose `tab`/`shift-tab` focus-traversal bindings would
+// otherwise take the press before any key-down listener runs
+// (bindings dispatch first; the terminal pane's own Tab claim rides
+// the same rule). Escape dismisses; every other key matches no
+// binding on the modal's path — no binds fire, nothing types.
 gpui::actions!(
     dropterm_gpui,
     [
         DismissCloseConfirm,
+        CloseConfirmNextVerb,
+        CloseConfirmPrevVerb,
+        CloseConfirmPressVerb,
         DismissSettings,
         DismissPalette,
         DismissDialog
@@ -72,14 +79,6 @@ gpui::actions!(
 /// The modal callback shape: the dismissal paths hand the shell both
 /// halves the strip's callbacks get.
 type ModalFn = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// The modal's key-down sink: every keystroke the `close-confirm`
-/// context sees while the modal holds the keyboard — Tab cycles the
-/// armed verb, Enter presses it, the rest dies on the path. The
-/// three references ride their own lifetimes: the sink hands itself
-/// straight to `on_key_down`'s `for<'a, 'b, 'c>` bound.
-type ModalKeyFn =
-    std::rc::Rc<dyn for<'a, 'b, 'c> Fn(&'a gpui::KeyDownEvent, &'b mut Window, &'c mut App)>;
 
 /// The confirm modal's verb count — the row's shape and the keyboard
 /// cycle's bound move together (0 cancel, 1 proceed).
@@ -7397,9 +7396,11 @@ impl Shell {
     /// untouched): a full-surface scrim whose press cancels, carrying
     /// a centered card naming the tab by its title only — never the
     /// process name — with the modal holding the keyboard (Escape
-    /// rides its dismissal action; Tab cycles and Enter presses the
-    /// verbs; every other key is swallowed — the reference bar's own
-    /// routing). The layer itself is [`close_confirm_layer`]'s.
+    /// rides its dismissal action; Tab and Shift-Tab cycle and
+    /// Enter/Space press the verbs through the context's own
+    /// bindings, ahead of the Kit Root's traversal; every other key
+    /// matches no binding on the path). The layer itself is
+    /// [`close_confirm_layer`]'s.
     fn close_confirm_modal(
         &self,
         pending: TabId,
@@ -7430,42 +7431,38 @@ impl Shell {
         let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
             [alacritty_terminal::vte::ansi::NamedColor::Background];
         let colors = tab_bar::strip_pair(pane_background);
-        // The modal's keyboard (the dialog slot's own shape): Tab
-        // cycles the armed verb, Enter presses it, everything else
-        // dies on the path. The listener rides the shell — the armed
-        // index is the shell's own slot — and stop-propagation keeps
-        // the Kit Root's traversal from walking a real focus onto the
-        // buttons (the render's keyboard hold would yank it back the
-        // very next frame; the ring is the armed wrapper instead).
-        let key_down: ModalKeyFn = std::rc::Rc::new(cx.listener(
-            move |this, event: &gpui::KeyDownEvent, _window: &mut Window, cx| {
-                match event.keystroke.key.as_str() {
-                    "tab" => {
-                        cx.stop_propagation();
-                        this.close_confirm_focused =
-                            match (this.close_confirm_focused, event.keystroke.modifiers.shift) {
-                                (None, false) => Some(0),
-                                (None, true) => Some(CLOSE_CONFIRM_VERBS - 1),
-                                (Some(index), false) => Some((index + 1) % CLOSE_CONFIRM_VERBS),
-                                (Some(index), true) => {
-                                    Some((index + CLOSE_CONFIRM_VERBS - 1) % CLOSE_CONFIRM_VERBS)
-                                }
-                            };
-                        cx.notify();
-                    }
-                    "enter" | "space" => {
-                        if let Some(index) = this.close_confirm_focused {
-                            cx.stop_propagation();
-                            match index {
-                                0 => this.cancel_pending_close(),
-                                _ => this.close_now(pending, cx),
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            },
-        ));
+        // The modal's keyboard: the verbs' keys ride the `close-confirm`
+        // context's own bindings (beside the boot's other binds), so they
+        // land here as actions — ahead of the Kit Root's traversal, whose
+        // `Root`-context tab binding would otherwise take the press
+        // before any listener (bindings dispatch first). The armed index
+        // is the shell's own slot, reset at every arm and resolution; the
+        // press swallows itself while nothing is armed — never a silent
+        // proceed on a modal the keyboard never walked.
+        let cycle = |first: usize, step: usize| -> ModalFn {
+            let shell = shell.clone();
+            std::rc::Rc::new(move |_window: &mut Window, cx: &mut App| {
+                shell.update(cx, |shell, cx| {
+                    shell.close_confirm_focused = match shell.close_confirm_focused {
+                        None => Some(first),
+                        Some(index) => Some((index + step) % CLOSE_CONFIRM_VERBS),
+                    };
+                    cx.notify();
+                });
+            })
+        };
+        let next = cycle(0, 1);
+        let prev = cycle(CLOSE_CONFIRM_VERBS - 1, CLOSE_CONFIRM_VERBS - 1);
+        let press: ModalFn = std::rc::Rc::new({
+            let shell = shell.clone();
+            move |_window: &mut Window, cx: &mut App| {
+                shell.update(cx, |shell, cx| match shell.close_confirm_focused {
+                    None => {}
+                    Some(0) => shell.cancel_pending_close(),
+                    Some(_) => shell.close_now(pending, cx),
+                });
+            }
+        });
         close_confirm_layer(
             &title,
             colors,
@@ -7473,8 +7470,10 @@ impl Shell {
             band.into_any_element(),
             &cancel,
             &proceed,
+            &next,
+            &prev,
+            &press,
             self.close_confirm_focused,
-            key_down,
         )
     }
 }
@@ -7522,14 +7521,15 @@ fn armed_verb(verb: Button, armed: bool, fg: gpui::Hsla) -> gpui::AnyElement {
 /// cancel), and its verbs are Kit Buttons so the hand gets hover and
 /// pressed feedback. The passed focus handle is the modal's keyboard
 /// hold: the `close-confirm` key context routes Escape to the
-/// dismissal action and the passed key-down sink cycles and presses
-/// the verbs, while every other key dies on the path. The armed
-/// index wraps its verb in the hairline ring (the dialog slot's own
-/// hand for the keyboard). The colors are the strip's own `(card,
-/// fg)` pair; the hairline is that fg at the border alpha.
+/// dismissal action and the verbs' keys to the passed cycle/press
+/// actions (the context's own bindings, ahead of the Kit Root's
+/// traversal), while every other key matches no binding on the path.
+/// The armed index wraps its verb in the hairline ring (the dialog
+/// slot's own hand for the keyboard). The colors are the strip's own
+/// `(card, fg)` pair; the hairline is that fg at the border alpha.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the layer's whole contract rides one call: the card's copy, the two verbs, the keyboard hold and its sink"
+    reason = "the layer's whole contract rides one call: the card's copy, the two verbs, the three keyboard actions, the keyboard hold"
 )]
 fn close_confirm_layer(
     title: &str,
@@ -7538,8 +7538,10 @@ fn close_confirm_layer(
     band: gpui::AnyElement,
     cancel: &ModalFn,
     proceed: &ModalFn,
+    next: &ModalFn,
+    prev: &ModalFn,
+    press: &ModalFn,
     armed: Option<usize>,
-    key_down: ModalKeyFn,
 ) -> gpui::AnyElement {
     let (card_color, fg) = colors;
     let hairline = gpui::Hsla {
@@ -7605,18 +7607,29 @@ fn close_confirm_layer(
                 .justify_center()
                 // The modal's keyboard: it holds focus while
                 // pending (the pane's claim defers), its context
-                // binds Escape to the dismissal, the passed sink
-                // cycles and presses the verbs, and every other
-                // key dies on the path — no binds fire, nothing
-                // types.
+                // binds Escape to the dismissal and the verbs' keys
+                // to the cycle/press actions — the context's own
+                // bindings, ahead of the Kit Root's traversal — and
+                // every other key matches no binding on the path.
                 .key_context("close-confirm")
                 .track_focus(focus)
-                // The sink rides a fresh closure, not itself: gpui's
-                // key-down bound wants the closure's own HRTB, and a
-                // handed-through Rc<dyn Fn> reads as one fixed
-                // instantiation.
-                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                    key_down(event, window, cx);
+                .on_action({
+                    let next = std::rc::Rc::clone(next);
+                    move |_: &CloseConfirmNextVerb, window: &mut Window, cx: &mut App| {
+                        next(window, cx);
+                    }
+                })
+                .on_action({
+                    let prev = std::rc::Rc::clone(prev);
+                    move |_: &CloseConfirmPrevVerb, window: &mut Window, cx: &mut App| {
+                        prev(window, cx);
+                    }
+                })
+                .on_action({
+                    let press = std::rc::Rc::clone(press);
+                    move |_: &CloseConfirmPressVerb, window: &mut Window, cx: &mut App| {
+                        press(window, cx);
+                    }
                 })
                 .on_action({
                     let cancel = std::rc::Rc::clone(cancel);
@@ -8103,6 +8116,14 @@ pub(crate) fn boot(
     // never this map.
     cx.bind_keys([
         gpui::KeyBinding::new("escape", DismissCloseConfirm, Some("close-confirm")),
+        // The verbs' keys (2026-11-30's re-claim): bound in the
+        // modal's own context so they outrank the Kit Root's
+        // `Root`-context tab traversal — a key-down sink there can
+        // never see Tab, bindings dispatch first.
+        gpui::KeyBinding::new("tab", CloseConfirmNextVerb, Some("close-confirm")),
+        gpui::KeyBinding::new("shift-tab", CloseConfirmPrevVerb, Some("close-confirm")),
+        gpui::KeyBinding::new("enter", CloseConfirmPressVerb, Some("close-confirm")),
+        gpui::KeyBinding::new("space", CloseConfirmPressVerb, Some("close-confirm")),
         gpui::KeyBinding::new("escape", DismissPalette, Some("palette")),
         gpui::KeyBinding::new("escape", DismissDialog, Some("dialog")),
         gpui::KeyBinding::new("escape", DismissSettings, Some("settings-window")),
@@ -9001,17 +9022,18 @@ mod tests {
         fired: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
         focus: gpui::FocusHandle,
         /// The armed verb — the shell's own slot in miniature, and
-        /// the key-down sink below its listener in miniature: the
-        /// pair is written to mirror `close_confirm_modal`'s, so a
-        /// drift on either side fails these walks.
-        armed: std::cell::Cell<Option<usize>>,
+        /// the cycle/press closures below in miniature: the pair is
+        /// written to mirror `close_confirm_modal`'s, so a drift on
+        /// either side fails these walks. The `Rc` lets the closures
+        /// reach the slot the way the shell's actions reach its own.
+        armed: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     }
 
     impl gpui::Render for CloseConfirmProbe {
         fn render(
             &mut self,
             _window: &mut Window,
-            cx: &mut gpui::Context<Self>,
+            _cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             let cancel: ModalFn = {
                 let fired = std::rc::Rc::clone(&self.fired);
@@ -9021,42 +9043,37 @@ mod tests {
                 let fired = std::rc::Rc::clone(&self.fired);
                 std::rc::Rc::new(move |_, _| fired.borrow_mut().push("proceed"))
             };
-            // The probe's own sink, the shell's listener mirrored:
-            // Tab cycles the armed slot, Enter presses it, the rest
-            // dies on the path. The verbs ride in cloned, the
-            // originals stay for the layer's click wiring.
-            let listener_cancel = std::rc::Rc::clone(&cancel);
-            let listener_proceed = std::rc::Rc::clone(&proceed);
-            let key_down: ModalKeyFn = std::rc::Rc::new(cx.listener(
-                move |this, event: &gpui::KeyDownEvent, window: &mut Window, cx| {
-                    match event.keystroke.key.as_str() {
-                        "tab" => {
-                            cx.stop_propagation();
-                            this.armed.set(
-                                match (this.armed.get(), event.keystroke.modifiers.shift) {
-                                    (None, false) => Some(0),
-                                    (None, true) => Some(CLOSE_CONFIRM_VERBS - 1),
-                                    (Some(index), false) => Some((index + 1) % CLOSE_CONFIRM_VERBS),
-                                    (Some(index), true) => Some(
-                                        (index + CLOSE_CONFIRM_VERBS - 1) % CLOSE_CONFIRM_VERBS,
-                                    ),
-                                },
-                            );
-                            cx.notify();
-                        }
-                        "enter" | "space" => {
-                            if let Some(index) = this.armed.get() {
-                                cx.stop_propagation();
-                                match index {
-                                    0 => listener_cancel(window, cx),
-                                    _ => listener_proceed(window, cx),
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                },
-            ));
+            // The probe's own cycle/press, the shell's actions
+            // mirrored: Tab cycles the armed slot, Enter presses it.
+            // The verbs ride in cloned, the originals stay for the
+            // layer's click wiring.
+            let armed = std::rc::Rc::clone(&self.armed);
+            let cycle = |first: usize, step: usize| -> ModalFn {
+                let armed = std::rc::Rc::clone(&armed);
+                let fired = std::rc::Rc::clone(&self.fired);
+                std::rc::Rc::new(move |_, _| {
+                    let index = match armed.get() {
+                        None => first,
+                        Some(index) => (index + step) % CLOSE_CONFIRM_VERBS,
+                    };
+                    armed.set(Some(index));
+                    fired
+                        .borrow_mut()
+                        .push(if index == 0 { "cycle 0" } else { "cycle 1" });
+                })
+            };
+            let next = cycle(0, 1);
+            let prev = cycle(CLOSE_CONFIRM_VERBS - 1, CLOSE_CONFIRM_VERBS - 1);
+            let press: ModalFn = {
+                let armed = std::rc::Rc::clone(&self.armed);
+                let listener_cancel = std::rc::Rc::clone(&cancel);
+                let listener_proceed = std::rc::Rc::clone(&proceed);
+                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| match armed.get() {
+                    None => {}
+                    Some(0) => listener_cancel(window, cx),
+                    Some(_) => listener_proceed(window, cx),
+                })
+            };
             let colors = tab_bar::strip_pair(None);
             close_confirm_layer(
                 "probe",
@@ -9065,15 +9082,25 @@ mod tests {
                 gpui::div().into_any_element(),
                 &cancel,
                 &proceed,
+                &next,
+                &prev,
+                &press,
                 self.armed.get(),
-                key_down,
             )
         }
     }
 
-    /// The close-confirm probe's mount: the modal layer as a probe
-    /// window's root, drawn once, its keyboard focused — the
-    /// palette's own harness shape.
+    /// The close-confirm probe's mount: the modal layer over the
+    /// shell's own band shape, drawn once, its keyboard focused —
+    /// the palette's own harness shape, hosted by the Kit Root. The
+    /// hosting is the point: the app's windows are KitRoot-hosted
+    /// (`open_shaped_window`), and the Kit Root's surface div carries
+    /// the `Root` key context whose tab bindings sit above every
+    /// other surface's. A probe mounted bare hides that context from
+    /// the dispatch path, so its pins pass while the real window
+    /// routes Tab to the Root's traversal — the exact harness drift
+    /// that landed the sink green on 2026-11-26 while the hardware
+    /// stayed dead.
     fn mount_close_confirm_probe(
         cx: &mut gpui::TestAppContext,
     ) -> (
@@ -9082,6 +9109,17 @@ mod tests {
         std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
     ) {
         cx.update(gpui_component::init);
+        // The boot's close-confirm binds: the verbs' keys in the
+        // modal's own context, so they outrank the Kit Root's
+        // `Root`-context tab traversal this mount deliberately hosts.
+        cx.update(|cx| {
+            cx.bind_keys([
+                gpui::KeyBinding::new("tab", CloseConfirmNextVerb, Some("close-confirm")),
+                gpui::KeyBinding::new("shift-tab", CloseConfirmPrevVerb, Some("close-confirm")),
+                gpui::KeyBinding::new("enter", CloseConfirmPressVerb, Some("close-confirm")),
+                gpui::KeyBinding::new("space", CloseConfirmPressVerb, Some("close-confirm")),
+            ]);
+        });
         let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let probe = std::rc::Rc::clone(&fired);
         let handle = cx.update(|cx| {
@@ -9093,18 +9131,29 @@ mod tests {
                     })),
                     ..Default::default()
                 },
-                |_, cx| {
-                    cx.new(|cx| CloseConfirmProbe {
+                |window, cx| {
+                    let probe = cx.new(|cx| CloseConfirmProbe {
                         fired: probe,
                         focus: cx.focus_handle(),
-                        armed: std::cell::Cell::new(None),
-                    })
+                        armed: std::rc::Rc::new(std::cell::Cell::new(None)),
+                    });
+                    cx.new(|cx| KitRoot::new(probe, window, cx))
                 },
             )
             .expect("open the modal probe window")
         });
-        let entity: gpui::Entity<CloseConfirmProbe> =
-            cx.update(|cx| handle.root(cx).expect("the probe is its window's root"));
+        let root: gpui::Entity<KitRoot> = cx.update(|cx| {
+            handle
+                .root(cx)
+                .expect("the probe window rides its Kit Root")
+        });
+        let entity: gpui::Entity<CloseConfirmProbe> = cx.update(|cx| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<CloseConfirmProbe>()
+                .expect("the probe is the Root's own content")
+        });
         let mut cx = gpui::VisualTestContext::from_window(handle.into(), cx);
         cx.update(|window, cx| {
             window.refresh();
@@ -9197,16 +9246,17 @@ mod tests {
 
     #[gpui::test]
     fn one_tab_arms_cancel_and_enter_presses_it(cx: &mut gpui::TestAppContext) {
-        // The close-confirm keyboard's own pin, the dialog slot's
-        // walk mirrored: Tab arms the first verb with the ring, Enter
-        // presses it — before this fix the modal had no Tab handling
-        // at all, and the Kit Root's traversal ate the press (no
-        // ring, no arm, a dead keyboard save Escape).
+        // The close-confirm keyboard's own pin: Tab arms the first
+        // verb with the ring, Enter presses it. The harness hosts the
+        // probe in the Kit Root, so the `Root` context's traversal
+        // binding is live — the 2026-11-30 dead keyboard (bindings
+        // outrank listeners, so the key-down sink never saw Tab) and
+        // the 2026-11-26 Escape-only modal both fail here.
         let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
         cx.simulate_keystrokes("tab enter");
         assert_eq!(
             *fired.borrow(),
-            ["cancel"],
+            ["cycle 0", "cancel"],
             "Tab arms the first verb, Enter presses it"
         );
     }
@@ -9217,7 +9267,7 @@ mod tests {
         cx.simulate_keystrokes("tab tab enter");
         assert_eq!(
             *fired.borrow(),
-            ["proceed"],
+            ["cycle 0", "cycle 1", "proceed"],
             "two Tabs cycle to the destructive verb"
         );
     }
@@ -9226,7 +9276,11 @@ mod tests {
     fn shift_tab_cycles_back(cx: &mut gpui::TestAppContext) {
         let (mut cx, _entity, fired) = mount_close_confirm_probe(cx);
         cx.simulate_keystrokes("tab tab shift-tab enter");
-        assert_eq!(*fired.borrow(), ["cancel"], "Shift-Tab cycles back");
+        assert_eq!(
+            *fired.borrow(),
+            ["cycle 0", "cycle 1", "cycle 0", "cancel"],
+            "Shift-Tab cycles back"
+        );
     }
 
     #[gpui::test]
