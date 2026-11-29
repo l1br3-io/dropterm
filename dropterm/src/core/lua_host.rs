@@ -287,6 +287,16 @@ pub enum HostCommand {
         /// The clipboard's new text, trailing newline included.
         text: String,
     },
+    /// Summon the Panel `id` (panel-float decision 7): every inactive
+    /// lazy plugin that declares it activates, as a command press
+    /// activates its declarer, and the summon is performed by the
+    /// shell at the first views report that follows the reload.
+    /// Waking nobody, the host sends one views report, so a parked
+    /// summon always has the report it waits for.
+    WakePanel {
+        /// The Panel's id, the slug its declaration carries.
+        id: String,
+    },
 }
 
 /// The startup budget the `on_startup_finished` ruling measures
@@ -1088,6 +1098,22 @@ impl ActivationState {
             .map(|plugin| plugin.id.clone())
     }
 
+    /// Every inactive lazy plugin that declares the Panel `id`, in
+    /// scan order (panel-float decision 7): the wake's own answer,
+    /// `lazy_plugin_declaring`'s shape over the declared Panels.
+    fn lazy_plugins_declaring_panel(&self, id: &str) -> Vec<String> {
+        self.plugins
+            .borrow()
+            .iter()
+            .filter(|plugin| {
+                plugin.activation == Activation::Lazy
+                    && !self.active.contains(&plugin.id)
+                    && plugin.panels.iter().any(|panel| panel.id == id)
+            })
+            .map(|plugin| plugin.id.clone())
+            .collect()
+    }
+
     /// Join every `AfterStartup` plugin to the active set, now and at
     /// every later scan — the mark's at-window arrival or its idle
     /// activation (past the window). The registry may still be empty
@@ -1419,6 +1445,33 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::WakePanel { id } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The summon's own activation gate (panel-float
+                    // decision 7): the command press's, over the
+                    // declared Panels. Nothing is re-held: the shell
+                    // performs the summon at the first views report
+                    // that follows the reload. Waking nobody, one bare
+                    // views report answers, so a parked summon is never
+                    // left waiting.
+                    let declarers = state.lazy_plugins_declaring_panel(&id);
+                    if declarers.is_empty() {
+                        sync_panel_views(&generation.panel_views, events);
+                        continue;
+                    }
+                    for plugin_id in declarers {
+                        log(events, format!("{plugin_id}: activating for panel '{id}'"));
+                        state.active.insert(plugin_id);
+                    }
+                    reload_requested = true;
+                    break;
+                }
                 HostCommand::RunMenuCommand { name, tab, site } => {
                     if !scanned {
                         load(&mut state);
@@ -1694,17 +1747,19 @@ fn host_thread(
                                 break;
                             }
                             // A command press, a rail field's event, a
-                            // chip's press, a startup mark, or a passive
-                            // push riding a reload burst is held the same
-                            // way — served on the reloaded generation,
-                            // whose registry is the truth about who
-                            // answers and whose carry the push replaces.
+                            // chip's press, a startup mark, a Panel's
+                            // wake, or a passive push riding a reload
+                            // burst is held the same way — served on the
+                            // reloaded generation, whose registry is the
+                            // truth about who answers and whose carry the
+                            // push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::RunMenuCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
                                 | HostCommand::StartupMark { .. }
+                                | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
                                 | HostCommand::TabsSync { .. }),
                             ) => {
@@ -7755,6 +7810,189 @@ end)"
         assert!(
             lines.iter().any(|line| line.contains("go 1|x|nil|nil")),
             "the run reaches the handler with its site: {lines:?}"
+        );
+    }
+
+    // --- the wake: a summon wakes a sleeping plugin (panel-float, PF8) ---
+
+    /// A lazy plugin `id` declaring the Panel `panel`, its script
+    /// seating one view in it (and, with `command`, declaring that
+    /// command too).
+    fn lazy_declarer(dir: &TempDir, id: &str, panel: &str, command: Option<&str>) {
+        let commands = command.map_or(String::new(), |command| {
+            format!(r#", "commands": [{{ "id": "{command}", "description": "Go" }}]"#)
+        });
+        manifest(
+            dir,
+            id,
+            &format!(r#"{{ "panels": [{{ "id": "{panel}", "title": "P" }}]{commands} }}"#),
+        );
+        script(
+            dir,
+            &format!("{id}.lua"),
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('mail-{id}', {{ container = 'right-rail', title = 'Mail', panel = '{panel}' }}, function()\n\
+                   return {{ rows = {{}} }}\n\
+                 end)\n\
+                 d.command('go-{id}', 'Go', function() print('went {id}') end)"
+            ),
+        );
+    }
+
+    /// The wake's lines in `events`, in order, without their prefix.
+    fn wake_lines(events: &[HostEvent]) -> Vec<String> {
+        the_lines(events)
+            .into_iter()
+            .filter(|line| line.contains("activating for panel"))
+            .collect()
+    }
+
+    #[test]
+    fn summoning_a_declared_memberless_panel_wakes_an_inactive_lazy_declarer() {
+        let dir = TempDir::new("panel-wake");
+        lazy_declarer(&dir, "inbox", "inbox", None);
+        let host = LuaHost::new(&dir.0);
+        mark(&host, 10);
+        let lines = logs_until_quiet(&host);
+        assert!(
+            !lines.iter().any(|line| line.contains("loaded inbox")),
+            "a lazy plugin loads nothing at the mark: {lines:?}"
+        );
+        host.send(HostCommand::WakePanel {
+            id: "inbox".to_owned(),
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            wake_lines(&events),
+            vec!["inbox: activating for panel 'inbox'".to_owned()],
+            "the wake's line, once"
+        );
+        let lines = the_lines(&events);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("loaded inbox"))
+                .count(),
+            1,
+            "the reload loads the declarer, once: {lines:?}"
+        );
+        let rows = the_rows(&events).unwrap_or_default();
+        assert!(
+            rows.iter()
+                .any(|row| row.id == "mail-inbox" && row.panel.as_deref() == Some("inbox")),
+            "and the report that follows carries its view in the Panel: {events:?}"
+        );
+        // An awake declarer costs no line, and the bare report follows.
+        host.send(HostCommand::WakePanel {
+            id: "inbox".to_owned(),
+        });
+        let events = events_until_quiet(&host);
+        assert!(
+            the_lines(&events).is_empty(),
+            "an active declarer costs no line: {:?}",
+            the_lines(&events)
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, HostEvent::PanelViewsSync { .. }))
+                .count(),
+            1,
+            "one views report, so a parked summon always has the report it waits for"
+        );
+    }
+
+    #[test]
+    fn two_plugins_declaring_one_panel_both_wake_in_id_order() {
+        let dir = TempDir::new("panel-wake-two");
+        lazy_declarer(&dir, "zed", "review", None);
+        lazy_declarer(&dir, "alpha", "review", None);
+        let host = LuaHost::new(&dir.0);
+        mark(&host, 10);
+        let _ = logs_until_quiet(&host);
+        host.send(HostCommand::WakePanel {
+            id: "review".to_owned(),
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            wake_lines(&events),
+            vec![
+                "alpha: activating for panel 'review'".to_owned(),
+                "zed: activating for panel 'review'".to_owned(),
+            ],
+            "one line each, in id order"
+        );
+        let lines = the_lines(&events);
+        for id in ["alpha", "zed"] {
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|line| line.contains(&format!("loaded {id}")))
+                    .count(),
+                1,
+                "{id} loads once: {lines:?}"
+            );
+        }
+        let rows = the_rows(&events).unwrap_or_default();
+        assert_eq!(rows.len(), 2, "one report carries both views: {rows:?}");
+    }
+
+    #[test]
+    fn a_command_press_behind_the_wake_is_served_on_the_reloaded_generation() {
+        let dir = TempDir::new("panel-wake-press");
+        lazy_declarer(&dir, "inbox", "inbox", Some("go-inbox"));
+        let host = LuaHost::new(&dir.0);
+        mark(&host, 10);
+        let _ = logs_until_quiet(&host);
+        host.send(HostCommand::WakePanel {
+            id: "inbox".to_owned(),
+        });
+        press(&host, "go-inbox");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("activating for panel 'inbox'"))
+                .count(),
+            1,
+            "the wake: {lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("went inbox"))
+                .count(),
+            1,
+            "the press served once, on the reloaded generation: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_wake_panel_riding_a_reload_burst_is_held_and_served_after_it() {
+        let dir = TempDir::new("panel-wake-ride");
+        lazy_declarer(&dir, "inbox", "inbox", None);
+        let host = LuaHost::new(&dir.0);
+        mark(&host, 10);
+        let _ = logs_until_quiet(&host);
+        host.send(HostCommand::Reload);
+        host.send(HostCommand::WakePanel {
+            id: "inbox".to_owned(),
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            wake_lines(&events),
+            vec!["inbox: activating for panel 'inbox'".to_owned()],
+            "held through the reload, then served once: {events:?}"
+        );
+        let lines = the_lines(&events);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("loaded inbox"))
+                .count(),
+            1,
+            "and the declarer loads once: {lines:?}"
         );
     }
 

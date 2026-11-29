@@ -614,6 +614,10 @@ pub(crate) struct Shell {
     /// The rail's scroll container's handle (panel-float): the reveal
     /// scrolls the first flashing member into view through it.
     reveal_scroll: gpui::ScrollHandle,
+    /// The declared, memberless Panels whose summon waits on the views
+    /// report that follows their wake (panel-float decision 7); a
+    /// report performs each once and clears the set.
+    pending_summons: std::collections::BTreeSet<String>,
     /// The rail's field ledger (panel-controls spec): per field the
     /// typed text and the last `set` applied. Pure state; the pass at
     /// the head of `Shell::render` plans over it.
@@ -1338,6 +1342,7 @@ impl Shell {
             resizing: None,
             reveal_flash: None,
             reveal_scroll: gpui::ScrollHandle::new(),
+            pending_summons: std::collections::BTreeSet::new(),
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
@@ -6619,19 +6624,37 @@ impl Shell {
         // spec). It latches before the early return, so a first
         // report of no views counts.
         self.rail_section_notices.note_registry_report();
-        if views == self.panel_views {
-            return;
+        // A parked summon performs once at the report it receives
+        // (panel-float decision 7), before the early return: a bare
+        // report is the one a parked summon waits for when nobody was
+        // woken. The registry is brought up to date first, so the
+        // Panel's new members are its own when the summon decides.
+        let parked = std::mem::take(&mut self.pending_summons);
+        let changed = views != self.panel_views;
+        if changed {
+            let ids: Vec<&str> = views.iter().map(|row| row.id.as_str()).collect();
+            println!(
+                "dropterm: plugins: panel views {ids:?} at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            self.panel_views.clone_from(&views);
+            self.panel_rail.note_views(views);
+            self.derive_panels();
         }
-        let ids: Vec<&str> = views.iter().map(|row| row.id.as_str()).collect();
-        println!(
-            "dropterm: plugins: panel views {ids:?} at +{}ms",
-            self.boot.elapsed().as_millis()
-        );
-        self.panel_views.clone_from(&views);
-        self.panel_rail.note_views(views);
-        self.derive_panels();
-        self.close_dialog(cx);
-        cx.notify();
+        let mut performed = false;
+        for id in parked {
+            if let Some(panel) = self.panels.row(&id) {
+                let decision = self.summon_decision(panel);
+                self.perform_summon(&id, decision, cx);
+                performed = true;
+            }
+        }
+        if changed {
+            self.close_dialog(cx);
+        }
+        if changed || performed {
+            cx.notify();
+        }
     }
 
     /// The rail's two gap lines (rail-sections spec): the resolver
@@ -8679,14 +8702,36 @@ impl Shell {
         let Some(panel) = self.panels.row(id) else {
             return Some(format!("dropterm: panels: no panel '{id}' stands"));
         };
+        // A declared Panel with no member wakes its declarers first
+        // (decision 7): the summon parks, and the views report that
+        // follows the wake performs it. A Panel with members summons
+        // at once and sends nothing.
+        if panel.declared && panel.members.is_empty() {
+            println!(
+                "dropterm: panels: summoning panel '{id}' at +{}ms: waking its declarers",
+                self.boot.elapsed().as_millis()
+            );
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::WakePanel { id: id.to_owned() });
+            self.pending_summons.insert(id.to_owned());
+            return None;
+        }
+        let decision = self.summon_decision(panel);
+        self.perform_summon(id, decision, cx);
+        None
+    }
+
+    /// What one summon of `panel` does, decided before anything moves
+    /// (panel-float decision 6): what would paint in the rail as
+    /// things stand, nothing while the gate is off (ruling 24), handed
+    /// to [`resolve_summon`].
+    fn summon_decision(&self, panel: &crate::panels::PanelRow) -> Summon {
         let views = self.panel_rail.rail_views();
         let order = order_rail_sections(
             &views,
             self.output_channels.sections(),
             self.config.panel_rail_sections.as_deref(),
         );
-        // What would paint in the rail as things stand: nothing while
-        // the gate is off (ruling 24).
         let paintable: Vec<String> = if self.config.panel_rail_enabled {
             self.rail_paintable(&order)
                 .iter()
@@ -8695,12 +8740,17 @@ impl Shell {
         } else {
             Vec::new()
         };
-        match resolve_summon(panel, self.floating.floats(id), &paintable) {
+        resolve_summon(panel, self.floating.floats(&panel.id), &paintable)
+    }
+
+    /// Perform the summon of the Panel `id` that `decision` named:
+    /// the one transition it asks.
+    fn perform_summon(&mut self, id: &str, decision: Summon, cx: &mut Context<Self>) {
+        match decision {
             Summon::Dock(id) => self.dock_panel(&id, cx),
             Summon::Float(id) => self.pop_out(&id, cx),
             Summon::Flash(_) => self.reveal_panel(id, cx),
         }
-        None
     }
 
     /// The reveal (panel-float, the spec's open question 11): the
@@ -25821,5 +25871,210 @@ end)";
             Some("review"),
             "the verb reached the summon"
         );
+    }
+
+    // --- the wake (panel-float, PF8) ---
+
+    /// A plugins dir holding three: the eager `boot`, whose sentinel
+    /// channel says its load ran; the `neighbor` wake marker; and the
+    /// lazy `inbox`, declaring the Panel `inbox` and seating one view
+    /// in it, which loads only once woken.
+    fn wake_plugins(tag: &str) -> (ScratchDir, std::path::PathBuf) {
+        let dir = ScratchDir::new(tag);
+        let root = dir.0.join("plugins");
+        let write = |id: &str, file: &str, text: &str| {
+            let plugin = root.join(id);
+            std::fs::create_dir_all(&plugin).expect("the plugin dir");
+            std::fs::write(plugin.join(file), text).expect("the fixture writes");
+        };
+        write(
+            "boot",
+            "plugin.lua",
+            "local d = require('dropterm')\nd.output('zz-sentinel')",
+        );
+        write(
+            "neighbor",
+            "plugin.lua",
+            "local d = require('dropterm')\nd.on('wake', function(p)\nif p.n then d.output('woke-' .. tostring(p.n)) end\nend)",
+        );
+        write(
+            "inbox",
+            "plugin.json",
+            r#"{ "panels": [{ "id": "inbox", "title": "Inbox" }] }"#,
+        );
+        write(
+            "inbox",
+            "plugin.lua",
+            "local d = require('dropterm')\n\
+             d.panel_view('mail', { container = 'right-rail', title = 'Mail', panel = 'inbox' }, function()\n\
+             return { rows = { { text = 'a letter' } } }\n\
+             end)",
+        );
+        (dir, root)
+    }
+
+    /// A Shell over `wake_plugins`, drained past its boot report:
+    /// `inbox` stands declared and memberless, its plugin asleep, the
+    /// rail's gate on.
+    fn shell_over_a_sleeping_declarer(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let (dir, root) = wake_plugins("panel-float-wake");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(root, cx);
+        wake_the_host(&shell, cx, 0);
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the boot's load ran: the sentinel channel stands"
+        );
+        // The host is serial: once the marker's channel stands, the
+        // boot's views report has landed too.
+        wake_the_host(&shell, cx, 1);
+        assert!(
+            drain_until(cx, &shell, |shell| channel_stands(
+                shell, "neighbor", "woke-1"
+            )),
+            "the boot's report landed behind the wake marker"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let inbox = shell
+                .panels
+                .row("inbox")
+                .expect("the declared Panel stands");
+            assert!(
+                inbox.declared && inbox.members.is_empty(),
+                "memberless: {inbox:?}"
+            );
+            assert!(
+                shell.panel_views.is_empty(),
+                "its plugin is asleep: no view is registered"
+            );
+        });
+        shell
+    }
+
+    /// The ids parked on a wake, read off the shell.
+    fn parked(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Vec<String> {
+        cx.update(|cx| shell.read(cx).pending_summons.iter().cloned().collect())
+    }
+
+    /// Hand the shell a views report carrying the rows it already
+    /// holds: a bare report's shape.
+    fn bare_report(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let views = shell.panel_views.clone();
+                shell.note_panel_views(views, cx);
+            });
+        });
+    }
+
+    /// The summon of a declared, memberless Panel parks and wakes its
+    /// declarer; the report that follows performs the summon once, with
+    /// the view the declarer seated, and the report after performs
+    /// nothing.
+    #[gpui::test]
+    fn a_memberless_panel_s_summon_wakes_its_declarer_and_performs_once_at_the_report(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_sleeping_declarer(cx);
+        assert_eq!(
+            summon(cx, &shell, "inbox"),
+            None,
+            "a standing Panel costs no line"
+        );
+        assert_eq!(
+            parked(cx, &shell),
+            vec!["inbox".to_owned()],
+            "parked on the wake"
+        );
+        assert!(
+            !floats(cx, &shell, "inbox") && reveal_seat(cx, &shell).is_none(),
+            "and nothing moves before the report"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| shell.pending_summons.is_empty()),
+            "the report that follows the wake performs the parked summon"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell.panels.row("inbox").map(|row| row.members.len()),
+                Some(1),
+                "the declarer's view joined the Panel"
+            );
+        });
+        // The view's content comes from the ask, which a paneless
+        // shell has no pump to send: nothing paints yet, so `reveal`
+        // falls back to floating (ruling 24). The float is the one
+        // performance; a second would dock it.
+        assert!(
+            floats(cx, &shell, "inbox"),
+            "performed once: floated, its one view still without content"
+        );
+        bare_report(cx, &shell);
+        assert!(
+            floats(cx, &shell, "inbox"),
+            "and not again at the report after: a second summon would have docked it"
+        );
+    }
+
+    /// A Panel with members summons at once and sends no wake.
+    #[gpui::test]
+    fn a_panel_with_members_sends_no_wake(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_panel(cx);
+        // The bare `review` and the declared `walk` alike: a declared
+        // Panel with a member wakes nobody.
+        summon(cx, &shell, "review");
+        summon(cx, &shell, "walk");
+        assert!(parked(cx, &shell).is_empty(), "nothing is parked");
+        assert_eq!(
+            reveal_seat(cx, &shell).as_deref(),
+            Some("review"),
+            "the first summoned at once"
+        );
+        assert!(
+            floats(cx, &shell, "walk"),
+            "and the second, a `float` Panel, floated at once"
+        );
+    }
+
+    /// A report that brings no member, then the real one, still
+    /// performs one summon: the bare report floats the memberless Panel
+    /// once onto its empty state, and the real report after it performs
+    /// nothing more.
+    #[gpui::test]
+    fn a_panel_that_stays_memberless_floats_once_onto_its_empty_state(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_sleeping_declarer(cx);
+        summon(cx, &shell, "inbox");
+        assert_eq!(parked(cx, &shell), vec!["inbox".to_owned()]);
+        // The bare report: nothing to paint, so the reveal floats.
+        bare_report(cx, &shell);
+        assert!(
+            floats(cx, &shell, "inbox"),
+            "floated once onto its empty state"
+        );
+        assert!(parked(cx, &shell).is_empty(), "and the summon is spent");
+        assert!(reveal_seat(cx, &shell).is_none(), "floated, not flashed");
+        // The real report, behind the wake the summon sent: the view
+        // joins the floating Panel, and nothing performs a second time.
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panels
+                    .row("inbox")
+                    .is_some_and(|row| !row.members.is_empty())
+            }),
+            "the declarer's view joins"
+        );
+        assert!(floats(cx, &shell, "inbox"), "still the one float");
+        assert!(reveal_seat(cx, &shell).is_none(), "and no flash after it");
+        bare_report(cx, &shell);
+        assert!(floats(cx, &shell, "inbox") && reveal_seat(cx, &shell).is_none());
     }
 }
