@@ -81,6 +81,10 @@ pub(crate) struct WizardInput {
     /// Check again's re-read (the Global row's live read). Injected so
     /// a test never touches the machine's shortcut store.
     pub(crate) reread: Rc<dyn Fn() -> SummonSnapshot>,
+    /// The family the terminal renders with (PA2,
+    /// onboarding-autocomplete): the example line borrows it, so the
+    /// sketch reads as it will at a prompt.
+    pub(crate) font: String,
 }
 
 /// The wizard window's view: the session's state plus the summon
@@ -114,6 +118,9 @@ pub(crate) struct WizardView {
     /// The window's keyboard anchor: the capture reads keys through
     /// the root's `on_key_down`, which needs a focused node.
     focus: gpui::FocusHandle,
+    /// The family the terminal renders with (PA2): the example line
+    /// borrows it.
+    example_font: String,
 }
 
 impl WizardView {
@@ -134,6 +141,7 @@ impl WizardView {
             capture_armed: false,
             seat_error: None,
             focus: cx.focus_handle(),
+            example_font: input.font,
         }
     }
 
@@ -213,6 +221,26 @@ impl WizardView {
         cx.notify();
     }
 
+    /// **Turn on suggestions** (onboarding-autocomplete R4): the
+    /// page's own write — the global mode — is reported first, then
+    /// the flag the answer settles, and the session advances. The
+    /// echo applies the mode live, exactly as the Settings page's
+    /// dropdown does. Skip is the footer's forward button (R7): it
+    /// settles the question alone.
+    fn turn_on_suggestions(&mut self, cx: &mut Context<Self>) {
+        self.disarm();
+        (self.report)(
+            Request::Write(PlannedWrite::InputMode(
+                dropterm::core::config::InputMode::Rich,
+            )),
+            cx,
+        );
+        if let Some(write) = self.session.complete(Answer::SuggestionsOn) {
+            (self.report)(Request::Write(write), cx);
+        }
+        cx.notify();
+    }
+
     /// The GNOME Shell extension's page (onboarding-extension, the
     /// approved copy): the found-and-off sentence, the ask-once and
     /// experimental lines, and **Turn on**, the page's one press.
@@ -247,6 +275,72 @@ impl WizardView {
                     .primary()
                     .on_click(turn_on),
             ))
+            .into_any_element()
+    }
+
+    /// The suggestions page's question (onboarding-autocomplete, the
+    /// approved copy): what the mode does in the user's terms, which
+    /// two keys gain a meaning, where to change it later — and one
+    /// static example line in the terminal's family (PA2), a typed
+    /// word and its dim remainder. **Turn on suggestions** is the
+    /// page's one completing press. Skip is the footer's forward
+    /// button, as on every page.
+    fn render_suggestions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let turn_on = cx.listener(
+            |view: &mut Self,
+             _: &gpui::ClickEvent,
+             _window: &mut Window,
+             cx: &mut Context<Self>| {
+                view.turn_on_suggestions(cx);
+            },
+        );
+        let font = self.example_font.clone();
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .text_xl()
+                    .child("Turn on suggestions as you type?"),
+            )
+            .child(gpui::div().child(
+                "DropTerm can finish your command line as you type. The rest of a \
+                 command you ran before shows as dim text after the cursor, and a menu \
+                 lists what matches what you have typed. Your shell keeps its own line \
+                 and its keys. Two keys gain a meaning at a prompt: Right accepts the \
+                 dim text, and Tab opens the menu when something matches. Change this \
+                 any time in Settings, on the Auto complete page.",
+            ))
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-example".to_string())
+                    .font_family(font)
+                    .child("git che")
+                    .child(
+                        gpui::div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("ckout"),
+                    ),
+            )
+            .child(wrapped(
+                "onboarding-suggestions-turn-on",
+                Button::new("onboarding-suggestions-turn-on")
+                    .label("Turn on suggestions")
+                    .small()
+                    .primary()
+                    .on_click(turn_on),
+            ))
+            .into_any_element()
+    }
+
+    /// The replay page's already-on arm (onboarding-autocomplete R8):
+    /// one line says the mode is on, and no button renders — a control
+    /// that cannot act does not render. Next (the footer) settles the
+    /// page's question (assumption 9).
+    fn render_suggestions_on(cx: &mut Context<Self>) -> AnyElement {
+        gpui::div()
+            .debug_selector(|| "onboarding-suggestions-on".to_string())
+            .text_color(cx.theme().muted_foreground)
+            .child("Suggestions are on.")
             .into_any_element()
     }
 
@@ -712,6 +806,7 @@ pub(crate) fn open_onboarding(
     }
     let facts = shell.read(cx).onboarding_facts();
     let snapshot = shell.read(cx).settings.summon.clone();
+    let font = shell.read(cx).rendered_font_family().to_string();
     let store = read_session_store();
     let reporting = shell.clone();
     let opened = open_with(
@@ -722,6 +817,7 @@ pub(crate) fn open_onboarding(
             snapshot,
             store,
             reread: Rc::new(load_summon_snapshot),
+            font,
         },
         move |request, cx| match request {
             Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
@@ -805,6 +901,12 @@ impl Render for WizardView {
         } else {
             match self.session.current() {
                 Some(Page::GnomeExtension) => Self::render_extension(cx),
+                // R8 (onboarding-autocomplete): the replay page while
+                // the mode is already on says so and offers no button.
+                Some(Page::Suggestions) if self.session.suggestions_on() => {
+                    Self::render_suggestions_on(cx)
+                }
+                Some(Page::Suggestions) => self.render_suggestions(cx),
                 // The summon page; also the summon-only origin's ended
                 // instant, whose window is already on its way out.
                 _ => self.render_ask(cx),
