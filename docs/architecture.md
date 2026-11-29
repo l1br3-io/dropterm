@@ -68,7 +68,7 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | bin | `tab_bar.rs` | The tab strip: view-only records over core's model, drag reorder, inline rename, the per-tab menu (the Switch Profile section included), the `+` and its dropdown |
 | bin | `band.rs` | One band of the drawer column: the `BandView` each standing band composes over the pure fit, a chip as the Kit `Tag` with its badge and tip, the click fork (`copy`, `action`, or a press to the owning plugin) routed back through the shell, the copy flash, the band's menu rows, the frame with its resize handle, and the style palette and painters a styled answer resolves through |
 | bin | `settings.rs` | The Settings window: the plain toplevel under the Kit Root, the nine pages write-through over core's control map, the profile manager form, the keybind editor |
-| bin | `context_menu.rs` | The terminal context menu: core's rows through the Kit popover, the profile folders as Kit submenus |
+| bin | `context_menu.rs` | The terminal context menu: core's rows through the Kit popover, the profile folders as Kit submenus, and a plugin's rows, each pick carrying the site its open read |
 | bin | `images_panel.rs` | The pasted-images panel: the band menu's Pasted Images… row, newest-first rows, the labeled delete pair |
 | bin | `pickers.rs` | The Kit Select font/scheme pickers (the libcosmic fidelity) |
 | bin | `notify.rs` | Bell → freedesktop desktop notification (direct D-Bus) |
@@ -89,7 +89,7 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | core | `session.rs` | Session persistence: versioned RON schema, capture/restore planning (profile ids re-resolved), corrupt-file quarantine, atomic save |
 | core | `tabs.rs` | The pure tab model: insert/close/reorder/cycle, titles, the respawn plan, the pasted-image ledger |
 | core | `status.rs` | The status-band model: segments, the fit and drop order, the click/copy values |
-| core | `context_menu.rs` | The context-menu rows and the profile-folder composition |
+| core | `context_menu.rs` | The context-menu rows, the profile-folder composition, and the plugin rows' composition over the click's site (`compose_menu`, the word rule) |
 | core | `settings.rs` | The window's framework-free half: the control→key map, the write planners, the profile-draft transaction |
 | core | `terminal/` | The engine adapted from cosmic-term: `engine.rs` (PTY + `alacritty_terminal` grid behind the `TextHost` seam, the image store, the paste cache), `suggest/` (the autosuggestion model and walker), `host.rs` (the `TextHost` trait - shaping without a toolkit) |
 | core | `theme_glue.rs` | The pure theme decisions: `window_bg_color`, `effective_colors`, `effective_is_dark`, `theme_override` |
