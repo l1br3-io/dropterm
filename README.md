@@ -78,7 +78,7 @@ Command: dropterm
 Key: F12
 ```
 
-On COSMIC, DropTerm can do this for you: open settings and the Keybindings tab's **Global** group (or answer the first-run onboarding), take **Configure for me**, and press **Use F12** - or choose your own chord. DropTerm writes the custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global row's **Remove the key DropTerm set** undoes exactly that entry later.
+On COSMIC, DropTerm can do this for you: open settings and the Keybindings tab's **Global** group (or answer the setup wizard's summon page), take **Configure for me**, and press **Use F12** - or choose your own chord. DropTerm writes the custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global row's **Remove the key DropTerm set** undoes exactly that entry later.
 
 Running the command again toggles the terminal (single-instance: the second launch just tells the first one to show/hide, then exits). You can also bind separate shortcuts to `dropterm show` / `dropterm hide` if you want dedicated show/hide keys instead of a toggle. On desktops that host status icons there is a tray icon too: left-click toggles the dropdown, and its menu adds Help and Quit.
 
@@ -87,7 +87,7 @@ The other desktops bind the same command through their own settings. DropTerm ne
 - **sway**: `bindsym F12 exec dropterm` in `~/.config/sway/config`
 - **Hyprland**: `bind = , F12, exec, dropterm` in `~/.config/hypr/hyprland.conf`
 - **KDE Plasma**: System Settings → Keyboard → Shortcuts → Add New → Command or Script, command `dropterm`, then assign it a key
-- **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/known-issues.md). With the bundled GNOME Shell extension switched on (experimental), that window takes the drop-down's shape; the shortcut stays the same.
+- **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm toggle`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/known-issues.md). With the bundled GNOME Shell extension switched on (experimental), that window takes the drop-down's shape; the shortcut stays the same.
 - **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/known-issues.md) too. This recipe has not been walked by hand.
 
 For everything else the command line can do - scripting new tabs, the tab verbs, and `--is-visible` - see the [CLI reference](docs/cli.md).
