@@ -729,6 +729,16 @@ pub(crate) fn open_onboarding(
         let any: gpui::AnyWindowHandle = (*window).into();
         shell.update(cx, |shell, _| shell.record_wizard(any, view.clone()));
     }
+    if origin == Origin::Replay {
+        // R7: the replay open starts a look of its own, whose offer
+        // joins this wizard under the cursor rule. "Set up the summon
+        // key…" never does.
+        crate::app_shell::start_shell_extension_look(
+            cx,
+            shell,
+            crate::app_shell::LookPurpose::Replay,
+        );
+    }
     opened
 }
 
