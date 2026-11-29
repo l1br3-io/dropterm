@@ -12415,4 +12415,84 @@ end)
             "and no event lands"
         );
     }
+
+    // --- the docs pins of the clipboard change (clipboard-signal, CS5) ---
+
+    /// The spec's example handler, verbatim (the Objective's; from CS5
+    /// on docs/plugins.md's "Clipboard change" carries the same text).
+    const CLIPBOARD_CHANGE_EXAMPLE: &str = "local dropterm = require('dropterm')
+
+dropterm.on('clipboard-change', function(p)
+  print('copied', #p.text) -- { text }: what the clipboard holds now
+end)";
+
+    /// The docs' Clipboard change example, lifted from
+    /// docs/plugins.md: the first fenced Lua block of its section.
+    fn docs_clipboard_change_example() -> &'static str {
+        let docs = include_str!("../../../docs/plugins.md");
+        let (_, rest) = docs
+            .split_once("\n## Clipboard change\n")
+            .expect("the docs carry the Clipboard change section");
+        let (_, block) = rest
+            .split_once("```lua\n")
+            .expect("the section opens with its example");
+        block
+            .split_once("```")
+            .expect("the example's fence closes")
+            .0
+            .trim_end()
+    }
+
+    /// The docs' Permissions example manifest, lifted from
+    /// docs/plugins.md: the first fenced JSON block of its subsection.
+    fn docs_permissions_manifest() -> &'static str {
+        let docs = include_str!("../../../docs/plugins.md");
+        let (_, rest) = docs
+            .split_once("\n### Permissions\n")
+            .expect("the docs carry the Permissions subsection");
+        let (_, block) = rest
+            .split_once("```json\n")
+            .expect("the subsection opens with its example");
+        block
+            .split_once("```")
+            .expect("the example's fence closes")
+            .0
+            .trim_end()
+    }
+
+    #[test]
+    fn the_docs_carry_the_clipboard_change_example_verbatim() {
+        assert_eq!(
+            docs_clipboard_change_example(),
+            CLIPBOARD_CHANGE_EXAMPLE,
+            "docs/plugins.md's Clipboard change example must carry the spec's Lua verbatim"
+        );
+    }
+
+    /// The docs' example as a plugin author copies it: the Permissions
+    /// example's manifest with the Clipboard change example's script,
+    /// and one copy over a fake watch.
+    #[test]
+    fn the_docs_clipboard_change_example_runs_as_written() {
+        let dir = TempDir::new("docs-clipboard-change");
+        manifest(&dir, "clip", docs_permissions_manifest());
+        script(&dir, "clip.lua", docs_clipboard_change_example());
+        let fake = FakeWatch::new();
+        let mut host = LuaHost::new(&dir.0);
+        host.watch_clipboard(fake.sessions());
+        host.clipboard_watch_permitted(&BTreeSet::from(["clip".to_owned()]));
+        fake.feed(FakeStep::Text(b"hello".to_vec()));
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("copied")),
+            LONG_WAIT,
+        );
+        let mut lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            prints(&lines),
+            ["copied\t5".to_owned()],
+            "a fake step of hello prints copied with 5: {lines:?}"
+        );
+    }
 }

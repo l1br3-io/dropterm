@@ -290,6 +290,50 @@ recreate the interpreter with the current active set. A directory
 without a manifest loads eagerly (the activation story predates it);
 the log nudges toward declaring one.
 
+### Permissions
+
+`permissions[]` declares what a plugin asks to be told. It is a list of
+slugs from a closed vocabulary; today one slug stands:
+
+| Permission | What it grants |
+|---|---|
+| `clipboard-watch` | the [`clipboard-change`](#clipboard-change) event, once per text copy |
+
+```json
+{
+  "name": "Clipboard echo",
+  "permissions": ["clipboard-watch"],
+  "activation": ["on_startup"]
+}
+```
+
+A permission is a declaration the user sees, not a boundary. The
+settings window's [Plugins page](settings.md#plugins-page) shows **Can
+watch the clipboard** on the plugin's card, and a plugin that declares
+only a permission still gets a card. It gates nothing a script can do:
+the [trust model](#the-trust-model-stated-plainly) is the same with or
+without one, and only the event is delivered by it.
+
+**A watcher declares `on_startup`.** An event never activates a lazy
+plugin - only a command press does - so a plugin that watches the
+clipboard loads at host start, or its handler is not there to hear.
+
+**The scan checks shape.** A wrong entry costs one log line and the
+entry - never the plugin - in the `dropterm: plugins:` namespace,
+after `<plugin-id>: `. Each of these is a whole `permissions` value,
+and each costs exactly the line beside it:
+
+| A `permissions` like this | The log line says | The permission |
+|---|---|---|
+| `["read-terminal"]` | `ignoring unknown permission 'read-terminal'` | is not granted |
+| `[7]` | `ignoring a permission that is not a string` | is not granted |
+| `["clipboard-watch", "clipboard-watch"]` | `permission 'clipboard-watch' declared twice; keeping the first` | the first stands |
+| `["clipboard-watch", "read-terminal"]` | `ignoring unknown permission 'read-terminal'` | `clipboard-watch` stands |
+
+A `permissions` that is not an array fails the manifest's parse, and
+the plugin is skipped with one line, as any structural fault of a key
+does. A manifest without the key declares no permission, at no line.
+
 ## Settings in ctx
 
 Every dispatch carries the dispatching plugin's current settings as a
@@ -333,6 +377,9 @@ dropterm.emit('my-event', {}) -- reaches every registered handler
 every handler registered for that event, in registration order, script
 to script. Events nobody registered for dispatch to nobody, silently.
 A handler that raises costs one log line and never stops its siblings.
+One host event has an audience of its own: `clipboard-change` reaches
+the plugins that declare the `clipboard-watch`
+[permission](#permissions) alone.
 
 Every observable step logs one line in the `dropterm: plugins:`
 namespace - the host starting, each plugin activated or skipped with
@@ -1083,6 +1130,80 @@ one slow round drops them all.
 **Where the compositor offers no data-control protocol, both calls
 answer empty**: `nil` and `false`, at one line each, and nothing else
 changes. The terminal's own paste still works there.
+
+## Clipboard change
+
+A plugin can ask to be told each time the clipboard's text changes - a
+history, a reformatter that reacts to every copy, a note of what you
+copied. It declares the `clipboard-watch` [permission](#permissions)
+and registers for the event:
+
+```lua
+local dropterm = require('dropterm')
+
+dropterm.on('clipboard-change', function(p)
+  print('copied', #p.text) -- { text }: what the clipboard holds now
+end)
+```
+
+The payload has one key. `p.text` is what `clipboard.read()` would
+return: the clipboard's new text as a string, trailing newline
+included, at most 1 MiB. The settings ctx rides the second argument as
+on every event. The handler has no ctx tab, so a `send_text` inside it
+drops with its standing line: an event nobody typed cannot type into a
+pane.
+
+**Text copies only.** An image, a change to the primary selection, a
+cleared clipboard, and an empty copy fire nothing and cost no line.
+Which types count as text is the clipboard's own choice, the same one
+`clipboard.read()` makes.
+
+**One event per change.** A copy DropTerm makes itself counts, and so
+does a plugin's `clipboard.write`. Nothing is deduplicated, and each
+change is its own dispatch, in order.
+
+**Only a plugin that declares the permission hears it.** A plugin
+without `clipboard-watch` gets no event and no line. A lazy plugin
+that declares it hears nothing until its script has loaded, which is
+why a watcher declares `on_startup`. The text that stood before the
+watch began is never an event: a plugin that wants it calls
+`clipboard.read()`.
+
+**The cap binds.** An offer past 1 MiB, or one whose bytes are not
+UTF-8, fires nothing and costs one line. The handler runs on the host
+thread as every handler does, under the [timeout
+machinery](#timeouts-and-reloads).
+
+**Where the compositor offers no data-control protocol, one line and
+no events.** Nothing else changes, and the terminal's own paste still
+works there.
+
+One thread of DropTerm's own watches the clipboard, and it stands only
+while a plugin that declares the permission is in the scan. Every line
+it and the event can cost is one of these, in the `dropterm: plugins:`
+namespace, and none carries clipboard text:
+
+| The moment | The line says |
+|---|---|
+| the watch starts | clipboard watch armed |
+| the last permitted plugin goes | clipboard watch stopped |
+| the watch could not start | clipboard watch unavailable: <the compositor's words> |
+| the transport fails, or the watch's thread panics | clipboard watch failed: <the words> (a panic: `its thread panicked`) |
+| the watch's thread cannot start | clipboard watch failed: its thread could not start: <the words> |
+| an offer past the cap | clipboard change refused: the offer is over the 1048576-byte clipboard cap |
+| bytes that are not UTF-8, or a transfer that fails | clipboard change failed: <the reason> (`the offer is not UTF-8 text`) |
+| a handler raises | a handler for 'clipboard-change' raised: <the error> |
+| `send_text` in the handler | send_text dropped: no ctx tab on this dispatch |
+
+Three cautions:
+
+- **A handler that writes back what it read loops.** Each `write`
+  fires the event again.
+- **A plugin with the permission hears every text copy made in any
+  application** while it stands, a password manager's copy included.
+  That is what the permission declares and what the card says.
+- **A clipboard manager that takes ownership of each copy can make two
+  events of one copy.** An applet that cares compares the text.
 
 ## Timeouts and reloads
 

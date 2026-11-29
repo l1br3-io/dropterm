@@ -4536,4 +4536,81 @@ mod tests {
             groups[1].permissions
         );
     }
+
+    // --- the Permissions docs pins (clipboard-signal, CS5) ---
+
+    /// The Permissions subsection of docs/plugins.md: from its heading
+    /// to the next heading of any level. The profiles doc pins slice
+    /// the page from `### Profiles` on, so this section keeps to its
+    /// own table headers.
+    fn permissions_doc_section() -> String {
+        let doc = plugins_doc();
+        let rest = &doc[doc
+            .find("### Permissions")
+            .expect("the Permissions subsection")..];
+        rest.split_once("\n##")
+            .map_or(rest, |(section, _)| section)
+            .to_owned()
+    }
+
+    #[test]
+    fn the_docs_carry_the_permissions_example_verbatim() {
+        // The spec's example is the docs' example, byte for byte: what
+        // the scan pin parses is what a plugin author copies.
+        assert!(
+            plugins_doc().contains(PERMISSIONS_EXAMPLE),
+            "docs/plugins.md's Permissions example must carry the spec's JSON verbatim"
+        );
+    }
+
+    #[test]
+    fn every_permission_in_the_docs_table_is_one_the_scan_grants() {
+        // The permission table is an author's whole vocabulary: every
+        // slug it lists is one the scan grants, and the one the scan
+        // knows is in it.
+        let slugs: Vec<String> = doc_table(&permissions_doc_section(), "| Permission |")
+            .iter()
+            .map(|row| backticked(&row[0]).to_owned())
+            .collect();
+        assert!(!slugs.is_empty(), "the table lists the vocabulary");
+        for slug in &slugs {
+            assert!(
+                permission_of(slug).is_some(),
+                "the table lists '{slug}' but the scan grants no such permission"
+            );
+        }
+        assert!(
+            slugs
+                .iter()
+                .any(|slug| slug == Permission::ClipboardWatch.slug()),
+            "the permission the scan knows is listed: {slugs:?}"
+        );
+    }
+
+    #[test]
+    fn every_documented_permission_fault_costs_exactly_the_documented_line() {
+        // The log-line table is executable: each row's first cell is a
+        // real `permissions` array, and scanning it costs exactly the
+        // line the middle cell quotes, granting what the last cell says.
+        for row in doc_table(&permissions_doc_section(), "| A `permissions` like this |") {
+            let entries: serde_json::Value =
+                serde_json::from_str(backticked(&row[0])).expect("the cell holds a JSON array");
+            let manifest = serde_json::json!({ "permissions": entries }).to_string();
+            let scan = scan_of("docs-permission-fault-lines", &manifest);
+            assert_eq!(
+                scan.logs,
+                vec![format!("p: {}", backticked(&row[1]))],
+                "the documented line for {}",
+                row[0]
+            );
+            let granted = usize::from(row[2] != "is not granted");
+            assert_eq!(
+                permission_slugs(&scan).len(),
+                granted,
+                "the permission {} for {}",
+                row[2],
+                row[0]
+            );
+        }
+    }
 }
