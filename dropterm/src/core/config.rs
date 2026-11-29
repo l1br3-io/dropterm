@@ -383,104 +383,6 @@ pub struct DropTermConfig {
     /// section.
     #[serde(skip)]
     pub custom_key_binds: BTreeMap<String, Binding>,
-    /// Whether the status band renders at the surface's free edge
-    /// (status-bar spec): the 28 px strip narrating the active
-    /// terminal, adjacent to the grab bar under `tab_position: Auto`
-    /// and one slot inward when a pin claims the grab side. Defaults to `true` — the
-    /// identity feature should be seen; the Behavior toggle and
-    /// `Ctrl+Shift+B` make it cheap to hide. Flips apply instantly:
-    /// the band leaves the column and the terminal's pinned height
-    /// grows to reclaim its strip on the config echo.
-    pub status_bar_enabled: bool,
-    /// The per-segment visibility switches for the status band
-    /// (status-segments spec): one additive bool per segment, each
-    /// its own key file, all defaulting `true` — a hidden segment
-    /// is never computed (no `.git` read, no clock tick). Flips
-    /// apply live on the config echo. In band order: process,
-    /// command duration, working directory, git branch, profile,
-    /// terminal size, tab position, zoom level, clock.
-    pub status_bar_show_process: bool,
-    /// The `~`-collapsed cwd segment.
-    pub status_bar_show_path: bool,
-    /// The git-branch segment.
-    pub status_bar_show_branch: bool,
-    /// The profile-name segment.
-    pub status_bar_show_profile: bool,
-    /// The terminal's cell dimensions (`80×24`).
-    pub status_bar_show_grid: bool,
-    /// The tab position (`2/5`).
-    pub status_bar_show_tab: bool,
-    /// The signed zoom percent.
-    pub status_bar_show_zoom: bool,
-    /// The wall clock (`HH:MM`).
-    pub status_bar_show_clock: bool,
-    /// The command-duration segment (command-lifecycle spec): the
-    /// live elapsed while a foreground child runs, the frozen
-    /// `(name, duration)` pair after it finishes — computed from
-    /// the two foreground edges the engine already diffs, no shell
-    /// integration. The toggle gates the segment and its 1 s tick
-    /// alike; the engine's timestamps keep running either way, so a
-    /// mid-command re-enable shows the live elapsed immediately.
-    pub status_bar_show_duration: bool,
-    /// The exit-status chip (status-exit spec): the last finished
-    /// command's non-zero exit code — `✗1` in the scheme's own
-    /// attention red, beside its frozen duration — sourced solely
-    /// from the shell's own OSC 133;D report (opt-in shell
-    /// integration), never a guess: without integration the band
-    /// renders exactly what it renders without the chip. Key off
-    /// means the verdict is never gathered and never rendered; the
-    /// engine's timer keeps recording either way, so a re-enable
-    /// shows whatever verdict still stands.
-    pub status_bar_show_exit_status: bool,
-    /// The progress chip (osc94-progress spec): the running
-    /// command's own OSC 9;4 report — `42%` beside the exit chip,
-    /// `…` when indeterminate, the value in the scheme's own
-    /// attention red when the reporter says error (`!` when none
-    /// ever stood) — opt-in shell integration like the 133;D
-    /// verdict, never a guess: without integration the band renders
-    /// exactly what it renders without the chip. Three deaths keep
-    /// the number honest (the protocol's state 0, the foreground
-    /// handoff, and ~15 s without a refresh), so a dead reporter
-    /// never leaves its last number lying. Key off means the report
-    /// is never gathered and never rendered.
-    pub status_bar_show_progress: bool,
-    /// The program status seats (osc7501-status spec): the program's
-    /// own OSC 7501 report — `blocked` (waiting on you) and `error`
-    /// (stopped on failure) tint the process disc's fill with the
-    /// scheme's own attention red, and a progress percent rides the
-    /// name seat beside the process name (`cargo 40%`) — opt-in
-    /// shell integration like the 133;D verdict, never a guess:
-    /// without integration the band renders exactly what it renders
-    /// without the report. The root record alone stands (child
-    /// records and the `app`/`title`/`msg`/`kind` keys are ignored
-    /// by design — one disc, one name seat), and its lifetime rides
-    /// `DropTerm`'s own observed edges: the foreground handoff drops
-    /// `working`/`blocked`, `done`/`error` persist until replaced or
-    /// cleared, and a full reset (RIS) clears everything. Key off
-    /// means the report is never gathered and never rendered.
-    pub status_bar_show_program_status: bool,
-    /// The scrolled-back chip (status-scrolled spec): the
-    /// viewport's lines back from the bottom — `↑12` — shown only
-    /// off-bottom, its click jumping to the bottom (the band's one
-    /// action chip). An in-memory grid read at view assembly; the
-    /// toggle hides the chip outright.
-    pub status_bar_show_scrollback: bool,
-    /// The script progress chip (progress-slot spec): a plugin's own
-    /// long job, `◐ Deploying 30%`, shown only while the plugin has
-    /// an item open through `dropterm.progress`. Key off means the
-    /// chip never renders and nothing of the item is computed; the
-    /// host keeps tracking the item, so a later flip-on shows
-    /// whatever still stands.
-    pub status_bar_show_script_progress: bool,
-    /// The script segments' ordered-id key (status-segments spec):
-    /// `None` (the default) renders every registered script segment
-    /// in registration order; `Some(list)` renders exactly the
-    /// listed ids, in list order — omission is the toggle, so an
-    /// unlisted registered segment hides without unregistering. A
-    /// listed id no script registers renders nothing and costs at
-    /// most one quiet log line at the sync that reveals it. Applies
-    /// live on the config echo.
-    pub status_script_segments: Option<Vec<String>>,
     /// Whether the right edge rail stands (panel-containers PC3): a
     /// host-owned panel container at the drawer's right edge, the
     /// seam `panel-slot` docks plugin views into. Defaults to
@@ -510,24 +412,10 @@ pub struct DropTermConfig {
     /// Whether the tab strip renders its border hairline
     /// (bar-borders spec): a 1 px line on the strip's
     /// terminal-facing edge, in the pane-derived foreground at low
-    /// alpha. Defaults to `true` — the feature ships visible (the
-    /// `status_bar_enabled` precedent). Flips apply on the config
-    /// echo's next view pass: pure paint, no reshape.
+    /// alpha. Defaults to `true`: the feature ships visible. Flips
+    /// apply on the config echo's next view pass: pure paint, no
+    /// reshape.
     pub tab_bar_border: bool,
-    /// The band's twin: whether the status band renders the same
-    /// hairline on its side away from the grab bar. Independent of
-    /// the band's own enable — a hidden band renders nothing, and
-    /// re-enabling it restores the border per this key.
-    pub status_bar_border: bool,
-    /// Whether the band arms its missed-activity halo
-    /// (status-activity spec): a thin attention ring around the
-    /// process disc while output landed on the active tab under a
-    /// hidden surface and nothing has acknowledged it — input,
-    /// paste, scroll, a pane click, or a tab switch. Key off means
-    /// the fact is never gathered and never rendered; the engine's
-    /// latch keeps arming either way, so a later flip-on shows
-    /// whatever the surface still holds.
-    pub status_bar_activity_mark: bool,
     /// Who shows the suggestions (rich-input spec): `Native` — the
     /// default, the no-regression ruling (no v1 yet) — forwards
     /// every keystroke to the PTY verbatim with the whole suggest
@@ -742,27 +630,9 @@ impl Default for DropTermConfig {
             new_tab_cwd: NewTabCwd::default(),
             default_cwd: None,
             custom_key_binds: BTreeMap::new(),
-            status_bar_enabled: true,
-            status_bar_show_process: true,
-            status_bar_show_path: true,
-            status_bar_show_branch: true,
-            status_bar_show_profile: true,
-            status_bar_show_grid: true,
-            status_bar_show_tab: true,
-            status_bar_show_zoom: true,
-            status_bar_show_clock: true,
-            status_bar_show_duration: true,
-            status_bar_show_exit_status: true,
-            status_bar_show_progress: true,
-            status_bar_show_program_status: true,
-            status_bar_show_scrollback: true,
-            status_bar_show_script_progress: true,
-            status_script_segments: None,
             panel_rail_enabled: false,
             panel_rail_sections: None,
             tab_bar_border: true,
-            status_bar_border: true,
-            status_bar_activity_mark: true,
             input_mode: InputMode::default(),
             input_ghost: true,
             input_menu: true,

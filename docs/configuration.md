@@ -66,24 +66,7 @@ A fresh install has no files here at all - each appears the first time something
 | `close_confirmation_enabled` | `true` |
 | `theme_preference` | `System` |
 | `new_tab_cwd` | `Inherit` |
-| `status_bar_enabled` | `true` |
-| `status_bar_show_process` | `true` |
-| `status_bar_show_path` | `true` |
-| `status_bar_show_branch` | `true` |
-| `status_bar_show_profile` | `true` |
-| `status_bar_show_grid` | `true` |
-| `status_bar_show_tab` | `true` |
-| `status_bar_show_zoom` | `true` |
-| `status_bar_show_clock` | `true` |
-| `status_bar_show_duration` | `true` |
-| `status_bar_show_exit_status` | `true` |
-| `status_bar_show_progress` | `true` |
-| `status_bar_show_program_status` | `true` |
-| `status_bar_show_scrollback` | `true` |
-| `status_bar_show_script_progress` | `true` |
 | `tab_bar_border` | `true` |
-| `status_bar_border` | `true` |
-| `status_bar_activity_mark` | `true` |
 | `panel_rail_enabled` | `false` |
 | `input_mode` | `Native` |
 | `input_ghost` | `true` |
@@ -105,7 +88,7 @@ A fresh install has no files here at all - each appears the first time something
 | `onboarding_autocomplete_settled` | `false` |
 | `shell_integration` | `true` |
 
-The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `status_script_segments` (unset - every registered script segment renders, in registration order), and `panel_rail_sections` (unset - every standing section shows, in the rail's own order). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
+The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), and `panel_rail_sections` (unset - every standing section shows, in the rail's own order). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
 
 ## Geometry
 
@@ -166,38 +149,15 @@ The strip itself never hides either way - the corner affordances render at any c
 
 ## Status bar
 
-`status_bar_enabled` (default `true`) shows the 28 px band at the surface's free edge, beside the grab bar. The band's segments, click-to-copy, selection, and context menu are covered in their own page: [Status bar](status-bar.md). Toggle it with `Ctrl+Shift+B`, on the Behavior tab, or by writing the key.
-
-| Key | Shows | Default |
-|---|---|---|
-| `status_bar_activity_mark` | The missed-activity halo - a thin attention ring around the process disc while output landed on the active tab under a hidden surface, until a touch (input, paste, scroll, pane click) or a tab switch acknowledges it. | `true` |
-| `status_bar_show_process` | Foreground process name - filled disc while one runs, hollow ring over the idle shell. | `true` |
-| `status_bar_show_path` | Working directory, `$HOME` collapsed to `~`. | `true` |
-| `status_bar_show_branch` | Git branch of the cwd (worktrees and submodules resolve). | `true` |
-| `status_bar_show_profile` | The tab's profile name. | `true` |
-| `status_bar_show_grid` | Cell dimensions (`80×24`) - only after a resize away from the tab's spawn size. | `true` |
-| `status_bar_show_tab` | Tab position (`2/5`). | `true` |
-| `status_bar_show_zoom` | Zoom delta (`+200%`) while the font is off its base size. | `true` |
-| `status_bar_show_clock` | Wall clock (`HH:MM`). | `true` |
-| `status_bar_show_duration` | Command time (`2:41` while a command runs, `cargo 2:41` after it finishes) - derived from the foreground edges the engine already diffs, no shell integration. Hiding it stops its 1 s tick. | `true` |
-| `status_bar_show_exit_status` | Exit status (`✗1`) of the last finished command, beside its duration, in the scheme's own red - sourced solely from the shell's OSC 133;D report (opt-in shell integration; see the status band page). Success renders nothing; without integration the band never guesses. Clicking the chip copies the bare code. | `true` |
-| `status_bar_show_progress` | The running command's own progress (`42%`) beside the exit chip - sourced solely from the shell's OSC 9;4 report (opt-in shell integration; see the status band page): `…` while indeterminate, the value in the scheme's own red on error (`!` if none was ever given), paused plain. State 0, the command's finish, and ~15 s without a refresh each clear it - a dead reporter never leaves its last number lying. Clicking the chip copies the bare percent. | `true` |
-| `status_bar_show_program_status` | The program's own report on the process disc and name - sourced solely from the shell's OSC 7501 report (opt-in shell integration; see the status band page): `blocked` (the program waits on you) and `error` tint the disc's fill in the scheme's own red, any state's progress percent rides the name (`cargo 40%`), and `working`/`done`/`idle` leave the disc alone. The command's finish drops `working`/`blocked`, `done`/`error` persist until replaced or cleared, and a full terminal reset clears everything. Only the root report is consumed - child records and the `app`/`title`/`msg`/`kind` keys are ignored by design. | `true` |
-| `status_bar_show_scrollback` | Lines scrolled back from the bottom (`↑12`) - shown only while the viewport is off-bottom; clicking the chip jumps to the bottom. | `true` |
-| `status_bar_show_script_progress` | A plugin's own job progress (`◐ Deploying 30%`) - shown only while a plugin has an item open through `dropterm.progress` ([Progress](plugins.md#progress)); clicking a cancellable chip asks the plugin to stop it, any other chip copies its text; key off, the item still stands and no chip renders until the key returns. | `true` |
-
-All live. A hidden segment is never computed - hiding the branch stops the `.git` reads, hiding the clock stops its tick, hiding the duration stops its 1 s tick while a command runs, hiding the exit status stops its verdict sampling.
-
-`status_script_segments` (default unset) orders and filters the segments Lua plugins register through `dropterm.status_segment`. Unset, every registered segment renders in registration order - the order the plugin files load in. Set to a list of segment ids (`Some(["net", "git"])`), exactly the listed segments render, in the list's order, so leaving an id out hides its segment without unregistering it; a listed id no plugin has registered renders nothing and costs at most one log line. Changes apply live.
+No key governs the status band: the chips band answers to no config key. `Ctrl+Shift+B` hides and shows it, and a plugin replaces any one of its chips with its own ([panel views](plugins.md#panel-views)).
 
 ## Bar borders
 
 | Key | Default | What it does |
 |---|---|---|
 | `tab_bar_border` | `true` | A 1 px hairline on the tab strip's terminal-facing edge (it moves with `tab_position`). |
-| `status_bar_border` | `true` | The same hairline on the status band's side away from the grab bar. |
 
-The color follows the active scheme, so a scheme flip recolors both lines. Where the strips adjoin, only one line renders - no doubled seam. Pure display: no bar changes height, and both keys are independent. Toggle them in the [Settings window](settings.md): **Show the tab bar border** on the Tabs page, and **Show the status band border** on the Status bar page.
+The color follows the active scheme, so a scheme flip recolors the line. Pure display: no bar changes height.
 
 ## Panel rail
 

@@ -839,39 +839,6 @@ fn respect_panel_key_on_disk_is_honored() {
 }
 
 #[test]
-fn missing_status_bar_key_loads_as_true() {
-    // A settings section from a version before the status band: no
-    // `status_bar_enabled` key. The section's `#[serde(default)]`
-    // backfills from the struct Default — which is `true`, the
-    // visible-by-default ruling (OQ-1) — so pre-band configs see
-    // the band, not a silently-off key.
-    let dir = TempDir::new("missing-status-bar");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert!(loaded.status_bar_enabled);
-    // The file is live, not ignored: the written key comes back.
-    assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
-fn a_disabled_status_bar_round_trips_through_the_config_store() {
-    // The off state persists — a hidden band stays hidden across
-    // a write→load cycle (the control for the missing-key pin: a
-    // present `false` key is honored, not defaulted over).
-    let dir = TempDir::new("status-bar-off");
-    let stored = DropTermConfig {
-        status_bar_enabled: false,
-        ..DropTermConfig::default()
-    };
-    save_sections(&dir, &stored);
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded, stored);
-    assert!(!loaded.status_bar_enabled);
-}
-
-#[test]
 fn input_defaults_to_native_all_on_comfortable() {
     // The rich-input rulings (intake 2026-11-25): a fresh config
     // keeps the bare shell (`native` — no v1, no regression), every
@@ -997,71 +964,10 @@ fn an_all_off_input_config_round_trips_through_the_store() {
 }
 
 #[test]
-fn missing_show_keys_load_as_shown() {
-    // A settings section from before the per-segment toggles
-    // (status-segments spec): no `status_bar_show_*` keys. The
-    // section's `#[serde(default)]` backfills from the struct
-    // Default — all `true` — so an old config sees the full band,
-    // not a silently hollowed one.
-    let dir = TempDir::new("missing-show-keys");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert!(loaded.status_bar_show_process);
-    assert!(loaded.status_bar_show_branch);
-    assert!(loaded.status_bar_show_clock);
-    assert!(loaded.status_bar_show_scrollback);
-}
-
-#[test]
-fn status_bar_show_scrollback_defaults_on() {
-    // The chip ships visible (status-scrolled spec) — the
-    // default-on ruling every status-bar key follows: the feature
-    // is the point, so the default shows it.
-    assert!(DropTermConfig::default().status_bar_show_scrollback);
-}
-
-#[test]
-fn status_bar_show_script_progress_defaults_on_and_an_off_key_is_honored() {
-    // The chip ships visible (progress-slot spec), the default-on
-    // ruling every status-bar key follows.
-    let on = DropTermConfig::default();
-    assert!(on.status_bar_show_script_progress);
-
-    // A present off key is honored, not defaulted over, across a
-    // write and load.
-    let dir = TempDir::new("script-progress-off");
-    let stored = DropTermConfig {
-        status_bar_show_script_progress: false,
-        ..DropTermConfig::default()
-    };
-    save_sections(&dir, &stored);
-    let loaded = load_config(&dir);
-    assert_eq!(loaded, stored);
-    assert!(!loaded.status_bar_show_script_progress);
-
-    // A settings section from before the key: the section's
-    // `#[serde(default)]` backfills it on, so an old config sees the
-    // chip.
-    let dir = TempDir::new("script-progress-absent");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-    let before_the_key = load_config(&dir);
-    assert!(before_the_key.status_bar_show_script_progress);
-}
-
-#[test]
 fn tab_bar_border_defaults_on() {
-    // The border ships visible — the default-on ruling (the
-    // `status_bar_enabled` precedent: the feature is the point, so
-    // the default shows it).
+    // The border ships visible: the default-on ruling (the feature
+    // is the point, so the default shows it).
     assert!(DropTermConfig::default().tab_bar_border);
-}
-
-#[test]
-fn status_bar_border_defaults_on() {
-    // The band's twin of the strip's key: both borders ship
-    // visible, one ruling for both bars.
-    assert!(DropTermConfig::default().status_bar_border);
 }
 
 #[test]
@@ -1070,8 +976,7 @@ fn missing_tab_bar_border_key_loads_as_true() {
     // `tab_bar_border` key. The section's `#[serde(default)]`
     // backfills from the struct Default — `true` — so pre-border
     // configs gain the hairline, never a silently-off key (the
-    // additive-load contract, `missing_status_bar_key_loads_as_true`'s
-    // twin).
+    // additive-load contract: a missing key loads its default).
     let dir = TempDir::new("missing-tab-border");
     write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
 
@@ -1136,19 +1041,6 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
-fn missing_status_bar_border_key_loads_as_true() {
-    // The band's twin of the strip's missing-key pin: a pre-border
-    // settings section gains the band's hairline through the same
-    // additive backfill.
-    let dir = TempDir::new("missing-band-border");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert!(loaded.status_bar_border);
-    assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
 fn shell_integration_defaults_on() {
     // The integration ships injected (shell-integration spec, the
     // map row's ruling): every spawned bash/zsh/fish reports the
@@ -1186,39 +1078,6 @@ fn missing_shell_integration_key_loads_as_true() {
     assert!(loaded.shell_integration);
     // The file is live, not ignored: the written key comes back.
     assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
-fn show_keys_round_trip_their_off_state_through_the_config_store() {
-    // Every off state persists across a write→load cycle (the
-    // control for the missing-key pin: present `false` keys are
-    // honored, not defaulted over), read off the loaded keys.
-    let dir = TempDir::new("show-keys-off");
-    let stored = DropTermConfig {
-        status_bar_show_process: false,
-        status_bar_show_path: false,
-        status_bar_show_branch: false,
-        status_bar_show_profile: false,
-        status_bar_show_grid: false,
-        status_bar_show_tab: false,
-        status_bar_show_zoom: false,
-        status_bar_show_clock: false,
-        ..DropTermConfig::default()
-    };
-    save_sections(&dir, &stored);
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded, stored);
-    assert!(
-        !loaded.status_bar_show_process
-            && !loaded.status_bar_show_path
-            && !loaded.status_bar_show_branch
-            && !loaded.status_bar_show_profile
-            && !loaded.status_bar_show_grid
-            && !loaded.status_bar_show_tab
-            && !loaded.status_bar_show_zoom
-            && !loaded.status_bar_show_clock
-    );
 }
 
 #[test]
@@ -1546,43 +1405,11 @@ fn missing_autosuggestions_paths_key_loads_as_true() {
 }
 
 #[test]
-fn status_script_segments_loads_absent_as_all_and_present_as_the_list() {
-    // Absent (the default): `None` — every registered script segment
-    // renders in registration order.
-    let dir = TempDir::new("segments-absent");
-    write_section(&dir, store::SETTINGS_FILE, "(status_bar_enabled: true)");
-    let absent = load_config(&dir);
-    assert_eq!(absent.status_script_segments, None);
-    // Present: exactly the listed ids, order preserved — omission is
-    // the toggle.
-    let dir = TempDir::new("segments-present");
-    write_section(
-        &dir,
-        store::SETTINGS_FILE,
-        r#"(status_script_segments: Some(["net", "git"]))"#,
-    );
-    let present = load_config(&dir);
-    assert_eq!(
-        present.status_script_segments,
-        Some(vec!["net".to_owned(), "git".to_owned()])
-    );
-    // An explicitly empty list is a valid state: hide every script
-    // segment without unregistering anything.
-    let dir = TempDir::new("segments-empty");
-    write_section(
-        &dir,
-        store::SETTINGS_FILE,
-        "(status_script_segments: Some([]))",
-    );
-    assert_eq!(load_config(&dir).status_script_segments, Some(Vec::new()));
-}
-
-#[test]
 fn panel_rail_sections_loads_absent_as_all_and_present_as_the_list() {
     // Absent (the default): `None` — every standing section shows, the
     // views in registration order, then the channels in creation order.
     let dir = TempDir::new("rail-sections-absent");
-    write_section(&dir, store::SETTINGS_FILE, "(status_bar_enabled: true)");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
     let absent = load_config(&dir);
     assert_eq!(absent.panel_rail_sections, None);
     // Present: exactly the listed addresses, order preserved — a view
@@ -1662,6 +1489,93 @@ fn a_disabled_commands_toggle_round_trips_through_the_config_store() {
     let loaded = load_config(&dir);
     assert_eq!(loaded, stored);
     assert!(!loaded.autosuggestions_commands_enabled);
+}
+
+// The status keys' retirement (panel-bands PB18): the chips band
+// answers to no key. These hold it gone: old files keep loading, the
+// keys are no config field, and the docs page no longer names them.
+
+/// One retired status key's config-file spelling, from its two halves
+/// so this file never spells a name contiguously.
+fn status_key(prefix: &str, suffix: &str) -> String {
+    [prefix, suffix].concat()
+}
+
+/// The eighteen status keys the bands retired, assembled the split
+/// way: the band's gate, its fourteen `show` rows, the script
+/// segments' list, the border, and the activity mark.
+fn retired_status_keys() -> Vec<String> {
+    let mut keys = vec![status_key("status_bar_", "enabled")];
+    for segment in [
+        "process",
+        "path",
+        "branch",
+        "profile",
+        "grid",
+        "tab",
+        "zoom",
+        "clock",
+        "duration",
+        "exit_status",
+        "progress",
+        "program_status",
+        "scrollback",
+    ] {
+        keys.push(status_key("status_bar_show_", segment));
+    }
+    keys.push(status_key("status_bar_show_", "script_progress"));
+    keys.push(status_key("status_script", "_segments"));
+    keys.push(status_key("status_bar_", "border"));
+    keys.push(status_key("status_bar_", "activity_mark"));
+    keys
+}
+
+/// A config written by a version that had the status keys still
+/// loads: the section has no `deny_unknown_fields`, so a retired key
+/// is ignored, the file loads clean (no quarantine), and every
+/// surviving key applies. Ignored means ignored: the key is no field
+/// of the config, so it can never come back off.
+#[test]
+fn a_config_ron_carrying_a_retired_status_key_still_loads_and_ignores_it() {
+    let dir = TempDir::new("stale-status-key");
+    let stale = status_key("status_bar_", "enabled");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        &format!("(height_percent: 70, {stale}: false, opacity: 55)"),
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.height_percent, 70);
+    assert_eq!(loaded.opacity, 55);
+    assert!(
+        dir.join(store::SETTINGS_FILE).exists(),
+        "the stale-key file loads, it is not quarantined"
+    );
+    assert!(!dir.join("config.ron.bak").exists());
+    let keys = serialized_section_keys();
+    assert!(
+        !keys.contains(&stale),
+        "the retired key is no config field: {keys:?}"
+    );
+}
+
+/// The eighteen status keys are absent: no field of any serialized
+/// section, and no row of the configuration page.
+#[test]
+fn the_retired_status_keys_are_absent_from_the_config_and_its_page() {
+    let keys = serialized_section_keys();
+    let docs = include_str!("../../../../docs/configuration.md");
+    for retired in retired_status_keys() {
+        assert!(
+            !keys.contains(&retired),
+            "{retired} is still a config field: {keys:?}"
+        );
+        assert!(
+            !docs.contains(&retired),
+            "{retired} is still named in docs/configuration.md"
+        );
+    }
 }
 
 // The dock-presence removal's two pins (dock-presence-removal
