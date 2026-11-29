@@ -11,9 +11,9 @@ A bell that rings while the terminal is *hidden* posts a desktop notification na
 
 ## Finished-command notifications
 
-A command that finishes while the terminal is hidden posts its own desktop notification - run the build, hide the terminal, get told. The notification names the tab and reports the command's duration in the status band's own `m:ss` / `h:mm:ss` shape, naming the command itself when the app sampled one while it ran ("cargo finished in 2:41"); an unsampled run falls back to "Command finished in 2:41" - the same honesty as the band's frozen pairing. The rules:
+A command that finishes while the terminal is hidden posts its own desktop notification - run the build, hide the terminal, get told. The notification names the tab and reports the command's duration in the command chip's own `m:ss` / `h:mm:ss` shape, naming the command itself when the app sampled one while it ran ("cargo finished in 2:41"); an unsampled run falls back to "Command finished in 2:41" - the same honesty as the command chip's frozen pair. The rules:
 
-- Only while hidden: a visible terminal already carries the signal - the status band's frozen duration segment on the active tab, the activity marker on the rest.
+- Only while hidden: a visible terminal already carries the signal - the command chip's frozen pair on the active tab, the activity marker on the rest.
 - Only past the threshold: a hidden `ls` that finishes never pings. `command_finish_notification_after_secs` (default `5` seconds) sets the minimum duration; a finish exactly at the threshold counts.
 - One notification per tab per hide period: the per-tab latch - the bell's exact shape - clears the next time the terminal is shown, so the next hidden long command notifies again.
 - Toggle with `command_finish_notification_enabled` (default `true`, the Dropdown page of the [Settings window](settings.md)); both keys apply at the next finish.

@@ -10,7 +10,8 @@ The catalog composes fresh at every open, so it always matches the session as it
 - **Close Other Tabs** and **Close Tabs to the Right** - the per-tab menu's verbs, acting on the active tab
 - **New tab: <profile>** and **Switch to profile: <profile>** - one pair per profile, in config order
 - **Go to tab: <title>** - one row per open tab, covering positions beyond the nine keybound slots
-- **Settings: <page>** - each of the [Settings window](settings.md)'s twelve pages, opening the window directly at it
+- **Settings: <page>** - each of the [Settings window](settings.md)'s eleven pages, opening the window directly at it
+- **Toggle the <band> band** - one row per band, shown or hidden alike: the chips band (`Toggle the chips band`) and every band a plugin declares
 - **Scheme: <name>** - every scheme in the merged registry (the built-ins plus your own [theme files](theming.md#user-defined-scheme-files)), applied live
 
 With an empty query the rows show under their section headers in registry order. Typing replaces the sections with one flat list of the matches, best first.
@@ -27,4 +28,4 @@ While the palette holds the keyboard, other app chords wait - typing filters, it
 
 ## Not in it (yet)
 
-The palette runs no shell commands - no surveyed terminal's palette does. Your own rows are coming: the catalog reserves a slot for the plugins initiative's script commands, so a script will add palette entries the same way it adds [status segments](status-segments.md) today. The [research record](research/command-palette.md) carries the survey and that seam's shape.
+The palette runs no shell commands - no surveyed terminal's palette does. Your own rows are still to come where they are shell commands; for a plugin's commands they are here, in the palette's Script commands section: every `dropterm.command` a plugin registers is a row ([script commands](script-commands.md)). The [research record](research/command-palette.md) carries the survey and that seam's shape.
