@@ -54,7 +54,7 @@ It does by default: `respect_panel` ships as `true`, so the drop-down places its
 Whatever you point it at: the `shell` key takes a path (`/usr/bin/fish`), the settings picker lists `/etc/shells`, and unset falls back to `$SHELL`, then `/bin/sh`. Profiles can run anything - `ssh web-prod`, `htop` - with their own directory, colors, and environment ([configuration](configuration.md#shell-and-directories), [profiles](configuration.md#profiles)).
 
 **Why did my tab title change to "Terminal N"?**
-Titles follow `tab_title_mode`: by default the shell's own title (OSC 0/2) shows, and a program that clears its title - or never sets one - falls back to `Terminal N`. A manual rename always wins; the five modes are in [configuration](configuration.md#tab-titles).
+Titles follow `tab_title_mode`: by default the shell's own title (OSC 0/2) shows, and a program that clears its title - or never sets one - falls back to `Terminal N`. A manual rename always wins; the five modes are in [tab titles](tab-titles.md).
 
 **Why don't autosuggestions work over ssh?**
 They are local-machine knowledge by design: history comes from this tab and the spawn-time shell, paths and command names from this machine's filesystem and `$PATH`, so a tab running ssh stays silent rather than suggesting your local directories on the remote host ([autosuggestions](autosuggestions.md)).
