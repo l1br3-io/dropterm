@@ -867,6 +867,7 @@ fn a_rule_restyles_the_focused_tab_and_the_strip_root() {
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
+            decoration: None,
         },
         RowVm {
             id: TabId(2),
@@ -874,6 +875,7 @@ fn a_rule_restyles_the_focused_tab_and_the_strip_root() {
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
+            decoration: None,
         },
     ];
     let palette = strip_palette();
@@ -929,6 +931,7 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
+            decoration: None,
         },
         RowVm {
             id: TabId(2),
@@ -936,6 +939,7 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
+            decoration: None,
         },
     ];
     let palette = strip_palette();
@@ -977,11 +981,13 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
 
 // --- the strip band's section (panel-bands, PB12) ---
 
-/// The section mounted as a window root: `tabs` rows, and `docked`
-/// chips standing in for the ones the shell builds.
+/// The section mounted as a window root: `tabs` rows, `docked`
+/// chips standing in for the ones the shell builds, and `decorations`
+/// standing in for the answers the shell lands.
 struct SectionHost {
     tabs: usize,
     docked: usize,
+    decorations: Vec<(u32, TabDecoration)>,
     strip: gpui::Hsla,
     fg: gpui::Hsla,
 }
@@ -993,12 +999,20 @@ impl gpui::Render for SectionHost {
         _cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let rows = (0..self.tabs)
-            .map(|k| RowVm {
-                id: TabId(u32::try_from(k).expect("a test tab") + 1),
-                label: format!("tab {k}"),
-                is_active: k == 0,
-                is_pinned: false,
-                attention: Attention::None,
+            .map(|k| {
+                let id = u32::try_from(k).expect("a test tab") + 1;
+                RowVm {
+                    id: TabId(id),
+                    label: format!("tab {k}"),
+                    is_active: k == 0,
+                    is_pinned: false,
+                    attention: Attention::None,
+                    decoration: self
+                        .decorations
+                        .iter()
+                        .find(|(decorated, _)| *decorated == id)
+                        .map(|(_, decoration)| decoration.clone()),
+                }
             })
             .collect();
         let docked = (0..self.docked)
@@ -1019,11 +1033,23 @@ fn open_section(
     tabs: usize,
     docked: usize,
 ) -> gpui::VisualTestContext {
+    open_section_with(cx, tabs, docked, Vec::new())
+}
+
+/// [`open_section`] over decorated tabs: each entry is a tab's id and
+/// the decoration it wears.
+fn open_section_with(
+    cx: &mut gpui::TestAppContext,
+    tabs: usize,
+    docked: usize,
+    decorations: Vec<(u32, TabDecoration)>,
+) -> gpui::VisualTestContext {
     let (strip, fg) = strip_pair(None);
     let host = cx.update(|cx| {
         cx.new(|_| SectionHost {
             tabs,
             docked,
+            decorations,
             strip,
             fg,
         })
@@ -1118,5 +1144,226 @@ fn a_docked_view_lays_after_the_last_tab_row_and_before_the_plus(cx: &mut gpui::
     assert!(
         last_row <= first_chip && first_chip < last_chip && last_chip <= plus && plus < gear,
         "rows, then the docked chips, then the `+`, then the gear: {last_row} {first_chip} {last_chip} {plus} {gear}"
+    );
+}
+
+// --- the strip's decoration (panel-bands decision 13) ---
+
+/// Paint one more frame, as a repaint after a hover would.
+fn draw(visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// A painted selector's center.
+fn center(
+    visual: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> gpui::Point<gpui::Pixels> {
+    visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} painted"))
+        .center()
+}
+
+/// A decoration carrying all three keys.
+fn full_decoration() -> TabDecoration {
+    TabDecoration {
+        badge: Some("remote".to_owned()),
+        class: Some("ssh".to_owned()),
+        tip: Some("A remote shell".to_owned()),
+    }
+}
+
+/// The decoration lands on its tab alone and never moves a title: the
+/// label is the record's, whatever the source answered. The same
+/// decoration again is no move, `None` clears it, and an unknown id
+/// lands nothing.
+#[test]
+fn a_decoration_lands_on_its_tab_alone_and_never_moves_a_title() {
+    let mut list = TabList::default();
+    let _first = list.spawn(false);
+    let second = list.spawn(false);
+    assert!(list.note_decoration(second, Some(full_decoration())));
+    assert_eq!(
+        list.rows()[0].decoration,
+        None,
+        "the other tab is not decorated"
+    );
+    assert_eq!(list.rows()[1].decoration, Some(full_decoration()));
+    assert_eq!(
+        list.rows()[1].label,
+        "Terminal 2",
+        "the label is the record title"
+    );
+    assert!(
+        !list.note_decoration(second, Some(full_decoration())),
+        "the same decoration again is no move"
+    );
+    assert!(
+        list.note_decoration(second, None),
+        "a cleared decoration lands"
+    );
+    assert_eq!(list.rows()[1].decoration, None);
+    assert_eq!(
+        list.rows()[1].label,
+        "Terminal 2",
+        "and the label stands through it"
+    );
+    assert!(
+        !list.note_decoration(TabId(9), Some(full_decoration())),
+        "an unknown id lands nothing"
+    );
+}
+
+/// A decorated tab's class reaches its style node: a `tab.remote`
+/// rule restyles that row alone, an active decorated row matches its
+/// own rule and the class's, and with no rule the class styles
+/// nothing.
+#[test]
+fn a_decorated_tab_s_class_reaches_its_style_node() {
+    use dropterm::core::style_engine::{RuleOrigin, StyleSet};
+    let mut rows = vec![
+        RowVm {
+            id: TabId(1),
+            label: "one".to_owned(),
+            is_active: true,
+            is_pinned: false,
+            attention: Attention::None,
+            decoration: None,
+        },
+        RowVm {
+            id: TabId(2),
+            label: "two".to_owned(),
+            is_active: false,
+            is_pinned: false,
+            attention: Attention::None,
+            decoration: Some(TabDecoration {
+                class: Some("remote".to_owned()),
+                ..full_decoration()
+            }),
+        },
+    ];
+    let palette = strip_palette();
+    let rule = |selector: &str, declarations: serde_json::Value| {
+        let parsed = dropterm::core::style_engine::parse_declarations(&declarations);
+        assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
+        dropterm::core::style_engine::Rule {
+            origin: RuleOrigin::Manifest {
+                plugin: "tabber".to_owned(),
+            },
+            selector: dropterm::core::style_engine::parse_selector(selector).expect("parses"),
+            declarations: parsed.declarations,
+        }
+    };
+    let mut engine = StyleSet::default();
+    engine.replace_manifest(vec![
+        rule("tab.active", serde_json::json!({ "color": "green" })),
+        rule(
+            "tab.remote",
+            serde_json::json!({ "color": "red", "font-weight": "bold" }),
+        ),
+    ]);
+    let engine = std::cell::RefCell::new(engine);
+    // A quiet decorated row wears its class's rule alone, and the
+    // plain active row its own.
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &palette, &rows);
+    assert_eq!(
+        styles[0].color,
+        Some(hsla(40, 200, 40)),
+        "the plain active row keeps `tab.active`"
+    );
+    assert_eq!(styles[0].weight, None);
+    assert_eq!(
+        styles[1].color,
+        Some(hsla(200, 40, 40)),
+        "the decorated row wears its class's rule"
+    );
+    assert_eq!(styles[1].weight, Some(gpui::FontWeight::BOLD));
+    // An active decorated row still matches the class's rule, beside
+    // the active one.
+    rows[0].is_active = false;
+    rows[1].is_active = true;
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &palette, &rows);
+    assert_eq!(
+        styles[1].color,
+        Some(hsla(200, 40, 40)),
+        "an active decorated row wears `tab.remote`"
+    );
+    assert_eq!(
+        styles[0].color, None,
+        "and the plain quiet row wears neither"
+    );
+    // With no rule standing, the class styles nothing.
+    let (_, styles) = resolve_strip_styles(
+        &std::cell::RefCell::new(StyleSet::default()).borrow(),
+        &palette,
+        &rows,
+    );
+    assert!(
+        styles
+            .iter()
+            .all(|style| style.color.is_none() && style.weight.is_none()),
+        "today's look stands: {styles:?}"
+    );
+}
+
+/// A decorated tab wears its badge inside its row, and no other tab
+/// wears one.
+#[gpui::test]
+fn a_decorated_tab_wears_its_badge_and_no_other_tab_does(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let decoration = TabDecoration {
+        badge: Some("remote".to_owned()),
+        class: None,
+        tip: None,
+    };
+    let mut visual = open_section_with(cx, 2, 0, vec![(2, decoration)]);
+    assert!(
+        paints(&mut visual, "tab-badge-2"),
+        "the decorated tab wears its badge"
+    );
+    assert!(!paints(&mut visual, "tab-badge-1"), "and no other tab does");
+    let row_left = left_of(&mut visual, "tab-row-2");
+    let badge_left = left_of(&mut visual, "tab-badge-2");
+    let badge_right = right_of(&mut visual, "tab-badge-2");
+    let row_right = right_of(&mut visual, "tab-row-2");
+    assert!(
+        row_left < badge_left && badge_right <= row_right,
+        "the badge lays inside its row: {row_left} {badge_left} {badge_right} {row_right}"
+    );
+}
+
+/// A decorated tab's hover tip stands over its row once the pointer
+/// rests there, and only the decorated tab has one.
+#[gpui::test]
+fn a_decorated_tab_s_tip_stands_on_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let decoration = TabDecoration {
+        badge: None,
+        class: None,
+        tip: Some("A remote shell".to_owned()),
+    };
+    let mut visual = open_section_with(cx, 2, 0, vec![(1, decoration)]);
+    assert!(
+        visual.debug_bounds("tab-tip-1").is_none(),
+        "no tip before the hover"
+    );
+    let at = center(&mut visual, "tab-row-1");
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    draw(&mut visual);
+    assert!(
+        visual.debug_bounds("tab-tip-1").is_some(),
+        "the hover tip stands"
+    );
+    assert!(
+        visual.debug_bounds("tab-tip-2").is_none(),
+        "and only the decorated tab has one"
     );
 }

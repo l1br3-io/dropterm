@@ -457,14 +457,19 @@ fn paint_chip(
     element
         .child(tag)
         .when_some(chip.badge.as_deref(), |this, badge| {
-            this.child(
-                Tag::secondary()
-                    .with_size(Size::Small)
-                    .text_size(px(BADGE_FONT_SIZE))
-                    .child(badge.to_owned()),
-            )
+            this.child(badge_tag(badge))
         })
         .into_any_element()
+}
+
+/// A text badge, a chip's or a tab row's (panel-bands decision 13):
+/// the Kit's small secondary `Tag`. The Kit's `Badge` has a count, a
+/// dot, or an icon, and no text form.
+pub(crate) fn badge_tag(badge: &str) -> Tag {
+    Tag::secondary()
+        .with_size(Size::Small)
+        .text_size(px(BADGE_FONT_SIZE))
+        .child(badge.to_owned())
 }
 
 impl gpui::RenderOnce for BandView {

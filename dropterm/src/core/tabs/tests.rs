@@ -575,31 +575,44 @@ fn a_rename_after_an_answer_wins_and_a_clear_returns_to_the_answer() {
     assert_eq!(title, "dev box");
 }
 
-// --- the ask gating (tab-titles spec; panel-bands ruling 14) ---
+// --- the ask gating (tab-titles spec; panel-bands rulings 14 and 15) ---
 
-/// One ask snapshot row: the tab, its raw report, and whether this
-/// tick's poll moved it.
-fn snap(rows: &[(u32, Option<&str>, bool)]) -> Vec<(TabId, Option<String>, bool)> {
+/// One expected row: the tab and its raw report, with no folder and
+/// no profile name.
+fn ask(tab: u32, title: &str) -> TabTitleAsk {
+    TabTitleAsk {
+        tab,
+        title: title.to_owned(),
+        cwd: None,
+        profile: None,
+    }
+}
+
+/// The ask's snapshot rows: each tab's raw report, `""` for none,
+/// with no folder and no profile name; the pins that read those give
+/// their rows by hand.
+fn snap(rows: &[(u32, Option<&str>)]) -> Vec<TabTitleAsk> {
     rows.iter()
-        .map(|&(tab, title, changed)| (TabId(tab), title.map(str::to_owned), changed))
+        .map(|&(tab, title)| ask(tab, title.unwrap_or("")))
         .collect()
 }
 
 /// The provider gate, and nothing else: no sync ever reported one,
-/// and no boot ask stands, since every session boots the host off
-/// the pump's startup mark (panel-bands decision 11). A change and a
+/// and no boot ask stands, since every session boots the host off the
+/// pump's startup mark (panel-bands decision 11). A change and a
 /// spawn all stay quiet.
 #[test]
 fn asks_never_fire_without_a_provider() {
     let mut asks = TabTitleAsks::default();
-    let due = snap(&[(0, Some("vim"), true), (1, None, true)]);
+    let fresh = snap(&[(0, Some("vim")), (1, None)]);
     assert!(
-        asks.ask_due(&due).is_none(),
-        "no provider: no ask, however the material moved"
+        asks.ask_due(&fresh).is_none(),
+        "no provider: no ask, however new the material"
     );
     asks.note_provider(false);
+    let changed = snap(&[(0, Some("nvim")), (1, None)]);
     assert!(
-        asks.ask_due(&due).is_none(),
+        asks.ask_due(&changed).is_none(),
         "a sync reporting no provider changes nothing"
     );
 }
@@ -611,26 +624,14 @@ fn asks_never_fire_without_a_provider() {
 #[test]
 fn a_provider_s_arrival_asks_every_tab_once() {
     let mut asks = TabTitleAsks::default();
-    let steady = snap(&[(0, Some("vim"), false), (1, Some("zsh"), false)]);
+    let steady = snap(&[(0, Some("vim")), (1, Some("zsh"))]);
     assert!(asks.ask_due(&steady).is_none(), "no provider yet");
     asks.note_provider(true);
     let (token, entries) = asks
         .ask_due(&steady)
         .expect("the arrival asks every tab, changed or not");
     assert_eq!(token, 1, "the arrival's ask is the first dispatch");
-    assert_eq!(
-        entries,
-        vec![
-            TabTitleAsk {
-                tab: 0,
-                title: "vim".to_owned()
-            },
-            TabTitleAsk {
-                tab: 1,
-                title: "zsh".to_owned()
-            },
-        ]
-    );
+    assert_eq!(entries, vec![ask(0, "vim"), ask(1, "zsh")]);
     asks.note_provider(true);
     assert!(
         asks.ask_due(&steady).is_none(),
@@ -647,7 +648,7 @@ fn a_provider_s_arrival_asks_every_tab_once() {
 fn an_unchanged_tab_is_never_re_asked() {
     let mut asks = TabTitleAsks::default();
     asks.note_provider(true);
-    let steady = snap(&[(0, Some("vim"), false), (1, None, false)]);
+    let steady = snap(&[(0, Some("vim")), (1, None)]);
     let (_, first) = asks
         .ask_due(&steady)
         .expect("the first pass asks the unseen tabs");
@@ -662,44 +663,87 @@ fn an_unchanged_tab_is_never_re_asked() {
 fn a_changed_tab_and_a_spawn_each_ask_exactly_their_tabs() {
     let mut asks = TabTitleAsks::default();
     asks.note_provider(true);
-    let steady = snap(&[(0, Some("vim"), false), (1, Some("zsh"), false)]);
-    let _ = asks.ask_due(&steady).expect("seed the seen set");
-    // A change on one tab asks exactly that tab, its raw report in
-    // the ctx — and an unset report crosses as the empty string.
-    let moved = snap(&[(0, Some("vim"), false), (1, Some("fish"), true)]);
+    let steady = snap(&[(0, Some("vim")), (1, Some("zsh"))]);
+    let _ = asks.ask_due(&steady).expect("seed what the last ask sent");
+    // A changed report on one tab asks exactly that tab, the new
+    // report in its row.
+    let moved = snap(&[(0, Some("vim")), (1, Some("fish"))]);
     let (_, entries) = asks.ask_due(&moved).expect("a changed tab is asked");
-    assert_eq!(
-        entries,
-        vec![TabTitleAsk {
-            tab: 1,
-            title: "fish".to_owned()
-        }]
-    );
-    let cleared = snap(&[(0, None, true), (1, Some("fish"), false)]);
+    assert_eq!(entries, vec![ask(1, "fish")]);
+    let cleared = snap(&[(0, None), (1, Some("fish"))]);
     let (_, entries) = asks
         .ask_due(&cleared)
         .expect("a cleared report is a change");
     assert_eq!(
         entries,
-        vec![TabTitleAsk {
-            tab: 0,
-            title: String::new()
-        }],
+        vec![ask(0, "")],
         "an unset report crosses as the empty string (assumption 2)"
     );
-    // A spawn asks the new tab alone.
-    let grown = snap(&[
-        (0, Some("vim"), false),
-        (1, Some("zsh"), false),
-        (2, None, false),
-    ]);
+    // A spawn asks the new tab alone: the others stand as they were
+    // last asked, the cleared one included.
+    let grown = snap(&[(0, None), (1, Some("fish")), (2, None)]);
     let (_, entries) = asks.ask_due(&grown).expect("a new tab is asked");
+    assert_eq!(entries, vec![ask(2, "")]);
+}
+
+/// A due row crosses whole (panel-bands open question 18): the
+/// folder and the profile name ride the ask beside the report, and a
+/// tab with neither crosses with neither.
+#[test]
+fn a_due_row_carries_the_tab_s_cwd_and_profile_name() {
+    let mut asks = TabTitleAsks::default();
+    asks.note_provider(true);
+    let rows = vec![
+        TabTitleAsk {
+            tab: 0,
+            title: "zsh".to_owned(),
+            cwd: Some("/home/me/src".to_owned()),
+            profile: Some("work".to_owned()),
+        },
+        ask(1, ""),
+    ];
+    let (_, entries) = asks.ask_due(&rows).expect("the arrival asks every tab");
     assert_eq!(
-        entries,
-        vec![TabTitleAsk {
-            tab: 2,
-            title: String::new()
-        }]
+        entries, rows,
+        "a due row carries the folder and the profile name as the shell latched them"
+    );
+}
+
+/// A move in any of a row's facts re-asks that tab alone: the folder
+/// and the profile name cross in the ctx beside the report, so each
+/// is ask material as the report is.
+#[test]
+fn a_tab_whose_folder_or_profile_name_moved_is_re_asked_alone() {
+    let mut asks = TabTitleAsks::default();
+    asks.note_provider(true);
+    let mut steady = vec![
+        TabTitleAsk {
+            tab: 0,
+            title: "vim".to_owned(),
+            cwd: Some("/home/me/a".to_owned()),
+            profile: Some("work".to_owned()),
+        },
+        ask(1, "zsh"),
+    ];
+    let _ = asks
+        .ask_due(&steady)
+        .expect("the first pass asks both tabs");
+    assert!(
+        asks.ask_due(&steady).is_none(),
+        "the same rows re-ask nobody"
+    );
+
+    steady[0].cwd = Some("/home/me/b".to_owned());
+    assert_eq!(
+        asks.ask_due(&steady).map(|(_, due)| due),
+        Some(vec![steady[0].clone()]),
+        "a moved folder re-asks its tab alone"
+    );
+    steady[0].profile = Some("play".to_owned());
+    assert_eq!(
+        asks.ask_due(&steady).map(|(_, due)| due),
+        Some(vec![steady[0].clone()]),
+        "a changed profile name re-asks its tab alone"
     );
 }
 
@@ -707,7 +751,7 @@ fn a_changed_tab_and_a_spawn_each_ask_exactly_their_tabs() {
 fn a_stale_or_superseded_reply_drops_whole_and_a_matched_one_lands() {
     let mut asks = TabTitleAsks::default();
     asks.note_provider(true);
-    let due = snap(&[(4, Some("vim"), true)]);
+    let due = snap(&[(4, Some("vim"))]);
     let (token, _) = asks.ask_due(&due).expect("the dispatch");
     let answer = vec![TabTitleValue {
         tab: 4,
@@ -725,6 +769,69 @@ fn a_stale_or_superseded_reply_drops_whole_and_a_matched_one_lands() {
         asks.apply_reply(token, false, answer.clone()),
         Some(answer),
         "the matched reply passes to the caller to land"
+    );
+}
+
+// --- the strip's decoration entries (panel-bands decision 13) ---
+
+/// The three keys cross whole, and an entry carrying none of them is
+/// no decoration.
+#[test]
+fn a_decoration_entry_parses_its_three_keys_and_an_empty_one_is_none() {
+    let full = parse_tab_decoration(&serde_json::json!({
+        "badge": "remote",
+        "class": "ssh",
+        "tip": "A remote shell",
+    }));
+    assert_eq!(
+        full,
+        Ok(Some(TabDecoration {
+            badge: Some("remote".to_owned()),
+            class: Some("ssh".to_owned()),
+            tip: Some("A remote shell".to_owned()),
+        })),
+        "the three keys cross whole"
+    );
+    assert_eq!(
+        parse_tab_decoration(&serde_json::json!({ "tip": "only a tip" })),
+        Ok(Some(TabDecoration {
+            badge: None,
+            class: None,
+            tip: Some("only a tip".to_owned()),
+        })),
+        "the keys it leaves out stay empty"
+    );
+    assert_eq!(
+        parse_tab_decoration(&serde_json::json!({})),
+        Ok(None),
+        "an entry with no key decorates nothing"
+    );
+}
+
+/// A `text` key, any other key, a value that is not a string, and an
+/// entry that is not a table are each a typed refusal: the label is
+/// never the source's.
+#[test]
+fn a_decoration_entry_with_a_text_key_or_a_wrong_shape_is_refused() {
+    assert_eq!(
+        parse_tab_decoration(&serde_json::json!({ "text": "HACKED" })),
+        Err(TabDecorationError::UnknownKey("text".to_owned())),
+        "a label never lands"
+    );
+    assert_eq!(
+        parse_tab_decoration(&serde_json::json!({ "badge": "ok", "colour": "red" })),
+        Err(TabDecorationError::UnknownKey("colour".to_owned())),
+        "any other key is refused beside a good one"
+    );
+    assert_eq!(
+        parse_tab_decoration(&serde_json::json!({ "badge": 3 })),
+        Err(TabDecorationError::WrongType("badge".to_owned())),
+        "a value that is not a string is refused"
+    );
+    assert_eq!(
+        parse_tab_decoration(&serde_json::json!("remote")),
+        Err(TabDecorationError::NotATable),
+        "an entry that is not a table is refused"
     );
 }
 
