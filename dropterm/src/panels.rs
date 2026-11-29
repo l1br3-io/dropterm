@@ -1759,6 +1759,8 @@ mod rail_tests {
             id: id.to_owned(),
             title: id.to_owned(),
             container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
+            panel: None,
+            plugin: None,
         }
     }
 
@@ -2209,6 +2211,8 @@ mod rail_tests {
             id: id.to_owned(),
             title: id.to_owned(),
             container: container.to_owned(),
+            panel: None,
+            plugin: None,
         }
     }
 
@@ -2795,6 +2799,8 @@ mod field_tests {
             id: id.to_owned(),
             title: id.to_owned(),
             container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
+            panel: None,
+            plugin: None,
         }
     }
 
@@ -3765,6 +3771,8 @@ mod rail_section_tests {
             id: id.to_owned(),
             title: id.to_owned(),
             container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
+            panel: None,
+            plugin: None,
         }
     }
 
@@ -4283,6 +4291,8 @@ mod rail_setting_tests {
             id: id.to_owned(),
             title: title.to_owned(),
             container: dropterm::core::lua_host::RIGHT_RAIL.to_owned(),
+            panel: None,
+            plugin: None,
         }
     }
 

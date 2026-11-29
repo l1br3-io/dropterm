@@ -6930,7 +6930,7 @@ impl Shell {
                     self.pending_dialog = Some(spec);
                     cx.notify();
                 }
-                dropterm::core::lua_host::HostEvent::OutputOpen { plugin, name } => {
+                dropterm::core::lua_host::HostEvent::OutputOpen { plugin, name, .. } => {
                     let lines = self.open_output_channel(&plugin, &name);
                     for line in &lines {
                         println!("{line}");
