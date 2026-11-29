@@ -11465,10 +11465,12 @@ mod tests {
         // pinned at the settings-window handoff after the fresh
         // dev-config boot panicked on the old inline shape): nothing
         // bound and nothing settled, the summon page is owed and the
-        // wizard opens; a bound key or a settled flag leaves nothing
-        // owed and nothing opens. The check itself must run at App
-        // level — the old shape ran `open_onboarding` inside a shell
-        // update and panicked on its own snapshot read.
+        // wizard opens; each page's flag retires its own page, and
+        // nothing opens once every page holds — the walk's later
+        // pages are settled in the fixture, so these two arms isolate
+        // the summon page's own facts. The check itself must run at
+        // App level — the old shape ran `open_onboarding` inside a
+        // shell update and panicked on its own snapshot read.
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
 
@@ -11504,11 +11506,14 @@ mod tests {
             assert_eq!(cx.windows().len(), before, "a bound key opens nothing");
         });
 
-        // Retired: the flag retires the flow too.
+        // Retired: the flag retires the flow too — the arm settles
+        // the walk's third page itself and does not rely on the
+        // bound arm's fixture, so a fresh shell here stays green.
         cx.update(|_, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = Vec::new();
                 shell.config.onboarding_dismissed = true;
+                shell.config.onboarding_autocomplete_settled = true;
                 cx.notify();
             });
             let before = cx.windows().len();
