@@ -420,6 +420,7 @@ mod tests {
             styles: Vec::new(),
             profiles: Vec::new(),
             bands: Vec::new(),
+            panels: Vec::new(),
             menu: rows
                 .iter()
                 .map(|(label, command, condition)| DeclaredMenuRow {
