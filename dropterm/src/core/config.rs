@@ -545,9 +545,9 @@ pub struct DropTermConfig {
     /// spec). Defaults to `true`; `false` hides the description
     /// column. Flips apply live.
     pub input_descriptions: bool,
-    /// Whether menu rows carry their type badges — cmd/flag/path/
-    /// file/hist/env/sub (rich-input spec). Defaults to `true`;
-    /// `false` hides the badges. Flips apply live.
+    /// Whether menu rows carry their type badges — cmd/flag/folder/
+    /// file/hist/env/sub (rich-input spec). Defaults to `true`; `false`
+    /// hides the badges. Flips apply live.
     pub input_badges: bool,
     /// Whether menu rows carry their icons (rich-input spec).
     /// Defaults to `true`; `false` hides the icons. Flips apply

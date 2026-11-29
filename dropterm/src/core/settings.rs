@@ -217,7 +217,7 @@ pub enum ConfigKey {
     InputAutoPopup,
     /// The menu rows' corpus descriptions (rich-input spec).
     InputDescriptions,
-    /// The menu rows' type badges — cmd/flag/path/file/hist/env/sub
+    /// The menu rows' type badges — cmd/flag/folder/file/hist/env/sub
     /// (rich-input spec).
     InputBadges,
     /// The menu rows' icons (rich-input spec).
