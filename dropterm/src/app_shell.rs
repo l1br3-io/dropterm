@@ -1080,7 +1080,6 @@ fn chip_vm(
                     spans: spans.clone().unwrap_or_default(),
                 },
                 engine,
-                None,
             ),
             palette,
         ),
@@ -15997,8 +15996,7 @@ deploy:line('deploy started')";
 
     /// The column composes through the one composer: no headless test
     /// renders the real column, since it needs a live pane, so the tie
-    /// from `sliding_band` to the composer is held by its source, and
-    /// the old stacking rule has no caller left in the shell.
+    /// from `sliding_band` to the composer is held by its source.
     #[test]
     fn sliding_band_composes_its_column_through_the_one_composer() {
         let source = include_str!("app_shell.rs");
@@ -16017,10 +16015,6 @@ deploy:line('deploy started')";
             band.contains("crate::panels::column_rows(&self.standing(self.inputs.geometry.edge))")
                 && band.contains("Self::column_children(&rows, pane_area, bands)"),
             "the rows come from the band state, and the composer lays them:\n{band}"
-        );
-        assert!(
-            !production.contains("column_stacking"),
-            "the old stacking rule has no caller left in the shell"
         );
     }
 

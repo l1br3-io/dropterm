@@ -1700,7 +1700,7 @@ impl PanelRail {
                     PanelContent::Slot(slot) => {
                         // A Slot-shaped answer paints one section of
                         // its own text — one row.
-                        let runs = dropterm::core::status::script_runs(slot, engine, None);
+                        let runs = dropterm::core::status::script_runs(slot, engine);
                         return Some(PanelSectionVm {
                             id: view.id.clone(),
                             title: view.title.clone(),
@@ -1727,7 +1727,6 @@ impl PanelRail {
                                     spans: row.spans.clone(),
                                 },
                                 engine,
-                                None,
                             ),
                             class: row.class.clone(),
                             id: row.id,
