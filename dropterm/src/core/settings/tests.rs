@@ -142,6 +142,7 @@ fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
                 ConfigKey::PanelRailEnabled
                     | ConfigKey::PanelRailSections
                     | ConfigKey::LeftRailEnabled
+                    | ConfigKey::LeftRailSections
             )),
         "the rails' keys sit outside the section map, like `onboarding_dismissed`"
     );
@@ -355,6 +356,7 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::PanelRailEnabled, "panel_rail_enabled"),
         (ConfigKey::PanelRailSections, "panel_rail_sections"),
         (ConfigKey::LeftRailEnabled, "left_rail_enabled"),
+        (ConfigKey::LeftRailSections, "left_rail_sections"),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -586,6 +588,9 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // The left rail's gate (left-rail spec): the left rail stands
         // or leaves on the next frame, behind its own key.
         ConfigKey::LeftRailEnabled,
+        // The left rail's section list (left-rail spec): the left rail
+        // lays its sections in the new order on the next frame.
+        ConfigKey::LeftRailSections,
     ] {
         assert_eq!(apply_timing(key), ApplyTiming::Live, "{key:?}");
     }
@@ -1120,6 +1125,49 @@ fn a_left_rail_gate_write_persists_its_key_and_keeps_the_rest() {
     let loaded = DropTermConfig::load_from(&dir.0);
     assert!(loaded.left_rail_enabled, "the gate lands");
     assert_eq!(loaded.height_percent, 70, "the file's own value is kept");
+}
+
+/// The left side panel's list key (left-rail spec), RT4's shape: it
+/// spells the config field, applies live, and is no toggle, since a
+/// whole list is not a switch. `toggle_write` answers `None` for a key
+/// it does not name, and here that silence is the right answer.
+#[test]
+fn the_left_rail_list_s_key_is_no_toggle_and_reads_as_the_page_s_list() {
+    assert_eq!(ConfigKey::LeftRailSections.key_name(), "left_rail_sections");
+    assert_eq!(
+        ConfigKey::LeftRailSections.label(),
+        "Left side panel sections"
+    );
+    assert_eq!(apply_timing(ConfigKey::LeftRailSections), ApplyTiming::Live);
+    assert_eq!(toggle_write(ConfigKey::LeftRailSections, true), None);
+    assert_eq!(
+        PlannedWrite::LeftRailSections(Vec::new()).key(),
+        ConfigKey::LeftRailSections
+    );
+}
+
+/// A left list write lands under its own field as the whole list, and
+/// lands on the running config through the at-once step, like the
+/// right list's (left-rail spec, RT4's shape).
+#[test]
+fn a_left_rail_list_write_persists_its_list_and_lands_on_a_running_config() {
+    let list = vec!["notes".to_owned(), "scratch".to_owned()];
+    let dir = TempDir::new("left-rail-list-write");
+    PlannedWrite::LeftRailSections(list.clone())
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the left rail list");
+    assert_eq!(
+        DropTermConfig::load_from(&dir.0).left_rail_sections,
+        Some(list.clone()),
+        "the file holds the whole list"
+    );
+
+    let mut config = DropTermConfig::default();
+    assert!(
+        PlannedWrite::LeftRailSections(list.clone()).apply_live(&mut config),
+        "the left rail list is a rail key"
+    );
+    assert_eq!(config.left_rail_sections, Some(list));
 }
 
 // --- the new-tab-directory dropdown (default-spawn DS-1) ---

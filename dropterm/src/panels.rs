@@ -5355,6 +5355,15 @@ mod rail_setting_tests {
         plan.map(|entries| entries.iter().map(String::as_str).collect())
     }
 
+    /// A view seated on the left rail (left-rail spec): the left
+    /// list's rows are the left rail's alone, with no channel.
+    fn left_view(id: &str, title: &str) -> PanelViewRow {
+        PanelViewRow {
+            container: dropterm::core::lua_host::LEFT_RAIL.to_owned(),
+            ..view(id, title)
+        }
+    }
+
     /// Nothing is written before a press, so the first untick with the
     /// list unset writes the whole standing list, without the row.
     #[test]
@@ -5363,6 +5372,53 @@ mod rail_setting_tests {
         assert_eq!(
             written(plan_rail_section_toggle(&rows, "git", false).as_deref()),
             Some(vec!["tasks", "ops/build", "ops/test"])
+        );
+    }
+
+    /// The left list goes through the same builder and planners as the
+    /// right's (left-rail spec), with no channel: the first untick on
+    /// an unset left list writes the standing left list without the
+    /// row.
+    #[test]
+    fn the_first_untick_on_an_unset_left_list_writes_the_standing_left_list_without_the_row() {
+        let views = [left_view("notes", "Notes"), left_view("scratch", "Scratch")];
+        let rows = rail_setting_rows(None, &views, std::iter::empty());
+        assert_eq!(
+            written(plan_rail_section_toggle(&rows, "notes", false).as_deref()),
+            Some(vec!["scratch"]),
+            "the other left view, alone"
+        );
+    }
+
+    /// A ticked-again left view joins the left list at its end: the
+    /// page keeps no place for an unticked row.
+    #[test]
+    fn a_ticked_again_left_view_joins_the_left_list_at_its_end() {
+        let views = [left_view("notes", "Notes"), left_view("scratch", "Scratch")];
+        let list = list(&["notes"]);
+        let rows = rail_setting_rows(Some(&list), &views, std::iter::empty());
+        assert_eq!(
+            written(plan_rail_section_toggle(&rows, "scratch", true).as_deref()),
+            Some(vec!["notes", "scratch"]),
+            "after the listed view"
+        );
+    }
+
+    /// A right view's id in the left list is a not-loaded row: the
+    /// left rows are the left rail's alone, so nothing stands behind
+    /// it there.
+    #[test]
+    fn a_right_view_s_id_in_the_left_list_is_a_not_loaded_row() {
+        let views = [left_view("notes", "Notes")];
+        let list = list(&["tasks"]);
+        let rows = rail_setting_rows(Some(&list), &views, std::iter::empty());
+        assert_eq!(
+            shape(&rows),
+            [
+                ("tasks", "tasks", true, false),
+                ("notes", "Notes", false, true),
+            ],
+            "the right view's id not loaded, then the left view unlisted"
         );
     }
 

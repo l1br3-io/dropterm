@@ -26,6 +26,7 @@ use dropterm::core::config::{
     DropTermConfig, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT,
 };
 use dropterm::core::font_list;
+use dropterm::core::lua_host::PanelSeat;
 use dropterm::core::profile::Profile;
 use dropterm::core::settings::{
     self, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX, FONT_SIZE_MIN, H_ALIGN_OPTIONS,
@@ -1705,7 +1706,8 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &App,
     ) -> gpui::AnyElement {
-        let rows = self.shell.read(cx).rail_setting_rows();
+        let rows = self.shell.read(cx).rail_setting_rows(PanelSeat::RightRail);
+        let left_rows = self.shell.read(cx).rail_setting_rows(PanelSeat::LeftRail);
         v_flex()
             .gap_4()
             .min_w_0()
@@ -1717,7 +1719,7 @@ impl SettingsWindow {
                     cx,
                 )),
             )
-            .child(rail_sections(&self.shell, &rows, cx))
+            .child(rail_sections(&self.shell, PanelSeat::RightRail, &rows, cx))
             .child(
                 side_panel_card(cx, "settings-left-rail-switch").child(self.control_row(
                     ConfigKey::LeftRailEnabled,
@@ -1726,14 +1728,58 @@ impl SettingsWindow {
                     cx,
                 )),
             )
+            .child(rail_sections(
+                &self.shell,
+                PanelSeat::LeftRail,
+                &left_rows,
+                cx,
+            ))
             .into_any_element()
+    }
+}
+
+/// A rail's words on the Side panel page (left-rail spec): the prefix
+/// of its hooks, and its three element ids' names. The page's two lists
+/// are siblings, and siblings that share an element id share element
+/// state, so each rail's ids are its own.
+#[derive(Clone, Copy)]
+struct PageRail {
+    hooks: &'static str,
+    toggle: &'static str,
+    up: &'static str,
+    down: &'static str,
+}
+
+impl PageRail {
+    fn of(seat: PanelSeat) -> Self {
+        match seat {
+            PanelSeat::RightRail => Self {
+                hooks: "settings-rail",
+                toggle: "settings-rail-toggle",
+                up: "settings-rail-up",
+                down: "settings-rail-down",
+            },
+            PanelSeat::LeftRail => Self {
+                hooks: "settings-left-rail",
+                toggle: "settings-left-rail-toggle",
+                up: "settings-left-rail-up",
+                down: "settings-left-rail-down",
+            },
+        }
+    }
+
+    /// One of this rail's hooks on a row: the prefix, the kind, the
+    /// row's address.
+    fn hook(&self, kind: &str, address: &str) -> String {
+        format!("{}-{kind}-{address}", self.hooks)
     }
 }
 
 /// One card of the Side panel page (rail-settings spec): a bordered,
 /// rounded group on the popover surface, the section pages' own card,
 /// carrying `hook` so a pin can find it.
-fn side_panel_card(cx: &App, hook: &'static str) -> gpui::Div {
+fn side_panel_card(cx: &App, hook: impl Into<gpui::SharedString>) -> gpui::Div {
+    let hook = hook.into();
     v_flex()
         .min_w_0()
         .border_1()
@@ -1744,25 +1790,32 @@ fn side_panel_card(cx: &App, hook: &'static str) -> gpui::Div {
         .debug_selector(move || hook.to_string())
 }
 
-/// The rail's sections as the Side panel page lists them
-/// (rail-settings spec): a row per section in page order. A listed id
-/// nothing stands behind is marked "not loaded"; a section the list
-/// leaves out is unticked and marked "hidden". With nothing to list,
-/// one muted line and no card.
-fn rail_sections(shell: &Entity<Shell>, rows: &[RailSettingRow], cx: &App) -> gpui::AnyElement {
+/// One rail's sections as the Side panel page lists them
+/// (rail-settings spec, left-rail spec): a row per section in page
+/// order. A listed id nothing stands behind is marked "not loaded"; a
+/// section the list leaves out is unticked and marked "hidden". With
+/// nothing to list, one muted line and no card.
+fn rail_sections(
+    shell: &Entity<Shell>,
+    seat: PanelSeat,
+    rows: &[RailSettingRow],
+    cx: &App,
+) -> gpui::AnyElement {
+    let rail = PageRail::of(seat);
     if rows.is_empty() {
+        let hook = format!("{}-empty", rail.hooks);
         return gpui::div()
             .min_w_0()
             .text_size(gpui::px(13.))
             .text_color(cx.theme().muted_foreground)
-            .debug_selector(|| "settings-rail-empty".to_string())
+            .debug_selector(move || hook.clone())
             .child(RAIL_EMPTY_LEAD)
             .into_any_element();
     }
-    let mut card = side_panel_card(cx, "settings-rail-list");
+    let mut card = side_panel_card(cx, format!("{}-list", rail.hooks));
     let count = rows.len();
     for (index, row) in rows.iter().enumerate() {
-        let hook = format!("settings-rail-row-{}", row.address);
+        let hook = format!("{}-row-{}", rail.hooks, row.address);
         card = card.child(
             gpui::div()
                 .min_w_0()
@@ -1775,7 +1828,7 @@ fn rail_sections(shell: &Entity<Shell>, rows: &[RailSettingRow], cx: &App) -> gp
                     cell.border_b_1().border_color(cx.theme().border)
                 })
                 .debug_selector(move || hook.clone())
-                .child(rail_row(shell, rows, row, index, cx)),
+                .child(rail_row(shell, seat, rows, row, index, cx)),
         );
     }
     v_flex()
@@ -1802,11 +1855,13 @@ fn rail_sections(shell: &Entity<Shell>, rows: &[RailSettingRow], cx: &App) -> gp
 /// and the click.
 fn rail_row(
     shell: &Entity<Shell>,
+    seat: PanelSeat,
     rows: &[RailSettingRow],
     row: &RailSettingRow,
     index: usize,
     cx: &App,
 ) -> impl IntoElement {
+    let rail = PageRail::of(seat);
     let address = row.address.as_str();
     let shows_address = row.label != row.address;
     let mark = (!row.loaded)
@@ -1829,19 +1884,19 @@ fn rail_row(
             marks = marks.child(gpui::div().min_w_0().truncate().child(row.address.clone()));
         }
         if let Some((word, kind)) = mark {
-            let hook = format!("settings-rail-{kind}-{address}");
+            let hook = rail.hook(kind, address);
             marks = marks.child(gpui::div().debug_selector(move || hook.clone()).child(word));
         }
         text = text.child(marks);
     }
-    let toggle = Switch::new(("settings-rail-toggle", index))
+    let toggle = Switch::new((rail.toggle, index))
         .checked(row.ticked)
         .on_click({
             let shell = shell.clone();
             let address = row.address.clone();
             move |next: &bool, _window, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.rail_section_toggle(&address, *next, cx);
+                    shell.rail_section_toggle(seat, &address, *next, cx);
                 });
             }
         });
@@ -1852,6 +1907,7 @@ fn rail_row(
         .child(toggle)
         .child(rail_row_button(
             shell,
+            seat,
             rows,
             row,
             index,
@@ -1859,6 +1915,7 @@ fn rail_row(
         ))
         .child(rail_row_button(
             shell,
+            seat,
             rows,
             row,
             index,
@@ -1871,21 +1928,23 @@ fn rail_row(
 /// disabled when that press would write nothing.
 fn rail_row_button(
     shell: &Entity<Shell>,
+    seat: PanelSeat,
     rows: &[RailSettingRow],
     row: &RailSettingRow,
     index: usize,
     direction: settings::ReorderDirection,
 ) -> Button {
+    let rail = PageRail::of(seat);
     let (word, id) = match direction {
-        settings::ReorderDirection::Up => ("Up", "settings-rail-up"),
-        settings::ReorderDirection::Down => ("Down", "settings-rail-down"),
+        settings::ReorderDirection::Up => ("Up", rail.up),
+        settings::ReorderDirection::Down => ("Down", rail.down),
     };
     let hook = format!("{id}-{}", row.address);
     let address = row.address.clone();
     let target = shell.clone();
     small_button((id, index), word, move |_, cx| {
         target.update(cx, |shell, cx| {
-            shell.rail_section_move(&address, direction, cx);
+            shell.rail_section_move(seat, &address, direction, cx);
         });
     })
     .disabled(!rail_row_can_move(rows, &row.address, direction))

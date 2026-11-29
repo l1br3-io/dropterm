@@ -278,6 +278,10 @@ pub enum ConfigKey {
     /// page's second switch writes it, and the left rail stands or
     /// leaves on the next frame.
     LeftRailEnabled,
+    /// The left side panel's section list (left-rail spec): the Side
+    /// panel page's second list's rows write it, one whole list per
+    /// press.
+    LeftRailSections,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -626,6 +630,7 @@ impl ConfigKey {
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
             ConfigKey::LeftRailEnabled => "left_rail_enabled",
+            ConfigKey::LeftRailSections => "left_rail_sections",
         }
     }
 }
@@ -716,6 +721,9 @@ pub enum PlannedWrite {
     /// The left side panel's gate write (left-rail spec): the left
     /// rail stands or leaves on the next frame.
     LeftRailEnabled(bool),
+    /// The left side panel's section list write (left-rail spec): the
+    /// whole list, the ticked rows in page order.
+    LeftRailSections(Vec<String>),
 }
 
 impl PlannedWrite {
@@ -780,6 +788,7 @@ impl PlannedWrite {
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
             PlannedWrite::PanelRailSections(_) => ConfigKey::PanelRailSections,
             PlannedWrite::LeftRailEnabled(_) => ConfigKey::LeftRailEnabled,
+            PlannedWrite::LeftRailSections(_) => ConfigKey::LeftRailSections,
         }
     }
 
@@ -822,6 +831,10 @@ impl PlannedWrite {
             }
             PlannedWrite::LeftRailEnabled(value) => {
                 config.left_rail_enabled = *value;
+                true
+            }
+            PlannedWrite::LeftRailSections(value) => {
+                config.left_rail_sections = Some(value.clone());
                 true
             }
             _ => false,
@@ -932,6 +945,9 @@ impl PlannedWrite {
                 section.panel_rail_sections = Some(value.clone());
             }
             PlannedWrite::LeftRailEnabled(value) => section.left_rail_enabled = *value,
+            PlannedWrite::LeftRailSections(value) => {
+                section.left_rail_sections = Some(value.clone());
+            }
         }
         store::save_atomic(&path, &section)
     }
@@ -1178,11 +1194,12 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::RespectPanel
         // The side panel's keys (rail-settings spec): the rail stands
         // or leaves, or lays its sections in a new order, on the next
-        // frame. The left side panel's gate rides the same frame
+        // frame. The left side panel's keys ride the same frame
         // (left-rail spec).
         | ConfigKey::PanelRailEnabled
         | ConfigKey::PanelRailSections
         | ConfigKey::LeftRailEnabled
+        | ConfigKey::LeftRailSections
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -2760,6 +2777,7 @@ impl ConfigKey {
             ConfigKey::PanelRailEnabled => "Show the side panel",
             ConfigKey::PanelRailSections => "Side panel sections",
             ConfigKey::LeftRailEnabled => "Show the left side panel",
+            ConfigKey::LeftRailSections => "Left side panel sections",
         }
     }
 }
