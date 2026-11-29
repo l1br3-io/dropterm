@@ -27,6 +27,12 @@
 //! load error or a handler raise costs exactly one log line and never
 //! takes a sibling script or the host down with it.
 //!
+//! The clipboard watch (clipboard-signal spec) is no construction's:
+//! [`LuaHost::watch_clipboard`] installs it over a session factory,
+//! and it stays inert until the shell feeds it a permitted set. Its
+//! thread is the one beside the host's, and a change it reads enters
+//! as [`HostCommand::ClipboardChange`] through the handle's inlet.
+//!
 //! The lifecycle machine (task L2): every unit of Lua work runs under
 //! a soft bound and a hard cap, enforced by a debug hook that counts
 //! VM instructions. Past the soft bound a dispatch is stale — one log
@@ -64,7 +70,8 @@ use std::time::{Duration, Instant};
 use notify::Watcher as _;
 
 use crate::core::clipboard::{
-    CLIPBOARD_CAP, ClipboardOptions, ClipboardRefusal, ClipboardTransport, DataControl,
+    CLIPBOARD_CAP, ClipboardOptions, ClipboardRefusal, ClipboardTransport, ClipboardWatcher,
+    DataControl, SessionFactory, WatchOut,
 };
 use crate::core::context_menu::MenuSite;
 use crate::core::keybinds::{CommandRow, MAX_COMMAND_NAME_LEN, valid_command_name};
@@ -516,6 +523,10 @@ pub struct LuaHost {
     /// one state the UI thread and the host thread share beyond the
     /// two channels.
     panel_inputs: Arc<Mutex<InputSlots>>,
+    /// The clipboard watch's owner (clipboard-signal spec): `None`
+    /// until [`LuaHost::watch_clipboard`] arms it, so no construction
+    /// reaches the live session.
+    clipboard: Option<ClipboardWatcher>,
 }
 
 impl LuaHost {
@@ -532,6 +543,7 @@ impl LuaHost {
             commands: Mutex::new(commands),
             events,
             panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
+            clipboard: None,
         }
     }
 
@@ -603,6 +615,34 @@ impl LuaHost {
             view: view.to_owned(),
             chip: chip.to_owned(),
         });
+    }
+
+    /// Arm the clipboard watch (clipboard-signal spec): the owner is
+    /// built over `sessions`, a watch's lines print as the host's own
+    /// lines do, and a change the watch reads rides the handle's inlet
+    /// as [`HostCommand::ClipboardChange`], the host's first work item
+    /// when none came before. `run` passes
+    /// [`crate::core::clipboard::data_control_sessions`] and nothing
+    /// else may; a pin passes a fake.
+    pub fn watch_clipboard(&mut self, sessions: SessionFactory) {
+        let handle = self.handle();
+        self.clipboard = Some(ClipboardWatcher::new(
+            sessions,
+            Arc::new(move |out| match out {
+                WatchOut::Line(line) => println!("dropterm: plugins: {line}"),
+                WatchOut::Change(text) => handle.clipboard_change(text),
+            }),
+        ));
+    }
+
+    /// Feed the clipboard watch the permitted set (clipboard-signal
+    /// spec): the shell calls it after each of its scans, so the watch
+    /// stands while any scanned plugin declares `clipboard-watch`. A
+    /// no-op while unarmed.
+    pub fn clipboard_watch_permitted(&self, permitted: &BTreeSet<String>) {
+        if let Some(watch) = &self.clipboard {
+            watch.reconcile(permitted);
+        }
     }
 
     /// Deliver one command, spawning the host first if it has never
@@ -809,19 +849,28 @@ impl LuaHostHandle {
     /// channel's first command. The send is the work item; the caller
     /// never waits on an answer.
     pub fn emit(&self, event: &str, payload: serde_json::Value) {
+        self.send(HostCommand::Emit {
+            event: event.to_owned(),
+            payload,
+        });
+    }
+
+    /// Deliver one clipboard change (clipboard-signal spec): the
+    /// watch's change enters the inlet as every event does.
+    pub(crate) fn clipboard_change(&self, text: String) {
+        self.send(HostCommand::ClipboardChange { text });
+    }
+
+    /// The inlet's send, `emit`'s own: the command crosses, spawning
+    /// the host first when it is the channel's first.
+    fn send(&self, command: HostCommand) {
         spawn_from_gate(
             &self.dormant,
             &self.plugins_dir,
             &self.panel_inputs,
             self.embedded,
         );
-        let alive = self
-            .commands
-            .send(HostCommand::Emit {
-                event: event.to_owned(),
-                payload,
-            })
-            .is_ok();
+        let alive = self.commands.send(command).is_ok();
         if !alive {
             // The host thread is gone and the channel that would
             // carry the word died with it — the same one line
@@ -4157,6 +4206,8 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::{Duration, Instant};
+
+    use crate::core::clipboard::tests::{FakeStep, FakeWatch};
 
     use super::*;
 
@@ -12300,6 +12351,68 @@ end)
             prints(&lines),
             ["clip saw\t5".to_owned()],
             "the lazy load ran, and the change reached the permitted plugin: {lines:?}"
+        );
+    }
+
+    // --- the clipboard watch, end to end over a fake (clipboard-signal, CS3) ---
+
+    #[test]
+    fn a_clipboard_change_over_a_fake_watch_reaches_the_permitted_plugin() {
+        let dir = TempDir::new("clipboard-watch-change");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function(p) print('clip saw', #p.text) end)",
+        );
+        let fake = FakeWatch::new();
+        let mut host = LuaHost::new(&dir.0);
+        host.watch_clipboard(fake.sessions());
+        assert!(!host.spawned(), "arming spawns nothing");
+        host.clipboard_watch_permitted(&BTreeSet::from(["clip".to_owned()]));
+        // The change is the channel's first command.
+        fake.feed(FakeStep::Text(b"hello".to_vec()));
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("clip saw")),
+            LONG_WAIT,
+        );
+        assert!(
+            host.spawned(),
+            "the change as the first command spawned the host"
+        );
+        let mut lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        lines.extend(logs_until_quiet(&host));
+        assert!(
+            lines.iter().any(|line| line.contains("loaded clip")),
+            "the permitted plugin is loaded: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("loaded quiet")),
+            "the plain plugin is loaded too: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            ["clip saw\t5".to_owned()],
+            "the step's text reaches the permitted plugin's handler, once: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn an_unarmed_host_ignores_the_clipboard_permitted_set() {
+        let dir = TempDir::new("clipboard-watch-unarmed");
+        watcher_and_quiet(
+            &dir,
+            "d.on('clipboard-change', function(p) print('clip saw', #p.text) end)",
+        );
+        let host = LuaHost::new(&dir.0);
+        host.clipboard_watch_permitted(&BTreeSet::from(["clip".to_owned()]));
+        host.clipboard_watch_permitted(&BTreeSet::new());
+        assert!(!host.spawned(), "nothing starts and nothing spawns");
+        assert!(
+            matches!(
+                host.events.recv_timeout(Duration::from_millis(50)),
+                Err(RecvTimeoutError::Timeout)
+            ),
+            "and no event lands"
         );
     }
 }
