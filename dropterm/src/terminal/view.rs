@@ -34,6 +34,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use tokio::sync::mpsc;
 
+use dropterm::core::context_menu::{MenuSite, word_at};
 use dropterm::core::tabs::TabId;
 use dropterm::core::terminal::Terminal;
 use dropterm::core::terminal::TerminalOptions;
@@ -310,6 +311,39 @@ impl TerminalPane {
     /// engine lock, through this.
     pub(crate) fn visible_rows(&self) -> Vec<String> {
         self.terminal.lock().expect("engine lock").visible_rows()
+    }
+
+    /// What a context-menu open learns about the click
+    /// (context-menu-rows spec): the word under the cell the pointer
+    /// is on, the standing selection as Copy takes it, and the pane's
+    /// working directory — the site the shell freezes into each plugin
+    /// row's pick. `position` is the pointer's window point.
+    pub(crate) fn menu_site(&self, position: gpui::Point<Pixels>) -> MenuSite {
+        let position = self.pane_local(position);
+        let terminal = self.terminal.lock().expect("engine lock");
+        let size = terminal.size();
+        let (col, row) = selection::cell_at(
+            position.x.as_f32(),
+            position.y.as_f32(),
+            size.cell_width,
+            size.cell_height,
+        );
+        // The rows lock the term themselves, so they are read first and
+        // the selection in a block of its own: no term guard is ever
+        // held across the other read's lock, which would hang the pane
+        // on its first right-click.
+        let word = word_at(&terminal.visible_rows(), col, row);
+        let selection = {
+            let term = terminal.term.lock();
+            term.selection_to_string()
+        };
+        MenuSite {
+            selection,
+            word,
+            cwd: terminal
+                .working_directory()
+                .map(|path| path.to_string_lossy().into_owned()),
+        }
     }
 
     /// Whether the tab's foreground child is running (the engine's
