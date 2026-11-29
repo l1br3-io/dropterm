@@ -69,10 +69,10 @@ use crate::core::plugins_manifest::{
     Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin, StoreValues,
 };
 use crate::core::plugins_manifest::{STATE_FILE_NAME, StateValues, read_state};
-use crate::core::slots::{self, SlotContent};
+use crate::core::slots;
 use crate::core::status::{
     ItemMissing, ItemStanding, ProgressItem, ProgressOpen, ProgressOptions, ProgressSeat,
-    ScriptSide, SegmentAnswer, StatusInputs,
+    StatusInputs,
 };
 use crate::core::tabs::{TabTitleAsk, TabTitleValue};
 use mlua::{
@@ -130,20 +130,6 @@ pub enum HostCommand {
     /// the registry-table design a re-run file could not un-register
     /// its old handlers, so there is no sound smaller unit.
     Reload,
-    /// Re-evaluate every registered script segment against the
-    /// current band inputs (status-segments spec). One dispatch
-    /// covers all segments — one interpreter trip, the soft/hard
-    /// bounds over the whole trip — and the reply lands as
-    /// [`HostEvent::SegmentValues`] matched by token: stale until
-    /// then, and the band keeps each segment's prior text (the
-    /// runtime contract, never block).
-    QuerySegments {
-        /// The drain-side match key; the reply carries it back.
-        token: u64,
-        /// The [`StatusInputs`] mirror ([`status_ctx`]) — the ctx
-        /// table every handler receives.
-        ctx: serde_json::Value,
-    },
     /// Ask the tab-title provider for every entry, one interpreter
     /// trip (tab-titles spec). The reply lands as
     /// [`HostEvent::TabTitles`] matched by token; a tab the provider
@@ -281,30 +267,10 @@ pub enum HostEvent {
     /// One `dropterm:` evidence line: host up, each script loaded,
     /// each error with its file, each script's forwarded `print`.
     Log(String),
-    /// Every registered segment's answers to one
-    /// [`HostCommand::QuerySegments`], matched by token, in
-    /// registration order. A raising or unusable answer omits its id
-    /// — the asking surface keeps that segment's prior value; a nil
-    /// answer is carried as [`SegmentAnswer::Hidden`], a fresh
-    /// decision to render nothing. `stale` marks a trip that
-    /// outlived the soft bound: the drain drops the whole reply
-    /// (stale-degrade, never block).
-    SegmentValues {
-        token: u64,
-        stale: bool,
-        values: Vec<SegmentAnswer>,
-    },
     /// A script pulled its own refresh: [`STATUS_REFRESH_EVENT`],
-    /// translated — never dispatched — into this outbound request
-    /// the tick drains into a requery.
+    /// translated, never dispatched, into this outbound request. The
+    /// tick drains it into the rail's re-ask (panel-slot).
     SegmentsDirty,
-    /// The live script-segment id set, in registration order, at
-    /// every load/reload (empty included — a reload into an empty
-    /// dir clears the asking surface's registry with it). The
-    /// out-arm shape the later script surfaces reuse: one report at
-    /// every registry change, tab-titles and script-commands
-    /// extending the same arm.
-    RegistrySync { segments: Vec<String> },
     /// Every due tab's answers to one [`HostCommand::QueryTabTitles`],
     /// matched by token (tab-titles spec): `Some` is the provider's
     /// title — the empty string honored verbatim, spec OQ-1's pin —
@@ -318,14 +284,14 @@ pub enum HostEvent {
         values: Vec<TabTitleValue>,
     },
     /// The tab-title provider seat's truth at every load/reload
-    /// (tab-titles spec) — [`RegistrySync`]'s shape instantiated for
-    /// one provider: `true` when a `dropterm.tab_title` handler
+    /// (tab-titles spec), one report at every registry change:
+    /// `true` when a `dropterm.tab_title` handler
     /// stands, `false` after a reload into none (the asking side
     /// keeps its prior titles across the gap and stops asking).
     TabTitleProvider { present: bool },
     /// The live script-command set, in registration order, at every
-    /// load/reload (script-commands spec) — [`RegistrySync`]'s shape
-    /// for the keybind editor's runtime rows: name + description
+    /// load/reload (script-commands spec), one report at every
+    /// registry change, for the keybind editor's runtime rows: name + description
     /// (the handlers stay host-side; the shell never calls them
     /// itself). Empty included — a reload into no commands clears the
     /// row set with it, while any persisted `script/<name>` bindings
@@ -333,8 +299,7 @@ pub enum HostEvent {
     CommandsSync { commands: Vec<CommandRow> },
     /// One `dropterm.styles(rules)` call (style-engine SE3): the
     /// caller's whole runtime sheet, parsed host-side by the shared
-    /// validator — the shell replaces that plugin's sheet (the
-    /// `status_segment` replacement-seat discipline).
+    /// validator: one report replaces that plugin's sheet whole.
     StylesSync {
         plugin: String,
         rules: Vec<crate::core::style_engine::Rule>,
@@ -356,8 +321,8 @@ pub enum HostEvent {
         /// The exact bytes the script asked for, verbatim.
         text: String,
     },
-    /// The live panel-view set (panel-slot spec) — [`RegistrySync`]'s
-    /// shape for the rail's titled sections: one row per registered
+    /// The live panel-view set (panel-slot spec), one report at every
+    /// registry change, for the rail's titled sections: one row per registered
     /// view, id + title, in registration order; empty after a reload
     /// into an empty dir (the rail clears with it).
     PanelViewsSync { views: Vec<PanelViewRow> },
@@ -1119,12 +1084,11 @@ fn host_thread(
                 ),
             );
         }
-        // The one load path: the same ten arguments every arm passes,
+        // The one load path: the same arguments every arm passes,
         // a local closure over the generation's registry tables.
         let load = |state: &mut ActivationState| {
             load_scripts(
                 &generation.lua,
-                &generation.segments,
                 &generation.tab_title,
                 &generation.commands,
                 &generation.panel_views,
@@ -1226,19 +1190,6 @@ fn host_thread(
                             format!("payload for '{event}' would not convert: {err}"),
                         ),
                     }
-                    if frame.hard_tripped.get() {
-                        break;
-                    }
-                }
-                HostCommand::QuerySegments { token, ctx } => {
-                    if !scanned {
-                        load(&mut state);
-                        scanned = true;
-                        if frame.hard_tripped.get() {
-                            break;
-                        }
-                    }
-                    query_segments(&generation, token, &ctx, events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1486,8 +1437,7 @@ fn host_thread(
                                 break;
                             }
                             Ok(
-                                query @ (HostCommand::QuerySegments { .. }
-                                | HostCommand::QueryTabTitles { .. }
+                                query @ (HostCommand::QueryTabTitles { .. }
                                 | HostCommand::PanelAsk { .. }),
                             ) => {
                                 held = Some(query);
@@ -1639,7 +1589,6 @@ impl Drop for PluginStamp<'_> {
 
 /// One interpreter generation: the `Lua` instance plus its port's
 /// registries — the event-bus table behind `dropterm.on`/`emit`, the
-/// segment registry behind `dropterm.status_segment`, the
 /// tab-title provider seat behind `dropterm.tab_title`, and the
 /// command registry behind `dropterm.command` — plus the owner stamp
 /// the loader sets around each script's exec (every registration
@@ -1651,7 +1600,6 @@ impl Drop for PluginStamp<'_> {
 struct Generation {
     lua: Lua,
     registry: Table,
-    segments: Table,
     tab_title: Table,
     commands: Table,
     panel_views: Table,
@@ -1685,7 +1633,7 @@ impl Generation {
         // One progress seat per generation (progress-slot spec): a
         // chip never outlives the interpreter that opened it.
         let progress: SharedProgress = Rc::new(RefCell::new(ProgressSeat::default()));
-        let (registry, segments, tab_title, commands, panel_views) = match install_port(
+        let (registry, tab_title, commands, panel_views) = match install_port(
             &lua,
             events,
             frame,
@@ -1714,7 +1662,6 @@ impl Generation {
         Some(Generation {
             lua,
             registry,
-            segments,
             tab_title,
             commands,
             panel_views,
@@ -1780,9 +1727,8 @@ fn install_bounds(
 
 /// Install the `dropterm` port into the interpreter: the registry
 /// table behind `dropterm.on`/`dropterm.emit` (`WezTerm`'s
-/// registry-table design), the segment registry behind
-/// `dropterm.status_segment` (status-segments spec), the tab-title
-/// provider seat behind `dropterm.tab_title` (tab-titles spec), the
+/// registry-table design), the tab-title provider seat behind
+/// `dropterm.tab_title` (tab-titles spec), the
 /// command registry behind `dropterm.command` (script-commands
 /// spec), the module served to `require('dropterm')` through
 /// `package.loaded` (the stdlib's own module cache — no require-path
@@ -1807,7 +1753,7 @@ fn install_port(
     manifests: &SharedManifests,
     state: &SharedState,
     progress: &SharedProgress,
-) -> mlua::Result<(Table, Table, Table, Table, Table)> {
+) -> mlua::Result<(Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
 
     let on_table = registry.clone();
@@ -1858,28 +1804,28 @@ fn install_port(
         Ok(())
     })?;
 
-    // The segment registry: an array of `{name, handler}` entries —
-    // an array, because registration order is render order and a
-    // keyed table would lose it. A repeated name replaces its slot's
-    // handler in place: one live id, one answer, the first position
-    // kept.
-    let segment_table = lua.create_table()?;
-    let segments_for_register = segment_table.clone();
-    let segment_owner = Rc::clone(current_plugin);
-    let status_segment = lua.create_function(move |lua, (name, handler): (String, Function)| {
-        for slot in 1..=segments_for_register.raw_len() {
-            let entry: Table = segments_for_register.get(slot)?;
-            if entry.get::<String>("name")? == name {
-                entry.set("handler", handler)?;
-                entry.set("owner", segment_owner.borrow().clone())?;
-                return Ok(());
-            }
-        }
-        let entry = lua.create_table()?;
-        entry.set("name", name)?;
-        entry.set("handler", handler)?;
-        entry.set("owner", segment_owner.borrow().clone())?;
-        segments_for_register.set(segments_for_register.raw_len() + 1, entry)?;
+    // `dropterm.status_segment` is retired (panel-bands spec, success
+    // criterion 8). The name stays on the port, so a plugin that still
+    // calls it costs one line and goes on loading. The line names the
+    // retirement and where a status chip lives. Nothing is read
+    // from the arguments beyond a name for the line, so no call can
+    // raise and none takes a seat.
+    let retired_events = events.clone();
+    let status_segment = lua.create_function(move |_, args: mlua::MultiValue| {
+        let name = args
+            .front()
+            .and_then(|arg| {
+                arg.as_string()
+                    .map(|name| String::from_utf8_lossy(&name.as_bytes()).into_owned())
+            })
+            .unwrap_or_else(|| "no name".to_owned());
+        log(
+            &retired_events,
+            format!(
+                "`dropterm.status_segment` is retired: '{name}' takes no seat; a status chip is a panel view with `container = '{}'`",
+                crate::core::plugins_manifest::CHIPS_BAND_ID
+            ),
+        );
         Ok(())
     })?;
 
@@ -2113,8 +2059,7 @@ fn install_port(
     )?;
 
     // The runtime style sheet (style-engine SE3): one call replaces
-    // the caller's whole sheet — the status_segment replacement-seat
-    // discipline. Each rule object parses by the engine's shared
+    // the caller's whole sheet. Each rule object parses by the engine's shared
     // rule parse; the sheet flows shell-ward as one StylesSync
     // report. A raise inside the table's construction follows the
     // standing handler error path (the argument conversion).
@@ -2406,13 +2351,7 @@ fn install_port(
     loaded.set("dropterm", module)?;
 
     install_print(lua, events)?;
-    Ok((
-        registry,
-        segment_table,
-        tab_title_seat,
-        command_table,
-        panel_views,
-    ))
+    Ok((registry, tab_title_seat, command_table, panel_views))
 }
 
 /// Install the `dropterm.progress` table (progress-slot spec): three
@@ -2978,11 +2917,11 @@ fn cut_line(text: &str) -> (&str, bool) {
 /// its siblings. Each script's load runs under the hard cap (never the
 /// soft bound — a load has no result to go stale); a tripped cap
 /// aborts the remaining files, which load with the recreated
-/// interpreter's deferred reload. Every completed pass — a reload into
-/// an empty dir included — ends with the registry-sync report
-/// (status-segments spec): the live id set is the asking surface's
-/// source of truth, and the tab-title seat's and command registry's
-/// own reports ride beside it (their specs). The binary's embedded
+/// interpreter's deferred reload. Every completed pass, a reload into
+/// an empty dir included, ends with the registries' reports, each
+/// its asking surface's source of truth: the tab-title seat's, the
+/// command registry's, and the panel registry's (their specs). The
+/// binary's embedded
 /// plugins (panel-bands spec) load through this same path, first: the
 /// merge puts each in front of the dir's scan, and its script is the
 /// binary's own text where a dir plugin's is its file. Nothing is
@@ -2993,7 +2932,6 @@ fn cut_line(text: &str) -> (&str, bool) {
 )]
 fn load_scripts(
     lua: &Lua,
-    segments: &Table,
     tab_title: &Table,
     commands: &Table,
     panel_views: &Table,
@@ -3070,7 +3008,6 @@ fn load_scripts(
             }
         }
     }
-    sync_registry(segments, events);
     sync_tab_title_provider(tab_title, events);
     sync_commands(commands, events);
     sync_panel_views(panel_views, events);
@@ -3099,27 +3036,6 @@ fn sync_panel_views(views: &Table, events: &Sender<HostEvent>) {
         }
     }
     let _ = events.send(HostEvent::PanelViewsSync { views: rows });
-}
-
-/// Report the live segment registry — the id set in registration
-/// order — at every load/reload (status-segments spec): the asking
-/// surface's source of truth for what renders, empty after a reload
-/// into an empty dir (the stale slots clear with it).
-fn sync_registry(segments: &Table, events: &Sender<HostEvent>) {
-    let mut ids = Vec::new();
-    for slot in 1..=segments.raw_len() {
-        match segments
-            .get::<Table>(slot)
-            .and_then(|entry| entry.get::<String>("name"))
-        {
-            Ok(name) => ids.push(name),
-            Err(err) => log(
-                events,
-                format!("the segment registry would not read: {err}"),
-            ),
-        }
-    }
-    let _ = events.send(HostEvent::RegistrySync { segments: ids });
 }
 
 /// Read the tab-title provider off the seat — `None` when no
@@ -3428,164 +3344,10 @@ fn run_command(
     );
 }
 
-/// Evaluate every registered segment handler once (status-segments
-/// spec): one interpreter trip under one frame — the soft/hard bounds
-/// cover the trip whole — with the answers in registration order. A
-/// handler that raises, or answers without a usable shape, costs one
-/// line and omits its id: the asking surface keeps that segment's
-/// prior value. Past the soft bound the reply is flagged stale — the
-/// drain drops it whole; a hard-cap abort sends no reply at all.
-fn query_segments(
-    generation: &Generation,
-    token: u64,
-    ctx: &serde_json::Value,
-    events: &Sender<HostEvent>,
-    frame: &Rc<TimeoutFrame>,
-) {
-    frame.begin(true, format_args!("the segment query"));
-    let mut values = Vec::new();
-    for slot in 1..=generation.segments.raw_len() {
-        let Ok(entry) = generation.segments.get::<Table>(slot) else {
-            continue;
-        };
-        let Ok(name) = entry.get::<String>("name") else {
-            continue;
-        };
-        let Ok(handler) = entry.get::<Function>("handler") else {
-            continue;
-        };
-        // The shell's status ctx carries the carry: the owning
-        // plugin's settings merge in under the `settings` key, per
-        // segment — two plugins' segments resolve differently in one
-        // trip (plugin-manifest PM4).
-        let owner = entry.get::<Option<String>>("owner").ok().flatten();
-        let mut ctx_json = ctx.clone();
-        if let Some(object) = ctx_json.as_object_mut() {
-            object.insert(
-                "settings".to_owned(),
-                settings_object(
-                    owner.as_deref(),
-                    &generation.settings,
-                    &generation.manifests,
-                    events,
-                ),
-            );
-        }
-        let ctx = match generation.lua.to_value(&ctx_json) {
-            Ok(value) => value,
-            Err(err) => {
-                // Unreachable for JSON payloads; honest if it ever
-                // fires: the segment omits, its prior value keeps.
-                log(events, format!("the segment ctx would not convert: {err}"));
-                continue;
-            }
-        };
-        let _stamp = frame.stamp_plugin(owner);
-        let answer = match handler.call::<Option<Table>>(ctx) {
-            Ok(answer) => answer,
-            Err(err) => {
-                if frame.hard_tripped.get() {
-                    // The hook logged the reload line; the abort
-                    // unwinds — no reply, the slots keep their priors.
-                    return;
-                }
-                log(events, format!("segment '{name}' raised: {err}"));
-                continue;
-            }
-        };
-        let Some(answer) = answer else {
-            values.push(SegmentAnswer::Hidden { id: name });
-            continue;
-        };
-        // The removed styling keys' one-line-each record (SE2): the
-        // pull's own reply cadence, the standing per-reply shape.
-        let mut drops = Vec::new();
-        match read_answer(&generation.lua, &answer, &name, &mut drops) {
-            Ok(value) => {
-                for line in &drops {
-                    log(events, line.clone());
-                }
-                values.push(value);
-            }
-            Err(err) => {
-                log(
-                    events,
-                    format!("segment '{name}' answered without a usable value: {err}"),
-                );
-            }
-        }
-    }
-    let stale = frame.started.get().elapsed() >= SOFT_BOUND;
-    let _ = events.send(HostEvent::SegmentValues {
-        token,
-        stale,
-        values,
-    });
-}
-
-/// Read one handler's answer table. Two shapes (slot-contract spec):
-/// a `spans`-keyed table is the styled answer — the content parses
-/// through the contract's closed keyset (`parse_content`), validated
-/// before it crosses, and the port's own `side` word lifts off first;
-/// a styled answer may omit it, taking the unanswered slot's own
-/// `Left` fallback (the spec's example carries no side). A plain
-/// `{ text = …, side = "left" | "right" }` parses exactly as today —
-/// both fields required, the side's words the only two accepted,
-/// extra keys ignored. Anything else is an error the caller logs
-/// once: one line, the answer dropped, the prior text standing.
-fn read_answer(
-    lua: &Lua,
-    answer: &Table,
-    name: &str,
-    drops: &mut Vec<String>,
-) -> mlua::Result<SegmentAnswer> {
-    if answer.contains_key("spans")? {
-        let side = match answer.get::<Option<String>>("side")? {
-            Some(side) => script_side(&side)?,
-            None => ScriptSide::Left,
-        };
-        // The whole table crosses via mlua's serde path; the port's
-        // own `side` word lifts before the content parse so the
-        // contract's keyset sees only its own words.
-        let mut payload: serde_json::Value =
-            lua.from_value(mlua::Value::Table(answer.to_owned()))?;
-        if let Some(map) = payload.as_object_mut() {
-            map.remove("side");
-        }
-        let content = slots::parse_content(&payload, drops)
-            .map_err(|err| mlua::Error::RuntimeError(err.to_string()))?;
-        return Ok(SegmentAnswer::Shown {
-            id: name.to_owned(),
-            side,
-            content,
-        });
-    }
-    let text: String = answer.get("text")?;
-    let side: String = answer.get("side")?;
-    let side = script_side(&side)?;
-    Ok(SegmentAnswer::Shown {
-        id: name.to_owned(),
-        side,
-        content: SlotContent::Text(text),
-    })
-}
-
-/// The answer's side word, the only two accepted — one rule for both
-/// answer shapes, today's exact message.
-fn script_side(word: &str) -> mlua::Result<ScriptSide> {
-    match word {
-        "left" => Ok(ScriptSide::Left),
-        "right" => Ok(ScriptSide::Right),
-        other => Err(mlua::Error::RuntimeError(format!(
-            "the side '{other}' is neither left nor right"
-        ))),
-    }
-}
-
-/// Build the segment query's ctx payload: the [`StatusInputs`]
-/// mirror (status-segments spec assumption 1) — every band input the
-/// tick already gathers, and nothing more (no engine read rides a
-/// query). Absent inputs are absent keys; durations cross as seconds
+/// Build a panel ask's ctx payload: the [`StatusInputs`] mirror, every
+/// band input the tick already gathers, and nothing more (no engine
+/// read rides the ask). Absent inputs are absent keys; durations cross
+/// as seconds
 /// (Lua numbers); the engine's standing reports carry their
 /// protocol's own words. The scheme's red pair does not cross: v1
 /// segments are plain text (assumption 2) — render tokens stay
@@ -4355,219 +4117,170 @@ mod tests {
         );
     }
 
-    // --- script segments (status-segments spec, task SG1) ---
+    // --- the retired `status_segment` port, and the reserved emit (panel-bands) ---
 
-    /// One query's ctx, the shape the shell assembles from the tick's
-    /// `StatusInputs` — the minimal fixture the echoing handler reads.
-    fn segment_ctx() -> serde_json::Value {
-        serde_json::json!({ "cwd": "/home/u/src" })
-    }
-
-    /// Send one segment query under `token`.
-    fn query(host: &LuaHost, token: u64) {
-        host.send(HostCommand::QuerySegments {
-            token,
-            ctx: segment_ctx(),
-        });
-    }
-
+    /// `dropterm.status_segment` is retired (panel-bands spec, success
+    /// criterion 8): a call costs one line naming the retirement and
+    /// takes no seat, whatever it is handed, and the script goes on
+    /// loading, its later registrations standing.
     #[test]
-    fn status_segment_registration_syncs_and_answers_a_query() {
-        let dir = TempDir::new("segments");
+    fn a_retired_status_segment_call_costs_one_line_and_raises_nothing() {
+        let dir = TempDir::new("retired-segment");
         script(
             &dir,
-            "segs.lua",
+            "old.lua",
             &format!(
                 "{PORT}\n\
-                 d.status_segment('net', function(ctx)\n\
-                   return {{ text = 'cwd is ' .. tostring(ctx.cwd), side = 'right' }}\n\
-                 end)\n\
-                 d.status_segment('git', function()\n\
-                   return {{ text = 'branch ok', side = 'left' }}\n\
+                 d.status_segment('net', function() return {{ text = 'x', side = 'right' }} end)\n\
+                 d.status_segment('odd', 'not a function')\n\
+                 d.status_segment()\n\
+                 print('after the calls')\n\
+                 d.panel_view('v', {{ container = 'right-rail', title = 'V' }}, function()\n\
+                   return {{ rows = {{ {{ text = 'stands' }} }} }}\n\
                  end)"
             ),
         );
         let host = LuaHost::new(&dir.0);
-        query(&host, 7);
-        let events = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 7, .. }),
-            LONG_WAIT,
-        );
-        // The load reports the live registry, in registration order.
-        assert!(
-            events.iter().any(|event| matches!(
-                event,
-                HostEvent::RegistrySync { segments }
-                    if segments == &["net".to_owned(), "git".to_owned()]
-            )),
-            "the load must report the live segment ids in order: {events:?}"
-        );
-        // The reply carries every segment's answer, in registration
-        // order, matched by token — and the ctx table crossed: the
-        // echoing handler answered with the queried cwd.
-        let reply = events
+        emit(&host, "wake");
+        let all = events_until_quiet(&host);
+        let lines: Vec<&str> = bare_lines(all.iter().filter_map(|event| match event {
+            HostEvent::Log(line) => Some(line),
+            _ => None,
+        }));
+        let calls: Vec<&str> = lines
             .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 7,
-                    stale,
-                    values,
-                } => Some((*stale, values.clone())),
-                _ => None,
-            })
-            .expect("the reply lands");
-        assert!(!reply.0, "a swift query replies fresh: {events:?}");
+            .copied()
+            .filter(|line| line.contains("status_segment"))
+            .collect();
         assert_eq!(
-            reply.1,
-            vec![
-                SegmentAnswer::Shown {
-                    id: "net".to_owned(),
-                    side: ScriptSide::Right,
-                    content: SlotContent::Text("cwd is /home/u/src".to_owned()),
-                },
-                SegmentAnswer::Shown {
-                    id: "git".to_owned(),
-                    side: ScriptSide::Left,
-                    content: SlotContent::Text("branch ok".to_owned()),
-                },
-            ],
-            "the answers land in registration order: {events:?}"
+            calls.len(),
+            3,
+            "one line per call, whatever it was handed: {lines:?}"
+        );
+        assert!(
+            calls.iter().all(|line| line.contains("retired")),
+            "each line names the retirement: {calls:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("after the calls")),
+            "nothing raised: the script printed after its calls: {lines:?}"
+        );
+        assert!(
+            all.iter().any(|event| matches!(
+                event,
+                HostEvent::PanelViewsSync { views } if views.len() == 1 && views[0].id == "v"
+            )),
+            "the view took its seat and the calls took none: {all:?}"
         );
     }
 
+    /// A nil answer is carried as the hide-this-round decision. A
+    /// raising handler is omitted from the reply, and a raising trip
+    /// costs one line (the panel ask's own rule). An unusable answer is
+    /// omitted and costs one line by name. The host answers again.
     #[test]
-    fn a_nil_answer_hides_a_raise_omits_and_a_bad_side_costs_one_line() {
+    fn a_nil_answer_is_carried_a_raise_omits_and_each_failure_costs_one_line() {
         let dir = TempDir::new("answers");
         script(
             &dir,
             "answers.lua",
             &format!(
                 "{PORT}\n\
-                 d.status_segment('good', function()\n\
-                   return {{ text = 'fine', side = 'right' }}\n\
+                 d.panel_view('good', {{ container = 'right-rail', title = 'G' }}, function()\n\
+                   return {{ rows = {{ {{ text = 'fine' }} }} }}\n\
                  end)\n\
-                 d.status_segment('mute', function() return nil end)\n\
-                 d.status_segment('boom', function() error('kaboom') end)\n\
-                 d.status_segment('odd', function()\n\
-                   return {{ text = 'x', side = 'up' }}\n\
+                 d.panel_view('mute', {{ container = 'right-rail', title = 'M' }}, function() return nil end)\n\
+                 d.panel_view('boom', {{ container = 'right-rail', title = 'B' }}, function() error('kaboom') end)\n\
+                 d.panel_view('odd', {{ container = 'right-rail', title = 'O' }}, function()\n\
+                   return {{ rows = {{ {{ bogus = 1 }} }} }}\n\
                  end)"
             ),
         );
         let host = LuaHost::new(&dir.0);
-        query(&host, 1);
-        let events = events_until(
+        let events = ask(
             &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 1, .. }),
-            LONG_WAIT,
+            1,
+            &["good", "mute", "boom", "odd"],
+            serde_json::Value::Null,
         );
-        let values = events
+        let Some(HostEvent::PanelAnswer {
+            token: 1, values, ..
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}");
+        };
+        let carried: Vec<(&str, bool)> = values
             .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 1,
-                    stale: _,
-                    values,
-                } => Some(values.clone()),
-                _ => None,
-            })
-            .expect("the reply lands");
-        assert_eq!(
-            values,
-            vec![
-                SegmentAnswer::Shown {
-                    id: "good".to_owned(),
-                    side: ScriptSide::Right,
-                    content: SlotContent::Text("fine".to_owned()),
-                },
-                SegmentAnswer::Hidden {
-                    id: "mute".to_owned()
-                },
-            ],
-            "a nil answer is carried (a fresh hide); a raise or an unusable side omits the id: {events:?}"
-        );
-        // One line per failure, by name — and the host answers again.
-        let lines: Vec<String> = events
-            .iter()
-            .filter_map(|event| match event {
-                HostEvent::Log(line) => Some(line.clone()),
-                _ => None,
-            })
+            .map(|row| (row.id.as_str(), row.content.is_some()))
             .collect();
         assert_eq!(
-            lines.iter().filter(|line| line.contains("boom")).count(),
+            carried,
+            [("good", true), ("mute", false)],
+            "a nil answer is carried (a fresh hide); a raise or an unusable answer omits the view: {events:?}"
+        );
+        let lines = log_lines(&events);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("a panel view raised"))
+                .count(),
             1,
-            "the raising handler costs exactly one line: {lines:?}"
+            "the raising trip costs exactly one line: {lines:?}"
         );
         assert_eq!(
             lines.iter().filter(|line| line.contains("odd")).count(),
             1,
-            "the unusable side costs exactly one line: {lines:?}"
+            "the unusable answer costs exactly one line, by name: {lines:?}"
         );
-        query(&host, 2);
-        let second = events_until(
+        let second = ask(
             &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 2, .. }),
-            LONG_WAIT,
+            2,
+            &["good", "mute", "boom", "odd"],
+            serde_json::Value::Null,
         );
         assert!(
             second.iter().any(|event| matches!(
                 event,
-                HostEvent::SegmentValues { values, .. }
-                    if values.iter().any(|answer| matches!(
-                        answer,
-                        SegmentAnswer::Shown { id, content, .. }
-                            if id == "good" && content == &SlotContent::Text("fine".to_owned())
-                    ))
+                HostEvent::PanelAnswer { token: 2, values, .. }
+                    if values.iter().any(|row| row.id == "good" && row.content.is_some())
             )),
             "the host still answers after the failures: {second:?}"
         );
     }
 
+    /// The panel registry's sync reports again after a reload: the
+    /// new set alone, never a doubled registration, and the reloaded
+    /// registry answers with the new view alone.
     #[test]
-    fn the_registry_sync_rereports_after_a_reload() {
+    fn the_panel_registry_sync_rereports_after_a_reload() {
         let dir = TempDir::new("resync");
-        script(
-            &dir,
-            "seg.lua",
-            &format!(
+        let view = |id: &str, text: &str| {
+            format!(
                 "{PORT}\n\
-                 d.status_segment('net', function()\n\
-                   return {{ text = 'v1', side = 'right' }}\n\
+                 d.panel_view('{id}', {{ container = 'right-rail', title = '{text}' }}, function()\n\
+                   return {{ rows = {{ {{ text = '{text}' }} }} }}\n\
                  end)"
-            ),
-        );
+            )
+        };
+        script(&dir, "views.lua", &view("net", "v1"));
         let host = LuaHost::new(&dir.0);
-        query(&host, 1);
-        let first = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 1, .. }),
-            LONG_WAIT,
-        );
+        emit(&host, "wake");
+        let first = events_until_quiet(&host);
         assert!(
             first.iter().any(|event| matches!(
                 event,
-                HostEvent::RegistrySync { segments } if segments == &["net".to_owned()]
+                HostEvent::PanelViewsSync { views } if views.len() == 1 && views[0].id == "net"
             )),
-            "the first load reports ['net']: {first:?}"
+            "the first load reports the one view: {first:?}"
         );
-        script(
-            &dir,
-            "seg.lua",
-            &format!(
-                "{PORT}\n\
-                 d.status_segment('git', function()\n\
-                   return {{ text = 'v2', side = 'left' }}\n\
-                 end)"
-            ),
-        );
+        script(&dir, "views.lua", &view("git", "v2"));
         host.send(HostCommand::Reload);
         let reloaded = events_until(
             &host,
             |event| {
                 matches!(
                     event,
-                    HostEvent::RegistrySync { segments } if segments == &["git".to_owned()]
+                    HostEvent::PanelViewsSync { views } if views.len() == 1 && views[0].id == "git"
                 )
             },
             LONG_WAIT,
@@ -4575,40 +4288,24 @@ mod tests {
         assert!(
             reloaded
                 .iter()
-                .filter(|event| matches!(event, HostEvent::RegistrySync { .. }))
+                .filter(|event| matches!(event, HostEvent::PanelViewsSync { .. }))
                 .all(|event| matches!(
                     event,
-                    HostEvent::RegistrySync { segments } if segments == &["git".to_owned()]
+                    HostEvent::PanelViewsSync { views } if views.len() == 1 && views[0].id == "git"
                 )),
             "no sync ever reports a doubled registration: {reloaded:?}"
         );
-        // The reloaded registry answers with the new segment alone.
-        query(&host, 2);
-        let second = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 2, .. }),
-            LONG_WAIT,
-        );
-        let values = second
-            .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 2, values, ..
-                } => Some(values.clone()),
-                _ => None,
-            })
-            .expect("the reloaded host answers");
         assert_eq!(
-            values.as_slice(),
-            &[SegmentAnswer::Shown {
-                id: "git".to_owned(),
-                side: ScriptSide::Left,
-                content: SlotContent::Text("v2".to_owned()),
-            }],
-            "only the new registration answers, exactly once: {second:?}"
+            asked_texts(&host, 2, &["net", "git"], serde_json::Value::Null),
+            [("git".to_owned(), "v2".to_owned())],
+            "only the new registration answers, exactly once"
         );
     }
 
+    /// The reserved emit is the rail's own refresh pull (panel-bands:
+    /// its segment half is gone): a scripted `emit('status-refresh')`
+    /// never dispatches and lands as exactly one dirty request, beside
+    /// an ordinary emit.
     #[test]
     fn a_scripted_status_refresh_emit_lands_as_a_segments_dirty_request() {
         let dir = TempDir::new("dirty");
@@ -4617,9 +4314,6 @@ mod tests {
             "pull.lua",
             &format!(
                 "{PORT}\n\
-                 d.status_segment('net', function()\n\
-                   return {{ text = 'x', side = 'right' }}\n\
-                 end)\n\
                  d.emit('status-refresh', {{}})\n\
                  d.emit('unrelated', {{}})"
             ),
@@ -4640,162 +4334,53 @@ mod tests {
         );
     }
 
+    /// An ask past the soft bound replies stale, matched by token. The
+    /// reply still carries its values (the drain side decides to drop
+    /// them), and the trip costs exactly one line.
     #[test]
-    fn a_query_past_the_soft_bound_replies_stale() {
-        let dir = TempDir::new("stale-query");
+    fn an_ask_past_the_soft_bound_replies_stale() {
+        let dir = TempDir::new("stale-ask");
         // The slow handler sleeps wall-clock time (os.clock spins
-        // count the whole process's CPU — under the parallel suite
-        // other threads would advance that clock and the trip would
-        // flake short), then spins a few instructions so the debug
-        // hook gets its look past the bound.
+        // count the whole process's CPU, which other threads of the
+        // parallel suite advance), then spins a few instructions so
+        // the debug hook gets its look past the bound.
         script(
             &dir,
             "slow.lua",
             &format!(
                 "{PORT}\n\
-                 d.status_segment('slow', function()\n\
+                 d.panel_view('slow', {{ container = 'right-rail', title = 'S' }}, function()\n\
                    io.popen('sleep 0.2'):close()\n\
                    local i = 0\n\
                    while i < 200000 do i = i + 1 end\n\
-                   return {{ text = 'late', side = 'right' }}\n\
+                   return {{ rows = {{ {{ text = 'late' }} }} }}\n\
                  end)"
             ),
         );
         let host = LuaHost::new(&dir.0);
-        query(&host, 1);
-        let events = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 1, .. }),
-            LONG_WAIT,
-        );
-        let reply = events
-            .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 1,
-                    stale,
-                    values,
-                } => Some((stale, values)),
-                _ => None,
-            })
-            .expect("the stale reply still lands");
+        let events = ask(&host, 1, &["slow"], serde_json::Value::Null);
+        let Some(HostEvent::PanelAnswer {
+            token: 1, stale, ..
+        }) = events.last()
+        else {
+            panic!("the stale reply still lands: {events:?}");
+        };
         assert!(
-            *reply.0,
+            *stale,
             "a trip past the soft bound replies stale: {events:?}"
         );
-        assert!(
-            reply.1.iter().any(|answer| matches!(
-                answer,
-                SegmentAnswer::Shown { id, content, .. }
-                    if id == "slow" && content == &SlotContent::Text("late".to_owned())
-            )),
-            "the stale reply carries its values; the drain side decides to drop them: {events:?}"
-        );
-        assert_eq!(
-            events
-                .iter()
-                .filter_map(|event| match event {
-                    HostEvent::Log(line) => Some(line),
-                    _ => None,
-                })
-                .filter(|line| line.contains("ran past the soft bound"))
-                .count(),
-            1,
-            "the stale trip costs exactly one line"
-        );
-    }
-
-    #[test]
-    fn segment_values_land_in_the_band_view_model_ordered() {
-        use crate::core::status::{ScriptSegmentValue, StatusSegments};
-
-        fn eight_px(text: &str) -> f32 {
-            #[expect(clippy::cast_precision_loss, reason = "test strings, exact in f32")]
-            let width = text.chars().count() as f32 * 8.0;
-            width
-        }
-        let dir = TempDir::new("compose");
-        script(
-            &dir,
-            "pair.lua",
-            &format!(
-                "{PORT}\n\
-                 d.status_segment('net', function()\n\
-                   return {{ text = 'net:1.2M', side = 'right' }}\n\
-                 end)\n\
-                 d.status_segment('git', function()\n\
-                   return {{ text = 'git:1', side = 'left' }}\n\
-                 end)\n\
-                 d.status_segment('mem', function()\n\
-                   return {{ kind = 'styled', side = 'left', spans = {{\n\
-                     {{ text = 'mem', style = {{ icon = 'cpu', color = 'accent' }} }},\n\
-                     {{ text = ':512M' }},\n\
-                   }} }}\n\
-                 end)"
-            ),
-        );
-        let host = LuaHost::new(&dir.0);
-        query(&host, 3);
-        let events = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 3, .. }),
-            LONG_WAIT,
-        );
-        let values = events
+        // `answer_texts` takes the events, so the line count is read
+        // first.
+        let soft_bound_lines = log_lines(&events)
             .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 3, values, ..
-                } => Some(values.clone()),
-                _ => None,
-            })
-            .expect("the reply lands");
-        // The drain side's apply: every Shown answer becomes a slot —
-        // the shape SG2's shell state keeps, proven here against the
-        // real reply. A styled answer rides typed to the band and
-        // lays its painted runs (styled-status-slot): the glyph
-        // prefix rides the builtin idiom, the row lays per span.
-        let mut segments = StatusSegments {
-            clock: Some("14:32".to_owned()),
-            ..StatusSegments::default()
-        };
-        for answer in values {
-            if let SegmentAnswer::Shown { id, side, content } = answer {
-                segments.script.push(ScriptSegmentValue {
-                    id,
-                    side,
-                    content: Some(content),
-                });
-            }
-        }
-        let vm = crate::core::status::band_vm(
-            &segments,
-            2000.0,
-            &eight_px,
-            None,
-            None,
-            None,
-            &crate::core::style_engine::StyleSet::default(),
-        );
-        let laid: Vec<(&str, String)> = vm
-            .script_rows
-            .iter()
-            .map(|row| {
-                (
-                    row.id.as_str(),
-                    row.runs.iter().map(|run| run.text.as_str()).collect(),
-                )
-            })
-            .collect();
+            .filter(|line| line.contains("ran past the soft bound"))
+            .count();
         assert_eq!(
-            laid,
-            vec![
-                ("git", "git:1".to_owned()),
-                ("mem", "cpu mem:512M".to_owned()),
-                ("net", "net:1.2M".to_owned()),
-            ],
-            "the reply's values render: the left group before the right, per side in slot order; the styled answer lays its runs, the glyph prefixed"
+            answer_texts(events),
+            vec![("slow".to_owned(), "late".to_owned())],
+            "the stale reply carries its values; the drain side decides to drop them"
         );
+        assert_eq!(soft_bound_lines, 1, "the stale trip costs exactly one line");
     }
 
     #[test]
@@ -5757,178 +5342,114 @@ end)"
         );
     }
 
+    /// A styled answer crosses the port typed through a panel ask:
+    /// every declaration survives to the reply's spans.
     #[test]
-    fn a_styled_answer_round_trips_host_side_as_typed_content() {
-        use crate::core::slots::{SlotColor, SlotContent, Span};
+    fn a_styled_panel_answer_round_trips_host_side_as_typed_content() {
+        use crate::core::slots::{PanelContent, SlotColor, SlotContent, Span};
         let dir = TempDir::new("styled");
         script(
             &dir,
             "styled.lua",
             &format!(
                 "{PORT}\n\
-                 d.status_segment('net', function()\n\
-                   return {{ kind = 'styled', side = 'right', spans = {{\n\
+                 d.panel_view('net', {{ container = 'right-rail', title = 'N' }}, function()\n\
+                   return {{ kind = 'styled', spans = {{\n\
                      {{ text = '▼', style = {{ icon = 'arrow-down', color = 'accent' }} }},\n\
                      {{ text = ' 1.2 MB/s' }},\n\
                    }} }}\n\
-                 end)\n\
-                 d.status_segment('bare', function()\n\
-                   return {{ kind = 'styled', spans = {{ {{ text = 'x' }} }} }}\n\
                  end)"
             ),
         );
         let host = LuaHost::new(&dir.0);
-        query(&host, 5);
-        let events = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 5, .. }),
-            LONG_WAIT,
-        );
-        let values = events
-            .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 5, values, ..
-                } => Some(values.clone()),
-                _ => None,
-            })
-            .expect("the reply lands");
+        let events = ask(&host, 5, &["net"], serde_json::Value::Null);
+        let Some(HostEvent::PanelAnswer { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}");
+        };
+        let [row] = values.as_slice() else {
+            panic!("one view answers: {values:?}");
+        };
+        let Some(PanelContent::Slot(SlotContent::Styled { spans })) = row.content.as_ref() else {
+            panic!("a styled answer crosses typed: {row:?}");
+        };
         // The declarations' order is not observable (mlua's table
-        // crossing is not order-stable across runs) — each property
+        // crossing is not order-stable across runs): each property
         // stands alone in the cascade, so both sides sort before the
         // compare.
-        let sort_style = |answers: &[SegmentAnswer]| -> Vec<SegmentAnswer> {
-            answers
-                .iter()
-                .map(|answer| {
-                    let mut owned = answer.clone();
-                    if let SegmentAnswer::Shown {
-                        content: SlotContent::Styled { spans, .. },
-                        ..
-                    } = &mut owned
-                    {
-                        for span in spans {
-                            span.style
-                                .sort_by(|a, b| std::format!("{a:?}").cmp(&std::format!("{b:?}")));
-                        }
-                    }
-                    owned
-                })
-                .collect()
-        };
-        assert_eq!(
-            sort_style(&values),
-            sort_style(&[
-                SegmentAnswer::Shown {
-                    id: "net".to_owned(),
-                    side: ScriptSide::Right,
-                    content: SlotContent::Styled {
-                        spans: vec![
-                            Span {
-                                text: "▼".to_owned(),
-                                class: None,
-                                id: None,
-                                style: vec![
-                                    crate::core::style_engine::Declaration::Icon(
-                                        "arrow-down".to_owned()
-                                    ),
-                                    crate::core::style_engine::Declaration::Color(
-                                        SlotColor::Token("accent".to_owned())
-                                    ),
-                                ],
-                            },
-                            Span {
-                                text: " 1.2 MB/s".to_owned(),
-                                class: None,
-                                id: None,
-                                style: Vec::new(),
-                            },
-                        ],
-                    },
-                },
-                SegmentAnswer::Shown {
-                    id: "bare".to_owned(),
-                    side: ScriptSide::Left,
-                    content: SlotContent::Styled {
-                        spans: vec![Span {
-                            text: "x".to_owned(),
-                            class: None,
-                            id: None,
-                            style: Vec::new(),
-                        }],
-                    },
-                },
-            ]),
-            "the styled answer crosses typed; a side-less styled answer defaults left (the spec's own example shape)"
-        );
+        let mut spans = spans.clone();
+        let mut expected = vec![
+            Span {
+                text: "▼".to_owned(),
+                class: None,
+                id: None,
+                style: vec![
+                    crate::core::style_engine::Declaration::Icon("arrow-down".to_owned()),
+                    crate::core::style_engine::Declaration::Color(SlotColor::Token(
+                        "accent".to_owned(),
+                    )),
+                ],
+            },
+            Span {
+                text: " 1.2 MB/s".to_owned(),
+                class: None,
+                id: None,
+                style: Vec::new(),
+            },
+        ];
+        for span in spans.iter_mut().chain(expected.iter_mut()) {
+            span.style
+                .sort_by(|a, b| std::format!("{a:?}").cmp(&std::format!("{b:?}")));
+        }
+        assert_eq!(spans, expected, "the styled answer crosses typed");
     }
 
+    /// Every invalid styled shape costs one line by name and omits its
+    /// view; a well-formed answer stands beside them.
     #[test]
-    fn each_invalid_styled_shape_costs_one_line_and_omits_the_id() {
+    fn each_invalid_styled_shape_costs_one_line_and_omits_the_view() {
         let dir = TempDir::new("styled-bad");
         script(
             &dir,
             "styled-bad.lua",
             &format!(
                 "{PORT}\n\
-                 d.status_segment('badkey', function()\n\
+                 d.panel_view('badkey', {{ container = 'right-rail', title = 'K' }}, function()\n\
                    return {{ kind = 'styled', spans = {{ {{ text = 'x', bogus = 1 }} }} }}\n\
                  end)\n\
-                 d.status_segment('badtext', function()\n\
+                 d.panel_view('badtext', {{ container = 'right-rail', title = 'T' }}, function()\n\
                    return {{ kind = 'styled', spans = {{ {{ text = 3 }} }} }}\n\
                  end)\n\
-                 d.status_segment('badkind', function()\n\
+                 d.panel_view('badkind', {{ container = 'right-rail', title = 'F' }}, function()\n\
                    return {{ kind = 'fancy', spans = {{ {{ text = 'x' }} }} }}\n\
                  end)\n\
-                 d.status_segment('empty', function()\n\
+                 d.panel_view('empty', {{ container = 'right-rail', title = 'E' }}, function()\n\
                    return {{ kind = 'styled', spans = {{}} }}\n\
                  end)\n\
-                 d.status_segment('badside', function()\n\
-                   return {{ kind = 'styled', side = 'up', spans = {{ {{ text = 'x' }} }} }}\n\
-                 end)\n\
-                 d.status_segment('notarray', function()\n\
+                 d.panel_view('notarray', {{ container = 'right-rail', title = 'Y' }}, function()\n\
                    return {{ kind = 'styled', spans = 'x' }}\n\
                  end)\n\
-                 d.status_segment('good', function()\n\
-                   return {{ text = 'fine', side = 'left' }}\n\
+                 d.panel_view('good', {{ container = 'right-rail', title = 'G' }}, function()\n\
+                   return {{ rows = {{ {{ text = 'fine' }} }} }}\n\
                  end)"
             ),
         );
         let host = LuaHost::new(&dir.0);
-        query(&host, 6);
-        let events = events_until(
+        let events = ask(
             &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 6, .. }),
-            LONG_WAIT,
+            6,
+            &["badkey", "badtext", "badkind", "empty", "notarray", "good"],
+            serde_json::Value::Null,
         );
-        let values = events
+        let lines: Vec<String> = log_lines(&events)
             .iter()
-            .find_map(|event| match event {
-                HostEvent::SegmentValues {
-                    token: 6, values, ..
-                } => Some(values.clone()),
-                _ => None,
-            })
-            .expect("the reply lands");
-        assert_eq!(
-            values,
-            vec![SegmentAnswer::Shown {
-                id: "good".to_owned(),
-                side: ScriptSide::Left,
-                content: crate::core::slots::SlotContent::Text("fine".to_owned()),
-            }],
-            "every broken styled shape omits its id — the prior text stands"
-        );
-        let lines: Vec<String> = events
-            .iter()
-            .filter_map(|event| match event {
-                HostEvent::Log(line) => Some(line.clone()),
-                _ => None,
-            })
+            .map(|line| (*line).clone())
             .collect();
-        for name in [
-            "badkey", "badtext", "badkind", "empty", "badside", "notarray",
-        ] {
+        assert_eq!(
+            answer_texts(events),
+            vec![("good".to_owned(), "fine".to_owned())],
+            "every broken styled shape omits its view; the well-formed answer stands"
+        );
+        for name in ["badkey", "badtext", "badkind", "empty", "notarray"] {
             assert_eq!(
                 lines.iter().filter(|line| line.contains(name)).count(),
                 1,
@@ -6772,7 +6293,6 @@ end)"
                     event,
                     HostEvent::Log(_)
                         | HostEvent::CommandsSync { .. }
-                        | HostEvent::RegistrySync { .. }
                         | HostEvent::TabTitleProvider { .. }
                         | HostEvent::PanelViewsSync { .. }
                         | HostEvent::PanelAnswer { .. }
@@ -7405,44 +6925,6 @@ end)"
                 .iter()
                 .any(|line| line.contains("evset=ev payload=kept")),
             "the carry rides the second argument, the payload verbatim: {lines:?}"
-        );
-    }
-
-    #[test]
-    fn settings_ride_the_segment_ctx_per_owning_plugin() {
-        let dir = TempDir::new("carry-segment");
-        settings_manifest(&dir, r#", "activation": ["on_startup"]"#);
-        script(
-            &dir,
-            "p.lua",
-            &format!(
-                "{PORT}\n\
-                 d.status_segment('net', function(ctx)\n\
-                   return {{ text = 'seg:' .. tostring(ctx.settings.prefix), side = 'right' }}\n\
-                 end)"
-            ),
-        );
-        let host = LuaHost::new(&dir.0);
-        sync(&host, "segval");
-        query(&host, 9);
-        let events = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 9, .. }),
-            LONG_WAIT,
-        );
-        let answered = events.iter().any(|event| {
-            matches!(
-                event,
-                HostEvent::SegmentValues { token: 9, values, .. }
-                    if values.len() == 1
-                        && matches!(&values[0],
-                            SegmentAnswer::Shown { content, .. }
-                                if *content == SlotContent::Text("seg:segval".to_owned()))
-            )
-        });
-        assert!(
-            answered,
-            "the segment ctx carries the owning plugin's settings: {events:?}"
         );
     }
 
@@ -8176,39 +7658,6 @@ end)
             output_opens(&events),
             vec![("toolkit".to_owned(), "event-log".to_owned())],
             "the event's handler opens under the plugin that registered it: {events:?}"
-        );
-    }
-
-    #[test]
-    fn an_output_inside_a_segment_handler_opens_under_that_plugin() {
-        let dir = TempDir::new("output-segment");
-        script(
-            &dir,
-            "toolkit.lua",
-            &format!(
-                "{PORT}\n\
-                 d.status_segment('seg', function()\n\
-                   d.output('segment-log')\n\
-                   return {{ text = 'x', side = 'left' }}\n\
-                 end)"
-            ),
-        );
-        let host = LuaHost::new(&dir.0);
-        host.send(HostCommand::QuerySegments {
-            token: 1,
-            ctx: serde_json::json!({}),
-        });
-        // The reply lands after the handler ran, so the open precedes
-        // it on the channel: waited for by token, never for silence.
-        let events = events_until(
-            &host,
-            |event| matches!(event, HostEvent::SegmentValues { token: 1, .. }),
-            LONG_WAIT,
-        );
-        assert_eq!(
-            output_opens(&events),
-            vec![("toolkit".to_owned(), "segment-log".to_owned())],
-            "the segment's handler opens under the plugin that registered it: {events:?}"
         );
     }
 

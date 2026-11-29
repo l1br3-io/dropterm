@@ -869,13 +869,6 @@ pub(crate) struct Shell {
     /// The command timer's last logged state (the boundary rows'
     /// change detector).
     status_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
-    /// The script segments' live state (status-segments spec): the
-    /// registry, the resolved slots, the outbound token, and the
-    /// requery decision — the tick's drain feeds it and
-    /// `refresh_status_band` renders and requeries through it. Empty
-    /// by construction with no plugins dir (the host never spawns,
-    /// the registry never reports, the band stays today's).
-    status_scripts: status::ScriptSegmentsState,
     /// The tab-title asks' live state (tab-titles spec): the provider
     /// gate, the seen-id spawn detection, the outbound token, and the
     /// boot arm — `sync_tab_titles` asks through it and the tick's
@@ -1273,14 +1266,8 @@ impl Shell {
         // (a dir that appears mid-run is the next launch's, the
         // watcher's own rule) — `None` means no pane ever holds an
         // inlet, and a no-plugins session stays byte-identical.
-        let (
-            lua_bus,
-            status_scripts,
-            tab_titles,
-            script_commands,
-            plugin_manifests,
-            plugin_settings_values,
-        ) = Self::plugins_boot_state(&lua_host);
+        let (lua_bus, tab_titles, script_commands, plugin_manifests, plugin_settings_values) =
+            Self::plugins_boot_state(&lua_host);
         // The band state file is the shell's input, the Lua host's
         // dir rule: no pin reads the owner's real `panels.ron`.
         let (panels_file, panels_lines) = crate::panels::PanelsFile::load(panels_state);
@@ -1408,7 +1395,6 @@ impl Shell {
             status_menu: None,
             was_hidden: true,
             status_timer_logged: (false, None, None),
-            status_scripts,
             tab_titles,
             script_commands,
             hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
@@ -1435,7 +1421,7 @@ impl Shell {
     /// The plugins-dir boot facts, read once at construction: the bus
     /// inlet (`None` when no plugins dir stood at boot — a dir that
     /// appears mid-run is the next launch's, the watcher's own rule),
-    /// the status boot query (SG1), the tab-title boot ask (TT2), and
+    /// the tab-title boot ask (TT2), and
     /// the manifest scan with its advertising rows (plugin-manifest) —
     /// pure data over PM1's module, no interpreter and no host wake,
     /// so a no-plugins boot stays byte-identical (a missing dir scans
@@ -1444,7 +1430,6 @@ impl Shell {
         lua_host: &dropterm::core::lua_host::LuaHost,
     ) -> (
         Option<dropterm::core::lua_host::LuaHostHandle>,
-        status::ScriptSegmentsState,
         dropterm::core::tabs::TabTitleAsks,
         Vec<dropterm::core::keybinds::CommandRow>,
         Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
@@ -1456,9 +1441,7 @@ impl Shell {
         // gone. The host stays lazy at its own level: the first pump's
         // startup mark is its first work item.
         let lua_bus = Some(lua_host.handle());
-        let mut scripts = status::ScriptSegmentsState::default();
         let mut asks = dropterm::core::tabs::TabTitleAsks::default();
-        scripts.arm_boot_query();
         asks.arm_boot_ask();
         let mut scan = dropterm::core::plugins_manifest::scan(lua_host.plugins_dir());
         dropterm::core::plugins_manifest::merge_embedded(&mut scan, lua_host.embedded());
@@ -1488,7 +1471,6 @@ impl Shell {
         }
         (
             lua_bus,
-            scripts,
             asks,
             script_commands,
             plugin_manifests,
@@ -6830,10 +6812,9 @@ impl Shell {
     /// progress, program status) ride Task 2's wiring; every seat
     /// the plain state feeds resolves today, and the profile seat
     /// stays honestly absent until a profile spawn path exists.
-    /// The Lua host's outbound drain (the L4 log drain,
-    /// status-segments spec riding it): log lines print, registry
-    /// syncs and segment replies land in [`Self::status_scripts`],
-    /// and a translated dirty request arms the next requery. Never
+    /// The Lua host's outbound drain (the L4 log drain): log lines
+    /// print, every registry's sync lands in its own state, and a
+    /// translated dirty request pulls the rail's re-ask. Never
     /// blocks — [`LuaHost::try_event`] on the tick, the
     /// pty-test-gate pin.
     /// Hand one pane the Lua bus inlet (event-hooks spec): the
@@ -7143,62 +7124,16 @@ impl Shell {
         self.remerge_script_commands(cx);
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the host's whole out-arm in one walk: every event's own arm, the pump's shape"
-    )]
     fn drain_lua_host(&mut self, cx: &mut Context<Self>) {
         while let Some(event) = self.lua_host.try_event() {
             match event {
                 dropterm::core::lua_host::HostEvent::Log(line) => println!("{line}"),
-                dropterm::core::lua_host::HostEvent::RegistrySync { segments } => {
-                    if segments.as_slice() != self.status_scripts.registry() {
-                        println!(
-                            "dropterm: plugins: segments registry {:?} at +{}ms",
-                            segments,
-                            self.boot.elapsed().as_millis()
-                        );
-                        // A listed id no script registers costs one
-                        // quiet line — a typo's only surface
-                        // (status-segments spec).
-                        if let Some(order) = self.config.status_script_segments.as_deref() {
-                            let unknown: Vec<&String> =
-                                order.iter().filter(|id| !segments.contains(id)).collect();
-                            if !unknown.is_empty() {
-                                println!(
-                                    "dropterm: plugins: segments configured but unregistered: {unknown:?}"
-                                );
-                            }
-                        }
-                        self.status_scripts.note_sync(segments);
-                        // An interpreter (re)load is a dialog's death
-                        // sentence (dialog-slot: the script died with
-                        // its interpreter) — the next drain closes it
-                        // silently, nothing to emit to.
-                        self.close_dialog(cx);
-                        cx.notify();
-                    }
-                }
                 dropterm::core::lua_host::HostEvent::SegmentsDirty => {
-                    self.status_scripts.note_dirty();
-                    // The pull is the one cadence's second trigger
-                    // (panel-slot): the rail re-asks with it.
+                    // A script pulled its own refresh through the
+                    // reserved emit: the pull is the one cadence's
+                    // second trigger (panel-slot), and the rail
+                    // re-asks with it.
                     self.panel_rail.note_dirty();
-                }
-                dropterm::core::lua_host::HostEvent::SegmentValues {
-                    token,
-                    stale,
-                    values,
-                } => {
-                    // The unknown color words name themselves once per
-                    // segment per reply (styled-status-slot): the
-                    // painter renders them unstyled, the drain says
-                    // so — one line each, the shape's log culture.
-                    for line in status_bar::unknown_token_lines(&values) {
-                        println!("{line}");
-                    }
-                    self.status_scripts.apply_reply(token, stale, values);
-                    cx.notify();
                 }
                 dropterm::core::lua_host::HostEvent::OpenDialog { spec } => {
                     self.pending_dialog = Some(spec);
@@ -7363,33 +7298,10 @@ impl Shell {
             );
         }
         self.status_clock = Some(text);
-        // The ordered-id key shapes the render (status-segments
-        // spec, task SG3): cheap when unchanged, so every refresh
-        // may carry it — the config echo needs no extra path.
-        self.status_scripts
-            .configure(self.config.status_script_segments.as_deref());
-        // The boot query (status-segments spec): a plugins dir that
-        // stood at launch is the feature's signal — one query wakes
-        // the lazy host (spec assumption 4's "first query" wake),
-        // whose load then reports the registry and the machinery
-        // above takes it from there. A dir that appears mid-run stays
-        // the next launch's (the watcher's own rule); an absent dir
-        // never arms this, keeping the no-plugins run byte-identical.
-        if let Some(token) = self.status_scripts.boot_query_due() {
-            self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::QuerySegments {
-                    token,
-                    ctx: serde_json::Value::Null,
-                });
-        }
         let Some(pane) = self.active_pane() else {
-            // The script overlay rides even the paneless floor: the
-            // segments are the session's, not a pane's
-            // (status-segments spec). The script progress item is the
-            // session's the same way (progress-slot spec), under its
-            // own key.
+            // The script progress item is the session's, not a pane's
+            // (progress-slot spec), under its own key.
             self.status = StatusSegments {
-                script: self.status_scripts.render(),
                 script_progress: toggles
                     .script_progress
                     .then(|| self.script_progress.clone())
@@ -7559,12 +7471,7 @@ impl Shell {
             self.config.status_bar_activity_mark,
         );
         let band_inputs = inputs(mark_on && missed_activity);
-        let mut resolved = status::resolve_segments(&band_inputs, toggles);
-        // The script segments' overlay (status-segments spec): the
-        // slots render over every resolve — the stale-keep store
-        // outlives each tick's fresh resolution, and an empty
-        // registry overlays the empty vec (today's band).
-        resolved.script = self.status_scripts.render();
+        let resolved = status::resolve_segments(&band_inputs, toggles);
         // The command timer's boundary rows (the duration rows' walk
         // evidence, the clock flip's own class): one row at each
         // start (the live elapsed's first stand) and each finish
@@ -7585,19 +7492,6 @@ impl Shell {
             self.status_timer_logged = timer_state;
         }
         self.status = resolved;
-        // The requery decision (status-segments spec, the three
-        // triggers — input diff, interval, drained dirty): one
-        // dispatch per fire, all segments together, never on render
-        // and never blocking the tick (the send crosses the channel
-        // and returns). The empty registry gates the ctx build
-        // itself: no registry, no payload, no dispatch.
-        if !self.status_scripts.registry().is_empty() {
-            let ctx = dropterm::core::lua_host::status_ctx(&band_inputs);
-            if let Some(token) = self.status_scripts.requery_due(&ctx, Instant::now()) {
-                self.lua_host
-                    .send(dropterm::core::lua_host::HostCommand::QuerySegments { token, ctx });
-            }
-        }
     }
 
     /// The strip element with every interaction wired (the strip is
@@ -16151,102 +16045,162 @@ deploy:line('deploy started')";
         assert!(!state.exists(), "nothing is written");
     }
 
+    /// The drain routes real host events into the band state
+    /// (panel-bands): a plugin's view seated in a declared band
+    /// answers an ask, the mirror's fact crosses to it, and the chip
+    /// paints off the reply that landed through the drain. The
+    /// paneless floor never dispatches, so the test seeds the host by
+    /// hand, the ask carrying the mirror a pane'd refresh would hold.
     #[gpui::test]
     fn the_drain_routes_real_host_events_into_the_band_state(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let dir = ScratchDir::new("segments");
-        std::fs::create_dir_all(dir.0.join("plugins").join("net")).expect("plugin dir");
+        let plugin = dir.0.join("plugins").join("net");
+        std::fs::create_dir_all(&plugin).expect("plugin dir");
         std::fs::write(
-            dir.0.join("plugins").join("net").join("plugin.lua"),
+            plugin.join("plugin.json"),
+            r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
+        )
+        .expect("fixture manifest");
+        std::fs::write(
+            plugin.join("plugin.lua"),
             "local d = require('dropterm')\n\
-             d.status_segment('net', function(ctx)\n\
-               return { text = 'cwd:' .. tostring(ctx.cwd), side = 'right' }\n\
+             d.panel_view('net', { container = 'chips', title = 'Net' }, function(ctx)\n\
+               return { rows = {\n\
+                 { chip = 'cwd', text = 'cwd' },\n\
+                 { text = 'ctx:' .. tostring(ctx.cwd) },\n\
+               } }\n\
              end)",
         )
         .expect("fixture script");
         let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-        // Phase 1 — the registry lands: the first work item loads the
-        // script and reports the sync. The paneless floor never
-        // dispatches, so the test seeds the host by hand (its reply's
-        // token matches nothing yet — phase 2 drives the state's
-        // token the way the pane'd refresh does).
+        // Phase 1: the registry lands. The first pump's startup mark
+        // is the work item that loads the script (declared
+        // `on_startup`), and the load reports its view through the
+        // drain.
         cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell
-                    .lua_host
-                    .send(dropterm::core::lua_host::HostCommand::QuerySegments {
-                        token: 1,
-                        ctx: serde_json::json!({ "cwd": "/home/u/src" }),
-                    });
+            shell.update(cx, |shell, cx| {
+                shell.pump(cx);
             });
         });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let synced = cx.update(|cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.drain_lua_host(cx);
-                    !shell.status_scripts.registry().is_empty()
-                })
-            });
-            if synced || Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(
-            cx.update(|cx| shell.update(cx, |shell, _| shell.status_scripts.registry().to_vec())),
-            vec!["net".to_owned()],
-            "the drain must route the load's sync report into the state"
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "net")
+            }),
+            "the load's view sync must land through the drain"
         );
-        // Phase 2 — the round trip: bump the state's token the way
-        // the pane'd refresh does, send the query by hand (the
-        // paneless floor builds no ctx), and drain the reply.
+        // Phase 2: the ask carries the mirror the shell holds, under
+        // the token the rail armed, and the reply lands in the state
+        // through the drain.
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
-                let token = shell
-                    .status_scripts
-                    .requery_due(&serde_json::json!({ "cwd": "/x" }), Instant::now())
-                    .expect("a live registry fires");
+                shell.status_mirror = serde_json::json!({ "cwd": "/home/u/src" });
+                shell.panel_ask_tick();
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| shell.panel_rail.has_content("net")),
+            "the drain must route the ask's reply into the state"
+        );
+        assert_eq!(
+            cx.update(|cx| view_text(shell.read(cx), "net").expect("the view's answer landed")),
+            "ctx:/home/u/src",
+            "the ctx crossed: the view answered with the mirrored cwd"
+        );
+        // Phase 2: the band paints the chip off the landed reply.
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("band-chip-net-cwd").is_some(),
+            "a real reply lands in the band through the drain"
+        );
+        // The old band carries no script row: a reply lands in the
+        // band alone.
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        assert!(
+            cx.update(|cx| shell.read(cx).status.script.is_empty()),
+            "the old band shows its builtins alone"
+        );
+    }
+
+    /// The reserved emit's surviving half (panel-bands): a script's
+    /// `emit('status-refresh')` lands as a dirty request, and the
+    /// drain's arm marks the rail dirty, so the next ask is due at
+    /// once, with no interval past.
+    #[gpui::test]
+    fn a_scripted_status_refresh_pulls_the_rail_s_ask(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("refresh-pull");
+        let plugin = dir.0.join("plugins").join("net");
+        std::fs::create_dir_all(&plugin).expect("plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{ "activation": ["on_startup"] }"#,
+        )
+        .expect("fixture manifest");
+        std::fs::write(
+            plugin.join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.panel_view('net', { container = 'right-rail', title = 'Net' }, function()\n\
+               return { rows = { { text = 'x' } } }\n\
+             end)\n\
+             d.on('wake', function() d.emit('status-refresh', {}) end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pump(cx);
+            });
+        });
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "net")
+            }),
+            "the load's view sync lands through the drain"
+        );
+        // The sync arms the boot ask. With it spent, and no interval
+        // past (every decision reads the same instant), nothing is due.
+        let asked_at = Instant::now();
+        let due = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                shell.update(cx, |shell, _| {
+                    shell.panel_rail.requery_due(asked_at, true, None).is_some()
+                })
+            })
+        };
+        assert!(due(cx), "the sync arms the boot ask");
+        assert!(
+            !due(cx),
+            "the boot ask spent, and no pull yet: nothing is due with no interval past"
+        );
+        // The scripted refresh: the host translates the reserved emit
+        // into the dirty request, and the drain's arm marks the rail.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
                 shell
                     .lua_host
-                    .send(dropterm::core::lua_host::HostCommand::QuerySegments {
-                        token,
-                        ctx: serde_json::json!({ "cwd": "/home/u/src" }),
+                    .send(dropterm::core::lua_host::HostCommand::Emit {
+                        event: "wake".to_owned(),
+                        payload: serde_json::json!({}),
                     });
             });
         });
         let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let answered = cx.update(|cx| {
+        let pulled = loop {
+            let pulled = cx.update(|cx| {
                 shell.update(cx, |shell, cx| {
                     shell.drain_lua_host(cx);
-                    shell
-                        .status_scripts
-                        .render()
-                        .first()
-                        .is_some_and(|slot| slot.content.is_some())
+                    shell.panel_rail.requery_due(asked_at, true, None).is_some()
                 })
             });
-            if answered || Instant::now() >= deadline {
-                break;
+            if pulled || Instant::now() >= deadline {
+                break pulled;
             }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // Phase 3 — the refresh lays the overlay into the band state
-        // (the paneless floor carries it too: the segments are the
-        // session's).
-        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
-        let laid = cx.update(|cx| shell.read(cx).status.script.clone());
-        assert_eq!(
-            laid,
-            vec![status::ScriptSegmentValue {
-                id: "net".to_owned(),
-                side: status::ScriptSide::Right,
-                content: Some(dropterm::core::slots::SlotContent::Text(
-                    "cwd:/home/u/src".to_owned()
-                )),
-            }],
-            "a real reply must land in the band state through the drain and the refresh overlay"
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(
+            pulled,
+            "the dirty pull makes the rail's next ask due at once"
         );
     }
 
@@ -16686,40 +16640,11 @@ deploy:line('deploy started')";
         );
     }
 
+    /// The host wakes in every session, dir or no dir (panel-bands
+    /// decision 11): construction spawns nothing, and the first pump's
+    /// startup mark is the work item that loads the dir.
     #[gpui::test]
-    fn an_empty_registry_costs_no_ctx_build_and_no_dispatch_though_the_boot_query_wakes_the_host(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        let dir = ScratchDir::new("empty");
-        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-        assert!(
-            !cx.update(|cx| shell.read(cx).lua_host.spawned()),
-            "construction spawns nothing, in every session"
-        );
-        for _ in 0..3 {
-            cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
-            cx.update(|cx| shell.update(cx, Shell::drain_lua_host));
-        }
-        cx.update(|cx| {
-            let shell = shell.read(cx);
-            assert!(
-                shell.lua_host.spawned(),
-                "the boot query wakes the host in every session (panel-bands decision 11)"
-            );
-            assert!(
-                shell.status.script.is_empty(),
-                "the band lays today's output — the byte-identical pin"
-            );
-            assert!(
-                shell.status_scripts.last_query_ctx().is_none(),
-                "no ctx build, no diff bookkeeping — the gate is the empty registry"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn the_boot_query_wakes_the_host_whether_or_not_the_plugins_dir_stood(
+    fn the_pump_s_mark_wakes_the_host_whether_or_not_the_plugins_dir_stood(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
@@ -16732,18 +16657,19 @@ deploy:line('deploy started')";
             let shell = shell_over_plugins(plugins, cx);
             assert!(
                 !cx.update(|cx| shell.read(cx).lua_host.spawned()),
-                "construction arms nothing — the tick's refresh sends the boot query"
+                "construction arms nothing: the first pump sends the mark"
             );
-            cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.pump(cx);
+                });
+            });
             assert!(
                 cx.update(|cx| shell.read(cx).lua_host.spawned()),
-                "one refresh sends the boot query: the first work item wakes the host, dir or no dir"
+                "one pump sends the mark: the first work item wakes the host, dir or no dir"
             );
-            // The wake loads the (here empty) dir and reports the
-            // empty registry; drain to quiet — no crash, no spam, and
-            // the flag is spent. (The pin was `..._when_the_plugins_
-            // dir_stood_at_launch`; since panel-bands decision 11 the
-            // absent dir wakes the host the same way.)
+            // The wake loads the (here empty) dir and reports its
+            // registries; drain to quiet, no crash and no spam.
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 let quiet = cx.update(|cx| {
