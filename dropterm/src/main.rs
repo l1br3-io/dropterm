@@ -38,7 +38,6 @@ mod panels;
 mod pickers;
 mod settings;
 mod startup;
-mod status_bar;
 mod tab_bar;
 mod terminal;
 mod terminal_walk;

@@ -896,7 +896,7 @@ fn the_open_rename_banks_caret_and_selection_in_the_row_slot(cx: &mut gpui::Test
 
 /// The fixture palette: every token a distinct gray step, so a
 /// resolved color is identifiable by value.
-fn strip_palette() -> crate::status_bar::ScriptPalette {
+fn strip_palette() -> crate::band::ScriptPalette {
     use alacritty_terminal::term::color::Colors;
     use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
     let mut colors = Colors::default();
@@ -916,7 +916,7 @@ fn strip_palette() -> crate::status_bar::ScriptPalette {
         b: 40,
     });
     let fg = hsla(245, 245, 245);
-    crate::status_bar::ScriptPalette::resolve(&colors, fg, hsla(10, 10, 10))
+    crate::band::ScriptPalette::resolve(&colors, fg, hsla(10, 10, 10))
 }
 
 #[test]

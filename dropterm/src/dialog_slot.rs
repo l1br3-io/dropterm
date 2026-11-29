@@ -27,7 +27,6 @@ use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::app_shell::{DismissDialog, KeepKeyboard};
-use crate::status_bar;
 
 /// The dialog's Tab claims, registered once beside the Kit init (the
 /// pane's own claim's shape, `view::bind_pane_keys`). gpui offers a
@@ -91,7 +90,7 @@ pub(crate) struct DialogSlot {
     escaped: bool,
     /// The body's resolved runs (styled-status-slot's painter): the
     /// shell builds the palette beside the band's, one color source.
-    body_runs: Vec<status_bar::StyledRun>,
+    body_runs: Vec<crate::band::StyledRun>,
     /// Each button's resolved paint (SE2): the cascade's background
     /// and color, palette-mapped at construction — the Kit custom
     /// variant when anything resolves, the Kit secondary otherwise.
@@ -151,12 +150,12 @@ struct PickPaint {
 /// One resolved color through the palette: a theme token's paint, a
 /// `#rrggbb` literal's, nothing for an unset value.
 fn paint_color(
-    palette: &status_bar::ScriptPalette,
+    palette: &crate::band::ScriptPalette,
     value: Option<&SlotColor>,
 ) -> Option<gpui::Hsla> {
     match value {
         Some(SlotColor::Token(token)) => palette.color(token),
-        Some(SlotColor::Hex(hex)) => status_bar::parse_hex(hex),
+        Some(SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
         None => None,
     }
 }
@@ -183,7 +182,7 @@ impl DialogSlot {
     /// own repair.
     pub(crate) fn new(
         spec: DialogSpec,
-        palette: &status_bar::ScriptPalette,
+        palette: &crate::band::ScriptPalette,
         engine: &dropterm::core::style_engine::StyleSet,
         on_outcome: DialogOutcomeFn,
         window: &mut gpui::Window,
@@ -202,7 +201,7 @@ impl DialogSlot {
         });
         let dialog_background = paint_color(palette, dialog.background.as_ref());
         let dialog_color = paint_color(palette, dialog.color.as_ref());
-        let body_runs = status_bar::paint_script_segment(
+        let body_runs = crate::band::paint_script_segment(
             &dropterm::core::status::script_runs(
                 &dropterm::core::slots::SlotContent::Styled {
                     spans: spec.body.clone(),
@@ -275,7 +274,7 @@ impl DialogSlot {
     fn input_field(
         kind: &DialogKind,
         container_focus: &gpui::FocusHandle,
-        palette: &status_bar::ScriptPalette,
+        palette: &crate::band::ScriptPalette,
         engine: &dropterm::core::style_engine::StyleSet,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
@@ -351,7 +350,7 @@ impl DialogSlot {
     /// class. The first row starts highlighted.
     fn pick_state(
         kind: &DialogKind,
-        palette: &status_bar::ScriptPalette,
+        palette: &crate::band::ScriptPalette,
         engine: &dropterm::core::style_engine::StyleSet,
     ) -> Option<PickState> {
         use dropterm::core::style_engine::StyleNode;
@@ -886,7 +885,7 @@ mod tests {
                     ..Default::default()
                 },
                 |window, cx| {
-                    let palette = status_bar::ScriptPalette::resolve(
+                    let palette = crate::band::ScriptPalette::resolve(
                         &alacritty_terminal::term::color::Colors::default(),
                         gpui::hsla(0., 0., 0.9, 1.),
                         gpui::hsla(0., 0., 0.1, 1.),
@@ -1294,7 +1293,7 @@ mod tests {
                     ..Default::default()
                 },
                 |window, cx| {
-                    let palette = status_bar::ScriptPalette::resolve(
+                    let palette = crate::band::ScriptPalette::resolve(
                         &alacritty_terminal::term::color::Colors::default(),
                         gpui::hsla(0., 0., 0.9, 1.),
                         gpui::hsla(0., 0., 0.1, 1.),
@@ -1414,7 +1413,7 @@ mod tests {
         });
         assert_eq!(
             painted,
-            Some(status_bar::parse_hex("#1f9e7b").expect("a hex parses")),
+            Some(crate::band::parse_hex("#1f9e7b").expect("a hex parses")),
             "a `dialog-input` rule paints the field's text"
         );
     }
@@ -1694,7 +1693,7 @@ mod tests {
             ))],
         });
         let (mut cx, entity, _log) = mount_over(cx, spec, &set);
-        let hex = |raw: &str| status_bar::parse_hex(raw).expect("a hex parses");
+        let hex = |raw: &str| crate::band::parse_hex(raw).expect("a hex parses");
         let paints = cx.update(|_window, cx| {
             entity
                 .read(cx)

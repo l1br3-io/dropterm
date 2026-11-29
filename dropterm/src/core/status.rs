@@ -1377,27 +1377,20 @@ pub fn click_jumps(id: SegmentId) -> bool {
     matches!(id, SegmentId::Scrolled | SegmentId::Pasted)
 }
 
-/// The cancel a click on `id` asks for (progress-slot spec): `Some`
-/// for the script progress chip while its item is cancellable, `None`
-/// for every other click. The chip's verb forks on the item, which
-/// the id alone cannot say ([`click_jumps`] is the id's), so the
-/// release route asks this first: `Some` emits the event and does
-/// nothing else, `None` falls through to the jump and the copy. The
-/// event is an intent: the script decides what stopping means, and
-/// the chip stays until the script finishes the item.
-pub fn progress_cancel(id: SegmentId, segments: &StatusSegments) -> Option<SlotEvent> {
-    segments
-        .script_progress
-        .as_ref()
-        .filter(|item| id == SegmentId::ScriptProgress && item.cancellable)
-        .map(|item| SlotEvent {
-            surface: "band".to_owned(),
-            slot: "progress".to_owned(),
-            element_id: item.id.clone(),
-            kind: "cancel".to_owned(),
-            request_id: None,
-            value: None,
-        })
+/// The cancel a click on the progress chip asks for (progress-slot
+/// spec): `Some` while the item is cancellable, `None` for a plain
+/// chip, whose click is the copy. The event is an intent: the script
+/// decides what stopping means, and the chip stays until the script
+/// finishes the item.
+pub fn progress_cancel(item: &ProgressItem) -> Option<SlotEvent> {
+    item.cancellable.then(|| SlotEvent {
+        surface: "band".to_owned(),
+        slot: "progress".to_owned(),
+        element_id: item.id.clone(),
+        kind: "cancel".to_owned(),
+        request_id: None,
+        value: None,
+    })
 }
 
 /// The armed frame's path display — the band's fit with the

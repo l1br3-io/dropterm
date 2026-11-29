@@ -964,13 +964,13 @@ type PlusMenuFn = std::rc::Rc<dyn Fn(Option<usize>, &mut gpui::Window, &mut gpui
 /// the render seam's pure half, the headless pins' entry.
 fn resolve_strip_styles(
     engine: &std::cell::Ref<dropterm::core::style_engine::StyleSet>,
-    palette: &crate::status_bar::ScriptPalette,
+    palette: &crate::band::ScriptPalette,
     rows: &[RowVm],
 ) -> (Option<gpui::Hsla>, Vec<TabStyle>) {
     use dropterm::core::slots::SlotColor;
     let resolve_color = |value: &SlotColor| match value {
         SlotColor::Token(token) => palette.color(token),
-        SlotColor::Hex(hex) => crate::status_bar::parse_hex(hex),
+        SlotColor::Hex(hex) => crate::band::parse_hex(hex),
     };
     let strip_style = engine.resolve(&dropterm::core::style_engine::StyleNode {
         element: "tabstrip",
@@ -1043,7 +1043,7 @@ pub(crate) struct TabBarView {
     engine: std::rc::Rc<std::cell::RefCell<dropterm::core::style_engine::StyleSet>>,
     /// The strip's palette (the band's own shape): the scheme words
     /// the rules' colors resolve through.
-    palette: crate::status_bar::ScriptPalette,
+    palette: crate::band::ScriptPalette,
 }
 
 impl TabBarView {
@@ -1067,7 +1067,7 @@ impl TabBarView {
             profile_names: Vec::new(),
             rename: None,
             engine: std::rc::Rc::new(std::cell::RefCell::default()),
-            palette: crate::status_bar::ScriptPalette::resolve(
+            palette: crate::band::ScriptPalette::resolve(
                 &alacritty_terminal::term::color::Colors::default(),
                 fg,
                 strip,
@@ -1080,7 +1080,7 @@ impl TabBarView {
     pub(crate) fn styled(
         mut self,
         engine: std::rc::Rc<std::cell::RefCell<dropterm::core::style_engine::StyleSet>>,
-        palette: crate::status_bar::ScriptPalette,
+        palette: crate::band::ScriptPalette,
     ) -> Self {
         self.engine = engine;
         self.palette = palette;

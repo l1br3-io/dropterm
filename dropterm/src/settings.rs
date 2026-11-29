@@ -1470,11 +1470,11 @@ impl SettingsWindow {
     /// The standing palette (style-engine SE4): the scheme's words
     /// the declarations resolve through, the band's own source —
     /// built per render beside the resolves.
-    fn style_palette(&self, cx: &App) -> crate::status_bar::ScriptPalette {
+    fn style_palette(&self, cx: &App) -> crate::band::ScriptPalette {
         let shell = self.shell.read(cx);
         let colors = crate::app_shell::resolve_theme(&shell.config, &shell.user_schemes).colors;
         let (fg, bg) = crate::tab_bar::strip_pair(None);
-        crate::status_bar::ScriptPalette::resolve(&colors, fg, bg)
+        crate::band::ScriptPalette::resolve(&colors, fg, bg)
     }
 
     /// The open page: the section cards (the Profiles and
@@ -1507,7 +1507,7 @@ impl SettingsWindow {
         drop(engine);
         let paint = |value: Option<&dropterm::core::slots::SlotColor>| match value {
             Some(dropterm::core::slots::SlotColor::Token(token)) => palette.color(token),
-            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::status_bar::parse_hex(hex),
+            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
             None => None,
         };
         let mut content = v_flex()
@@ -3062,7 +3062,7 @@ impl Render for SettingsWindow {
         drop(engine);
         let root_paint = |value: Option<&dropterm::core::slots::SlotColor>| match value {
             Some(dropterm::core::slots::SlotColor::Token(token)) => palette.color(token),
-            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::status_bar::parse_hex(hex),
+            Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
             None => None,
         };
         h_flex()
