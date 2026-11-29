@@ -1045,6 +1045,119 @@ fn ctrl_space_opens_and_closes_the_list_and_types_nothing_in_rich_mode(
     let _ = std::fs::remove_file(&sink);
 }
 
+#[gpui::test]
+fn ctrl_space_with_nothing_to_show_is_the_shells_nul_byte_in_rich_mode(
+    cx: &mut gpui::TestAppContext,
+) {
+    // The decline on the dispatched key (the owner's 2026-11-29
+    // ruling): DropTerm takes the key only when it has something to
+    // show. A token no row extends leaves the list closed, and the
+    // press is the shell's own NUL byte, between the typed line and
+    // the newline Enter sends.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = rich_config();
+    let dir = tab_fixture("rich-ctrl-space-nul", &[]);
+    let path = format!("{}/Docx", dir.display());
+    let (terminal, sink, mut visual) = bare_rich_pane(cx, "rich-ctrl-space-nul-pane", &config);
+    let cx = &mut visual;
+
+    type_a_cd_line(cx, &path);
+    let typed = format!("cd {path}");
+    paint_until(
+        cx,
+        &terminal,
+        |engine| engine.typed_text() == typed,
+        "the typed line never echoed",
+    );
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "the pin's own stage: the popup is off, no list shows"
+    );
+
+    cx.simulate_keystrokes("ctrl-space");
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").menu_is_open(),
+        "nothing to show: no list opened"
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        poll_witness(&sink),
+        format!("{typed}\x00\n"),
+        "a Ctrl+Space with nothing to show is the shell's own NUL byte"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&sink);
+}
+
+#[gpui::test]
+fn ctrl_space_is_the_shells_nul_byte_in_native_mode(cx: &mut gpui::TestAppContext) {
+    // `native` never had a list, so the chord is unchanged there. The
+    // witness's tty goes raw with echo off once the prompt has
+    // printed, so `cat` records exactly what the pane wrote, with no
+    // line discipline in between: the press is seen alone, with no
+    // Enter.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = dropterm::core::config::DropTermConfig {
+        input_mode: dropterm::core::config::InputMode::Native,
+        ..request_config()
+    };
+    let sink = std::env::temp_dir().join(format!(
+        "dropterm-native-ctrl-space-{}.txt",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&sink);
+    let request = PaneRequest {
+        program: "/bin/sh".to_string(),
+        args: vec![
+            "-c".to_string(),
+            format!(
+                "printf 'P$ '; stty raw -echo 2>/dev/null; exec cat > '{}'",
+                sink.display()
+            ),
+        ],
+        cwd: None,
+        env: std::collections::HashMap::default(),
+        spawned_as: "sh".to_string(),
+        profile_id: None,
+        appearance: PaneAppearance {
+            colors: boot_colors(&config, &[]),
+            font_size: config.font_size,
+            scrollback: config.scrollback_lines,
+        },
+    };
+    let (terminal, _pane, mut visual) = pane_under_kit_root(cx, &config, request);
+    let cx = &mut visual;
+    paint_until(
+        cx,
+        &terminal,
+        |engine| {
+            engine.with_buffer(|buffer| buffer.lines.iter().any(|line| line.text().contains("P$")))
+        },
+        "the prompt never painted",
+    );
+    paint_frame(cx);
+    assert!(
+        !terminal.lock().expect("engine lock").overlays_live(),
+        "the pin's own stage: a native pane's overlays are never live"
+    );
+
+    cx.simulate_keystrokes("ctrl-space");
+
+    assert_eq!(
+        poll_witness_quiet(&sink),
+        "\x00",
+        "in native mode Ctrl+Space is the shell's own NUL byte, and nothing else was sent"
+    );
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
 // --- suggest-overlay SO-5: the switch. The overlays are the live
 // rich pane's alone ---
 
