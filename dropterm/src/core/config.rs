@@ -95,74 +95,6 @@ pub enum ThemePreference {
     Light,
 }
 
-/// Where the tab strip sits on the surface.
-///
-/// `Auto` — the default — keeps the strip at the leading edge beside
-/// the grab bar, i.e. opposite the screen edge. `Top`/`Bottom` pin
-/// the strip to that side of the surface regardless of anchor.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TabPosition {
-    #[default]
-    Auto,
-    Top,
-    Bottom,
-}
-
-impl std::fmt::Display for TabPosition {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Auto => write!(f, "auto"),
-            Self::Top => write!(f, "top"),
-            Self::Bottom => write!(f, "bottom"),
-        }
-    }
-}
-
-/// How a tab's displayed title is generated from the shell's OSC 0/2
-/// reports and the tab's cwd — Guake's `use-vte-titles` checkbox and
-/// `display-tab-names` dropdown collapsed into one enum.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TabTitleMode {
-    /// The raw OSC 0/2 report, verbatim — today's behavior.
-    #[default]
-    Shell,
-    /// The report with a trailing-cwd suffix abbreviated Guake-style:
-    /// every parent path component cut to its first character, the
-    /// last kept whole.
-    AbbreviatedPath,
-    /// The cwd's last path component, `"(root)"` for `/`.
-    LastSegment,
-    /// Reports never land; the title parks at `Terminal N`.
-    Numbered,
-    /// The name of the profile the tab runs — the id-resolved name at
-    /// retitle time, so renames and deletes reflect immediately. A
-    /// user rename still wins (as in every mode); a tab running no
-    /// profile — or whose profile id dangles — falls back to exactly
-    /// [`TabTitleMode::Shell`]'s behavior: the raw report, else
-    /// `Terminal N`.
-    Profile,
-    /// A plugin script derives the title (tab-titles spec): the last
-    /// script-resolved answer, else the `Terminal N` default — never a
-    /// block, never a spinner. The answer lands on the tick's drain
-    /// (the shell asks through the Lua host), so an unanswered or
-    /// raised-against tab keeps its prior title; a user rename still
-    /// wins, as in every mode.
-    Script,
-}
-
-impl std::fmt::Display for TabTitleMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Shell => write!(f, "shell"),
-            Self::AbbreviatedPath => write!(f, "abbreviated_path"),
-            Self::LastSegment => write!(f, "last_segment"),
-            Self::Numbered => write!(f, "numbered"),
-            Self::Profile => write!(f, "profile"),
-            Self::Script => write!(f, "script"),
-        }
-    }
-}
-
 /// Where a plain new tab's working directory comes from (the
 /// `new_tab_cwd` Behavior dropdown): `Inherit` — the default — keeps
 /// today's exact chain (explicit `--cwd` → the active tab's cwd → the
@@ -220,24 +152,6 @@ pub struct DropTermConfig {
     pub h_align: HAlign,
     /// Screen edge the surface is anchored to.
     pub edge: Edge,
-    /// Placement of the tab strip: `auto` stacks it at the leading
-    /// edge beside the grab bar; `top`/`bottom` pin it to that side
-    /// of the surface regardless of anchor. Defaults to `auto`.
-    pub tab_position: TabPosition,
-    /// How a tab's displayed title is generated (see
-    /// [`TabTitleMode`]). Defaults to `Shell` — today's behavior; a
-    /// user rename wins in every mode, and a mode change re-titles
-    /// live tabs immediately.
-    pub tab_title_mode: TabTitleMode,
-    /// The minimum number of tabs before the strip renders tab rows
-    /// (kitty's own knob, name and default): `2` — the default —
-    /// keeps the single tab's row hidden, the strip carrying only its
-    /// corner affordances (`+`, gear); `1` keeps that row on, so the
-    /// one tab reads, renames, and closes from the strip. The strip
-    /// itself never hides either way, and rows always render from the
-    /// minimum on. Pure paint: flips apply on the config echo's next
-    /// view pass.
-    pub tab_bar_min_tabs: u16,
     /// Layer-shell layer the surface is created on.
     pub layer: Layer,
     /// Keyboard interactivity mode requested for the surface. While
@@ -409,13 +323,6 @@ pub struct DropTermConfig {
     /// hand edit applies on the config echo. `panel_rail_enabled`
     /// stands above it.
     pub panel_rail_sections: Option<Vec<String>>,
-    /// Whether the tab strip renders its border hairline
-    /// (bar-borders spec): a 1 px line on the strip's
-    /// terminal-facing edge, in the pane-derived foreground at low
-    /// alpha. Defaults to `true`: the feature ships visible. Flips
-    /// apply on the config echo's next view pass: pure paint, no
-    /// reshape.
-    pub tab_bar_border: bool,
     /// Who shows the suggestions (rich-input spec): `Native` — the
     /// default, the no-regression ruling (no v1 yet) — forwards
     /// every keystroke to the PTY verbatim with the whole suggest
@@ -600,9 +507,6 @@ impl Default for DropTermConfig {
             width_percent: DEFAULT_WIDTH_PERCENT,
             h_align: HAlign::default(),
             edge: Edge::default(),
-            tab_position: TabPosition::default(),
-            tab_title_mode: TabTitleMode::default(),
-            tab_bar_min_tabs: 2,
             layer: Layer::default(),
             keyboard_mode: KeyboardMode::default(),
             respect_panel: true,
@@ -632,7 +536,6 @@ impl Default for DropTermConfig {
             custom_key_binds: BTreeMap::new(),
             panel_rail_enabled: false,
             panel_rail_sections: None,
-            tab_bar_border: true,
             input_mode: InputMode::default(),
             input_ghost: true,
             input_menu: true,

@@ -43,9 +43,6 @@ A fresh install has no files here at all - each appears the first time something
 | `width_percent` | `100` |
 | `h_align` | `Center` |
 | `edge` | `Top` |
-| `tab_position` | `Auto` |
-| `tab_title_mode` | `Shell` |
-| `tab_bar_min_tabs` | `2` |
 | `layer` | `Top` |
 | `keyboard_mode` | `Exclusive` |
 | `respect_panel` | `true` |
@@ -66,7 +63,6 @@ A fresh install has no files here at all - each appears the first time something
 | `close_confirmation_enabled` | `true` |
 | `theme_preference` | `System` |
 | `new_tab_cwd` | `Inherit` |
-| `tab_bar_border` | `true` |
 | `panel_rail_enabled` | `false` |
 | `input_mode` | `Native` |
 | `input_ghost` | `true` |
@@ -116,36 +112,15 @@ Scheme names come from the built-in registry - the same names the drawer's picke
 
 ## Tab bar position
 
-| Key | Values | Default | What it does |
-|---|---|---|---|
-| `tab_position` | `Auto`, `Top`, `Bottom` | `Auto` | Which slot the tab strip takes in the surface column, independent of `edge`. `Auto` keeps the historic layout - the strip beside the status band, the band adjacent to the grab bar. `Top`/`Bottom` pin the strip to the extreme slot on that side of the surface; when a pin claims the grab side, the status band yields one slot inward so the pin reads. All three entries differ on both anchor edges. |
-
-A change never resizes anything - the strip reorders immediately on a shown surface. Pick it in the Window page of the [Settings window](settings.md).
+No key places the tab strip. The strip band stands at the edge opposite the screen anchor until you move it by hand, and it remembers where you left it.
 
 ## Tab titles
 
-| Key | Values | Default | What it does |
-|---|---|---|---|
-| `tab_title_mode` | see below | `Shell` | How a tab's name is generated. |
-
-| Mode | Tab name |
-|---|---|
-| `Shell` | The shell's own title (OSC 0/2), verbatim - `Terminal N` until it reports one. An empty report (a program clearing the title it set, e.g. opencode on Ctrl+C) reads as no report, so the tab falls back to `Terminal N` instead of going blank. |
-| `AbbreviatedPath` | The title's trailing path, middle segments shortened: `~/src/l1br3/ced` renders `~/s/o/l/ced`. With no title yet, the cwd itself, abbreviated the same way. |
-| `LastSegment` | The cwd's final component - `ced`, or `(root)` at `/`. |
-| `Numbered` | Always `Terminal N`; shell titles never land. |
-| `Profile` | The profile's name ([profiles](#profiles)). A tab with no profile - or a deleted one - falls back to `Shell`'s behavior. |
-| `Script` | A plugin script derives the title ([script tab titles](tab-titles.md)). With no provider registered - or before it answers - the tab shows `Terminal N`, the same fallback, never a blank. |
-
-A manual rename wins in every mode. Changing the mode re-titles every live tab immediately, renamed ones excepted; while in `Profile` mode, renaming a profile retitles its running tabs at once.
+No key rules a tab's title. A tab is `Terminal N` unless a plugin names it ([script tab titles](tab-titles.md)), and a manual rename always wins.
 
 ## Tab bar minimum tabs
 
-| Key | Values | Default | What it does |
-|---|---|---|---|
-| `tab_bar_min_tabs` | 1 and up | `2` | How many tabs the strip needs before tab rows render. The default `2` keeps a single tab's row hidden - the strip then carries only its `+` and gear. `1` keeps that row on, so the one tab reads, renames (a double-click), and closes from the strip; a higher value holds rows back until that many tabs exist. kitty's own knob, name and default. |
-
-The strip itself never hides either way - the corner affordances render at any count. A change is pure paint: the strip re-renders on the config echo's next view pass, nothing reshapes. Set it on the [Settings window](settings.md)'s Tabs page, or by writing the key.
+No key sets a row floor. The strip band stands from the second tab on, and at one tab it lays nothing.
 
 ## Status bar
 
@@ -153,11 +128,7 @@ No key governs the status band: the chips band answers to no config key. `Ctrl+S
 
 ## Bar borders
 
-| Key | Default | What it does |
-|---|---|---|
-| `tab_bar_border` | `true` | A 1 px hairline on the tab strip's terminal-facing edge (it moves with `tab_position`). |
-
-The color follows the active scheme, so a scheme flip recolors the line. Pure display: no bar changes height.
+No key draws the strip's hairline: it always draws, on the strip's edge facing the terminal.
 
 ## Panel rail
 
