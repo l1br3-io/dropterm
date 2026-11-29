@@ -21831,6 +21831,97 @@ end)";
         shell
     }
 
+    /// A Shell over one plugin that docks a view on each rail and
+    /// opens two channels, drained until all stand - the registry
+    /// carrying both rails for the render pins (left-rail spec).
+    fn shell_with_a_view_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+        let (shell, _plugins) = shell_over_output_plugins(
+            &[(
+                "toolkit",
+                "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+                 return { rows = { { text = 'ship the review' } } }\n\
+                 end)\n\
+                 d.panel_view('notes', { container = 'left-rail', title = 'Notes' }, function()\n\
+                 return { rows = { { text = 'water the plant' } } }\n\
+                 end)\n\
+                 local build = d.output('build')\n\
+                 build:line('compile started')\n\
+                 d.output('zz-sentinel')",
+            )],
+            cx,
+        );
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the channel's events land once the load ran"
+        );
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell.panel_views.iter().any(|view| view.id == "notes")
+            }),
+            "the registry's report lands, the left view on it"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "notes")
+            }),
+            "the left view's answer lands"
+        );
+        shell
+    }
+
+    /// A left-seated view lays nothing on the right rail (left-rail
+    /// spec): with the right gate on, the right rail paints its own
+    /// view and its channels alone, right of the column, while the
+    /// left view keeps its seat and its content.
+    #[gpui::test]
+    fn a_left_seated_view_lays_nothing_on_the_right_rail(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+        let mut visual = draw_rail_probe(&shell, cx);
+        let column = visual
+            .debug_bounds("probe-column")
+            .expect("the column painted");
+        let rail_left = column.origin.x + column.size.width;
+        for selector in ["panel-view-tasks", "output-channel-build"] {
+            let section = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} painted in the right rail"));
+            assert!(
+                section.origin.x >= rail_left,
+                "{selector} stands in the right rail: {section:?} {column:?}"
+            );
+        }
+        assert!(
+            visual.debug_bounds("panel-view-notes").is_none(),
+            "the left view paints nowhere on the right rail"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell
+                    .panel_views
+                    .iter()
+                    .any(|view| view.id == "notes" && view.container == "left-rail"),
+                "the left view keeps its seat: {:?}",
+                shell.panel_views
+            );
+            assert!(
+                shell
+                    .panel_rail
+                    .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                    .iter()
+                    .any(|section| section.id == "notes"),
+                "the left view keeps its content"
+            );
+        });
+    }
+
     /// The surface pin (output-channels spec): with the gate on, one
     /// registered view and one channel, the channel's section lays
     /// out below the view's, both in the rail beside the column.

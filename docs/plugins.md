@@ -669,9 +669,9 @@ prompt you trust, and nothing marks it as the plugin's.
 
 `dropterm.panel_view(view_id, config, handler)` docks a view into a
 panel container - `panel_view` is the registration verb and the
-`container` word names the target: `right-rail`, v1's one declared
-rail and the `panel_rail_enabled` config key's container;
-`tab-strip`, the tab strip's band; or the id of a band a manifest
+`container` word names the target: `right-rail` or `left-rail`, the
+two edge rails, each behind its own config gate; `tab-strip`, the tab
+strip's band; or the id of a band a manifest
 declares ([the panel containers' page](panel-containers.md) covers the
 shell side, and [bands](bands.md) the bands). The host asks every
 registered view in one batched interpreter trip: at each show of the

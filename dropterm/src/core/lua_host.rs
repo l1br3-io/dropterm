@@ -319,12 +319,46 @@ const STARTUP_WINDOW_MS: u64 = 50;
 /// after it the loop returns to a blocking recv.
 const IDLE_POLL: Duration = Duration::from_millis(25);
 
-/// One observation out of the host thread. v1 carried only the log;
-/// the query surfaces' replies and reports join as new arms with the
-/// modules that ask for them (the same closed-extension rule).
-/// The right rail's container word, the one a view's `container`
-/// always had to be (panel-slot), now one of three.
+/// The right rail's container word (panel-slot): the rail a view's
+/// `container` names to seat at the drawer's right edge.
 pub const RIGHT_RAIL: &str = "right-rail";
+
+/// The left rail's container word (left-rail spec): the second edge
+/// rail, seated at the drawer's left edge behind `left_rail_enabled`.
+pub const LEFT_RAIL: &str = "left-rail";
+
+/// The edge rail a panel view seats on (left-rail spec): a view's
+/// `container` word, typed. The author's word decides the rail, and
+/// the registry's row carries that word, so the seat is read off it
+/// ([`PanelSeat::of`]) and never stored beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PanelSeat {
+    RightRail,
+    LeftRail,
+}
+
+impl PanelSeat {
+    /// The rail `container` names. `None` for every other word: the
+    /// strip's, a band's id, or one the port refuses.
+    pub fn of(container: &str) -> Option<Self> {
+        if container == RIGHT_RAIL {
+            Some(Self::RightRail)
+        } else if container == LEFT_RAIL {
+            Some(Self::LeftRail)
+        } else {
+            None
+        }
+    }
+
+    /// The rail's container word, as a view registers with it and the
+    /// registry's row carries it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::RightRail => RIGHT_RAIL,
+            Self::LeftRail => LEFT_RAIL,
+        }
+    }
+}
 
 /// One registered panel view's sync row (panel-slot spec): the
 /// view's id, its section title, and the container it is seated in
@@ -342,6 +376,14 @@ pub struct PanelViewRow {
     /// on the frame, which is the load stamp while a script loads.
     /// `None` for a view registered under no plugin.
     pub plugin: Option<String>,
+}
+
+impl PanelViewRow {
+    /// The edge rail the view seats on (left-rail spec): `None` for a
+    /// view seated in the strip or a band.
+    pub fn seat(&self) -> Option<PanelSeat> {
+        PanelSeat::of(&self.container)
+    }
 }
 
 /// One panel view's answer off the host (panel-slot spec): the
@@ -392,6 +434,9 @@ pub struct PanelSuggestion {
     pub h: f32,
 }
 
+/// One observation out of the host thread. v1 carried only the log;
+/// the query surfaces' replies and reports join as new arms with the
+/// modules that ask for them (the same closed-extension rule).
 #[derive(Debug)]
 pub enum HostEvent {
     /// One `dropterm:` evidence line: host up, each script loaded,
@@ -2398,7 +2443,7 @@ fn install_port(
     let panel_view = lua.create_function(
         move |lua, (id, config, handler): (String, Table, Function)| {
             // The port's own validation: the id's shape, the container
-            // (the rail's word, the strip's, or a band a scanned
+            // (a rail's word, the strip's, or a band a scanned
             // manifest declares, read off the shared manifests the
             // load has already applied), the title, and the Panel it
             // joins — a bad shape costs one line and takes no seat.
@@ -2417,7 +2462,7 @@ fn install_port(
                 .borrow()
                 .iter()
                 .any(|plugin| plugin.bands.iter().any(|band| band.id == container));
-            if container != RIGHT_RAIL
+            if PanelSeat::of(&container).is_none()
                 && container != plugins_manifest::SHELL_BAND_ID
                 && !declared_band
             {
@@ -2425,7 +2470,7 @@ fn install_port(
                     &panel_events,
                     format!(
                         "panel_view '{id}' rejected: the container '{container}' is not \
-                         'right-rail', 'tab-strip', or a band a manifest declares"
+                         'right-rail', 'left-rail', 'tab-strip', or a band a manifest declares"
                     ),
                 );
                 return Ok(());
@@ -2479,11 +2524,14 @@ fn install_port(
                 }
                 Err(err) => return Err(err),
             };
-            // Membership is read on a right-rail view alone (the
-            // owner's ruling of 2026-11-30): a view seated in the
-            // strip or a band joins no Panel whatever its `panel` says.
-            // Said once, and the seat stands.
-            if let Some(named) = panel.clone().filter(|_| container != RIGHT_RAIL) {
+            // Membership is read on a rail view alone, on either rail
+            // (the owner's ruling of 2026-11-30): a view seated in
+            // the strip or a band joins no Panel whatever its `panel`
+            // says. Said once, and the seat stands.
+            if let Some(named) = panel
+                .clone()
+                .filter(|_| PanelSeat::of(&container).is_none())
+            {
                 log(
                     &panel_events,
                     format!(
@@ -3351,9 +3399,9 @@ fn names_panel(id: &str, plugin: &str, panel: Option<&str>) -> bool {
 /// Whether a Panel of the id stands, by what the host itself knows
 /// beside the shell's mirror (panel-verbs spec): the mirror; a
 /// manifest's declaration, since a declared Panel stands from its
-/// manifest alone; a live right-rail view, by [`names_panel`] over
-/// its owner and its `panel`; and a channel this generation opened,
-/// the same way. A view seated in a band or the strip makes nothing
+/// manifest alone; a live rail view, by [`names_panel`] over its
+/// owner and its `panel`; and a channel this generation opened, the
+/// same way. A view seated in a band or the strip makes nothing
 /// stand. The host thread is serial and the drain reads in channel
 /// order, so the event that makes a Panel stand is always drained
 /// before a call that names it.
@@ -3378,16 +3426,16 @@ fn panel_stands(
 }
 
 /// Whether a live view in the registry makes the Panel `id` stand: a
-/// right-rail view whose owner and `panel` [`names_panel`] accepts.
-/// The live entries are the string-keyed ones: a replaced seat leaves
-/// an empty table in its array slot, and the id key is overwritten at
-/// every re-registration.
+/// rail view, on either rail, whose owner and `panel` [`names_panel`]
+/// accepts. The live entries are the string-keyed ones: a replaced
+/// seat leaves an empty table in its array slot, and the id key is
+/// overwritten at every re-registration.
 fn view_names_panel(views: &Table, id: &str) -> mlua::Result<bool> {
     for pair in views.pairs::<Value, Value>() {
         let (Value::String(_), Value::Table(entry)) = pair? else {
             continue;
         };
-        if entry.get::<String>("container")? != RIGHT_RAIL {
+        if PanelSeat::of(&entry.get::<String>("container")?).is_none() {
             continue;
         }
         let panel = entry.get::<Option<String>>("panel")?;
@@ -4512,10 +4560,10 @@ fn query_panel_views(
         // The ctx fork (panel-bands): a view seated in a band
         // receives the status mirror flattened beside `settings`, so
         // a handler reads `ctx.clock`; a rail view's ctx is
-        // `{ settings }` alone.
+        // `{ settings }` alone, whichever rail it stands on.
         let in_a_band = entry
             .get::<String>("container")
-            .is_ok_and(|container| container != RIGHT_RAIL);
+            .is_ok_and(|container| PanelSeat::of(&container).is_none());
         let ctx = serde_json::json!({
             "settings": settings_object(
                 owner.as_deref(),
@@ -5975,6 +6023,103 @@ mod tests {
         // life) — a fresh dir without the script reports empty.
     }
 
+    /// The author's container word decides the rail (left-rail spec):
+    /// one view on each rail seats, the rows come in registration
+    /// order, and each row's rail reads off its word.
+    #[test]
+    fn a_view_on_each_rail_seats_and_the_row_names_its_rail() {
+        let dir = TempDir::new("panel-two-rails");
+        script(
+            &dir,
+            "views.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks' }}, function() end)\n\
+                 d.panel_view('notes', {{ container = 'left-rail', title = 'Notes' }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let rows = the_rows(&events).expect("the registry reports");
+        assert_eq!(
+            rows,
+            vec![
+                seated("tasks", "Tasks", RIGHT_RAIL, "views"),
+                seated("notes", "Notes", LEFT_RAIL, "views"),
+            ],
+            "one seat per view, each on its own rail: {events:?}"
+        );
+        assert_eq!(
+            rows.iter().map(PanelViewRow::seat).collect::<Vec<_>>(),
+            vec![Some(PanelSeat::RightRail), Some(PanelSeat::LeftRail)],
+            "each row names its rail"
+        );
+        assert!(
+            panel_view_lines(&events).is_empty(),
+            "a good shape costs no line: {events:?}"
+        );
+    }
+
+    /// The seat reads its rail off the word and nothing else: the two
+    /// rails' words name their rails; the strip's word, a band's id,
+    /// and an empty word name none. `word` gives each rail its
+    /// spelling back.
+    #[test]
+    fn a_seat_reads_its_rail_off_the_word_and_nothing_else() {
+        assert_eq!(PanelSeat::of(RIGHT_RAIL), Some(PanelSeat::RightRail));
+        assert_eq!(PanelSeat::of(LEFT_RAIL), Some(PanelSeat::LeftRail));
+        for other in ["tab-strip", "build", "top-rail", ""] {
+            assert_eq!(PanelSeat::of(other), None, "'{other}' names no rail");
+        }
+        assert_eq!(PanelSeat::RightRail.word(), RIGHT_RAIL);
+        assert_eq!(PanelSeat::LeftRail.word(), LEFT_RAIL);
+    }
+
+    /// One seat per id across both rails (left-rail spec): the same id
+    /// registered again on the other rail moves with its seat, and the
+    /// one replacement line says from where.
+    #[test]
+    fn a_view_registered_again_on_the_other_rail_moves_with_its_seat() {
+        let dir = TempDir::new("panel-rail-move");
+        script(
+            &dir,
+            "views.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks' }}, function() return {{ rows = {{}} }} end)\n\
+                 d.panel_view('tasks', {{ container = 'left-rail', title = 'Notes' }}, function() return {{ rows = {{}} }} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let rows = the_rows(&events).expect("the registry reports");
+        assert_eq!(
+            rows,
+            vec![seated("tasks", "Notes", LEFT_RAIL, "views")],
+            "one seat, on the rail it was last registered on: {events:?}"
+        );
+        assert_eq!(rows[0].seat(), Some(PanelSeat::LeftRail), "the seat moved");
+        let lines = the_lines(&events);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("replaced"))
+                .count(),
+            1,
+            "the move costs exactly one line: {lines:?}"
+        );
+        assert!(
+            lines.contains(
+                &"panel_view 'tasks' replaced (one live seat, moved from 'right-rail' \
+                 to 'left-rail')"
+                    .to_owned()
+            ),
+            "the line says the move: {lines:?}"
+        );
+    }
+
     #[test]
     fn a_panel_view_replacement_is_logged_and_takes_the_seat() {
         let dir = TempDir::new("panel-replace");
@@ -6031,7 +6176,7 @@ mod tests {
             &format!(
                 "{PORT}\n\
                  d.panel_view('', {{ container = 'right-rail', title = 't' }}, function() end)\n\
-                 d.panel_view('x', {{ container = 'left-rail', title = 't' }}, function() end)\n\
+                 d.panel_view('x', {{ container = 'top-rail', title = 't' }}, function() end)\n\
                  d.panel_view('y', {{ container = 'right-rail' }}, function() end)\n\
                  d.panel_view('ok', {{ container = 'right-rail', title = 'Fine' }}, function() end)"
             ),
@@ -6063,7 +6208,7 @@ mod tests {
             .collect();
         for shape in [
             "the view id is empty",
-            "is not 'right-rail'",
+            "is not 'right-rail', 'left-rail'",
             "the title key is missing",
         ] {
             assert_eq!(
@@ -6168,7 +6313,7 @@ mod tests {
             "the word takes no seat: {events:?}"
         );
         let line = "panel_view 'x' rejected: the container 'nowhere' is not 'right-rail', \
-                    'tab-strip', or a band a manifest declares";
+                    'left-rail', 'tab-strip', or a band a manifest declares";
         assert_eq!(
             the_lines(&events)
                 .iter()
@@ -6325,6 +6470,67 @@ mod tests {
         mirror: serde_json::Value,
     ) -> Vec<(String, String)> {
         answer_texts(ask(host, token, views, mirror))
+    }
+
+    /// One registry, one ask (left-rail spec): a single trip over the
+    /// views of both rails is answered by every view, so the shell's
+    /// one `due_views()` list still names them all.
+    #[test]
+    fn one_ask_names_the_views_of_both_rails() {
+        let dir = TempDir::new("panel-two-rails-ask");
+        script(
+            &dir,
+            "views.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks' }}, function()\n\
+                   return {{ rows = {{ {{ text = 'right' }} }} }}\n\
+                 end)\n\
+                 d.panel_view('notes', {{ container = 'left-rail', title = 'Notes' }}, function()\n\
+                   return {{ rows = {{ {{ text = 'left' }} }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        assert_eq!(
+            asked_texts(&host, 7, &["tasks", "notes"], serde_json::Value::Null),
+            vec![
+                ("tasks".to_owned(), "right".to_owned()),
+                ("notes".to_owned(), "left".to_owned()),
+            ],
+            "one trip asks both rails' views"
+        );
+    }
+
+    /// A left rail view's ctx is the rail's contract too (left-rail
+    /// spec): `{ settings }` alone. The mirror a band view receives
+    /// must not reach it, whichever rail it stands on.
+    #[test]
+    fn a_left_rail_views_ask_ctx_is_exactly_its_settings() {
+        let dir = TempDir::new("panel-ctx-left");
+        script(
+            &dir,
+            "keys.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('v', {{ container = 'left-rail', title = 'T' }}, function(ctx)\n\
+                   local keys = {{}}\n\
+                   for key in pairs(ctx) do keys[#keys + 1] = key end\n\
+                   table.sort(keys)\n\
+                   return {{ rows = {{ {{ text = table.concat(keys, ',') }} }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        assert_eq!(
+            asked_texts(&host, 7, &["v"], serde_json::json!({ "clock": "10:09" })),
+            vec![("v".to_owned(), "settings".to_owned())],
+            "a left rail view's ctx is exactly its settings"
+        );
     }
 
     /// The channels `events` saw opened, as `(plugin, name)`.
@@ -6514,6 +6720,36 @@ mod tests {
                     .to_owned(),
             ],
             "one quiet line each: {events:?}"
+        );
+    }
+
+    /// Membership is read on a rail view, on either rail (left-rail
+    /// spec): a left-rail view naming a Panel keeps it, at no line.
+    #[test]
+    fn a_view_on_either_rail_joins_the_panel_it_names() {
+        let dir = TempDir::new("panel-left-member");
+        script(
+            &dir,
+            "views.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('notes', {{ container = 'left-rail', title = 'Notes', panel = 'review' }}, function() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            the_rows(&events),
+            Some(vec![PanelViewRow {
+                container: "left-rail".to_owned(),
+                ..member("notes", "Notes", "views", Some("review"))
+            }]),
+            "the view keeps the Panel it names: {events:?}"
+        );
+        assert!(
+            panel_view_lines(&events).is_empty(),
+            "a rail view costs no line, on either rail: {events:?}"
         );
     }
 
@@ -9881,6 +10117,38 @@ end)"
             panel_call_lines(&events),
             vec!["dropterm.panels.open dropped: no panel 'x' stands"],
             "the one call nothing stands behind costs one line: {events:?}"
+        );
+    }
+
+    /// What the host itself knows makes a Panel stand on either rail
+    /// (left-rail spec): a left-rail view's auto-Panel, and a bare
+    /// Panel a left-rail view names, both stand.
+    #[test]
+    fn panel_calls_stand_on_a_left_rail_view() {
+        let dir = TempDir::new("panel-stands-left");
+        script(
+            &dir,
+            "tools.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('v', {{ container = 'left-rail', title = 'V' }}, function() end)\n\
+                 d.panel_view('w', {{ container = 'left-rail', title = 'W', panel = 'review' }}, function() end)\n\
+                 d.on('go', function()\n\
+                 print('left', d.panels.open('tools'), d.panels.open('review'))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "left\t"),
+            Some("left\ttrue\ttrue"),
+            "a left-rail view's auto-Panel, and a bare Panel it names, stand: {events:?}"
+        );
+        assert!(
+            panel_call_lines(&events).is_empty(),
+            "a standing Panel costs no line: {events:?}"
         );
     }
 

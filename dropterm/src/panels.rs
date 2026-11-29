@@ -1551,10 +1551,7 @@ impl PanelRail {
         let mirror_due = shown
             && floor_passed
             && self.last_mirror.as_ref() != mirror
-            && self
-                .views
-                .iter()
-                .any(|view| view.container != dropterm::core::lua_host::RIGHT_RAIL);
+            && self.views.iter().any(|view| view.seat().is_none());
         if !self.boot_armed
             && !(shown && (self.show_armed || self.dirty || interval_due))
             && !mirror_due
@@ -1582,13 +1579,20 @@ impl PanelRail {
     }
 
     /// The registered views seated in the right rail, in registration
-    /// order (panel-bands): the registry carries the bands' views
-    /// too, and the rail's resolver and the Side panel page read these
-    /// alone.
+    /// order (panel-bands): the registry carries the bands' and the
+    /// left rail's views too, and the right rail's own consumers read
+    /// these alone.
     pub fn rail_views(&self) -> Vec<PanelViewRow> {
+        self.views_on(dropterm::core::lua_host::PanelSeat::RightRail)
+    }
+
+    /// The registered views seated on `seat`, in registration order
+    /// (left-rail spec): a rail's resolver, its two lines, and the
+    /// Side panel page read these alone.
+    pub fn views_on(&self, seat: dropterm::core::lua_host::PanelSeat) -> Vec<PanelViewRow> {
         self.views
             .iter()
-            .filter(|view| view.container == dropterm::core::lua_host::RIGHT_RAIL)
+            .filter(|view| view.container == seat.word())
             .cloned()
             .collect()
     }
@@ -2373,6 +2377,55 @@ mod rail_tests {
             rail.requery_due(t0 + INTERVAL, true, Some(&mirror(9))),
             Some(2),
             "the interval still fires"
+        );
+    }
+
+    #[test]
+    fn a_registry_of_left_rail_views_alone_never_asks_on_the_mirror() {
+        // The left rail is a rail (left-rail spec): its views are asked
+        // on the rail's cadence, and no mirror change re-asks them.
+        let t0 = std::time::Instant::now();
+        let mut rail = asked_rail("left-rail", t0, Some(&mirror(0)));
+        assert!(
+            rail.requery_due(t0 + 3 * FLOOR, true, Some(&mirror(9)))
+                .is_none(),
+            "no rail view watches the mirror, on either rail"
+        );
+        assert_eq!(
+            rail.requery_due(t0 + INTERVAL, true, Some(&mirror(9))),
+            Some(2),
+            "the interval still fires"
+        );
+    }
+
+    #[test]
+    fn views_on_lists_each_rail_s_rows_and_rail_views_is_the_right_s() {
+        // One registry, one row list (left-rail spec): the per-rail
+        // read hands each rail its own rows, in registration order,
+        // and a band's view reaches neither.
+        let mut rail = PanelRail::default();
+        rail.note_views(vec![
+            view("tasks"),
+            seated_view("notes", "left-rail"),
+            view("git"),
+            seated_view("chips", "chips"),
+        ]);
+        let ids = |rows: Vec<PanelViewRow>| -> Vec<String> {
+            rows.into_iter().map(|row| row.id).collect()
+        };
+        assert_eq!(
+            ids(rail.views_on(dropterm::core::lua_host::PanelSeat::RightRail)),
+            ["tasks", "git"],
+            "the right rail's rows"
+        );
+        assert_eq!(
+            ids(rail.views_on(dropterm::core::lua_host::PanelSeat::LeftRail)),
+            ["notes"],
+            "the left rail's rows"
+        );
+        assert_eq!(
+            rail.rail_views(),
+            rail.views_on(dropterm::core::lua_host::PanelSeat::RightRail)
         );
     }
 
@@ -3489,7 +3542,7 @@ impl PanelRegistry {
     /// Panel and with none it joins its plugin's auto-Panel; a shared
     /// id is one Panel whose title and act are the lowest plugin id's,
     /// at no line (ruling 21); a view under no plugin and no `panel`
-    /// belongs to none. The views are the right rail's rows alone (the
+    /// belongs to none. The views are the rails' rows alone (the
     /// owner's ruling of 2026-11-30), so a view seated in a band or the
     /// strip joins no Panel.
     pub fn derive<'a>(
@@ -3520,10 +3573,7 @@ impl PanelRegistry {
                 }
             }
         }
-        for view in views
-            .iter()
-            .filter(|view| view.container == dropterm::core::lua_host::RIGHT_RAIL)
-        {
+        for view in views.iter().filter(|view| view.seat().is_some()) {
             let Some(panel) = view.panel.clone().or_else(|| view.plugin.clone()) else {
                 continue;
             };
@@ -5450,6 +5500,25 @@ mod panel_tests {
             &[],
         );
         assert_eq!(rows[0].title, "toolkit");
+    }
+
+    #[test]
+    fn a_left_rail_view_joins_its_plugins_auto_panel() {
+        // A view on either rail is a Panel member (left-rail spec);
+        // only a view seated in the strip or a band joins none.
+        let rows = derived(
+            &[declaring("toolkit", Some("Toolbox"), &[])],
+            &[PanelViewRow {
+                container: "left-rail".to_owned(),
+                ..rail_view("notes", Some("toolkit"), None)
+            }],
+            &[],
+        );
+        assert_eq!(
+            members(&rows),
+            vec![vec!["notes".to_owned()]],
+            "the left-rail view is its plugin's auto-Panel's member: {rows:?}"
+        );
     }
 
     #[test]
