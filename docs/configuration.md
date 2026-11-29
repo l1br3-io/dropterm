@@ -212,6 +212,35 @@ either lands at once. A hand edit to either key applies live, on the
 config echo's next view pass. No script writes either one: they are
 the user's.
 
+### The left rail
+
+`left_rail_enabled` (default `false`) stands a second edge rail, at the
+drawer's left, and `left_rail_sections` (default unset) is that rail's
+own section list. Both take the right pair's rules above, one rail
+over:
+
+```ron
+    left_rail_enabled: true,
+    left_rail_sections: Some(["notes"]),
+```
+
+The author's `container` word decides which rail a view seats on
+(`right-rail` or `left-rail`); the user decides whether each rail
+stands, and does not move a view between them. An output channel
+stands on the right rail alone, so every entry in the left list is a
+view id. Unset, the left rail shows its views in registration order;
+set, exactly the listed views that exist show, in list order, and an
+empty list (`Some([])`) leaves the rail standing and shows no section.
+A view the list leaves out is hidden on the paint side and keeps its
+seat and its content. The same two quiet `dropterm:` lines explain the
+left list's gaps, each said once when its set changes, saying `left
+rail sections configured but not standing: [...]` and `left rail
+sections standing but not listed: [...]`. `left_rail_enabled` stands
+above its list, as on the right. Both keys are edited on the Side panel
+page of the [Settings window](settings.md#side-panel-page), and the
+gate also flips from the palette's `Toggle the left side panel` row; a
+press in either lands at once. No script writes either one.
+
 ## Close confirmation
 
 `close_confirmation_enabled` (default `true`) asks before closing a tab whose terminal runs a foreground process - through an in-surface modal, one prompt at a time, including the tab context menu's Close Other Tabs and Close Tabs to the Right sweeps (pinned tabs never close). `false` restores instant, unconfirmed closes.

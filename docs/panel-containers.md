@@ -3,21 +3,24 @@
 The host-owned panel containers are shell-side chrome the plugins
 dock into - never a plugin surface themselves. Four kinds:
 
-- The **right edge rail** (`panel_rail_enabled`, default off): the
-  declared container plugin views dock into through
-  `dropterm.panel_view` - [panel views](plugins.md#panel-views) is
-  the plugin-facing contract. The output channels stand there too,
-  one titled section per `dropterm.output` channel -
-  [output channels](plugins.md#output-channels). Which sections show,
-  and in what order, is the user's say through
-  `panel_rail_sections` ([configuration](configuration.md#panel-rail)):
-  unset, the views stand in registration order and the channels below
-  them; set, exactly the listed sections stand, in list order. Off,
-  nothing in the composition changes; on, the rail stands beside the
-  drawer's column at its remembered width (280 px; nothing resizes it
-  until a tenant needs to). The rail is display + click only, except
-  its text fields - the terminal keeps the keyboard, and a field holds
-  it while it has focus ([panel fields](plugins.md#panel-fields)).
+- **The edge rails** (`panel_rail_enabled` and `left_rail_enabled`,
+  both default off): the declared containers plugin views dock into
+  through `dropterm.panel_view`, the author's `container` word naming
+  the rail, `right-rail` or `left-rail` - [panel
+  views](plugins.md#panel-views) is the plugin-facing contract. The
+  output channels stand on the right rail alone, one titled section per
+  `dropterm.output` channel - [output
+  channels](plugins.md#output-channels). Each rail has its own section
+  list, `panel_rail_sections` and `left_rail_sections`
+  ([configuration](configuration.md#panel-rail)): unset, the views
+  stand in registration order and, on the right, the channels below
+  them; set, exactly the listed sections that stand show, in list
+  order. A gate off changes nothing in the composition; on, that rail
+  stands beside the drawer's column at 280 px, the right rail after the
+  column and the left before it, and both may stand at once, the column
+  between them. Each rail is display + click only, except its text
+  fields - the terminal keeps the keyboard, and a field holds it while
+  it has focus ([panel fields](plugins.md#panel-fields)).
 - **Bands** (the top and bottom edges of the drawer's column): slim
   strips a plugin's views lay chips into, behind the same container
   model (`src/panels.rs`). A band is declared by the shell (the tab
@@ -29,8 +32,8 @@ dock into - never a plugin surface themselves. Four kinds:
   governs a band.
 - **Overlay panels** (the images panel's genus): shell chrome behind
   the same container model (`src/panels.rs`), no plugin surface.
-- **Floating Panels**: a Panel a user pops out of the right rail, or
-  summons while the rail cannot show it, stands as a titled window
+- **Floating Panels**: a Panel a user pops out of a rail, or summons
+  while no rail can show it, stands as a titled window
   inside the drop-down, over the column -
   [panels](plugins.md#panels) is the author's page. The shell draws the
   window and owns its moves (float, dock, drag, resize, raise); a plugin

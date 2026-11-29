@@ -719,6 +719,27 @@ config key ([configuration](configuration.md#panel-rail)) lists them,
 and a view the list leaves out stays registered and is still asked -
 only not painted.
 
+The `container` word decides the rail, and the user decides whether
+that rail stands: `left_rail_enabled` stands the left rail, and
+`left_rail_sections` lists its sections, the right pair's rules one
+rail over ([configuration](configuration.md#the-left-rail)). One ask
+covers the views of both rails, whichever gate is on, and an output
+channel stays on the right. A left-rail view is the same view, painted
+by the same painter, so its rows press and its fields take the keyboard
+as a right-rail view's do:
+
+```lua
+dropterm.panel_view('notes', {
+  container = 'left-rail',
+  title = 'Notes',
+}, function(ctx)
+  return { kind = 'panel', rows = {
+    { text = 'water the plant' },
+    { text = 'call the bank', id = 8 },
+  } }
+end)
+```
+
 ### Panel fields
 
 A view's rows can hold text fields beside its text rows. A row table
@@ -958,7 +979,9 @@ brings it to the front, and a `reveal` that flashes writes nothing.
 ## Output channels
 
 `dropterm.output(name)` gives a plugin its own visible log: one titled
-section in the right rail, below the panel views unless the
+section in the right rail, the right rail alone (a channel never
+stands on the left, whatever `left_rail_enabled` says), below the
+panel views unless the
 `panel_rail_sections` config key orders the rail otherwise - `output`
 is the factory verb, the rail's `panel_rail_enabled` container the
 target. A
