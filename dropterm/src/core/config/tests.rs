@@ -190,9 +190,6 @@ fn defaults_are_sane() {
     assert_eq!(config.h_align, HAlign::Center);
     assert_eq!(config.edge, Edge::Top);
     assert_eq!(config.layer, Layer::Top);
-    // The single tab's row ships hidden — kitty's own default
-    // (`tab_bar_min_tabs 2`), today's behavior bit-for-bit.
-    assert_eq!(config.tab_bar_min_tabs, 2);
     assert_eq!(config.keyboard_mode, KeyboardMode::Exclusive);
     assert!(config.output.is_none());
     assert!(config.shell.is_none());
@@ -964,29 +961,6 @@ fn an_all_off_input_config_round_trips_through_the_store() {
 }
 
 #[test]
-fn tab_bar_border_defaults_on() {
-    // The border ships visible: the default-on ruling (the feature
-    // is the point, so the default shows it).
-    assert!(DropTermConfig::default().tab_bar_border);
-}
-
-#[test]
-fn missing_tab_bar_border_key_loads_as_true() {
-    // A settings section from a version before the border keys: no
-    // `tab_bar_border` key. The section's `#[serde(default)]`
-    // backfills from the struct Default — `true` — so pre-border
-    // configs gain the hairline, never a silently-off key (the
-    // additive-load contract: a missing key loads its default).
-    let dir = TempDir::new("missing-tab-border");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert!(loaded.tab_bar_border);
-    // The file is live, not ignored: the written key comes back.
-    assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
 fn missing_gnome_extension_asked_key_loads_as_false() {
     // A settings section from a version before the GNOME Shell
     // extension ask (gnome-extension F9): no `gnome_extension_asked`
@@ -1041,6 +1015,7 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
+=======
 fn shell_integration_defaults_on() {
     // The integration ships injected (shell-integration spec, the
     // map row's ruling): every spawned bash/zsh/fish reports the
@@ -1137,160 +1112,6 @@ fn theme_preference_key_on_disk_is_honored() {
 
     let loaded = load_config(&dir);
     assert_eq!(loaded.theme_preference, ThemePreference::Dark);
-}
-
-#[test]
-fn tab_position_defaults_to_auto() {
-    // `Auto` keeps the strip at the leading edge beside the grab
-    // bar on both anchors.
-    assert_eq!(DropTermConfig::default().tab_position, TabPosition::Auto);
-}
-
-#[test]
-fn tab_position_serde_round_trips_all_variants() {
-    // The enum must survive the serde path cosmic-config uses for
-    // key values; every variant, not just the default.
-    for variant in [TabPosition::Auto, TabPosition::Top, TabPosition::Bottom] {
-        let serialized = ron::to_string(&variant).expect("serialize TabPosition");
-        let deserialized: TabPosition =
-            ron::from_str(&serialized).expect("deserialize TabPosition");
-        assert_eq!(deserialized, variant);
-    }
-}
-
-#[test]
-fn missing_tab_position_key_loads_as_auto() {
-    // A settings section from a version that did not yet write
-    // `tab_position` loads as `Auto` through the same
-    // missing-key leniency pinned for `respect_panel` — the
-    // key list is additive.
-    let dir = TempDir::new("missing-tabpos-key");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded.tab_position, TabPosition::Auto);
-    // The file is live, not ignored: the written key comes back.
-    assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
-fn tab_title_mode_defaults_to_shell() {
-    // `Shell` is today's behavior: OSC 0/2 reports land verbatim,
-    // so a config without the key never changes a title.
-    assert_eq!(
-        DropTermConfig::default().tab_title_mode,
-        TabTitleMode::Shell
-    );
-}
-
-#[test]
-fn tab_title_mode_serde_round_trips_all_variants() {
-    // The enum must survive the serde path cosmic-config uses for
-    // key values; every variant, not just the default.
-    for variant in [
-        TabTitleMode::Shell,
-        TabTitleMode::AbbreviatedPath,
-        TabTitleMode::LastSegment,
-        TabTitleMode::Numbered,
-        TabTitleMode::Profile,
-        TabTitleMode::Script,
-    ] {
-        let serialized = ron::to_string(&variant).expect("serialize TabTitleMode");
-        let deserialized: TabTitleMode =
-            ron::from_str(&serialized).expect("deserialize TabTitleMode");
-        assert_eq!(deserialized, variant);
-    }
-}
-
-#[test]
-fn script_mode_serializes_as_the_variant_name_and_old_arms_load_unchanged() {
-    // The arm's on-disk spelling, pinned so a hand-edited config can
-    // opt in; the stale-config pin: a file carrying only the old
-    // arms loads exactly as before (the key list is additive, and a
-    // new arm never rewrites an old one's meaning).
-    assert_eq!(
-        ron::to_string(&TabTitleMode::Script).expect("serialize Script"),
-        "Script"
-    );
-    for old in [
-        "Shell",
-        "AbbreviatedPath",
-        "LastSegment",
-        "Numbered",
-        "Profile",
-    ] {
-        let loaded: TabTitleMode = ron::from_str(old).expect("an old arm still loads");
-        assert_eq!(ron::to_string(&loaded).expect("reserialize"), old);
-    }
-}
-
-#[test]
-fn missing_tab_title_mode_key_loads_as_shell() {
-    // A settings section from a version that did not yet write
-    // `tab_title_mode` loads as `Shell` through the same
-    // missing-key leniency pinned for `respect_panel` — the
-    // key list is additive.
-    let dir = TempDir::new("missing-titlemode-key");
-    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded.tab_title_mode, TabTitleMode::Shell);
-    // The file is live, not ignored: the written key comes back.
-    assert_eq!(loaded.height_percent, 70);
-}
-
-#[test]
-fn tab_title_mode_key_on_disk_is_honored() {
-    // Control for `missing_tab_title_mode_key_loads_as_shell`: the
-    // same read path honors a key that does exist, so the leniency
-    // result above cannot be a vacuous pass.
-    let dir = TempDir::new("present-titlemode-key");
-    save_sections(
-        &dir,
-        &DropTermConfig {
-            tab_title_mode: TabTitleMode::LastSegment,
-            ..DropTermConfig::default()
-        },
-    );
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded.tab_title_mode, TabTitleMode::LastSegment);
-}
-
-#[test]
-fn tab_position_key_on_disk_is_honored() {
-    // Control for `missing_tab_position_key_loads_as_auto`: the
-    // same read path honors a key that does exist, so the leniency
-    // result above cannot be a vacuous pass.
-    let dir = TempDir::new("present-tabpos-key");
-    save_sections(
-        &dir,
-        &DropTermConfig {
-            tab_position: TabPosition::Top,
-            ..DropTermConfig::default()
-        },
-    );
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded.tab_position, TabPosition::Top);
-}
-
-#[test]
-fn tab_bar_min_tabs_key_on_disk_is_honored() {
-    // Control for the missing-key leniency (the `#[serde(default)]`
-    // backfill): the same read path honors a key that does exist —
-    // `1`, the kitty value that keeps the single tab's row on.
-    let dir = TempDir::new("present-mintabs-key");
-    save_sections(
-        &dir,
-        &DropTermConfig {
-            tab_bar_min_tabs: 1,
-            ..DropTermConfig::default()
-        },
-    );
-
-    let loaded = load_config(&dir);
-    assert_eq!(loaded.tab_bar_min_tabs, 1);
 }
 
 /// Every serialized config key across the store's three section
@@ -1491,21 +1312,24 @@ fn a_disabled_commands_toggle_round_trips_through_the_config_store() {
     assert!(!loaded.autosuggestions_commands_enabled);
 }
 
-// The status keys' retirement (panel-bands PB18): the chips band
-// answers to no key. These hold it gone: old files keep loading, the
-// keys are no config field, and the docs page no longer names them.
+// The band keys' retirement (panel-bands PB18 and PB19): the chips
+// band and the strip answer to no key. These hold the twenty-two gone:
+// old files keep loading, the keys are no config field, and the docs
+// page no longer names them.
 
-/// One retired status key's config-file spelling, from its two halves
-/// so this file never spells a name contiguously.
-fn status_key(prefix: &str, suffix: &str) -> String {
+/// One retired key's config-file spelling, from its two halves so
+/// this file never spells a name contiguously.
+fn split_key(prefix: &str, suffix: &str) -> String {
     [prefix, suffix].concat()
 }
 
-/// The eighteen status keys the bands retired, assembled the split
-/// way: the band's gate, its fourteen `show` rows, the script
-/// segments' list, the border, and the activity mark.
-fn retired_status_keys() -> Vec<String> {
-    let mut keys = vec![status_key("status_bar_", "enabled")];
+/// The twenty-two keys the bands retired, assembled the split way:
+/// the status band's eighteen (its gate, its fourteen `show` rows,
+/// the script segments' list, the border, and the activity mark) and
+/// the strip's four (the position, the title mode, the row floor, and
+/// the border).
+fn retired_band_keys() -> Vec<String> {
+    let mut keys = vec![split_key("status_bar_", "enabled")];
     for segment in [
         "process",
         "path",
@@ -1521,24 +1345,29 @@ fn retired_status_keys() -> Vec<String> {
         "program_status",
         "scrollback",
     ] {
-        keys.push(status_key("status_bar_show_", segment));
+        keys.push(split_key("status_bar_show_", segment));
     }
-    keys.push(status_key("status_bar_show_", "script_progress"));
-    keys.push(status_key("status_script", "_segments"));
-    keys.push(status_key("status_bar_", "border"));
-    keys.push(status_key("status_bar_", "activity_mark"));
+    keys.push(split_key("status_bar_show_", "script_progress"));
+    keys.push(split_key("status_script", "_segments"));
+    keys.push(split_key("status_bar_", "border"));
+    keys.push(split_key("status_bar_", "activity_mark"));
+    keys.push(split_key("tab_", "position"));
+    keys.push(split_key("tab_title_", "mode"));
+    keys.push(split_key("tab_bar_min_", "tabs"));
+    keys.push(split_key("tab_bar_", "border"));
     keys
 }
 
-/// A config written by a version that had the status keys still
-/// loads: the section has no `deny_unknown_fields`, so a retired key
-/// is ignored, the file loads clean (no quarantine), and every
-/// surviving key applies. Ignored means ignored: the key is no field
-/// of the config, so it can never come back off.
+/// A config written by a version that had a band key still loads: the
+/// section has no `deny_unknown_fields`, so the retired key is
+/// ignored, the file loads clean (no quarantine), and every surviving
+/// key applies. Ignored means ignored: the key is no field of the
+/// config, so it can never come back off. One pin per family, the
+/// status band's gate here and the strip's position in its twin.
 #[test]
 fn a_config_ron_carrying_a_retired_status_key_still_loads_and_ignores_it() {
     let dir = TempDir::new("stale-status-key");
-    let stale = status_key("status_bar_", "enabled");
+    let stale = split_key("status_bar_", "enabled");
     write_section(
         &dir,
         store::SETTINGS_FILE,
@@ -1560,13 +1389,41 @@ fn a_config_ron_carrying_a_retired_status_key_still_loads_and_ignores_it() {
     );
 }
 
-/// The eighteen status keys are absent: no field of any serialized
+/// The strip's family: a file carrying the strip's old position still
+/// loads, and the key is no field of the config.
+#[test]
+fn a_config_ron_carrying_a_retired_tab_key_still_loads_and_ignores_it() {
+    let dir = TempDir::new("stale-tab-key");
+    let stale = split_key("tab_", "position");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        &format!("(height_percent: 70, {stale}: Top, opacity: 55)"),
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.height_percent, 70);
+    assert_eq!(loaded.opacity, 55);
+    assert!(
+        dir.join(store::SETTINGS_FILE).exists(),
+        "the stale-key file loads, it is not quarantined"
+    );
+    assert!(!dir.join("config.ron.bak").exists());
+    let keys = serialized_section_keys();
+    assert!(
+        !keys.contains(&stale),
+        "the retired key is no config field: {keys:?}"
+    );
+}
+
+/// The twenty-two band keys are absent: no field of any serialized
 /// section, and no row of the configuration page.
 #[test]
-fn the_retired_status_keys_are_absent_from_the_config_and_its_page() {
+fn the_retired_band_keys_are_absent_from_the_config_and_its_page() {
     let keys = serialized_section_keys();
     let docs = include_str!("../../../../docs/configuration.md");
-    for retired in retired_status_keys() {
+    assert_eq!(retired_band_keys().len(), 22, "eighteen and four");
+    for retired in retired_band_keys() {
         assert!(
             !keys.contains(&retired),
             "{retired} is still a config field: {keys:?}"
