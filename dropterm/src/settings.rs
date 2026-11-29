@@ -1319,7 +1319,7 @@ impl SettingsWindow {
                                 move |_, cx| {
                                     crate::onboarding::open_onboarding(
                                         cx,
-                                        shell.clone(),
+                                        &shell,
                                         crate::onboarding::Origin::Replay,
                                     );
                                 },
@@ -2300,7 +2300,7 @@ impl SettingsWindow {
             move |_, cx| {
                 crate::onboarding::open_onboarding(
                     cx,
-                    shell.clone(),
+                    &shell,
                     crate::onboarding::Origin::SummonKey,
                 );
             },

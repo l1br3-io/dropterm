@@ -544,6 +544,208 @@ fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) 
     );
 }
 
+/// [`opened`] plus the view's entity, for pins that offer a page to
+/// the standing session (the shell's action path). The window handle
+/// is not returned: the pins drive the wizard through the context.
+fn opened_with_view(
+    cx: &mut gpui::TestAppContext,
+    origin: Origin,
+    facts: Facts,
+    environment: gs::Environment,
+) -> (
+    Entity<WizardView>,
+    Arc<Mutex<Vec<Request>>>,
+    gpui::VisualTestContext,
+) {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let logged = Arc::clone(&log);
+    let (window, view) = cx
+        .update(|cx| {
+            open_with(
+                cx,
+                WizardInput {
+                    origin,
+                    facts,
+                    snapshot: snapshot(environment),
+                    store: gs::ReadCustom::Absent,
+                    reread: Rc::new(SummonSnapshot::default),
+                },
+                move |request, _cx| {
+                    logged.lock().expect("requests lock").push(request);
+                },
+            )
+        })
+        .expect("the wizard opens headless");
+    let wizard = wizard_window(window, cx);
+    (view, log, wizard)
+}
+
+#[gpui::test]
+fn the_extension_page_renders_turn_on(cx: &mut gpui::TestAppContext) {
+    // R2: the page exists only where the Shell said askable — the
+    // facts below are that word.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        extension_askable: true,
+        ..Facts::default()
+    };
+    let (_window, _log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard
+            .debug_bounds("onboarding-extension-turn-on")
+            .is_some(),
+        "the extension page renders its one press"
+    );
+}
+
+#[gpui::test]
+fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
+    // R4: the press settles the page with the flag's write, reports
+    // the switch-on, and advances to the final page. The session
+    // walks the extension page alone: the summon page settled on an
+    // earlier run.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        extension_askable: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-extension-turn-on");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![
+            Request::Write(PlannedWrite::GnomeExtensionAsked(true)),
+            Request::SwitchExtensionOn,
+        ],
+        "the flag's write, then the switch-on"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the final page follows"
+    );
+}
+
+#[gpui::test]
+fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppContext) {
+    // R4: Skip is the footer's forward button; it settles the page and
+    // calls nothing.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        extension_askable: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::GnomeExtensionAsked(true))],
+        "Skip writes the flag and switches nothing on"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the final page follows"
+    );
+}
+
+#[gpui::test]
+fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext) {
+    // R6: the answer that lands on the final page joins the page
+    // before it and shows it — the page is current and its forward
+    // button renders. (The indicator's three items are the model's
+    // pin.)
+    cx.update(gpui_component::init);
+    let (view, _log, mut wizard) = opened_with_view(
+        cx,
+        Origin::FirstRun,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the wizard stands on the final page"
+    );
+    let joined = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer(Page::GnomeExtension, Facts::default(), cx)
+        })
+    });
+    assert!(joined, "the page joins");
+    cx.run_until_parked();
+    assert!(
+        wizard
+            .debug_bounds("onboarding-extension-turn-on")
+            .is_some(),
+        "the extension page is current"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-forward").is_some(),
+        "its forward button renders"
+    );
+}
+
+#[gpui::test]
+fn an_offer_landing_on_an_earlier_page_joins_without_moving_the_cursor(
+    cx: &mut gpui::TestAppContext,
+) {
+    // R6: the page joins after the summon page, which stays current.
+    cx.update(gpui_component::init);
+    let (view, _log, mut wizard) = opened_with_view(
+        cx,
+        Origin::FirstRun,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    let joined = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer(Page::GnomeExtension, Facts::default(), cx)
+        })
+    });
+    assert!(joined, "the page joins");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-set-key").is_some(),
+        "the summon page stays current"
+    );
+    assert!(
+        wizard
+            .debug_bounds("onboarding-extension-turn-on")
+            .is_none(),
+        "the extension page is not current"
+    );
+}
+
+#[gpui::test]
+fn turn_on_over_a_settled_page_calls_the_seam_and_writes_no_flag(cx: &mut gpui::TestAppContext) {
+    // PW1: a page settled on an earlier run is never rewritten; the
+    // press still calls the seam — "run it again" means run it. Both
+    // pages stand settled-earlier, so neither forward writes.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        extension_askable: true,
+        extension_settled: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    click(&mut wizard, "onboarding-extension-turn-on");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::SwitchExtensionOn],
+        "the seam is called and the flag is not written"
+    );
+}
+
 #[gpui::test]
 fn ive_set_the_key_in_the_summon_only_origin_closes_the_window(cx: &mut gpui::TestAppContext) {
     // PW5: no page follows and that origin has no final page, so the
