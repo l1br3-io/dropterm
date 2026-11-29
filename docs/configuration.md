@@ -32,6 +32,7 @@ This layout starts fresh: versions before it kept settings under `~/.config/cosm
 - **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`) and its keys start from their defaults; the other files are unaffected. Correct the `.bak` and move it back.
 - **The drawer rewrites the whole file it saves.** It re-reads the file first, so keys you edited by hand are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset.
 - **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, and `output` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
+- **The bands' arrangement is state, not config.** `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after you hide, move, or resize a band; the rules above are the config files'.
 
 ## The default config directory
 
@@ -110,25 +111,24 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 
 Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). A name the registry does not know falls back to the GitHub pair and is never rewritten. All six keys apply live.
 
-## Tab bar position
+## Bands
 
-No key places the tab strip. The strip band stands at the edge opposite the screen anchor until you move it by hand, and it remembers where you left it.
+The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, a band's right-click menu moves or hides it, and its handle resizes it.
 
-## Tab titles
+What you do to a band is state, not config, and it lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (`$XDG_STATE_HOME` is honored when set to an absolute path). DropTerm reads the file once, at startup, and rewrites it whole after a change; it does not watch it.
 
-No key rules a tab's title. A tab is `Terminal N` unless a plugin names it ([script tab titles](tab-titles.md)), and a manual rename always wins.
+```ron
+(version: 1, bands: { "chips": (edge: top, hidden: false, height_px: 40) })
+```
 
-## Tab bar minimum tabs
+| The file holds | |
+|---|---|
+| `version` | the file's schema version, `1` today |
+| `bands` | one entry per band, keyed by the band's id |
 
-No key sets a row floor. The strip band stands from the second tab on, and at one tab it lays nothing.
+An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. An edge you move by hand stands over the declaration.
 
-## Status bar
-
-No key governs the status band: the chips band answers to no config key. `Ctrl+Shift+B` hides and shows it, and a plugin replaces any one of its chips with its own ([panel views](plugins.md#panel-views)).
-
-## Bar borders
-
-No key draws the strip's hairline: it always draws, on the strip's edge facing the terminal.
+A missing file is the default state, at no line. One that does not parse, or carries another version, is one line and the defaults, and nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
 
 ## Panel rail
 
