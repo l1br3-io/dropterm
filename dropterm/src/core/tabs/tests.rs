@@ -477,274 +477,86 @@ fn reorder_tabs_ignores_out_of_range_indices() {
     assert_eq!(list, vec![10, 20]);
 }
 
+// --- a tab's title (panel-bands ruling 33) ---
+
 #[test]
 fn next_default_title_numbers_from_tab_id() {
     assert_eq!(next_default_title(TabId(0)), "Terminal 1");
     assert_eq!(next_default_title(TabId(4)), "Terminal 5");
 }
 
+/// A tab is `Terminal N` unless a plugin names it (ruling 33). The
+/// raw OSC 0/2 report is still latched per tab, for the ask's ctx
+/// alone: out of the box no program renames a tab. The owner's
+/// visible half.
 #[test]
-fn shell_mode_lands_the_raw_report() {
-    let title = resolve_title(
-        TabTitleMode::Shell,
+fn a_shell_report_never_titles_a_tab() {
+    let latched = shell_title_from_report("vim — src/main.rs".to_owned());
+    assert_eq!(
+        latched.as_deref(),
         Some("vim — src/main.rs"),
-        None,
-        None,
-        None,
-        TabId(0),
-        None,
+        "the report is latched, for the ask"
     );
-    assert_eq!(title, "vim — src/main.rs");
+    assert_eq!(
+        resolve_title(None, TabId(0), None),
+        "Terminal 1",
+        "and no arm reads it"
+    );
 }
 
 #[test]
-fn a_missing_report_shows_the_default_number() {
-    // Also the RIS story: a reset clears the stored report and
-    // the default comes back.
-    let title = resolve_title(TabTitleMode::Shell, None, None, None, None, TabId(4), None);
-    assert_eq!(title, "Terminal 5");
+fn no_answer_shows_the_default_number() {
+    // No provider, no answer yet, or a nil answer: the ladder's
+    // floor.
+    assert_eq!(resolve_title(None, TabId(3), None), "Terminal 4");
 }
 
 #[test]
 fn an_empty_report_stores_as_no_report() {
     // A TUI clearing the title it set (opencode's Ctrl+C is the
     // field report) has one move: OSC 0/2 with an empty payload.
-    // Stored as no report — never `Some("")` — the clear lands in
-    // the same state a shell reset returns to.
+    // Stored as no report — never `Some("")`: the ask's ctx then
+    // carries the empty string, and a provider reads "no title".
     assert_eq!(
         shell_title_from_report("OpenCode".to_owned()),
         Some("OpenCode".to_owned())
     );
     assert_eq!(shell_title_from_report(String::new()), None);
-    // Composed as the Title handler stores then resolves: the
-    // cleared tab shows the default number again, never a blank.
-    let stored = shell_title_from_report(String::new());
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Shell,
-            stored.as_deref(),
-            None,
-            None,
-            None,
-            TabId(4),
-            None
-        ),
-        "Terminal 5"
-    );
 }
 
 #[test]
-fn a_rename_wins_in_every_mode() {
-    for mode in [
-        TabTitleMode::Shell,
-        TabTitleMode::AbbreviatedPath,
-        TabTitleMode::LastSegment,
-        TabTitleMode::Numbered,
-        TabTitleMode::Profile,
-        TabTitleMode::Script,
-    ] {
-        assert_eq!(
-            resolve_title(
-                mode,
-                Some("jpt@box:~/src"),
-                Some("from script"),
-                Some(Path::new("/home/jpt/src")),
-                None,
-                TabId(0),
-                Some("work")
-            ),
-            "work"
-        );
-    }
-}
-
-// --- the Profile arm (profile-title) ---
-
-#[test]
-fn profile_mode_shows_the_tab_recorded_profile_name() {
-    // The mode's whole point: the tab says `ssh-prod` no matter
-    // what the shell's OSC title reports underneath.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            Some("user@host: ~"),
-            None,
-            None,
-            Some("ssh-prod"),
-            TabId(0),
-            None
-        ),
-        "ssh-prod"
-    );
-}
-
-#[test]
-fn profile_mode_shows_the_name_before_any_report() {
-    // The name needs nothing from the shell: a fresh profile tab
-    // is labeled from its first paint.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            None,
-            None,
-            None,
-            Some("top"),
-            TabId(0),
-            None
-        ),
-        "top"
-    );
-}
-
-#[test]
-fn profile_mode_rename_pin_wins_over_the_name() {
-    // The rename pin is the last word in every mode — Profile is
-    // no exception.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            Some("user@host"),
-            None,
-            None,
-            Some("ssh-prod"),
-            TabId(0),
-            Some("prod box")
-        ),
-        "prod box"
-    );
-}
-
-#[test]
-fn profile_mode_falls_back_to_shell_behavior_without_a_profile() {
-    // A plain tab looks exactly as it does in Shell mode: the raw
-    // report when one exists...
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            Some("zsh"),
-            None,
-            None,
-            None,
-            TabId(0),
-            None
-        ),
-        "zsh"
-    );
-    // ...and the `Terminal N` default when none does.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            None,
-            None,
-            None,
-            None,
-            TabId(2),
-            None
-        ),
-        "Terminal 3"
-    );
-}
-
-#[test]
-fn profile_mode_dangling_id_renders_the_shell_fallback() {
-    // Ruling 2: the call site resolves the id at retitle time; a
-    // profile deleted under a running tab yields no name, and the
-    // mode degrades to Shell behavior — never a stale name.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            Some("zsh"),
-            None,
-            None,
-            None,
-            TabId(0),
-            None
-        ),
-        "zsh"
-    );
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Profile,
-            None,
-            None,
-            None,
-            None,
-            TabId(4),
-            None
-        ),
-        "Terminal 5"
-    );
-}
-
-// --- the Script arm (tab-titles) ---
-
-#[test]
-fn script_mode_shows_the_last_script_answer() {
+fn a_script_answer_titles_the_tab() {
     // The arm reads whatever the last drain landed — stale until
     // then (the runtime contract), the default before any answer.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Script,
-            Some("jpt@box:~/src"),
-            Some("dev box"),
-            None,
-            None,
-            TabId(0),
-            None
-        ),
-        "dev box"
-    );
+    assert_eq!(resolve_title(Some("dev box"), TabId(0), None), "dev box");
 }
 
 #[test]
-fn script_mode_unanswered_falls_back_to_the_default() {
-    // The ladder's floor: no provider, no answer yet, or a nil
-    // answer — exactly today's Shell mode with no OSC reports.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Script,
-            Some("jpt@box:~/src"),
-            None,
-            None,
-            None,
-            TabId(3),
-            None
-        ),
-        "Terminal 4"
-    );
-}
-
-#[test]
-fn script_mode_honors_an_empty_answer_verbatim() {
+fn an_empty_answer_is_honored_verbatim() {
     // OQ-1's pin: a returned string is honored verbatim — the empty
     // string included (a provider wanting the default returns nil).
+    assert_eq!(resolve_title(Some(""), TabId(0), None), "");
+}
+
+#[test]
+fn a_rename_wins_over_a_script_answer() {
+    // The stickiness Guake's `custom_label_set`, kitty's `name or
+    // title`, and Yakuake's interactive-rename flag all implement.
     assert_eq!(
-        resolve_title(
-            TabTitleMode::Script,
-            Some("jpt@box:~/src"),
-            Some(""),
-            None,
-            None,
-            TabId(0),
-            None
-        ),
-        ""
+        resolve_title(Some("from script"), TabId(0), Some("work")),
+        "work"
     );
 }
 
 #[test]
-fn script_mode_a_rename_after_an_answer_wins_and_a_clear_returns_to_the_answer() {
+fn a_rename_after_an_answer_wins_and_a_clear_returns_to_the_answer() {
     // The precedence orderings: a rename committed after an answer
     // keeps winning, and clearing it re-resolves to the standing
     // answer at once — never a flicker of the default in between.
     let mut title = String::from("dev box");
     let mut title_override = None;
     commit_rename(
-        TabTitleMode::Script,
-        Some("jpt@box:~/src"),
         Some("dev box"),
-        None,
-        None,
         TabId(0),
         &mut title,
         &mut title_override,
@@ -753,11 +565,7 @@ fn script_mode_a_rename_after_an_answer_wins_and_a_clear_returns_to_the_answer()
     assert_eq!(title, "work");
     assert_eq!(title_override.as_deref(), Some("work"));
     commit_rename(
-        TabTitleMode::Script,
-        Some("jpt@box:~/src"),
         Some("dev box"),
-        None,
-        None,
         TabId(0),
         &mut title,
         &mut title_override,
@@ -767,101 +575,72 @@ fn script_mode_a_rename_after_an_answer_wins_and_a_clear_returns_to_the_answer()
     assert_eq!(title, "dev box");
 }
 
-#[test]
-fn script_mode_flips_away_and_back_keep_the_answer() {
-    // A flip away reads the other arm's inputs (the answer is
-    // ignored, not cleared); flipping back re-resolves to the
-    // standing answer.
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Shell,
-            Some("jpt@box:~/src"),
-            Some("dev box"),
-            None,
-            None,
-            TabId(0),
-            None
-        ),
-        "jpt@box:~/src"
-    );
-    assert_eq!(
-        resolve_title(
-            TabTitleMode::Script,
-            Some("jpt@box:~/src"),
-            Some("dev box"),
-            None,
-            None,
-            TabId(0),
-            None
-        ),
-        "dev box"
-    );
-}
-
-#[test]
-fn plan_respawn_in_script_mode_titles_from_the_fresh_terminal_number() {
-    // The respawn resets the script answer with the new PTY (the
-    // OSC tracker's own rule): the default number until the new
-    // shell's material re-asks — the rename surviving above it.
-    let plan = plan_respawn(TabTitleMode::Script, TabId(6), None, None, "htop");
-    assert_eq!(plan.title, "Terminal 7");
-    let renamed = plan_respawn(TabTitleMode::Script, TabId(6), None, Some("work"), "htop");
-    assert_eq!(renamed.title, "work");
-}
-
-// --- the ask gating (tab-titles, task TT2) ---
+// --- the ask gating (tab-titles spec; panel-bands ruling 14) ---
 
 /// One ask snapshot row: the tab, its raw report, and whether this
-/// tick's poll moved either retitle input.
+/// tick's poll moved it.
 fn snap(rows: &[(u32, Option<&str>, bool)]) -> Vec<(TabId, Option<String>, bool)> {
     rows.iter()
         .map(|&(tab, title, changed)| (TabId(tab), title.map(str::to_owned), changed))
         .collect()
 }
 
+/// The provider gate, and nothing else: no sync ever reported one,
+/// and no boot ask stands, since every session boots the host off
+/// the pump's startup mark (panel-bands decision 11). A change and a
+/// spawn all stay quiet.
 #[test]
-fn asks_never_fire_without_a_provider_or_outside_script_mode() {
+fn asks_never_fire_without_a_provider() {
     let mut asks = TabTitleAsks::default();
     let due = snap(&[(0, Some("vim"), true), (1, None, true)]);
-    // The provider gate: no sync ever reported one, and the boot ask
-    // is not armed — a change, a flip, and a spawn all stay quiet.
     assert!(
-        asks.ask_due(TabTitleMode::Script, true, &due).is_none(),
-        "no provider, no boot arm: no ask"
-    );
-    asks.note_provider(true);
-    assert!(
-        asks.ask_due(TabTitleMode::Shell, true, &due).is_none(),
-        "outside Script mode nobody is asked"
-    );
-}
-
-#[test]
-fn the_boot_ask_fires_once_without_a_provider_to_learn_one() {
-    // SG1's boot-query shape for one provider: a standing plugins dir
-    // must wake the host on the first Script-mode tick — the trip's
-    // load delivers the sync that names the provider — and the arm
-    // spends with that one dispatch.
-    let mut asks = TabTitleAsks::default();
-    asks.arm_boot_ask();
-    let due = snap(&[(0, Some("vim"), false)]);
-    let (token, entries) = asks
-        .ask_due(TabTitleMode::Script, false, &due)
-        .expect("the boot ask fires without a provider");
-    assert_eq!(token, 1, "the boot ask is the first dispatch");
-    assert_eq!(
-        entries,
-        vec![TabTitleAsk {
-            tab: 0,
-            title: "vim".to_owned()
-        }],
-        "an unseen tab is due at boot, change or not"
+        asks.ask_due(&due).is_none(),
+        "no provider: no ask, however the material moved"
     );
     asks.note_provider(false);
     assert!(
-        asks.ask_due(TabTitleMode::Script, false, &due).is_none(),
-        "the arm is spent: no provider, no further asks"
+        asks.ask_due(&due).is_none(),
+        "a sync reporting no provider changes nothing"
     );
+}
+
+/// The flip's replacement (ruling 14: a provider applies whenever it
+/// is registered): its arrival asks every tab once, batched, seen or
+/// not. A sync that reports the same provider again is no arrival; a
+/// provider that goes and comes back is a new one.
+#[test]
+fn a_provider_s_arrival_asks_every_tab_once() {
+    let mut asks = TabTitleAsks::default();
+    let steady = snap(&[(0, Some("vim"), false), (1, Some("zsh"), false)]);
+    assert!(asks.ask_due(&steady).is_none(), "no provider yet");
+    asks.note_provider(true);
+    let (token, entries) = asks
+        .ask_due(&steady)
+        .expect("the arrival asks every tab, changed or not");
+    assert_eq!(token, 1, "the arrival's ask is the first dispatch");
+    assert_eq!(
+        entries,
+        vec![
+            TabTitleAsk {
+                tab: 0,
+                title: "vim".to_owned()
+            },
+            TabTitleAsk {
+                tab: 1,
+                title: "zsh".to_owned()
+            },
+        ]
+    );
+    asks.note_provider(true);
+    assert!(
+        asks.ask_due(&steady).is_none(),
+        "the same provider again is no arrival"
+    );
+    asks.note_provider(false);
+    assert!(asks.ask_due(&steady).is_none(), "gone: nobody is asked");
+    asks.note_provider(true);
+    let (_, entries) = asks.ask_due(&steady).expect("back: every tab once more");
+    assert_eq!(entries.len(), 2, "a return is an arrival");
 }
 
 #[test]
@@ -870,29 +649,25 @@ fn an_unchanged_tab_is_never_re_asked() {
     asks.note_provider(true);
     let steady = snap(&[(0, Some("vim"), false), (1, None, false)]);
     let (_, first) = asks
-        .ask_due(TabTitleMode::Script, false, &steady)
+        .ask_due(&steady)
         .expect("the first pass asks the unseen tabs");
     assert_eq!(first.len(), 2, "both tabs are new exactly once");
     assert!(
-        asks.ask_due(TabTitleMode::Script, false, &steady).is_none(),
+        asks.ask_due(&steady).is_none(),
         "unchanged material re-asks nobody"
     );
 }
 
 #[test]
-fn a_changed_tab_a_flip_and_a_spawn_each_ask_exactly_their_tabs() {
+fn a_changed_tab_and_a_spawn_each_ask_exactly_their_tabs() {
     let mut asks = TabTitleAsks::default();
     asks.note_provider(true);
     let steady = snap(&[(0, Some("vim"), false), (1, Some("zsh"), false)]);
-    let _ = asks
-        .ask_due(TabTitleMode::Script, false, &steady)
-        .expect("seed the seen set");
+    let _ = asks.ask_due(&steady).expect("seed the seen set");
     // A change on one tab asks exactly that tab, its raw report in
     // the ctx — and an unset report crosses as the empty string.
     let moved = snap(&[(0, Some("vim"), false), (1, Some("fish"), true)]);
-    let (_, entries) = asks
-        .ask_due(TabTitleMode::Script, false, &moved)
-        .expect("a changed tab is asked");
+    let (_, entries) = asks.ask_due(&moved).expect("a changed tab is asked");
     assert_eq!(
         entries,
         vec![TabTitleAsk {
@@ -902,7 +677,7 @@ fn a_changed_tab_a_flip_and_a_spawn_each_ask_exactly_their_tabs() {
     );
     let cleared = snap(&[(0, None, true), (1, Some("fish"), false)]);
     let (_, entries) = asks
-        .ask_due(TabTitleMode::Script, false, &cleared)
+        .ask_due(&cleared)
         .expect("a cleared report is a change");
     assert_eq!(
         entries,
@@ -912,20 +687,13 @@ fn a_changed_tab_a_flip_and_a_spawn_each_ask_exactly_their_tabs() {
         }],
         "an unset report crosses as the empty string (assumption 2)"
     );
-    // A mode flip re-asks every tab, batched in one dispatch.
-    let (_, entries) = asks
-        .ask_due(TabTitleMode::Script, true, &steady)
-        .expect("a flip re-asks all tabs");
-    assert_eq!(entries.len(), 2, "one dispatch carries every tab");
     // A spawn asks the new tab alone.
     let grown = snap(&[
         (0, Some("vim"), false),
         (1, Some("zsh"), false),
         (2, None, false),
     ]);
-    let (_, entries) = asks
-        .ask_due(TabTitleMode::Script, false, &grown)
-        .expect("a new tab is asked");
+    let (_, entries) = asks.ask_due(&grown).expect("a new tab is asked");
     assert_eq!(
         entries,
         vec![TabTitleAsk {
@@ -940,9 +708,7 @@ fn a_stale_or_superseded_reply_drops_whole_and_a_matched_one_lands() {
     let mut asks = TabTitleAsks::default();
     asks.note_provider(true);
     let due = snap(&[(4, Some("vim"), true)]);
-    let (token, _) = asks
-        .ask_due(TabTitleMode::Script, false, &due)
-        .expect("the dispatch");
+    let (token, _) = asks.ask_due(&due).expect("the dispatch");
     let answer = vec![TabTitleValue {
         tab: 4,
         title: Some("dev box".to_owned()),
@@ -962,230 +728,14 @@ fn a_stale_or_superseded_reply_drops_whole_and_a_matched_one_lands() {
     );
 }
 
-#[test]
-fn numbered_mode_ignores_reports_and_parks_at_the_number() {
-    // Guake `use-vte-titles=false`: the title never moves after
-    // creation, whatever the shell reports.
-    let title = resolve_title(
-        TabTitleMode::Numbered,
-        Some("jpt@box:~/src"),
-        None,
-        Some(Path::new("/home/jpt/src")),
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "Terminal 1");
-}
-
-#[test]
-fn abbreviated_path_shortens_a_tilde_suffix() {
-    // SAFETY: the only test that writes HOME; every other
-    // resolve_title test uses cwds and reports whose outcome is
-    // HOME-independent, so the swap cannot change their results.
-    let saved_home = std::env::var("HOME").ok();
-    unsafe { std::env::set_var("HOME", "/home/jpt") };
-    let title = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        Some("jpt@box:~/src/oss/l1br3/ced"),
-        None,
-        Some(Path::new("/home/jpt/src/oss/l1br3/ced")),
-        None,
-        TabId(0),
-        None,
-    );
-    // The no-report spawn form prefers the same `~` spelling: a
-    // fresh tab — or a shell that never titles — shows the
-    // abbreviated cwd itself, never the default number, while
-    // the cwd is known.
-    let spawned = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        None,
-        None,
-        Some(Path::new("/home/jpt/src/oss/l1br3/ced")),
-        None,
-        TabId(0),
-        None,
-    );
-    let spawned_home = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        None,
-        None,
-        Some(Path::new("/home/jpt")),
-        None,
-        TabId(0),
-        None,
-    );
-    match &saved_home {
-        Some(home) => unsafe { std::env::set_var("HOME", home) },
-        None => unsafe { std::env::remove_var("HOME") },
-    }
-    assert_eq!(title, "jpt@box:~/s/o/l/ced");
-    assert_eq!(spawned, "~/s/o/l/ced");
-    assert_eq!(spawned_home, "~");
-}
-
-#[test]
-fn abbreviated_path_shortens_an_absolute_suffix_identically() {
-    // HOME-independent: the absolute spelling is always the first
-    // candidate, tilde or not.
-    let title = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        Some("jpt@box:/home/jpt/src/oss/l1br3/ced"),
-        None,
-        Some(Path::new("/home/jpt/src/oss/l1br3/ced")),
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "jpt@box:/h/j/s/o/l/ced");
-}
-
-#[test]
-fn abbreviated_path_leaves_a_non_directory_title_verbatim() {
-    let title = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        Some("vim — src/main.rs"),
-        None,
-        Some(Path::new("/home/jpt/src")),
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "vim — src/main.rs");
-}
-
-#[test]
-fn abbreviated_path_without_a_cwd_shows_the_report_verbatim() {
-    let title = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        Some("jpt@box:~/src"),
-        None,
-        None,
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "jpt@box:~/src");
-}
-
-#[test]
-fn abbreviated_path_without_a_report_abbreviates_the_cwd_itself() {
-    // HOME-independent: `/tmp` is no test's HOME, so only the
-    // absolute spelling exists and the outcome cannot drift with
-    // the environment.
-    let title = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        None,
-        None,
-        Some(Path::new("/tmp/a/bc/de")),
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "/t/a/b/de");
-}
-
-#[test]
-fn abbreviated_path_without_a_report_or_cwd_shows_the_default_number() {
-    let title = resolve_title(
-        TabTitleMode::AbbreviatedPath,
-        None,
-        None,
-        None,
-        None,
-        TabId(2),
-        None,
-    );
-    assert_eq!(title, "Terminal 3");
-}
-
-#[test]
-fn last_segment_shows_the_cwds_final_component() {
-    let title = resolve_title(
-        TabTitleMode::LastSegment,
-        Some("jpt@box:~/src/oss/l1br3/ced"),
-        None,
-        Some(Path::new("/home/jpt/src/oss/l1br3/ced")),
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "ced");
-}
-
-#[test]
-fn last_segment_renders_root_for_the_root_directory() {
-    // Guake verbatim: `/` is "(root)", not the empty string.
-    let title = resolve_title(
-        TabTitleMode::LastSegment,
-        Some("jpt@box:/"),
-        None,
-        Some(Path::new("/")),
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "(root)");
-}
-
-#[test]
-fn last_segment_without_a_cwd_shows_the_report_verbatim() {
-    // Guake's OSError fallback: an unreadable cwd degrades to the
-    // raw report, never an error surface.
-    let title = resolve_title(
-        TabTitleMode::LastSegment,
-        Some("jpt@box:~/src"),
-        None,
-        None,
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "jpt@box:~/src");
-}
-
-#[test]
-fn last_segment_at_spawn_shows_the_spawn_cwd_before_any_report() {
-    // The form a fresh tab opens with: no shell report exists
-    // yet, and the mode must not wait for one — the spawn cwd
-    // (seeded in the app's cache at spawn) is already known.
-    let title = resolve_title(
-        TabTitleMode::LastSegment,
-        None,
-        None,
-        Some(Path::new("/home/jpt")),
-        None,
-        TabId(4),
-        None,
-    );
-    assert_eq!(title, "jpt");
-}
-
-#[test]
-fn last_segment_with_neither_report_nor_cwd_shows_the_default_number() {
-    let title = resolve_title(
-        TabTitleMode::LastSegment,
-        None,
-        None,
-        None,
-        None,
-        TabId(0),
-        None,
-    );
-    assert_eq!(title, "Terminal 1");
-}
+// --- the rename policy and the respawn plan ---
 
 #[test]
 fn committed_rename_sets_override_and_displayed_title() {
-    let mut title = String::from("vim — src/main.rs");
+    let mut title = String::from("dev box");
     let mut title_override = None;
     commit_rename(
-        TabTitleMode::Shell,
-        Some("vim — src/main.rs"),
-        None,
-        None,
-        None,
+        Some("dev box"),
         TabId(1),
         &mut title,
         &mut title_override,
@@ -1196,125 +746,54 @@ fn committed_rename_sets_override_and_displayed_title() {
 }
 
 #[test]
-fn committed_rename_survives_shell_title_changes() {
+fn a_committed_rename_survives_a_later_answer() {
     let mut title = String::from("Terminal 1");
     let mut title_override = None;
-    commit_rename(
-        TabTitleMode::Shell,
-        None,
-        None,
-        None,
-        None,
-        TabId(0),
-        &mut title,
-        &mut title_override,
-        "work",
+    commit_rename(None, TabId(0), &mut title, &mut title_override, "work");
+    // A later answer resolves under the override and cannot clobber
+    // it.
+    assert_eq!(
+        resolve_title(Some("dev box"), TabId(0), title_override.as_deref()),
+        "work"
     );
-    // A later report resolves under the override and cannot clobber it.
-    let resolved = resolve_title(
-        TabTitleMode::Shell,
-        Some("vim — src/main.rs"),
-        None,
-        None,
-        None,
-        TabId(0),
-        title_override.as_deref(),
-    );
-    assert_eq!(resolved, "work");
 }
 
 #[test]
-fn committing_an_empty_rename_clears_the_override_and_re_resolves() {
+fn clearing_a_rename_returns_to_the_answer_or_the_default_at_once() {
     let mut title = String::from("work");
     let mut title_override = Some(String::from("work"));
-    // The cleared rename falls back to the stored report —
-    // immediately, not on the next shell report.
+    // The cleared rename falls back to the standing answer —
+    // immediately, not on the next drain.
     commit_rename(
-        TabTitleMode::Shell,
-        Some("vim — src/main.rs"),
-        None,
-        None,
-        None,
+        Some("dev box"),
         TabId(1),
         &mut title,
         &mut title_override,
         "",
     );
     assert_eq!(title_override, None);
-    assert_eq!(title, "vim — src/main.rs");
-}
-
-#[test]
-fn clearing_a_rename_in_numbered_mode_parks_at_the_terminal_number() {
-    let mut title = String::from("work");
-    let mut title_override = Some(String::from("work"));
-    commit_rename(
-        TabTitleMode::Numbered,
-        Some("jpt@box:~"),
-        None,
-        None,
-        None,
-        TabId(2),
-        &mut title,
-        &mut title_override,
-        "",
-    );
-    assert_eq!(title_override, None);
+    assert_eq!(title, "dev box");
+    // With no answer, to the default number.
+    commit_rename(None, TabId(2), &mut title, &mut title_override, "");
     assert_eq!(title, "Terminal 3");
 }
 
 #[test]
 fn plan_respawn_keeps_a_user_rename_verbatim_in_title_and_override() {
     // The stickiness rule: a respawn is not a title action, so the
-    // rename survives in every mode — displayed title and stored
-    // override both.
-    for mode in [
-        TabTitleMode::Shell,
-        TabTitleMode::AbbreviatedPath,
-        TabTitleMode::LastSegment,
-        TabTitleMode::Numbered,
-    ] {
-        let plan = plan_respawn(mode, TabId(6), None, Some("work"), "htop");
-        assert_eq!(plan.title, "work");
-        assert_eq!(plan.title_override.as_deref(), Some("work"));
-    }
+    // rename survives — displayed title and stored override both.
+    let plan = plan_respawn(TabId(6), Some("work"), "htop");
+    assert_eq!(plan.title, "work");
+    assert_eq!(plan.title_override.as_deref(), Some("work"));
 }
 
 #[test]
 fn plan_respawn_without_a_rename_titles_from_the_fresh_terminal_number() {
-    let plan = plan_respawn(TabTitleMode::Shell, TabId(6), None, None, "htop");
+    // The respawn resets the script answer with the new PTY (the
+    // OSC tracker's own rule): the default number until the new
+    // shell's material is asked.
+    let plan = plan_respawn(TabId(6), None, "htop");
     assert_eq!(plan.title, "Terminal 7");
-}
-
-#[test]
-fn plan_respawn_in_last_segment_mode_titles_from_the_seeded_cwd() {
-    // The cwd the app hands over is the spawn directory, so the
-    // cwd modes resolve from it before any shell report exists.
-    let plan = plan_respawn(
-        TabTitleMode::LastSegment,
-        TabId(6),
-        Some(Path::new("/home/jpt/src/ced")),
-        None,
-        "htop",
-    );
-    assert_eq!(plan.title, "ced");
-}
-
-#[test]
-fn plan_respawn_in_abbreviated_mode_titles_from_the_seeded_cwd() {
-    // The OSC tracker resets with the new PTY, so AbbreviatedPath
-    // has no report to shorten until the new shell emits one; the
-    // seeded cwd itself is abbreviated meanwhile — HOME-
-    // independent: `/tmp` is no test's HOME, so only the absolute
-    // spelling exists.
-    let plan = plan_respawn(
-        TabTitleMode::AbbreviatedPath,
-        TabId(6),
-        Some(Path::new("/tmp/src/ced")),
-        None,
-        "htop",
-    );
-    assert_eq!(plan.title, "/t/s/ced");
 }
 
 #[test]
@@ -1322,7 +801,7 @@ fn plan_respawn_resets_attention_and_bell_notification_even_from_a_bell() {
     // The plan clears both unconditionally — a Bell the old
     // terminal accrued dies with it, and the new program starts
     // with a clean attention slate.
-    let plan = plan_respawn(TabTitleMode::Shell, TabId(6), None, None, "htop");
+    let plan = plan_respawn(TabId(6), None, "htop");
     assert_eq!(plan.attention, Attention::None);
     assert!(!plan.bell_notified);
 }
@@ -1331,13 +810,13 @@ fn plan_respawn_resets_attention_and_bell_notification_even_from_a_bell() {
 fn plan_respawn_clears_the_ephemeral_flag_a_cmd_tab_carried() {
     // Whatever the tab was before — a `--cmd` tab is ephemeral —
     // a profile respawn makes it a persistent profile tab.
-    let plan = plan_respawn(TabTitleMode::Shell, TabId(6), None, None, "htop");
+    let plan = plan_respawn(TabId(6), None, "htop");
     assert!(!plan.ephemeral);
 }
 
 #[test]
 fn plan_respawn_records_the_profile_name() {
-    let plan = plan_respawn(TabTitleMode::Shell, TabId(6), None, None, "htop");
+    let plan = plan_respawn(TabId(6), None, "htop");
     assert_eq!(plan.profile.as_deref(), Some("htop"));
 }
 
@@ -1345,7 +824,7 @@ fn plan_respawn_records_the_profile_name() {
 fn plan_respawn_resets_the_shell_title_tracker() {
     // The stored OSC 0/2 report belongs to the dead PTY; the new
     // one has reported nothing yet.
-    let plan = plan_respawn(TabTitleMode::Shell, TabId(6), None, None, "htop");
+    let plan = plan_respawn(TabId(6), None, "htop");
     assert_eq!(plan.shell_title, None);
 }
 

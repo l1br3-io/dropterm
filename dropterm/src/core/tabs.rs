@@ -9,10 +9,10 @@
 //! with [`Tab`].
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
-use crate::core::config::{NewTabCwd, TabTitleMode};
+use crate::core::config::NewTabCwd;
 use crate::core::terminal::Terminal;
 
 /// Unique identifier for a tab, monotonically increasing and never reused
@@ -536,69 +536,27 @@ pub fn next_default_title(id: TabId) -> String {
 }
 
 /// Resolves the title a tab's button displays, from the inputs every
-/// apply point shares: the configured mode, the last raw OSC 0/2
-/// report, the tab's cwd, the tab's id-resolved profile name, and its
-/// id (the `Terminal N` fallback). A user rename wins in every mode —
-/// the stickiness Guake's `custom_label_set`, kitty's `name or
-/// title`, and Yakuake's interactive-rename flag all implement. With
-/// no rename:
-///
-/// - `Shell` shows the raw report — today's behavior — `Terminal N`
-///   until the first report;
-/// - `AbbreviatedPath` shortens a trailing-cwd suffix Guake-style
-///   (`compute_tab_title`, `guake_app.py`: every parent component of
-///   the matched suffix cut to its first character, the last kept
-///   whole) and leaves any other report verbatim. The suffix matches
-///   the cwd in both absolute and `$HOME`→`~` spelling — a deliberate
-///   superset of Guake, since shells emit `~` in titles while
-///   `DropTerm`'s cwd cache is absolute. `$HOME` is the one environment
-///   input, the same read `DropTermConfig::resolved_shell` makes of
-///   `$SHELL`.
-/// - `LastSegment` shows the cwd's final component — `"(root)"` for
-///   `/`, Guake verbatim — falling back to the raw report when no
-///   cwd is readable (Guake's `OSError` fallback);
-/// - `Numbered` parks at `Terminal N`: reports never land (Guake
-///   `use-vte-titles=false`);
-/// - `Profile` shows the tab's profile name — the id resolved by the
-///   call site at retitle time (ruling 2: a dangling id passes
-///   `None`, never a stale name), so profile renames and deletes
-///   reflect on the next retitle. No name — a plain tab or a dangling
-///   id — falls back to exactly `Shell`'s behavior;
-/// - `Script` shows the tab's last script-resolved title (tab-titles
-///   spec) — `script_title`, whatever the last tick's drain landed,
-///   stale until then — falling back to the `Terminal N` default
-///   while unanswered. Core stays pure: the shell owns the ask and
-///   the drain, so this arm never blocks and never asks.
+/// apply point shares: the tab's last script-resolved title and its
+/// id (the `Terminal N` default), under the user's rename. Three
+/// arms, and no more (panel-bands ruling 33: a tab is `Terminal N`
+/// unless a plugin names it). A user rename wins — the stickiness
+/// Guake's `custom_label_set`, kitty's `name or title`, and Yakuake's
+/// interactive-rename flag all implement. With no rename, a script
+/// answer shows as it stands (`script_title`, whatever the last
+/// drain landed, stale until then, the empty string honored
+/// verbatim); with none, `Terminal N`. The raw OSC 0/2 report is no
+/// arm's input: it is latched per tab for the ask's ctx alone, so out
+/// of the box no program renames a tab. Core stays pure: the shell
+/// owns the ask and the drain, so this never blocks and never asks.
 pub fn resolve_title(
-    mode: TabTitleMode,
-    shell_title: Option<&str>,
     script_title: Option<&str>,
-    cwd: Option<&Path>,
-    profile_name: Option<&str>,
     id: TabId,
     title_override: Option<&str>,
 ) -> String {
     if let Some(rename) = title_override {
         return rename.to_owned();
     }
-    match mode {
-        TabTitleMode::Shell => raw_report_or_default(shell_title, id),
-        TabTitleMode::Numbered => next_default_title(id),
-        TabTitleMode::LastSegment => cwd
-            .and_then(last_cwd_segment)
-            .unwrap_or_else(|| raw_report_or_default(shell_title, id)),
-        TabTitleMode::AbbreviatedPath => abbreviated_report(shell_title, cwd, id),
-        TabTitleMode::Profile => {
-            profile_name.map_or_else(|| raw_report_or_default(shell_title, id), str::to_owned)
-        }
-        TabTitleMode::Script => script_title.map_or_else(|| next_default_title(id), str::to_owned),
-    }
-}
-
-/// The shared fallback of the report-displaying modes: the raw
-/// report, else the `Terminal N` default.
-fn raw_report_or_default(shell_title: Option<&str>, id: TabId) -> String {
-    shell_title.map_or_else(|| next_default_title(id), str::to_owned)
+    script_title.map_or_else(|| next_default_title(id), str::to_owned)
 }
 
 /// The stored form of an OSC 0/2 report: the report itself — except
@@ -640,7 +598,7 @@ pub struct TabTitleValue {
 /// presence (the sync report's truth — the only source), spawn
 /// detection (a seen-id set; ids never repeat within a run, so a
 /// closed tab's entry lingering is inert), the outbound token, and
-/// the boot arm. Pure state the shell's tick drives, so the ask
+/// the arrival arm. Pure state the shell's tick drives, so the ask
 /// gating — change-gated, never per-tick — is headless-testable
 /// beside the drain it feeds.
 #[derive(Debug, Default)]
@@ -652,55 +610,44 @@ pub struct TabTitleAsks {
     /// The outbound match key; replies carry it back, bumped per
     /// dispatch so a superseded reply cannot apply.
     token: u64,
-    /// Whether the boot ask is still armed — the shell arms it at
-    /// construction exactly when the plugins dir stood (the watcher
-    /// only wakes on dir *events*; without this one dispatch a
-    /// standing dir's provider would stay unknown, SG1's boot-query
-    /// shape instantiated for one provider).
-    boot_armed: bool,
+    /// Whether a provider arrived since the last ask, and no ask has
+    /// covered it yet: its arrival asks every tab once (panel-bands
+    /// ruling 14, the mode flip's replacement).
+    arrived: bool,
 }
 
 impl TabTitleAsks {
     /// Apply the host's provider-sync report — present at every
-    /// load/reload, absent included (a reload into no provider
-    /// clears the gate; the shell's titles keep their priors).
+    /// load/reload, absent included. A report naming a provider
+    /// where none stood is an arrival, and arms one whole-row ask; a
+    /// report naming the same provider again is none (the shell's
+    /// titles keep their priors).
     pub fn note_provider(&mut self, present: bool) {
+        if present && !self.provider {
+            self.arrived = true;
+        }
         self.provider = present;
     }
 
-    /// Arm the boot ask — the shell does this at construction
-    /// exactly when the plugins dir stood at launch.
-    pub fn arm_boot_ask(&mut self) {
-        self.boot_armed = true;
-    }
-
-    /// The ask decision (the spec's three triggers behind one
-    /// provider gate): outside `Script` mode, or with no provider
-    /// known and the boot arm spent, nobody is asked. Otherwise one
-    /// batched dispatch covers every due tab — one whose retitle
-    /// input moved this tick (`changed`), any tab at all on a mode
-    /// flip, or one the shell has never asked (a spawn). The boot
-    /// arm spends itself on the first Script-mode call: that one
-    /// dispatch is the point (its trip wakes the host, whose load
-    /// delivers the sync that names the provider), asked even
-    /// before any provider is known.
+    /// The ask decision (the spec's triggers behind one provider
+    /// gate): with no provider known, nobody is asked — there is no
+    /// boot ask, since every session boots the host off the pump's
+    /// startup mark (panel-bands decision 11). Otherwise one batched
+    /// dispatch covers every due tab — every tab on a provider's
+    /// arrival, any tab whose report moved this tick (`changed`), or
+    /// one the shell has never asked (a spawn). Change-gated, never
+    /// per-tick.
     pub fn ask_due(
         &mut self,
-        mode: TabTitleMode,
-        flipped: bool,
         tabs: &[(TabId, Option<String>, bool)],
     ) -> Option<(u64, Vec<TabTitleAsk>)> {
-        if mode != TabTitleMode::Script {
+        if !self.provider {
             return None;
         }
-        let boot = self.boot_armed;
-        self.boot_armed = false;
-        if !self.provider && !boot {
-            return None;
-        }
+        let arrived = std::mem::take(&mut self.arrived);
         let due: Vec<TabTitleAsk> = tabs
             .iter()
-            .filter(|(id, _, changed)| flipped || *changed || !self.seen.contains(id))
+            .filter(|(id, _, changed)| arrived || *changed || !self.seen.contains(id))
             .map(|(id, title, _)| TabTitleAsk {
                 tab: id.0,
                 title: title.clone().unwrap_or_default(),
@@ -728,117 +675,15 @@ impl TabTitleAsks {
     }
 }
 
-/// Guake's Last Segment value for a cwd: its final path component,
-/// `"(root)"` for the root — verbatim — `None` when the path has no
-/// meaningful final component.
-fn last_cwd_segment(cwd: &Path) -> Option<String> {
-    if cwd == Path::new("/") {
-        return Some("(root)".to_string());
-    }
-    cwd.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-}
-
-/// Guake's Abbreviated Path reshape: the first cwd spelling the
-/// report ends with gets abbreviated; a report with no directory
-/// suffix — or no readable cwd — stays verbatim. With no report at
-/// all — a fresh spawn before the shell's first title, or a shell
-/// that never titles — the mode abbreviates the cwd itself
-/// (preferring its `~` spelling), so it still shows a path; only a
-/// missing cwd too falls back to the `Terminal N` default.
-fn abbreviated_report(shell_title: Option<&str>, cwd: Option<&Path>, id: TabId) -> String {
-    let Some(report) = shell_title else {
-        return match cwd.map(abbreviated_cwd_display) {
-            Some(display) => display,
-            None => next_default_title(id),
-        };
-    };
-    let Some(cwd) = cwd else {
-        return report.to_owned();
-    };
-    for suffix in cwd_spellings(cwd) {
-        if !suffix.is_empty() && report.ends_with(&suffix) {
-            return abbreviate_suffix(report, &suffix);
-        }
-    }
-    report.to_owned()
-}
-
-/// The no-report Abbreviated Path title: the cwd's own spelling,
-/// cut Guake-style — the `~` form when the cwd lies under `$HOME`
-/// (the shorter, conventional display), the absolute form otherwise.
-fn abbreviated_cwd_display(cwd: &Path) -> String {
-    // `cwd_spellings` always yields the absolute spelling first and
-    // appends the `~` form only when it exists, so the last entry is
-    // the preferred one.
-    let spellings = cwd_spellings(cwd);
-    let preferred = spellings
-        .last()
-        .expect("the absolute spelling always exists");
-    abbreviate_suffix(preferred, preferred)
-}
-
-/// The spellings of a cwd a shell title may end with: the absolute
-/// path, then its `$HOME`→`~` form when the cwd lies under `$HOME`.
-/// Absolute first, so results never depend on whether `$HOME` is set.
-fn cwd_spellings(cwd: &Path) -> Vec<String> {
-    let mut spellings = vec![cwd.to_string_lossy().into_owned()];
-    if let Some(home) = std::env::var("HOME").ok().filter(|home| !home.is_empty())
-        && let Ok(rest) = cwd.strip_prefix(home.as_str())
-    {
-        let tilde = if rest.as_os_str().is_empty() {
-            "~".to_string()
-        } else {
-            format!("~/{}", rest.display())
-        };
-        spellings.push(tilde);
-    }
-    spellings
-}
-
-/// Cuts every `/`-separated component of the matched suffix except
-/// the last to its first character, keeping the report's leading text
-/// (the `user@host:` part) untouched: `~/src/oss/l1br3/ced` →
-/// `~/s/o/l/ced`, `/home/jpt/src/ced` → `/h/j/s/ced`.
-fn abbreviate_suffix(report: &str, suffix: &str) -> String {
-    // Splitting a non-empty string yields at least one component, so
-    // the kept-whole last one always exists; the empty suffix is
-    // filtered by the caller before matching.
-    let mut components = suffix.split('/');
-    let last = components
-        .next_back()
-        .expect("a non-empty suffix has a last component");
-    let mut abbreviated = String::with_capacity(report.len());
-    abbreviated.push_str(&report[..report.len() - suffix.len()]);
-    for component in components {
-        abbreviated.extend(component.chars().take(1));
-        abbreviated.push('/');
-    }
-    abbreviated.push_str(last);
-    abbreviated
-}
-
-/// Applies a committed inline rename: a non-empty new title becomes
-/// the tab's user rename — displayed immediately and safe from later
-/// shell title changes — while committing an empty title is the
+/// The rename policy over a tab's whole title state: a non-empty
+/// draft becomes the user rename — displayed immediately and safe
+/// from later answers — while committing an empty title is the
 /// explicit "clear" that removes the rename. Either way the displayed
-/// title re-resolves through [`resolve_title`]: a clear shows what
-/// the live mode dictates right away instead of parking on the
-/// cleared text until the next shell report.
-// The argument list mirrors [`resolve_title`]'s inputs plus the
-// two mutable title fields and the commit — the policy stays one
-// pure fn over the tab's whole title state, so regrouping into a
-// params struct would just rename eight locals.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the fn is the rename policy over the tab's full title state; a params struct would only rename its inputs"
-)]
+/// title re-resolves through [`resolve_title`]: a clear shows the
+/// standing answer, or the default, at once instead of parking on the
+/// cleared text until the next drain.
 pub fn commit_rename(
-    mode: TabTitleMode,
-    shell_title: Option<&str>,
     script_title: Option<&str>,
-    cwd: Option<&Path>,
-    profile_name: Option<&str>,
     id: TabId,
     title: &mut String,
     title_override: &mut Option<String>,
@@ -849,16 +694,7 @@ pub fn commit_rename(
     } else {
         *title_override = Some(new_title.to_owned());
     }
-    resolve_title(
-        mode,
-        shell_title,
-        script_title,
-        cwd,
-        profile_name,
-        id,
-        title_override.as_deref(),
-    )
-    .clone_into(title);
+    resolve_title(script_title, id, title_override.as_deref()).clone_into(title);
 }
 
 /// The plain-data half of an in-place respawn: what every
@@ -880,22 +716,13 @@ pub struct RespawnFields {
 /// Plans the field half of respawning a tab under `profile_name`: the
 /// sticky user rename survives (a respawn is not a title action), the
 /// OSC 0/2 tracker resets with the new PTY, and the title re-resolves
-/// from the live mode with no report yet — a rename wins, the cwd
-/// modes read `cwd` (the spawn directory the app seeds), `Shell` and
-/// `Numbered` fall back to the fresh `Terminal N` default of the new
-/// id, and `Profile` reads the respawn's own profile name. The tab
-/// becomes a persistent profile tab (`ephemeral = false`,
-/// id recorded) whatever it was before — the pair `spawn_shell` sets
-/// for a profile launch.
-pub fn plan_respawn(
-    mode: TabTitleMode,
-    id: TabId,
-    cwd: Option<&Path>,
-    old_override: Option<&str>,
-    profile_name: &str,
-) -> RespawnFields {
+/// with no answer yet — the rename wins, else the fresh `Terminal N`
+/// default of the tab's id. The tab becomes a persistent profile tab
+/// (`ephemeral = false`, id recorded) whatever it was before — the
+/// pair `spawn_shell` sets for a profile launch.
+pub fn plan_respawn(id: TabId, old_override: Option<&str>, profile_name: &str) -> RespawnFields {
     RespawnFields {
-        title: resolve_title(mode, None, None, cwd, Some(profile_name), id, old_override),
+        title: resolve_title(None, id, old_override),
         shell_title: None,
         title_override: old_override.map(str::to_owned),
         attention: Attention::None,

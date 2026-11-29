@@ -22,7 +22,6 @@ use gpui::prelude::*;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 
 use crate::panels::strip_shows_chrome;
-use dropterm::core::config::TabTitleMode;
 use dropterm::core::tabs::{
     Attention, CloseDecision, CloseSweep, MoveDirection, TabId, close_tab, commit_rename,
     insert_new_tab, move_target, next_default_title, reorder_tabs, resolve_title,
@@ -147,12 +146,13 @@ pub(crate) struct TabRecord {
     /// maintained at every apply point).
     pub(crate) title: String,
     /// The last OSC 0/2 report (`None` until the first, cleared by a
-    /// reset or an empty payload) — the retitle input, stored by
-    /// core's own rule.
+    /// reset or an empty payload) — the ask's material and never a
+    /// title's (panel-bands ruling 33), stored by core's own rule.
     pub(crate) shell_title: Option<String>,
-    /// The last script-resolved title (tab-titles spec), `shell_title`'s
-    /// own shape: landed by the shell's drain, read by `Script` mode
-    /// through `resolve_title`, reset with the terminal on respawn.
+    /// The last script-resolved title (tab-titles spec): landed by the
+    /// shell's drain, read through `resolve_title` (a tab is
+    /// `Terminal N` unless a plugin names it), reset with the
+    /// terminal on respawn.
     pub(crate) script_title: Option<String>,
     /// The tab's working directory (the engine's `/proc` cwd read,
     /// the same input the libcosmic retitle path caches) — the cwd
@@ -189,23 +189,6 @@ pub(crate) struct TabRecord {
     /// is shown — so a bell storm yields one notification per tab per
     /// hide, and the next bell after a show notifies again.
     pub(crate) bell_notified: bool,
-}
-
-/// Resolves one record's display title through core — the one resolve
-/// call every apply point shares (a report landing or clearing, a cwd
-/// move, a mode flip, a fresh spawn, a rename commit). The profile
-/// input stays `None` until a profile spawn path exists (the chrome
-/// slices); core's own fallback covers it.
-fn resolve_record_title(tab: &TabRecord, mode: TabTitleMode) -> String {
-    resolve_title(
-        mode,
-        tab.shell_title.as_deref(),
-        tab.script_title.as_deref(),
-        tab.cwd.as_deref(),
-        None,
-        tab.id,
-        tab.title_override.as_deref(),
-    )
 }
 
 /// The shell's tab list: plain records plus the active index, with
@@ -336,19 +319,18 @@ impl TabList {
         true
     }
 
-    /// Stores the tab's current title inputs (the pane's own OSC 0/2
-    /// tracker and the engine's cwd read, both polled) and re-resolves
-    /// its display title when either moved, returning whether a
-    /// re-resolution ran — the title itself may land on the same value
-    /// (Numbered mode ignores reports, so a report arriving still
-    /// re-resolves to the standing `Terminal N`). The shell feeds this
-    /// on its tick.
+    /// Latches the tab's report and its cwd — the two the tick polls
+    /// — and returns whether either moved. The report is the ask's
+    /// material and never a title's (panel-bands ruling 33: a tab is
+    /// `Terminal N` unless a plugin names it), and no arm reads the
+    /// cwd, so this never moves a title: an answer lands through
+    /// [`Self::note_script_title`], a rename through
+    /// [`Self::commit_rename`]. The shell feeds this on its tick.
     pub(crate) fn sync_title(
         &mut self,
         id: TabId,
         report: Option<String>,
         cwd: Option<PathBuf>,
-        mode: TabTitleMode,
     ) -> bool {
         // An empty report is a title clear — core's own storage rule.
         let shell_title = report.and_then(shell_title_from_report);
@@ -360,7 +342,6 @@ impl TabList {
         }
         tab.shell_title = shell_title;
         tab.cwd = cwd;
-        tab.title = resolve_record_title(tab, mode);
         true
     }
 
@@ -368,15 +349,9 @@ impl TabList {
     /// drain's write path (tab-titles spec): the field takes the
     /// answer (`None` a nil, the default-title fallback; a string
     /// verbatim, the empty one included) and the display title
-    /// re-resolves under the live mode, returning whether the title
-    /// moved. The user rename above it is untouched in every mode,
-    /// and an unknown id lands nothing.
-    pub(crate) fn note_script_title(
-        &mut self,
-        id: TabId,
-        title: Option<String>,
-        mode: TabTitleMode,
-    ) -> bool {
+    /// re-resolves, returning whether the title moved. The user
+    /// rename above it is untouched, and an unknown id lands nothing.
+    pub(crate) fn note_script_title(&mut self, id: TabId, title: Option<String>) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return false;
         };
@@ -384,17 +359,16 @@ impl TabList {
             return false;
         }
         tab.script_title = title;
-        tab.title = resolve_record_title(tab, mode);
-        true
-    }
-
-    /// Re-resolves every tab's display title under `mode` — a live
-    /// mode flip re-titles the whole row immediately, from the stored
-    /// inputs.
-    pub(crate) fn refresh_titles(&mut self, mode: TabTitleMode) {
-        for tab in &mut self.tabs {
-            tab.title = resolve_record_title(tab, mode);
+        let title = resolve_title(
+            tab.script_title.as_deref(),
+            tab.id,
+            tab.title_override.as_deref(),
+        );
+        if tab.title == title {
+            return false;
         }
+        tab.title = title;
+        true
     }
 
     /// The bar's view model: one row per tab, active flagged, labels
@@ -439,20 +413,16 @@ impl TabList {
 
     /// Commits an inline rename of the tab with `id` through core —
     /// a non-empty draft becomes the user rename (shown at once, safe
-    /// from every later shell report), an empty one is the explicit
-    /// clear that returns the live mode's title — returning whether
-    /// the tab exists.
-    pub(crate) fn commit_rename(&mut self, id: TabId, new_title: &str, mode: TabTitleMode) -> bool {
+    /// from every later answer), an empty one is the explicit clear
+    /// that returns the standing answer, or the default — returning
+    /// whether the tab exists.
+    pub(crate) fn commit_rename(&mut self, id: TabId, new_title: &str) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return false;
         };
         let mut title = std::mem::take(&mut tab.title);
         commit_rename(
-            mode,
-            tab.shell_title.as_deref(),
             tab.script_title.as_deref(),
-            tab.cwd.as_deref(),
-            None,
             tab.id,
             &mut title,
             &mut tab.title_override,
@@ -513,7 +483,7 @@ impl TabList {
     /// rename pin, landing after the *active* tab and activated, the
     /// reference `duplicate-tab` semantics. A missing source spawns
     /// the plain default record (the keybind's empty-list behavior).
-    pub(crate) fn spawn_duplicate(&mut self, source: TabId, mode: TabTitleMode) -> TabId {
+    pub(crate) fn spawn_duplicate(&mut self, source: TabId) -> TabId {
         let (cwd, title_override) = self
             .tabs
             .iter()
@@ -538,7 +508,11 @@ impl TabList {
             profile: None,
             ephemeral: false,
         };
-        tab.title = resolve_record_title(&tab, mode);
+        tab.title = resolve_title(
+            tab.script_title.as_deref(),
+            tab.id,
+            tab.title_override.as_deref(),
+        );
         self.active = insert_new_tab(&mut self.tabs, self.active, true, tab);
         id
     }

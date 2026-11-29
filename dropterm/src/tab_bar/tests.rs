@@ -1,8 +1,6 @@
 use super::*;
 use std::path::Path;
 
-use dropterm::core::config::TabTitleMode;
-
 #[test]
 fn every_icon_glyph_paints_at_least_24_square() {
     // The icon size (user-ruled 2026-11-20 at a 16x16 floor, raised
@@ -136,55 +134,31 @@ fn select_clears_attention_through_cores_transition_and_ignores_unknowns() {
     assert_eq!(list.active_id(), Some(first));
 }
 
+/// A tab is `Terminal N` unless a plugin names it (panel-bands
+/// ruling 33), through the list: the tick's report is latched for the
+/// ask and never titles the tab; a script answer does, and a nil
+/// answer returns the default.
 #[test]
-fn titles_follow_the_configured_mode_through_cores_resolution() {
+fn a_report_never_titles_a_tab_and_a_script_answer_does() {
     let mut list = TabList::default();
     let first = list.spawn(false);
 
-    // Shell mode: the report shows, a cleared report falls back
-    // to the id-numbered default (core's own storage rule — an
-    // empty report is a clear, stored as no-report).
-    assert!(list.sync_title(
-        first,
-        Some("jpt@rig:~".to_string()),
-        None,
-        TabTitleMode::Shell
-    ));
-    assert_eq!(list.records()[0].title, "jpt@rig:~");
-    assert!(list.sync_title(first, Some(String::new()), None, TabTitleMode::Shell));
+    // The report lands in the record, for the ask's ctx alone, and
+    // the title stays the default: a cleared report is stored as
+    // no-report (core's own storage rule).
+    assert!(list.sync_title(first, Some("jpt@rig:~".to_string()), None));
+    assert_eq!(list.records()[0].shell_title.as_deref(), Some("jpt@rig:~"));
+    assert_eq!(list.records()[0].title, "Terminal 1");
+    list.sync_title(first, Some(String::new()), None);
+    assert_eq!(list.records()[0].shell_title, None);
     assert_eq!(list.records()[0].title, "Terminal 1");
 
-    // Numbered: reports never land — the title parks at the
-    // default whatever the report says.
-    list.sync_title(
-        first,
-        Some("never shown".to_string()),
-        None,
-        TabTitleMode::Numbered,
-    );
+    // A script answer titles the tab; a nil answer returns the
+    // default.
+    assert!(list.note_script_title(first, Some("dev box".to_string())));
+    assert_eq!(list.records()[0].title, "dev box");
+    assert!(list.note_script_title(first, None));
     assert_eq!(list.records()[0].title, "Terminal 1");
-
-    // LastSegment: the cwd's final component, with the report as
-    // core's documented fallback while no cwd is readable.
-    list.sync_title(
-        first,
-        Some("fallback".to_string()),
-        None,
-        TabTitleMode::LastSegment,
-    );
-    assert_eq!(list.records()[0].title, "fallback");
-    list.sync_title(
-        first,
-        Some("fallback".to_string()),
-        Some(PathBuf::from("/home/jpt/src")),
-        TabTitleMode::LastSegment,
-    );
-    assert_eq!(list.records()[0].title, "src");
-
-    // A live mode flip re-titles from the stored inputs: the
-    // stored report shows again under Shell.
-    list.refresh_titles(TabTitleMode::Shell);
-    assert_eq!(list.records()[0].title, "fallback");
 }
 
 #[test]
@@ -212,40 +186,37 @@ fn close_runs_through_cores_close_decision() {
 }
 
 #[test]
-fn rename_commits_through_core_and_sticks_against_reports() {
+fn a_rename_commits_through_core_and_sticks_against_answers() {
     let mut list = TabList::default();
     let first = list.spawn(false);
 
     // A non-empty commit becomes the user rename, shown at once.
-    assert!(list.commit_rename(first, "work", TabTitleMode::Shell));
+    assert!(list.commit_rename(first, "work"));
     assert_eq!(list.records()[0].title, "work");
     assert_eq!(list.records()[0].title_override.as_deref(), Some("work"));
 
-    // The rename wins in every mode: a shell report never clobbers
-    // it (core's override rule), and a mode flip re-resolves onto
-    // the override.
-    list.sync_title(
-        first,
-        Some("jpt@rig:~".to_string()),
-        None,
-        TabTitleMode::Shell,
+    // The rename wins: a report is no title's input, and a script
+    // answer landing under it moves nothing (core's override rule).
+    list.sync_title(first, Some("jpt@rig:~".to_string()), None);
+    assert!(!list.note_script_title(first, Some("dev box".to_string())));
+    assert_eq!(list.records()[0].title, "work");
+    assert_eq!(
+        list.records()[0].script_title.as_deref(),
+        Some("dev box"),
+        "the answer is stored under the rename"
     );
-    assert_eq!(list.records()[0].title, "work");
-    list.refresh_titles(TabTitleMode::Numbered);
-    assert_eq!(list.records()[0].title, "work");
 
-    // An empty commit is the explicit clear: the live mode's title
-    // returns right away — the *stored* report, which the override
-    // had been masking, not the numbered default — and later
-    // reports resume landing.
-    assert!(list.commit_rename(first, "", TabTitleMode::Shell));
-    assert_eq!(list.records()[0].title, "jpt@rig:~");
+    // An empty commit is the explicit clear: the standing answer
+    // returns right away, and clearing with no answer shows the
+    // default.
+    assert!(list.commit_rename(first, ""));
+    assert_eq!(list.records()[0].title, "dev box");
     assert_eq!(list.records()[0].title_override, None);
-    list.sync_title(first, Some("next".to_string()), None, TabTitleMode::Shell);
-    assert_eq!(list.records()[0].title, "next");
+    assert!(list.note_script_title(first, None));
+    assert_eq!(list.records()[0].title, "Terminal 1");
 
     // An unknown id renames nothing.
-    assert!(!list.commit_rename(TabId(99), "x", TabTitleMode::Shell));
+    assert!(!list.commit_rename(TabId(99), "x"));
 }
 
 #[test]
@@ -350,15 +321,14 @@ fn spawn_duplicate_seeds_from_the_source_and_lands_after_active() {
         first,
         Some("jpt@rig:~".to_string()),
         Some(PathBuf::from("/home/jpt/src")),
-        TabTitleMode::Shell,
     );
-    list.commit_rename(first, "work", TabTitleMode::Shell);
+    list.commit_rename(first, "work");
     list.select(second);
 
     // A duplicate is a fresh record in the source's cwd carrying
     // its rename pin, landing after the active tab and activated
     // (the reference `duplicate-tab --tab-index` semantics).
-    let dup = list.spawn_duplicate(first, TabTitleMode::Shell);
+    let dup = list.spawn_duplicate(first);
     assert_eq!(dup, TabId(2));
     assert_eq!(
         list.records().iter().map(|tab| tab.id).collect::<Vec<_>>(),
@@ -372,7 +342,7 @@ fn spawn_duplicate_seeds_from_the_source_and_lands_after_active() {
 
     // A missing source spawns the plain default record (the
     // keybind's empty-list behavior).
-    let plain = list.spawn_duplicate(TabId(99), TabTitleMode::Shell);
+    let plain = list.spawn_duplicate(TabId(99));
     assert_eq!(
         list.records().last().map(|tab| tab.title.clone()),
         Some(next_default_title(plain))
@@ -536,25 +506,28 @@ fn menu_rows_compose_the_per_tab_surface() {
     );
 }
 
+/// The tick's sync latches the report and the cwd, and never a
+/// title: standing inputs move nothing, an unknown tab is a no-op,
+/// and a moved cwd lands in the record (a duplicate spawns there).
 #[test]
-fn sync_title_reports_no_change_for_standing_inputs() {
+fn sync_title_latches_the_report_and_the_cwd_and_never_a_title() {
     let mut list = TabList::default();
     let first = list.spawn(false);
     assert!(list.sync_title(
         first,
         Some("standing".to_string()),
-        Some(PathBuf::from("/tmp")),
-        TabTitleMode::Shell
+        Some(PathBuf::from("/tmp"))
     ));
     // The same inputs again: nothing moves.
     assert!(!list.sync_title(
         first,
         Some("standing".to_string()),
-        Some(PathBuf::from("/tmp")),
-        TabTitleMode::Shell
+        Some(PathBuf::from("/tmp"))
     ));
+    assert_eq!(list.records()[0].cwd.as_deref(), Some(Path::new("/tmp")));
+    assert_eq!(list.records()[0].title, "Terminal 1");
     // An unknown tab is a no-op.
-    assert!(!list.sync_title(TabId(99), Some("x".to_string()), None, TabTitleMode::Shell));
+    assert!(!list.sync_title(TabId(99), Some("x".to_string()), None));
 }
 
 // -- helpers ------------------------------------------------------
