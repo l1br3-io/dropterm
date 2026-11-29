@@ -2,30 +2,53 @@
 
 //! The host-owned panel containers (panel-containers spec): named
 //! regions the shell declares and positions — the fixed-workbench
-//! moment. Three kinds: an edge rail per side (the dormant seam
-//! `panel-slot` docks into, config-gated off until a tenant lands),
-//! overlay panels (the images panel's genus), and bands (the
-//! panel-bands spec: strips at the drawer column's top or bottom
-//! edge, which a plugin's manifest may declare too). Pure state: the
-//! shell owns the transitions, this module pins them headless. No
-//! plugin surface lives here — `panel-slot` registers views into
-//! these once the containers stand.
+//! moment. Three kinds in this enum: an edge rail per side (the
+//! containers `panel-slot` docks a right-rail view into and `left-rail`
+//! a left-rail view, each behind its own config gate), overlay panels
+//! (the images panel's genus), and bands (the panel-bands spec: strips
+//! at the drawer column's top or bottom edge, which a plugin's manifest
+//! may declare too). Pure state: the shell owns the transitions, this
+//! module pins them headless; the shell's rail painter reads a
+//! container's edge and width off it.
 
-/// The edge an edge-rail container rides.
-// PC1 ships the model whole, unwired (the chunk's own task law);
-// PC2's re-parent and PC3's rail consume these.
+/// The edge an edge-rail container rides: one per side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RailEdge {
     Right,
+    Left,
+}
+
+impl RailEdge {
+    /// The rail a view seats on, as the registry's row names it.
+    pub fn of(seat: dropterm::core::lua_host::PanelSeat) -> Self {
+        match seat {
+            dropterm::core::lua_host::PanelSeat::RightRail => RailEdge::Right,
+            dropterm::core::lua_host::PanelSeat::LeftRail => RailEdge::Left,
+        }
+    }
+
+    /// Whether this is the left rail, whose border faces right.
+    pub fn is_left(self) -> bool {
+        self == RailEdge::Left
+    }
+
+    /// The rail's scroll container id: each rail keeps its own scroll,
+    /// and the right's is the id it has always had.
+    pub fn element_id(self) -> &'static str {
+        match self {
+            RailEdge::Right => "panel-rail",
+            RailEdge::Left => "panel-rail-left",
+        }
+    }
 }
 
 /// The rail's width floor — a rail the user cannot shrink into
 /// nothing.
 pub const MIN_RAIL_WIDTH: u32 = 160;
 
-/// The rail's declared width — the shared per-edge memory's birth
-/// value (panel-containers PC3); nothing resizes it until a tenant
-/// needs to.
+/// Each edge rail's declared width — the per-edge size memory's birth
+/// value (panel-containers PC3, left-rail spec): the width both rails
+/// stand at, since no rail resizes.
 pub const DEFAULT_RAIL_WIDTH: u32 = 280;
 
 /// The open state's focus-return claim: an opaque token the shell
@@ -35,9 +58,9 @@ pub const DEFAULT_RAIL_WIDTH: u32 = 280;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FocusClaim(pub String);
 
-/// One edge-rail container: declared, sized by the shared per-edge
-/// memory (the stood default — one memory per edge, not per
-/// consumer), dormant until `panel-slot` fills it.
+/// One edge-rail container: declared, sized by the per-edge memory
+/// (the stood default — one memory per edge, not per consumer), and
+/// standing behind its own config gate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdgeRail {
     pub edge: RailEdge,
@@ -74,13 +97,32 @@ pub enum PanelContainer {
 }
 
 impl PanelContainer {
-    /// The declared right rail at a width — PC3's dormant container,
-    /// the shell's one construction of the Edge kind.
+    /// The declared right rail at a width, clamped to the floor.
     pub fn right_rail(width: u32) -> Self {
+        Self::edge_rail(RailEdge::Right, width)
+    }
+
+    /// The declared left rail at a width, the right rail's twin
+    /// (left-rail spec).
+    pub fn left_rail(width: u32) -> Self {
+        Self::edge_rail(RailEdge::Left, width)
+    }
+
+    fn edge_rail(edge: RailEdge, width: u32) -> Self {
         PanelContainer::Edge(EdgeRail {
-            edge: RailEdge::Right,
+            edge,
             width: width.max(MIN_RAIL_WIDTH),
         })
+    }
+
+    /// The Edge kind's edge and px width. `None` for an overlay or a
+    /// band. The shell's rail painter reads the width off a standing
+    /// rail, and takes the edge from the seat that named it.
+    pub fn rail(&self) -> Option<(RailEdge, f32)> {
+        match self {
+            PanelContainer::Edge(rail) => Some((rail.edge, rail.width_px())),
+            PanelContainer::Overlay(_) | PanelContainer::Band(_) => None,
+        }
     }
 
     /// The overlay's armed delete row, read-only (the render's
@@ -146,11 +188,14 @@ impl PanelContainer {
 impl EdgeRail {
     /// Resize the rail: the edge's memory, clamped to the floor.
     /// The memory survives open/close whole — there is no close for
-    /// a rail, only the gate. Nothing calls it until a tenant needs
-    /// a resize seam (panel-slot); the pin holds the clamp rule.
+    /// a rail, only the gate. Nothing calls it: no rail resizes, and
+    /// the pin holds the clamp rule.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the resize seam waits for its tenant")
+        expect(
+            dead_code,
+            reason = "no rail resizes; the seam stands for one that will"
+        )
     )]
     pub fn resize(&mut self, width: u32) {
         self.width = width.max(MIN_RAIL_WIDTH);
@@ -810,6 +855,62 @@ mod tests {
         if let PanelContainer::Edge(edge) = &rail {
             assert_eq!(edge.width, MIN_RAIL_WIDTH, "the memory survives");
         }
+    }
+
+    /// The left rail is built like the right (left-rail spec): the
+    /// floor's clamp, 280 by default, and `rail()` answering its edge
+    /// and its px width. An overlay answers no rail.
+    #[test]
+    fn the_left_rail_is_built_like_the_right_and_names_its_edge() {
+        let mut left = PanelContainer::left_rail(100);
+        assert_eq!(
+            left.rail().map(|(edge, _)| edge),
+            Some(RailEdge::Left),
+            "the left edge"
+        );
+        assert_eq!(
+            left.rail().map(|(_, width)| width),
+            PanelContainer::right_rail(100)
+                .rail()
+                .map(|(_, width)| width),
+            "the floor's clamp, the right rail's own"
+        );
+        assert_eq!(
+            PanelContainer::left_rail(DEFAULT_RAIL_WIDTH).rail(),
+            Some((RailEdge::Left, 280.)),
+            "280 by default"
+        );
+        assert_eq!(
+            PanelContainer::right_rail(DEFAULT_RAIL_WIDTH).rail(),
+            Some((RailEdge::Right, 280.)),
+            "the right rail reads the same way"
+        );
+        assert_eq!(
+            PanelContainer::Overlay(OverlayPanel::default()).rail(),
+            None,
+            "an overlay is no rail"
+        );
+        assert!(!left.is_open(), "a rail stands by its gate");
+        assert_eq!(left.close(), None, "and has no close door");
+    }
+
+    /// Each edge knows its side and its element id (left-rail spec):
+    /// the right keeps `panel-rail`, the left is `panel-rail-left`, so
+    /// each rail keeps its own scroll. `RailEdge::of` maps a seat.
+    #[test]
+    fn each_edge_knows_its_side_and_its_element_id() {
+        assert!(!RailEdge::Right.is_left());
+        assert!(RailEdge::Left.is_left());
+        assert_eq!(RailEdge::Right.element_id(), "panel-rail");
+        assert_eq!(RailEdge::Left.element_id(), "panel-rail-left");
+        assert_eq!(
+            RailEdge::of(dropterm::core::lua_host::PanelSeat::RightRail),
+            RailEdge::Right
+        );
+        assert_eq!(
+            RailEdge::of(dropterm::core::lua_host::PanelSeat::LeftRail),
+            RailEdge::Left
+        );
     }
 
     // --- the bands: the model and the state file (panel-bands, PB3) ---
@@ -1595,6 +1696,13 @@ impl PanelRail {
             .filter(|view| view.container == seat.word())
             .cloned()
             .collect()
+    }
+
+    /// The rail the view `view` seats on (left-rail spec): `None` for
+    /// a view the registry does not list, or one seated in the strip
+    /// or a band.
+    pub fn seat_of(&self, view: &str) -> Option<dropterm::core::lua_host::PanelSeat> {
+        self.views.iter().find(|row| row.id == view)?.seat()
     }
 
     /// The registered views seated in the band `band`, in registration
