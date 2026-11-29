@@ -204,6 +204,7 @@ impl WizardView {
         {
             return gpui::div()
                 .debug_selector(|| "onboarding-confirmed".to_string())
+                .text_color(cx.theme().muted_foreground)
                 .child(format!("DropTerm is summoned with {chord}."))
                 .into_any_element();
         }
