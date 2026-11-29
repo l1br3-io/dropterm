@@ -342,6 +342,11 @@ pub enum ConfigKey {
     /// (onboarding-extension R4): written programmatically from the
     /// page's two answers, never a Settings row.
     GnomeExtensionAsked,
+    /// The setup wizard's suggestions page, settled
+    /// (onboarding-autocomplete R6, 2026-11-29): written
+    /// programmatically from the page's two answers — **Turn on
+    /// suggestions** or **Skip** — never a Settings row.
+    OnboardingAutocompleteSettled,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -541,6 +546,7 @@ impl ConfigKey {
             ConfigKey::StatusBarActivityMark => "status_bar_activity_mark",
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
+            ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
         }
     }
 }
@@ -667,6 +673,12 @@ pub enum PlannedWrite {
     /// written programmatically), so it sits outside the section map
     /// like the flag before it.
     GnomeExtensionAsked(bool),
+    /// The setup wizard's suggestions page, settled
+    /// (onboarding-autocomplete R6, 2026-11-29): either of the page's
+    /// two answers — **Turn on suggestions** or **Skip** — sets it.
+    /// Not a Settings row (it is written programmatically), so it
+    /// sits outside the section map like the flags before it.
+    OnboardingAutocompleteSettled(bool),
 }
 
 impl PlannedWrite {
@@ -745,6 +757,9 @@ impl PlannedWrite {
             PlannedWrite::StatusBarActivityMark(_) => ConfigKey::StatusBarActivityMark,
             PlannedWrite::OnboardingDismissed(_) => ConfigKey::OnboardingDismissed,
             PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
+            PlannedWrite::OnboardingAutocompleteSettled(_) => {
+                ConfigKey::OnboardingAutocompleteSettled
+            }
         }
     }
 
@@ -900,6 +915,9 @@ impl PlannedWrite {
             }
             PlannedWrite::GnomeExtensionAsked(value) => {
                 section.gnome_extension_asked = *value;
+            }
+            PlannedWrite::OnboardingAutocompleteSettled(value) => {
+                section.onboarding_autocomplete_settled = *value;
             }
         }
         store::save_atomic(&path, &section)
@@ -1166,6 +1184,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // (onboarding-extension R4): the page's answer persists at
         // once, and the next cold boot reads it.
         | ConfigKey::GnomeExtensionAsked
+        // The suggestions page's settled flag rides the same live
+        // pass (onboarding-autocomplete R6/assumption 8,
+        // 2026-11-29): the page's answer persists at once, and the
+        // next cold boot reads it.
+        | ConfigKey::OnboardingAutocompleteSettled
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
         // withheld suggestion at the next update, a raised one
@@ -2671,6 +2694,9 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::StatusBarActivityMark => Some(PlannedWrite::StatusBarActivityMark(checked)),
         ConfigKey::OnboardingDismissed => Some(PlannedWrite::OnboardingDismissed(checked)),
         ConfigKey::GnomeExtensionAsked => Some(PlannedWrite::GnomeExtensionAsked(checked)),
+        ConfigKey::OnboardingAutocompleteSettled => {
+            Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
+        }
         ConfigKey::StatusBarShowProcess => Some(PlannedWrite::StatusBarShowProcess(checked)),
         ConfigKey::StatusBarShowPath => Some(PlannedWrite::StatusBarShowPath(checked)),
         ConfigKey::StatusBarShowBranch => Some(PlannedWrite::StatusBarShowBranch(checked)),
@@ -2706,6 +2732,7 @@ impl ConfigKey {
             ConfigKey::HeightPercent => "Height",
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
+            ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",
