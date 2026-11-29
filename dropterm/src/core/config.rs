@@ -660,6 +660,14 @@ pub struct DropTermConfig {
     /// question: whether the extension is on is the Shell's to say.
     /// Defaults to `false`.
     pub gnome_extension_asked: bool,
+    /// The setup wizard's suggestions page, settled
+    /// (onboarding-autocomplete R6, 2026-11-29): either of the page's
+    /// two answers — **Turn on suggestions** or **Skip** — sets it, so
+    /// the page is asked once and never again at a cold start. It owns
+    /// only the question: whether the suggestions show is
+    /// `input_mode`'s to say, whose default stays `native`. Defaults
+    /// to `false`.
+    pub onboarding_autocomplete_settled: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
     /// injected with `DropTerm`'s own emitters (argv/env only, never an
@@ -746,6 +754,7 @@ impl Default for DropTermConfig {
             images_enabled: true,
             onboarding_dismissed: false,
             gnome_extension_asked: false,
+            onboarding_autocomplete_settled: false,
             shell_integration: true,
         }
     }
