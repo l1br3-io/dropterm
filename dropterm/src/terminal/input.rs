@@ -61,6 +61,11 @@ pub(crate) enum TermAction {
     /// `toggle_band_<id>`, and a withdrawn band's id still parses, so
     /// the press reaches the shell, which answers with one line.
     ToggleBand(String),
+    /// Summon the Panel `id` (panel-float decision 15): a shell verb
+    /// like the band's toggle, shipped unbound. Its id is
+    /// `panel/<id>`, and a gone Panel's id still parses, so the press
+    /// reaches the shell, which answers with one line.
+    PanelSummon(String),
     /// Stand or remove the side panel (rail-settings spec): a shell
     /// verb like the band's toggle, shipped unbound.
     TogglePanelRail,
@@ -99,6 +104,7 @@ impl TermAction {
                 | TermAction::ImagesPanel
                 | TermAction::ToggleStatusBar
                 | TermAction::ToggleBand(_)
+                | TermAction::PanelSummon(_)
                 | TermAction::TogglePanelRail
                 | TermAction::ScriptCommand(_)
                 | TermAction::CommandPalette
@@ -146,6 +152,7 @@ pub(crate) fn action_id(action: &TermAction) -> Option<String> {
         TermAction::ImagesPanel => Some("images_panel".into()),
         TermAction::ToggleStatusBar => Some("toggle_status_bar".into()),
         TermAction::ToggleBand(band) => Some(dropterm::core::keybinds::band_toggle_id(band)),
+        TermAction::PanelSummon(panel) => Some(dropterm::core::keybinds::panel_id(panel)),
         TermAction::TogglePanelRail => Some("toggle_panel_rail".into()),
         TermAction::ScriptCommand(name) => Some(dropterm::core::keybinds::script_command_id(name)),
         TermAction::CommandPalette => Some("command_palette".into()),
@@ -206,6 +213,11 @@ pub(crate) fn action_from_id(id: &str) -> Option<TermAction> {
             // taken whole (the structural rule, the script namespace's).
             if let Some(band) = dropterm::core::keybinds::band_from_toggle_id(id) {
                 return Some(TermAction::ToggleBand(band.to_owned()));
+            }
+            // A Panel's summon: the Panel's id under `panel/`, a slug
+            // (live-or-dead is the shell's call).
+            if let Some(panel) = dropterm::core::keybinds::panel_from_id(id) {
+                return Some(TermAction::PanelSummon(panel.to_owned()));
             }
             // The script-command namespace: any non-empty slug
             // without the separator parses (the structural rule —
@@ -948,6 +960,47 @@ mod tests {
         let mut mods = ctrl();
         mods.alt = true;
         let pressed = key(mods, "g", None);
+        assert_eq!(matched_action(&binds, &pressed), Some(action));
+    }
+
+    /// A Panel's summon (panel-float decision 15): its id is
+    /// `panel/<id>`, round-trips, is a shell verb, a gone Panel's id
+    /// still parses (the shell answers the press with one line), no
+    /// default chord fires it, and a custom chord matches through the
+    /// overlay.
+    #[test]
+    fn a_panel_summon_s_id_round_trips_and_matches_only_a_custom_chord() {
+        let action = TermAction::PanelSummon("review".to_owned());
+        assert_eq!(action_id(&action).as_deref(), Some("panel/review"));
+        assert_eq!(action_from_id("panel/review"), Some(action.clone()));
+        assert!(action.is_shell_verb());
+        assert_eq!(
+            action_from_id("panel/gone"),
+            Some(TermAction::PanelSummon("gone".to_owned())),
+            "a Panel that left still resolves: the shell answers the press"
+        );
+        assert_eq!(action_from_id("panel/"), None, "no Panel is nobody's");
+
+        let defaults = default_key_binds();
+        assert!(
+            !defaults
+                .values()
+                .any(|action| matches!(action, TermAction::PanelSummon(_))),
+            "no default chord fires it"
+        );
+
+        let mut custom = BTreeMap::new();
+        custom.insert(
+            "panel/review".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Ctrl, ModifierName::Alt],
+                key: "R".to_owned(),
+            },
+        );
+        let binds = effective_key_binds(&custom);
+        let mut mods = ctrl();
+        mods.alt = true;
+        let pressed = key(mods, "r", None);
         assert_eq!(matched_action(&binds, &pressed), Some(action));
     }
 

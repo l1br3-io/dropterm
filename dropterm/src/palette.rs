@@ -103,6 +103,9 @@ pub(crate) fn route(verb: Verb, profiles: &[Profile], tab_len: usize) -> Option<
         // A band's toggle is a shell verb, so the pick rides the
         // keyboard's own handoff.
         Verb::ToggleBand(id) => Some(Route::ShellVerb(TermAction::ToggleBand(id))),
+        // A Panel's summon is a shell verb too (panel-float): the
+        // pick and the chord meet in `shell_verb`.
+        Verb::PanelSummon(id) => Some(Route::ShellVerb(TermAction::PanelSummon(id))),
     }
 }
 
@@ -1293,6 +1296,19 @@ mod tests {
         assert_eq!(
             route(Verb::ScriptCommand("go".to_owned()), &[], 0),
             Some(Route::ScriptCommand("go".to_owned()))
+        );
+    }
+
+    /// A Panel's row lands in the keyboard's own handoff (panel-float
+    /// decision 15): its verb is the shell's `PanelSummon`, so the
+    /// palette's pick and the chord meet in `shell_verb`.
+    #[test]
+    fn a_panel_row_s_pick_lands_in_the_shell_verb_handoff() {
+        assert_eq!(
+            route(Verb::PanelSummon("review".to_owned()), &[], 0),
+            Some(Route::ShellVerb(TermAction::PanelSummon(
+                "review".to_owned()
+            )))
         );
     }
 }
