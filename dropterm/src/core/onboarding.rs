@@ -276,6 +276,13 @@ impl Session {
         self.origin
     }
 
+    /// The suggestions fact at open (onboarding-autocomplete PA3):
+    /// the view's R8 arm reads it — while the mode is already on the
+    /// replay page says so and offers no button.
+    pub fn suggestions_on(&self) -> bool {
+        self.suggestions_on
+    }
+
     /// The session's pages, in walk order.
     pub fn pages(&self) -> impl Iterator<Item = Page> + '_ {
         self.slots.iter().map(|slot| slot.page)

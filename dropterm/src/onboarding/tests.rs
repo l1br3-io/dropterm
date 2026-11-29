@@ -60,6 +60,10 @@ fn opened_with_reread(
                     snapshot: snapshot(environment),
                     store: gs::ReadCustom::Absent,
                     reread,
+                    // The tests never read the family back; the
+                    // terminal's default stands in for the shell's
+                    // rendered one.
+                    font: "Noto Sans Mono".to_string(),
                 },
                 move |request, _cx| {
                     logged.lock().expect("requests lock").push(request);
@@ -591,6 +595,7 @@ fn opened_with_view(
                     snapshot: snapshot(environment),
                     store: gs::ReadCustom::Absent,
                     reread: Rc::new(SummonSnapshot::default),
+                    font: "Noto Sans Mono".to_string(),
                 },
                 move |request, _cx| {
                     logged.lock().expect("requests lock").push(request);
@@ -680,6 +685,133 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
     assert!(
         wizard.debug_bounds("onboarding-final").is_some(),
         "the final page follows the walk"
+    );
+}
+
+#[gpui::test]
+fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpui::TestAppContext) {
+    // The page's face (onboarding-autocomplete): the title, the body,
+    // one static example line — `git che` with its dim `ckout` — and
+    // **Turn on suggestions**, the page's one completing press.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        ..Facts::default()
+    };
+    let (_window, _log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    assert!(
+        wizard.debug_bounds("onboarding-example").is_some(),
+        "the example line renders"
+    );
+    assert!(
+        wizard
+            .debug_bounds("onboarding-suggestions-turn-on")
+            .is_some(),
+        "Turn on suggestions renders"
+    );
+}
+
+#[gpui::test]
+fn turn_on_suggestions_writes_the_mode_then_the_flag_and_advances(cx: &mut gpui::TestAppContext) {
+    // R4: the completing press's contract — the page's own write (the
+    // global mode), then the flag its answer settles, then the
+    // advance to the final page.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-suggestions-turn-on");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![
+            Request::Write(PlannedWrite::InputMode(
+                dropterm::core::config::InputMode::Rich
+            )),
+            Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+        ],
+        "the mode's write, then the flag's, in that order"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the press advances to the final page"
+    );
+}
+
+#[gpui::test]
+fn skip_on_the_suggestions_page_writes_the_flag_and_not_the_mode(cx: &mut gpui::TestAppContext) {
+    // R7: Skip is the footer's forward button; it settles the page's
+    // question alone — the mode is untouched, nothing changes without
+    // a press on Turn on.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingAutocompleteSettled(
+            true
+        ))],
+        "the flag's write alone"
+    );
+}
+
+#[gpui::test]
+fn the_replay_page_says_suggestions_are_on_and_renders_no_button(cx: &mut gpui::TestAppContext) {
+    // R8: "Run setup again" shows the page while the mode is already
+    // on — one line says so, and no Turn on button renders: a control
+    // that cannot act does not render.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        suggestions_on: true,
+        suggestions_settled: true,
+        ..Facts::default()
+    };
+    let (_window, _log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-suggestions-on").is_some(),
+        "the on line renders"
+    );
+    assert!(
+        wizard
+            .debug_bounds("onboarding-suggestions-turn-on")
+            .is_none(),
+        "no Turn on button while the mode is already on"
+    );
+}
+
+#[gpui::test]
+fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestAppContext) {
+    // Assumption 9: Next on the replay page while the mode is on
+    // writes the flag — the page is then settled, and the write
+    // changes nothing a cold boot does not already skip.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        suggestions_on: true,
+        ..Facts::default()
+    };
+    let (_window, log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    // Next over the settled-earlier summon page answers no write
+    // (PW1); Next on the suggestions page settles its question.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingAutocompleteSettled(
+            true
+        ))],
+        "the flag's write, and no mode write"
     );
 }
 

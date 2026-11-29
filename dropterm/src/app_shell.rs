@@ -1358,6 +1358,14 @@ impl Shell {
         }
     }
 
+    /// The family the terminal renders with (PA2,
+    /// onboarding-autocomplete): the wizard's example line borrows it,
+    /// so the sketch reads as it will at a prompt. The echo's font
+    /// apply keeps it current.
+    pub(crate) fn rendered_font_family(&self) -> &str {
+        &self.rendered_font_family
+    }
+
     /// Arms the wizard's extension page (onboarding-extension) and
     /// answers with the whole body of the look's thread, when this
     /// purpose needs one. A second look replaces the receiver, so an
