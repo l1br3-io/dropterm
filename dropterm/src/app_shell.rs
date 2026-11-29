@@ -26,6 +26,7 @@ use gpui::{
 
 use dropterm::core::config::DropTermConfig;
 use dropterm::core::config::Edge;
+use dropterm::core::config::InputMode;
 use dropterm::core::config::TabTitleMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
@@ -1338,9 +1339,10 @@ impl Shell {
         (self.mode, self.config.gnome_extension_asked)
     }
 
-    /// The two facts the wizard's landing asks about the summon page
-    /// (onboarding-wizard spec): whether a COSMIC binding summons this
-    /// binary, and whether the page was answered on an earlier run.
+    /// The wizard's facts, one pair per page (onboarding-wizard spec;
+    /// the suggestions page's pair from onboarding-autocomplete): what
+    /// a COSMIC binding summons, what the Shell said, the global
+    /// `input_mode`, and the three settled flags.
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
@@ -1349,6 +1351,10 @@ impl Shell {
             // process, never on the flag — the drain records that word.
             extension_askable: self.extension_askable,
             extension_settled: self.config.gnome_extension_asked,
+            // onboarding-autocomplete R5: the global mode read
+            // shell-side; a profile's own pick is the profile's.
+            suggestions_on: self.config.input_mode == InputMode::Rich,
+            suggestions_settled: self.config.onboarding_autocomplete_settled,
         }
     }
 
@@ -11473,7 +11479,8 @@ mod tests {
             );
         });
 
-        // Bound: the key retires the flow, nothing opens.
+        // Bound: the key retires the summon page; with the walk's
+        // later pages settled too, nothing is owed and nothing opens.
         let ((shell2, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
@@ -11481,6 +11488,7 @@ mod tests {
         cx.update(|_, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = vec!["Ctrl+Shift+Q".to_string()];
+                shell.config.onboarding_autocomplete_settled = true;
                 cx.notify();
             });
             let before = cx.windows().len();
@@ -11498,6 +11506,69 @@ mod tests {
             let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
             assert_eq!(cx.windows().len(), before, "a retired flow opens nothing");
+        });
+    }
+
+    #[gpui::test]
+    fn a_cold_boot_lands_on_the_suggestions_page_and_a_rich_boot_opens_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The boot's two arms for the walk's third page
+        // (onboarding-autocomplete criterion 7): with the summon page
+        // settled, the extension not askable, the mode `Native`, and
+        // the flag false, the suggestions page is owed and the wizard
+        // opens on it; the same boot in `Rich` owes nothing — the page
+        // is never offered while the mode is already on (R5) — and
+        // nothing opens.
+        let ((shell, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.config.onboarding_dismissed = true;
+                cx.notify();
+            });
+            let before = cx.windows().len();
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+            assert_eq!(
+                cx.windows().len(),
+                before + 1,
+                "a native boot owing only the suggestions page opens the wizard"
+            );
+            assert!(
+                shell.read(cx).standing_wizard().is_some(),
+                "the window that opened is the wizard's"
+            );
+            let view = shell
+                .read(cx)
+                .wizard_view()
+                .expect("the standing wizard's view");
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::Suggestions),
+                "the wizard opened on the suggestions page"
+            );
+        });
+
+        // The same boot in `Rich`: nothing is owed, nothing opens.
+        let ((shell2, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_, cx| {
+            shell2.update(cx, |shell, cx| {
+                shell.config.onboarding_dismissed = true;
+                shell.config.input_mode = dropterm::core::config::InputMode::Rich;
+                cx.notify();
+            });
+            let before = cx.windows().len();
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
+            assert_eq!(cx.windows().len(), before, "a rich boot opens nothing");
+            assert!(
+                shell2.read(cx).standing_wizard().is_none(),
+                "no wizard stands over a rich boot"
+            );
         });
     }
 
@@ -13650,11 +13721,17 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             })
             .expect("the wizard opens over the shell");
         let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
-        let bounds = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Skip rendered");
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        // Skip through the walk's two question pages, so the wizard
+        // stands on the final page when the answer lands: once a later
+        // question page is current the offer inserts nothing (the
+        // model's pin), and the page would wait for a later cold start.
+        for _ in 0..2 {
+            let bounds = wizard
+                .debug_bounds("onboarding-forward")
+                .expect("Skip rendered");
+            wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
         let before = cx.update(|_window, cx| cx.windows().len());
 
         rig.next_look(cx, LookPurpose::Boot)
@@ -13765,11 +13842,14 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
         );
     }
 
-    /// Opens the wizard on the summon page and joins the extension
-    /// page into it the way a Shell answer lands, then skips the
-    /// summon page: the exact first-run flow, where the answer arrives
-    /// while the summon page stands and the page waits behind it. The
-    /// wizard stands on the extension page when this answers.
+    /// Opens the wizard on the summon page, skips the summon and
+    /// suggestions pages, and joins the extension page into the
+    /// standing wizard the way a Shell answer lands: the answer lands
+    /// on the final page, which joins the page before it and shows it
+    /// (extension criterion 7's first sentence; once a later question
+    /// page is current the offer inserts nothing — the model's pin —
+    /// so the walk must stand at the tail when it lands). The wizard
+    /// stands on the extension page when this answers.
     fn wizard_with_the_extension_page(
         rig: &AskRig,
         cx: &mut gpui::VisualTestContext,
@@ -13784,11 +13864,13 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             })
             .expect("the wizard opens over the shell");
         let mut view = gpui::VisualTestContext::from_window(wizard.into(), cx);
-        let bounds = view
-            .debug_bounds("onboarding-forward")
-            .expect("Skip rendered");
-        view.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        for _ in 0..2 {
+            let bounds = view
+                .debug_bounds("onboarding-forward")
+                .expect("Skip rendered");
+            view.simulate_click(bounds.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
         rig.next_look(cx, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig

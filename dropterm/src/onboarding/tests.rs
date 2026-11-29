@@ -154,9 +154,13 @@ fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext)
         vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
         "Skip settles the page with its one write"
     );
+    // The walk's second question page: Skip settles it too, and the
+    // final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     assert!(
         wizard.debug_bounds("onboarding-final").is_some(),
-        "the final page follows the settled page"
+        "the final page follows the settled pages"
     );
     assert!(
         wizard.debug_bounds("onboarding-back").is_some(),
@@ -177,6 +181,8 @@ fn the_final_page_offers_back_and_finish(cx: &mut gpui::TestAppContext) {
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -305,12 +311,17 @@ fn finish_closes_the_window_and_reports_nothing(cx: &mut gpui::TestAppContext) {
     );
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-finish");
     cx.run_until_parked();
     assert_eq!(
         requests(&log),
-        vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
-        "only Skip's write stands"
+        vec![
+            Request::Write(PlannedWrite::OnboardingDismissed(true)),
+            Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+        ],
+        "only the walk's two Skips' writes stand"
     );
     assert!(gone(&window, cx), "Finish closed the window");
 }
@@ -446,6 +457,8 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
     );
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     let bounds = wizard
         .debug_bounds("onboarding-indicator")
         .expect("the indicator still renders on the final page");
@@ -458,7 +471,10 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
     );
     assert_eq!(
         requests(&log),
-        vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
+        vec![
+            Request::Write(PlannedWrite::OnboardingDismissed(true)),
+            Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+        ],
         "the click writes nothing"
     );
 }
@@ -474,6 +490,8 @@ fn the_final_page_renders_each_outcome_line(cx: &mut gpui::TestAppContext) {
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -538,9 +556,13 @@ fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) 
         vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
         "the press settles the page with its one write"
     );
+    // The walk continues on the suggestions page; Skip settles it and
+    // the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     assert!(
         wizard.debug_bounds("onboarding-final").is_some(),
-        "the final page follows"
+        "the final page follows the walk"
     );
 }
 
@@ -623,9 +645,13 @@ fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
         ],
         "the flag's write, then the switch-on"
     );
+    // The walk continues on the suggestions page; Skip settles it and
+    // the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     assert!(
         wizard.debug_bounds("onboarding-final").is_some(),
-        "the final page follows"
+        "the final page follows the walk"
     );
 }
 
@@ -647,9 +673,13 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
         vec![Request::Write(PlannedWrite::GnomeExtensionAsked(true))],
         "Skip writes the flag and switches nothing on"
     );
+    // The walk continues on the suggestions page; Skip settles it and
+    // the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     assert!(
         wizard.debug_bounds("onboarding-final").is_some(),
-        "the final page follows"
+        "the final page follows the walk"
     );
 }
 
@@ -666,6 +696,8 @@ fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
