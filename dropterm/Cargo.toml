@@ -62,14 +62,6 @@ gpui-component = { version = "=0.9.1", default-features = false }
 # pin), riding the same gpui-pre =0.3.12 pin, default features off.
 gpui-kit-assets = { version = "=0.9.1", default-features = false }
 
-# The layer-shell startup probe (gpui-scaffold Task 3): one registry
-# roundtrip before any surface exists, on this binary's own
-# connection — the same direct-dependency ruling the libcosmic
-# frontend's guard took (no existing dependency exposes a usable
-# connection). Version-matched to the 0.31 line gpui-pre carries in
-# the lock.
-wayland-client = "0.31"
-
 # The CLI surface (gpui-scaffold Task 4): the surface verbs'
 # derive-based parser, the frontend's own line. Version-matched to the
 # 4.x line the lock already carries.
@@ -142,14 +134,6 @@ log = "0.4"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 
-# The COSMIC custom-shortcuts file's keysym names (global-toggle-
-# guidance spec): the Global row reads `com.system76.CosmicSettings.
-# Shortcuts`'s `custom` map and ron — already a direct dependency
-# above — parses the file; xkbcommon parses the binding keys' keysym
-# names, the same parser cosmic-comp applies. Already rides the lock
-# as a transitive; this is its direct declaration.
-xkbcommon = "0.8"
-
 # The font picker's enumeration (gpui-chrome spec): walks the system
 # font dirs once at startup. Version-matched to the 0.23.0 line
 # cosmic-text already pulls into the lock — with every default
@@ -173,12 +157,6 @@ notify-rust = "4.18"
 # (the lock's 0.3 line), +blocking for the spawn API the sidecar
 # thread runs.
 ksni = { version = "0.3.3", features = ["blocking"] }
-
-# The pane's focus-free clipboard half (gpui-terminal Task 3): the
-# data-control protocol serves copies made while unfocused (OSC 52
-# stores) and the primary selection, which GPUI's clipboard does not
-# expose. Same 0.9 line the lock already carries.
-wl-clipboard-rs = "0.9"
 
 # The status band's clock (gpui-status spec): `Zoned::now` for the
 # minute-boundary text — the core module owns the arithmetic, the
@@ -212,6 +190,32 @@ mlua = { version = "0.12", default-features = false, features = ["lua54", "vendo
 # crate's default features.
 nucleo-matcher = "0.3.1"
 fuzzy-matcher = "=0.3.7"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The layer-shell startup probe (gpui-scaffold Task 3): one registry
+# roundtrip before any surface exists, on this binary's own
+# connection — the same direct-dependency ruling the libcosmic
+# frontend's guard took (no existing dependency exposes a usable
+# connection). Version-matched to the 0.31 line gpui-pre carries in
+# the lock.
+wayland-client = "0.31"
+# The COSMIC custom-shortcuts file's keysym names (global-toggle-
+# guidance spec): the Global row reads `com.system76.CosmicSettings.
+# Shortcuts`'s `custom` map; ron — a main-table dependency — parses
+# the file and xkbcommon parses the binding keys' keysym names, the
+# same parser cosmic-comp applies. Linux-gated with its consumer
+# (the summon surface is a Linux-session shape): the crate's keysym
+# path links libxkbcommon, a system library no mac has, so the
+# unconditional declaration failed the binary link there
+# (macos-hotkey's baseline fix).
+xkbcommon = "0.8"
+# The pane's focus-free clipboard half (gpui-terminal Task 3): the
+# data-control protocol serves copies made while unfocused (OSC 52
+# stores) and the primary selection, which GPUI's clipboard does not
+# expose. Same 0.9 line the lock already carries. Linux-gated with
+# its callers (windows-build): the crate speaks Wayland's
+# data-control protocol, so it does not compile for Windows.
+wl-clipboard-rs = "0.9"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
