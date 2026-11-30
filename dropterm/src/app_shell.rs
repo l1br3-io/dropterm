@@ -4605,6 +4605,19 @@ impl Shell {
         }
     }
 
+    /// The hide button's door (close-button spec, R1, 2026-11-30): one
+    /// press puts the terminal away through the pane-signal funnel
+    /// `Ctrl+Shift+Q` itself rides, decided at the tick's window point.
+    /// Never `queue_verb`: every verb passes the toggle debounce first,
+    /// which can drop a hide queued right after a show. The shell keeps
+    /// running; a tab, its scrollback, and its running program are
+    /// intact on the next show.
+    fn request_hide(&mut self) {
+        if let Err(err) = self.signals_tx.send(view::PaneSignal::Hide) {
+            println!("dropterm: hide button signal failed: {err}");
+        }
+    }
+
     /// The gated front door every user-initiated close rides — the
     /// strip's `×` and middle-click, the menu's Close rows and sweeps
     /// (the sweeps call it per target): a pinned tab refuses (warn
@@ -7903,6 +7916,10 @@ impl Shell {
         clippy::let_and_return,
         reason = "the one binding names the built element between the long builder chain and the return"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one view, one wiring block: every callback beside the input it answers, the corner's three buttons included"
+    )]
     fn tab_strip(
         &self,
         cx: &mut Context<Self>,
@@ -7980,6 +7997,23 @@ impl Shell {
                     .map(|profile| profile.name.clone())
                     .collect(),
             )
+            // The hide button (close-button R1 to R3): shown while the
+            // key is on, its arrow by the edge, its tip naming the
+            // chord the keybind table holds for the hide action.
+            .hide_button(self.config.hide_button_enabled.then(|| {
+                tab_bar::HideButton {
+                    icon: tab_bar::hide_button_icon(self.inputs.geometry.edge),
+                    tip: format!(
+                        "Hide DropTerm ({})",
+                        dropterm::core::keybinds::effective_binding_display(
+                            "hide",
+                            &self.config.custom_key_binds,
+                        )
+                    )
+                    .into(),
+                }
+            }))
+            .settings_tip(Some("Settings".into()))
             .on_settings({
                 let shell = shell.clone();
                 move |_window: &mut gpui::Window, cx: &mut App| {
@@ -7988,6 +8022,12 @@ impl Shell {
                         dropterm::core::settings::SettingsPage::Appearance,
                         cx,
                     );
+                }
+            })
+            .on_hide({
+                let shell = shell.clone();
+                move |_window, cx: &mut App| {
+                    shell.update(cx, |shell, _| shell.request_hide());
                 }
             })
             .when_some(
@@ -10107,9 +10147,10 @@ fn boot_tab_fleet(
         }
     }
     // The strip band's edge is the band set's own state, read at the
-    // lay, so the boot line says none: it names the tabs alone.
+    // lay, so the boot line says none: it names the tabs, and the
+    // hide button's switch.
     println!(
-        "dropterm: tab bar: {} tab(s) ([{}]), edge {:?}",
+        "dropterm: tab bar: {} tab(s) ([{}]), edge {:?}, hide button {}",
         tabs.records().len(),
         tabs.records()
             .iter()
@@ -10117,6 +10158,11 @@ fn boot_tab_fleet(
             .collect::<Vec<_>>()
             .join(", "),
         edge,
+        if config.hide_button_enabled {
+            "on"
+        } else {
+            "off"
+        },
     );
     Some(TabFleet {
         tabs,
@@ -11577,6 +11623,25 @@ mod tests {
                 matches!(shell.pane_signals.try_recv(), Ok(view::PaneSignal::Hide)),
                 "the stay-open surface must hand its own hide for the launch"
             );
+        });
+    }
+
+    /// The hide button's door rides the chord's own funnel (close-button
+    /// R1): `request_hide` sends `PaneSignal::Hide` down the wire the
+    /// pump drains at the tick, once, and never the debounced verb
+    /// queue.
+    #[gpui::test]
+    fn request_hide_sends_the_pane_signal(cx: &mut gpui::TestAppContext) {
+        let (wire, cx) = shell_with_signal_wire(cx);
+        let (shell, _verbs, _signals, _phase) = wire;
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| shell.request_hide());
+            let shell = shell.read(cx);
+            assert!(
+                matches!(shell.pane_signals.try_recv(), Ok(view::PaneSignal::Hide)),
+                "the wire holds the hide"
+            );
+            assert!(shell.pane_signals.try_recv().is_err(), "and one hide alone");
         });
     }
 
@@ -17668,6 +17733,59 @@ deploy:line('deploy started')";
                 && chip.origin.x + chip.size.width <= plus.origin.x,
             "the last row, then the docked chip, then the `+`: {row:?} {chip:?} {plus:?}"
         );
+    }
+
+    /// With the key on (close-button R1, R3) the shell's strip carries
+    /// the hide button between the `+` and the gear, and one press on
+    /// it rides the chord's own wire: one hide, the tabs intact.
+    #[gpui::test]
+    fn the_key_on_hands_the_shell_s_strip_its_hide_button(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "strip-hide-on", 2);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let plus = bounds_of(&mut visual, "strip-plus");
+        let hide = bounds_of(&mut visual, "strip-hide");
+        let gear = bounds_of(&mut visual, "strip-gear");
+        assert!(
+            plus.origin.x < hide.origin.x && hide.origin.x < gear.origin.x,
+            "`+`, then the hide button, then the gear: {plus:?} {hide:?} {gear:?}"
+        );
+        click_selector(&mut visual, "strip-hide");
+        close_probe(visual);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(
+                matches!(shell.pane_signals.try_recv(), Ok(view::PaneSignal::Hide)),
+                "the press rides the chord's wire"
+            );
+            assert!(
+                shell.pane_signals.try_recv().is_err(),
+                "and sends one hide alone"
+            );
+            assert_eq!(shell.tabs.records().len(), 2, "the tabs stand");
+        });
+    }
+
+    /// With the key off (close-button R3) the shell hands the strip no
+    /// hide button, and the corner keeps its `+` and gear.
+    #[gpui::test]
+    fn the_key_off_hands_the_shell_s_strip_no_hide_button(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "strip-hide-off", 2);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.config.hide_button_enabled = false);
+        });
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("strip-hide").is_none(),
+            "the key off: no hide button"
+        );
+        assert!(
+            visual.debug_bounds("strip-plus").is_some()
+                && visual.debug_bounds("strip-gear").is_some(),
+            "the corner keeps its `+` and gear"
+        );
+        close_probe(visual);
     }
 
     /// The shell's column keeps today's order on both anchors and
