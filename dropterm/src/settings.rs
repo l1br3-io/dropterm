@@ -3266,6 +3266,11 @@ impl Render for SettingsWindow {
             .when(armed, gpui::Styled::border_1)
             .absolute()
             .inset_0()
+            // One thing over the terminal (settings-popup spec): the
+            // popup covers the terminal whole and stops the mouse, so
+            // nothing beneath it takes a press, a drag, or the band's
+            // right-click menu, the way every full-cover overlay does.
+            .occlude()
             .min_w_0()
             .bg(root_paint(root.background.as_ref()).unwrap_or(cx.theme().background))
             .text_color(root_paint(root.color.as_ref()).unwrap_or(cx.theme().foreground))
