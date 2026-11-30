@@ -2024,6 +2024,7 @@ fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
         ConfigKey::ImagesEnabled => config.images_enabled,
         ConfigKey::ShellIntegration => config.shell_integration,
         ConfigKey::NewTabAfterCurrent => config.new_tab_after_current,
+        ConfigKey::HideButtonEnabled => config.hide_button_enabled,
         ConfigKey::CloseConfirmationEnabled => config.close_confirmation_enabled,
         ConfigKey::RespectPanel => config.respect_panel,
         _ => false,
@@ -3738,6 +3739,22 @@ mod tests {
             !toggle_state(ConfigKey::PanelRailEnabled, &on),
             "and the right rail's switch reads its own gate, not the left's"
         );
+    }
+
+    /// The gate the hide button's switch reads (close-button spec),
+    /// the same table's arm: a key it does not name reads off forever,
+    /// and this one ships on.
+    #[test]
+    fn toggle_state_reads_the_hide_button_both_ways() {
+        assert!(
+            toggle_state(ConfigKey::HideButtonEnabled, &DropTermConfig::default()),
+            "the switch reads on at the default"
+        );
+        let off = DropTermConfig {
+            hide_button_enabled: false,
+            ..DropTermConfig::default()
+        };
+        assert!(!toggle_state(ConfigKey::HideButtonEnabled, &off));
     }
 
     /// The Side panel page's class word (rail-settings spec), the

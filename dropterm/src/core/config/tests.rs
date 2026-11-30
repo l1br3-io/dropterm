@@ -345,6 +345,29 @@ fn close_confirmation_key_on_disk_is_honored() {
 }
 
 #[test]
+fn hide_button_enabled_defaults_on() {
+    // Close-button R3 (2026-11-30): the hide button ships shown, so a
+    // fresh install carries the one door that puts the terminal away
+    // without a chord. The Tabs page's switch turns it off.
+    assert!(DropTermConfig::default().hide_button_enabled);
+}
+
+#[test]
+fn missing_hide_button_enabled_key_loads_as_true() {
+    // A settings section from a version that did not yet write
+    // `hide_button_enabled` loads as `true` through the same
+    // missing-key leniency pinned for `close_confirmation_enabled`;
+    // the key list is additive.
+    let dir = TempDir::new("missing-hidebutton-key");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.hide_button_enabled);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
 fn missing_profile_keys_load_as_empty_and_unset() {
     // A store from a version that did not yet write `profiles` or
     // `default_profile` — a settings section on disk, no profiles
