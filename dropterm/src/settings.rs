@@ -1996,7 +1996,6 @@ fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
         ConfigKey::HideOnFocusLoss => config.hide_on_focus_loss,
         ConfigKey::PanelRailEnabled => config.panel_rail_enabled,
         ConfigKey::LeftRailEnabled => config.left_rail_enabled,
-        ConfigKey::SettingsCoexist => config.settings_coexist,
         ConfigKey::SessionPersistenceEnabled => config.session_persistence_enabled,
         ConfigKey::SlideAnimationEnabled => config.slide_animation_enabled,
         ConfigKey::BellNotificationEnabled => config.bell_notification_enabled,
