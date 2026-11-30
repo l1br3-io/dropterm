@@ -807,6 +807,11 @@ pub(crate) struct Shell {
     /// repair hands the keyboard back to the active pane while the
     /// dead handle holds it — the rename input's own repair shape.
     palette_focus_repair: Option<gpui::FocusHandle>,
+    /// A closed Settings popup's departed handle: the render's
+    /// repair hands the keyboard back to the active pane while the
+    /// handle, which outlives the popup, still holds it (settings-
+    /// popup spec, keyboard rule 3; the palette's repair shape).
+    settings_focus_repair: Option<gpui::FocusHandle>,
     /// The open palette's list handle, captured once at open — the
     /// close path's repair source. Captured there because the close
     /// itself cannot read: the blur dismissal runs inside the
@@ -1404,6 +1409,7 @@ impl Shell {
             respawn_focus_repair: None,
             palette: None,
             palette_focus_repair: None,
+            settings_focus_repair: None,
             dialog: None,
             dialog_focus: Vec::new(),
             dialog_focus_repair: Vec::new(),
@@ -4977,9 +4983,12 @@ impl Shell {
 
     pub(crate) fn keybind_capture_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.keybind_capture = None;
-        // The keyboard returns to the active pane (the modal repair's
-        // rule).
-        if let Some(pane) = self.active_pane() {
+        // The keyboard returns to the open popup (settings-popup spec:
+        // the capture's hand-off has a seat to leave from), or, with
+        // none showing, to the active pane (the modal repair's rule).
+        if let Some(popup) = self.top_popup_focus() {
+            popup.focus(window, cx);
+        } else if let Some(pane) = self.active_pane() {
             pane.read(cx).focus_handle().focus(window, cx);
         }
         cx.notify();
@@ -5500,6 +5509,9 @@ impl Shell {
             // One thing over the terminal (settings-popup spec): the
             // palette leaves before Settings stands.
             shell.close_palette(cx);
+            // A close's repair slot dies with the reopen: the popup's
+            // own claim (keyboard rule 2) holds the keyboard now.
+            shell.settings_focus_repair = None;
             shell.settings.open = true;
             shell.settings.page = page;
             println!(
@@ -5541,6 +5553,9 @@ impl Shell {
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings.open = false;
         self.settings_view = None;
+        // The repair slot (keyboard rule 3): the handle outlives the
+        // popup, so the pane's claim would never fire on its own.
+        self.settings_focus_repair = Some(self.settings_capture_focus.clone());
         self.settings.buffer.clear();
         self.settings.keybind_search.clear();
         self.settings.keybind_capture = None;
@@ -5559,6 +5574,43 @@ impl Shell {
             self.boot.elapsed().as_millis()
         );
         cx.notify();
+    }
+
+    /// The top popup's focus handle while one shows (settings-popup
+    /// spec, keyboard rule 2): Settings' while it is open, the only
+    /// popup until `onboarding-popup` adds the stacking rule.
+    fn top_popup_focus(&self) -> Option<gpui::FocusHandle> {
+        self.settings
+            .open
+            .then(|| self.settings_capture_focus.clone())
+    }
+
+    /// A showing popup keeps the keyboard (settings-popup spec,
+    /// keyboard rule 2), claimed in the shell's own render: with a
+    /// top popup showing, a window with no focused element, or a pane
+    /// holding the keyboard, gives it to the popup's handle, the
+    /// tab-swap repair's shape. The popup's own inputs and popovers
+    /// hold their own handles and are never touched, and the modal's
+    /// handle is no pane's. This also carries a popup across a hide
+    /// and show: the show path focuses nothing, and the pane's
+    /// cooperative claim would otherwise take the keyboard on the
+    /// first frame.
+    fn keep_the_keyboard_on_the_top_popup(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(popup) = self.top_popup_focus() else {
+            return;
+        };
+        match window.focused(cx) {
+            None => popup.focus(window, cx),
+            Some(handle) => {
+                let a_pane_holds = self
+                    .panes
+                    .values()
+                    .any(|pane| pane.read(cx).focus_handle() == handle);
+                if a_pane_holds {
+                    popup.focus(window, cx);
+                }
+            }
+        }
     }
 
     /// The view is built at the shell's first render after an open
@@ -8517,6 +8569,9 @@ impl gpui::Render for Shell {
         {
             pane.read(cx).focus_handle().focus(window, cx);
         }
+        // Keyboard rule 2 (settings-popup spec): a showing popup keeps
+        // the keyboard, claimed in the shell's own render.
+        self.keep_the_keyboard_on_the_top_popup(window, cx);
         // The windowless arm's completion (py-5): a remote close
         // armed the modal with no window on the stack to focus it on;
         // the first paint that carries it takes the keyboard, exactly
@@ -8564,10 +8619,12 @@ impl gpui::Render for Shell {
         let pane_focus = self.active_pane().map(|pane| pane.read(cx).focus_handle());
         let Self {
             palette_focus_repair,
+            settings_focus_repair,
             dialog_focus_repair,
             ..
         } = self;
         Self::repair_modal_focus(palette_focus_repair, pane_focus.as_ref(), window, cx);
+        Self::repair_modal_focus(settings_focus_repair, pane_focus.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, pane_focus.as_ref(), window, cx);
         let pending = self.pending_close;
         // The column, the popup layer over it, then the slide
@@ -13035,11 +13092,234 @@ mod tests {
         let mut settings = gpui::VisualTestContext::from_window(window.into(), cx);
         settings.update(|_, cx| Shell::open_settings(shell, page, cx));
         settings.run_until_parked();
-        // The keyboard goes to the popup the way the old open put it
-        // there, until the seat's own rules (task 4) hold it.
-        let capture = settings.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
-        settings.update(|window, cx| capture.focus(window, cx));
         settings
+    }
+
+    /// [`settings_rig_over`] on the signal-wire shell, with a live
+    /// pane under its one tab: the seat's keyboard rig. The pane is
+    /// real I/O, a PTY and the engine's threads, so the boot owes
+    /// gpui's `allow_parking`; its signals ride the shell's own wire.
+    /// Returns the pane's engine too, for reading what reached it.
+    fn settings_rig_with_a_pane(
+        cx: &mut gpui::TestAppContext,
+        page: dropterm::core::settings::SettingsPage,
+    ) -> (
+        Entity<Shell>,
+        gpui::Entity<view::TerminalPane>,
+        std::sync::Arc<Mutex<dropterm::core::terminal::Terminal>>,
+        gpui::VisualTestContext,
+    ) {
+        let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (tab, config, signals) = cx.update(|cx| {
+            let read = shell.read(cx);
+            (
+                read.tabs.records()[0].id,
+                read.config.clone(),
+                read.signals_tx.clone(),
+            )
+        });
+        let request = view::PaneRequest::for_command(
+            &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+            None,
+            &config,
+            &[],
+        );
+        let (terminal, live_pane) = cx
+            .update(|cx| view::boot_pane(cx, &config, request, None, tab, Some(signals)))
+            .expect("the pane boots");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.panes.insert(tab, live_pane.clone());
+            });
+        });
+        let settings = settings_rig_over(&shell, cx, page);
+        (shell, live_pane, terminal, settings)
+    }
+
+    /// One painted frame, as a repaint after a focus change would be.
+    fn paint_settings(settings: &mut gpui::VisualTestContext) {
+        settings.run_until_parked();
+        settings.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// Whether `handle` holds the keyboard in the popup's window.
+    fn holds_the_keyboard(
+        settings: &mut gpui::VisualTestContext,
+        handle: &gpui::FocusHandle,
+    ) -> bool {
+        settings.update(|window, _| handle.is_focused(window))
+    }
+
+    /// Paint frames until the pane's rows carry `text`, a few seconds
+    /// at most; a timeout names the rows, so a keystroke that never
+    /// landed cannot pass for one that did.
+    fn pane_shows(
+        settings: &mut gpui::VisualTestContext,
+        terminal: &Mutex<dropterm::core::terminal::Terminal>,
+        text: &str,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            paint_settings(settings);
+            if terminal
+                .lock()
+                .expect("engine lock")
+                .visible_rows()
+                .iter()
+                .any(|row| row.contains(text))
+            {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Open takes the keyboard (settings-popup spec, keyboard rule 1):
+    /// with a live pane under the popup, the popup's handle is the
+    /// one focused once the first frame has painted.
+    #[gpui::test]
+    fn the_popup_takes_the_keyboard_on_its_first_paint(cx: &mut gpui::TestAppContext) {
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let popup = settings.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        paint_settings(&mut settings);
+        assert!(
+            holds_the_keyboard(&mut settings, &popup),
+            "the popup's handle holds the keyboard"
+        );
+        assert!(
+            !holds_the_keyboard(&mut settings, &pane_focus),
+            "and the pane's does not"
+        );
+    }
+
+    /// A showing popup keeps the keyboard (keyboard rule 2): a pane
+    /// focused by hand loses it on the next render, and the popup's
+    /// own inputs are left alone.
+    #[gpui::test]
+    fn the_popup_takes_the_keyboard_back_from_a_pane_every_render(cx: &mut gpui::TestAppContext) {
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let popup = settings.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        settings.update(|window, cx| {
+            pane_focus.focus(window, cx);
+            assert!(
+                pane_focus.is_focused(window),
+                "arranged: the pane holds the keyboard by hand"
+            );
+        });
+        paint_settings(&mut settings);
+        assert!(
+            holds_the_keyboard(&mut settings, &popup),
+            "the next render gives the popup the keyboard back"
+        );
+    }
+
+    /// Close returns the keyboard (keyboard rule 3): Escape with
+    /// nothing to peel closes Settings, and the active pane's handle
+    /// is focused again.
+    #[gpui::test]
+    fn escape_closes_settings_and_returns_the_keyboard_to_the_pane(cx: &mut gpui::TestAppContext) {
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        settings.update(|window, cx| {
+            window.dispatch_action(
+                Box::new(crate::app_shell::DismissSettings) as Box<dyn gpui::Action>,
+                cx,
+            );
+        });
+        paint_settings(&mut settings);
+        settings.update(|_, cx| assert!(!shell.read(cx).settings.open, "Escape closed Settings"));
+        assert!(
+            holds_the_keyboard(&mut settings, &pane_focus),
+            "the keyboard returned to the pane"
+        );
+    }
+
+    /// The chord from inside closes it (R6): `Ctrl+Shift+I`, typed
+    /// while the popup holds the keyboard, closes Settings.
+    #[gpui::test]
+    fn the_chord_inside_settings_closes_it(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        settings.simulate_keystrokes("ctrl-shift-i");
+        paint_settings(&mut settings);
+        settings
+            .update(|_, cx| assert!(!shell.read(cx).settings.open, "the chord closed Settings"));
+    }
+
+    /// While Settings shows no keystroke reaches the pane (the seat's
+    /// mount rule): typed over the popup, the letters never show in
+    /// the pane's rows; typed once the popup is gone, they do, which
+    /// is the control that makes the first half mean something.
+    #[gpui::test]
+    fn a_keystroke_over_the_popup_never_reaches_the_pane(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        for key in ["q", "z"] {
+            settings.simulate_keystrokes(key);
+        }
+        for _ in 0..20 {
+            paint_settings(&mut settings);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            !terminal
+                .lock()
+                .expect("engine lock")
+                .visible_rows()
+                .iter()
+                .any(|row| row.contains("qz")),
+            "the keystrokes reached the pane under the popup:\n{:?}",
+            terminal.lock().expect("engine lock").visible_rows()
+        );
+        settings.update(|_, cx| shell.update(cx, Shell::close_settings));
+        paint_settings(&mut settings);
+        for key in ["l", "t"] {
+            settings.simulate_keystrokes(key);
+        }
+        assert!(
+            pane_shows(&mut settings, &terminal, "lt"),
+            "the control: with the popup gone the keystrokes land"
+        );
+    }
+
+    /// A finished keybind capture leaves the keyboard on Settings
+    /// (the window-era rule, in place): the capture's end hands it to
+    /// the popup's handle, not to the pane beneath.
+    #[gpui::test]
+    fn a_finished_capture_returns_the_keyboard_to_settings(cx: &mut gpui::TestAppContext) {
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Keybindings);
+        let popup = settings.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.keybind_capture_start("zoom_in".to_string(), window, cx);
+            });
+        });
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.keybind_capture_end(window, cx));
+        });
+        paint_settings(&mut settings);
+        assert!(
+            holds_the_keyboard(&mut settings, &popup),
+            "the keyboard is on Settings after the capture"
+        );
+        assert!(
+            !holds_the_keyboard(&mut settings, &pane_focus),
+            "and not on the pane"
+        );
     }
 
     /// [`settings_rig_over`] on the signal-wire shell: the shell and
