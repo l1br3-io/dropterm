@@ -26,17 +26,32 @@
 use std::collections::HashMap;
 use std::fmt;
 
+// The plain-window pins name these core types too, so they stay in
+// every test build; only the Linux items use them in the program.
+#[cfg(any(target_os = "linux", test))]
+use gpui::Pixels;
+// The layer-shell sequence is Linux's (windows-build, W8): GPUI's
+// `layer_shell` module and `WindowKind::LayerShell` exist only under
+// `all(target_os = "linux", feature = "wayland")`, so every item below
+// that names one of their types is too, today's code under the
+// attribute. `windows-surface` splits the file.
+#[cfg(target_os = "linux")]
 use gpui::layer_shell::{self, Anchor, KeyboardInteractivity, Layer as GpuiLayer};
 use gpui::{
-    AnyWindowHandle, Bounds, Pixels, Size, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowKind, WindowOptions, point, px,
+    AnyWindowHandle, Bounds, Size, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowKind, WindowOptions, point, px,
 };
 
-use dropterm::core::config::{Edge, HAlign, KeyboardMode, Layer, MAX_WIDTH_PERCENT};
-use dropterm::core::geometry::{self, Geometry, Margins};
-use dropterm::core::intent::{
-    ExclusiveZone, KeyboardHold, ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
-};
+#[cfg(target_os = "linux")]
+use dropterm::core::config::{Edge, MAX_WIDTH_PERCENT};
+#[cfg(any(target_os = "linux", test))]
+use dropterm::core::config::{HAlign, KeyboardMode, Layer};
+#[cfg(target_os = "linux")]
+use dropterm::core::geometry::Margins;
+use dropterm::core::geometry::{self, Geometry};
+#[cfg(any(target_os = "linux", test))]
+use dropterm::core::intent::{ExclusiveZone, KeyboardHold};
+use dropterm::core::intent::{ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent};
 use dropterm::core::transport::Verdict;
 
 /// One window-system action the executor derives from an intent: the
@@ -145,6 +160,8 @@ impl fmt::Display for SwapReason {
 /// [`PartialEq`] over this is the resize-vs-recreate reconcile: what
 /// creation fixed and only size left to change means a resize can
 /// carry the intent.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Placement {
     pub anchor: Anchor,
@@ -158,6 +175,8 @@ pub(crate) struct Placement {
 /// narrower widths drop the anchor on the aligned side; `Center`
 /// keeps both anchors and offsets with equal margins, the odd
 /// leftover pixel going right so the total width stays exact.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn anchor_margins(geom: Geometry, output: (u32, u32)) -> (Anchor, Margins) {
     let vertical = match geom.edge {
         Edge::Top => Anchor::TOP,
@@ -196,6 +215,8 @@ pub(crate) fn anchor_margins(geom: Geometry, output: (u32, u32)) -> (Anchor, Mar
 }
 
 /// The placement a geometry asks for on an output.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn placement_of(geom: Geometry, output: (u32, u32)) -> Placement {
     let (anchor, margins) = anchor_margins(geom, output);
     Placement {
@@ -230,6 +251,8 @@ pub(crate) fn sized(
 /// resolved for a shown surface riding creation (the map-time focus
 /// grant is the one path that focuses the surface on an empty
 /// desktop).
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn measuring_options(keyboard: KeyboardMode) -> WindowOptions {
     WindowOptions {
         // GPUI's default throttles unfocused windows to ~30 fps, and a
@@ -270,6 +293,8 @@ pub(crate) fn measuring_options(keyboard: KeyboardMode) -> WindowOptions {
     clippy::cast_precision_loss,
     reason = "px of a <= 2^24 output share: exact in f32"
 )]
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn shaped_options(
     geometry: Geometry,
     output: (u32, u32),
@@ -311,6 +336,8 @@ pub(crate) fn shaped_options(
 }
 
 /// The core layer enum onto GPUI's (both name the wlr layers).
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn gpui_layer(layer: Layer) -> GpuiLayer {
     match layer {
         Layer::Overlay => GpuiLayer::Overlay,
@@ -320,6 +347,8 @@ pub(crate) fn gpui_layer(layer: Layer) -> GpuiLayer {
 
 /// The exclusive-zone request a placement maps to: `−1` covers
 /// reserved space (over the panel), `0` arranges inside it.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn gpui_zone(zone: ExclusiveZone) -> Pixels {
     match zone {
         ExclusiveZone::CoversReserved => px(-1.),
@@ -328,6 +357,8 @@ pub(crate) fn gpui_zone(zone: ExclusiveZone) -> Pixels {
 }
 
 /// The keyboard interactivity a config mode maps to at creation.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn gpui_keyboard(mode: KeyboardMode) -> KeyboardInteractivity {
     match mode {
         KeyboardMode::Exclusive => KeyboardInteractivity::Exclusive,
@@ -339,6 +370,8 @@ pub(crate) fn gpui_keyboard(mode: KeyboardMode) -> KeyboardInteractivity {
 /// through, the released hold asks for none — a hold rides unchanged
 /// through the slide now, so nothing emits `Released` (the mapping
 /// stays total over the vocabulary).
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn hold_keyboard(hold: KeyboardHold) -> KeyboardInteractivity {
     match hold {
         KeyboardHold::Exclusive => KeyboardInteractivity::Exclusive,
@@ -351,6 +384,8 @@ pub(crate) fn hold_keyboard(hold: KeyboardHold) -> KeyboardInteractivity {
 /// an in-place resize when only the size changed, a recreate when
 /// anything creation fixed moved (the planning ruling's split, pure
 /// so the choice is unit-tested).
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) enum ShapePlan {
     ResizeInPlace { width: Option<u32>, height: u32 },
     // Boxed: `WindowOptions` dwarfs the resize arm, and the plan is
@@ -360,6 +395,8 @@ pub(crate) enum ShapePlan {
 
 /// The reconciled plan for a shape intent against the live surface's
 /// recorded creation.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn reconcile(
     live: &Creation,
     geometry: Geometry,
@@ -388,6 +425,8 @@ pub(crate) fn reconcile(
 /// applied to it): the record the reconcile reads and the recreate
 /// paths rebuild from. Recorded at derivation time, exactly like the
 /// libcosmic executor records its window ids.
+// The layer-shell translation: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Creation {
     pub geometry: Geometry,
@@ -411,6 +450,8 @@ pub(crate) struct Creation {
 #[derive(Debug, Clone, Copy)]
 struct LiveWindow {
     window: Option<AnyWindowHandle>,
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     creation: Option<Creation>,
 }
 
@@ -461,6 +502,8 @@ impl GpuiExecutor {
     /// surfaces. Production threads the dispatched mode through
     /// [`Self::with_mode`]; the layer translation's tests construct
     /// here (test-only for exactly that reason).
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self {
@@ -497,6 +540,7 @@ impl GpuiExecutor {
                     handle,
                     LiveWindow {
                         window: Some(window),
+                        #[cfg(target_os = "linux")]
                         creation: None,
                     },
                 );
@@ -568,6 +612,8 @@ impl GpuiExecutor {
     /// The creation a handle's window was shaped by (the reconcile's
     /// live record); loud on a miss for the same reason as
     /// [`Self::window_of`].
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     pub(crate) fn creation_of(&self, handle: SurfaceHandle) -> Creation {
         self.live
             .get(&handle)
@@ -583,6 +629,8 @@ impl GpuiExecutor {
     /// with no live record yet is the steady-state show's pre-open
     /// window: the record precedes it, the open's adoption follows in
     /// the same apply pass.
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn record(&mut self, handle: SurfaceHandle, creation: Creation) {
         match self.live.get_mut(&handle) {
             Some(live) => live.creation = Some(creation),
@@ -603,6 +651,8 @@ impl GpuiExecutor {
     /// state opens shaped outright (no probe exists to swap), the
     /// measured show swaps its adopted probe, and a live record
     /// without a window is the old decision-layer bug, loud.
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn execute_show(
         &mut self,
         handle: SurfaceHandle,
@@ -654,6 +704,8 @@ impl GpuiExecutor {
 
     /// The shape's derivation: the reconcile split decides resize vs
     /// recreate, and the successor's record lands either way.
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn execute_shape(
         &mut self,
         handle: SurfaceHandle,
@@ -697,6 +749,8 @@ impl GpuiExecutor {
     /// The hold's derivation: the live mode is a no-op, any change
     /// recreates at the new interactivity with the surface's shape
     /// standing (keyboard mode is create-time at this pin).
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn execute_hold(&mut self, handle: SurfaceHandle, keyboard: KeyboardHold) -> Vec<Action> {
         let creation = self.creation_of(handle);
         let interactivity = hold_keyboard(keyboard);
@@ -725,6 +779,8 @@ impl GpuiExecutor {
     /// The rezone's derivation: the live zone is a no-op, any change
     /// recreates at the new zone with the surface's shape standing
     /// (the exclusive zone is create-time at this pin).
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn execute_rezone(&mut self, handle: SurfaceHandle, zone: ExclusiveZone) -> Vec<Action> {
         let creation = self.creation_of(handle);
         if zone == creation.zone {
@@ -805,7 +861,13 @@ impl SurfaceExecutor for GpuiExecutor {
 
     fn execute(&mut self, intent: SurfaceIntent) -> Vec<Action> {
         match self.mode {
+            #[cfg(target_os = "linux")]
             Verdict::LayerShell => self.execute_layer_shell(intent),
+            // No layer shell exists on Windows (windows-build, W8), and
+            // the dispatch refuses before an executor does: nothing to
+            // apply.
+            #[cfg(not(target_os = "linux"))]
+            Verdict::LayerShell => Vec::new(),
             Verdict::PlainWindow | Verdict::X11Window => self.execute_plain_window(intent),
         }
     }
@@ -815,6 +877,8 @@ impl GpuiExecutor {
     /// The layer-shell translation — every walk pins this today
     /// (COSMIC, sway): the two-surface show, the reconcile split,
     /// the creation-fixed recreates.
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn execute_layer_shell(&mut self, intent: SurfaceIntent) -> Vec<Action> {
         match intent {
             SurfaceIntent::Measure { handle, keyboard } => {
@@ -952,6 +1016,8 @@ mod tests {
 
     // --- the two-surface show's option derivations ---
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_measuring_window_is_the_full_output_stretch() {
         // Never `cx.displays()`: anchored to all four edges with no
@@ -978,6 +1044,8 @@ mod tests {
         assert_eq!(bounds.size.height, px(0.));
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_measuring_keyboard_mode_rides_creation() {
         // `shown_keyboard_mode` resolves before `Measure` — the
@@ -989,6 +1057,8 @@ mod tests {
         assert_eq!(ls.keyboard_interactivity, KeyboardInteractivity::OnDemand);
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_shaped_window_lands_the_configured_geometry() {
         // Top edge, full width, 40% of a 1280×720 output: TOP|LEFT|RIGHT
@@ -1021,6 +1091,8 @@ mod tests {
         assert_eq!(bounds.size.height, px(288.), "40% of 720");
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_shaped_window_narrows_by_alignment() {
         // Bottom edge, 50% width, left-aligned on 1920×1080: the right
@@ -1053,6 +1125,8 @@ mod tests {
         assert_eq!(bounds.size.height, px(540.), "50% of 1080");
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_centered_narrow_width_composes_equal_margins() {
         // Center keeps both anchors and splits the slack, the odd
@@ -1076,6 +1150,8 @@ mod tests {
         assert_eq!(margins.right, 250);
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn shape_height_pixels_override_the_percent() {
         // The drag language: live pixels land whatever the percent
@@ -1097,6 +1173,8 @@ mod tests {
     // --- the reconcile split (the planning ruling) ---
 
     /// A creation record shaped by `geometry` on 1280×720.
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn created_with(geometry: Geometry) -> Creation {
         Creation {
             geometry,
@@ -1108,6 +1186,8 @@ mod tests {
         }
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_height_only_edit_resizes_in_place() {
         // The config-edit reshape: same anchor, margins, and fill —
@@ -1125,6 +1205,8 @@ mod tests {
         assert_eq!(height, 432, "60% of 720");
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn live_drag_pixels_resize_in_place() {
         // The drag cadence's language lands the same way: the
@@ -1142,6 +1224,8 @@ mod tests {
         assert_eq!(height, 500);
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_left_aligned_width_edit_resizes_in_place() {
         // Left-anchored 80% -> 60%: the anchor set, margins, and fill
@@ -1163,6 +1247,8 @@ mod tests {
         assert_eq!(height, 288);
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_edge_edit_recreates() {
         // Anchor is creation-fixed: Top -> Bottom cannot ride a
@@ -1176,6 +1262,8 @@ mod tests {
         ));
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_alignment_edit_recreates() {
         // Center -> Left changes the anchor set (and drops margins);
@@ -1202,6 +1290,8 @@ mod tests {
         ));
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_fill_flip_recreates() {
         // 100% -> 80% drops a horizontal anchor; 80% -> 100% adds one
@@ -1224,6 +1314,8 @@ mod tests {
         ));
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_centered_width_edit_recreates() {
         // Center 60% -> 50% keeps the anchor set but moves the
@@ -1242,6 +1334,8 @@ mod tests {
 
     // --- the handle map ---
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn measure_opens_the_measuring_window_then_show_swaps_it() {
         // The two-surface show through the executor's own eyes: the
@@ -1290,6 +1384,8 @@ mod tests {
         assert_eq!(exec.creation_of(handle).geometry, plain_geometry());
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn destroy_derives_the_remove_and_retirement_is_apply_time() {
         // Destroy's derivation asserts liveness and yields the remove;
@@ -1318,6 +1414,8 @@ mod tests {
         );
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_steady_state_show_opens_shaped_without_a_live_window() {
         // A Show naming a handle with no live window is the
@@ -1351,6 +1449,8 @@ mod tests {
         assert_eq!(exec.window_of(handle), shaped);
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     #[should_panic(expected = "an intent names a windowed surface")]
     fn a_destroy_naming_a_windowless_record_panics_loudly() {
@@ -1372,6 +1472,8 @@ mod tests {
         let _ = exec.execute(SurfaceIntent::Destroy { handle });
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_released_hold_recreates_at_no_keyboard() {
         // Keyboard mode is create-time at this pin: a released hold
@@ -1445,6 +1547,8 @@ mod tests {
         );
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_hold_at_the_live_mode_is_a_no_op() {
         // Re-applying the hold the surface already runs changes
@@ -1473,6 +1577,8 @@ mod tests {
         assert!(actions.is_empty());
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_rezone_recreates_at_the_new_zone_with_the_shape_standing() {
         // The immediate `respect_panel` apply: one swap whose options
@@ -1529,6 +1635,8 @@ mod tests {
         assert_eq!(exec.creation_of(handle).zone, ExclusiveZone::CoversReserved);
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_rezone_at_the_live_zone_is_a_no_op() {
         // Re-applying the zone the surface already carries changes
@@ -1557,6 +1665,8 @@ mod tests {
         assert!(actions.is_empty());
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_stay_open_flip_downgrades_an_exclusive_grab_live() {
         // The `hide_on_focus_loss` flip's live half (the pinned
@@ -1605,6 +1715,8 @@ mod tests {
         );
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn focus_yields_the_terminal_input_action() {
         // The intent's presence is structural now; the terminal input
@@ -1618,6 +1730,8 @@ mod tests {
 
     /// The window bounds of the same geometry shaped at Exclusive —
     /// the hold recreate must keep the surface's size exactly.
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn live_ls_options_bounds() -> Option<WindowBounds> {
         shaped_options(
             plain_geometry(),
@@ -1873,6 +1987,8 @@ mod tests {
         }
     }
 
+    // The layer-shell translation: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_layer_shell_executor_remembers_no_size() {
         // A layer surface has no border to drag: its size is the
