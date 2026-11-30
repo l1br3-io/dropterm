@@ -554,10 +554,9 @@ pub(crate) struct Shell {
     /// process (onboarding-extension R2): the drain records a look's
     /// `Offer`. The flag alone never sets it.
     extension_askable: bool,
-    /// The wizard standing over this shell, if one does (PE2): its
-    /// handle, for the one-wizard rule and the close watcher; its
-    /// view, for the offers a Shell answer hands it.
-    wizard: Option<(gpui::AnyWindowHandle, Entity<crate::onboarding::WizardView>)>,
+    /// The wizard standing over this shell, if one does (PE2): the
+    /// popup the render mounts and the door an offer knocks on.
+    wizard: Option<StandingWizard>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
     /// by path — the drawer's own state shape.
@@ -816,6 +815,12 @@ pub(crate) struct Shell {
     /// handle, which outlives the popup, still holds it (settings-
     /// popup spec, keyboard rule 3; the palette's repair shape).
     settings_focus_repair: Option<gpui::FocusHandle>,
+    /// A closed wizard's departed handle: the render's repair hands
+    /// the keyboard back to the popup beneath, Settings when it is
+    /// showing, else the active pane, while the handle, which outlives
+    /// the view, still holds it (onboarding-popup spec, keyboard rule
+    /// 3; the Settings repair's shape).
+    wizard_focus_repair: Option<gpui::FocusHandle>,
     /// The open palette's list handle, captured once at open — the
     /// close path's repair source. Captured there because the close
     /// itself cannot read: the blur dismissal runs inside the
@@ -1206,6 +1211,20 @@ fn merge_script_command_rows(
     merged
 }
 
+/// The wizard as the shell holds it while one stands (onboarding-popup
+/// spec, the seat's state rule): the view, and its keyboard handle,
+/// read once at the record. The close runs inside the view's own
+/// update (the view reports `Request::Close` from its press handlers),
+/// where a read of the view would panic, so the close's repair takes
+/// the handle from here and never from the view.
+struct StandingWizard {
+    /// The wizard's view.
+    view: Entity<crate::onboarding::WizardView>,
+    /// The wizard's own keyboard handle (POP4), the one the top-popup
+    /// rules answer while it shows.
+    focus: gpui::FocusHandle,
+}
+
 impl Shell {
     /// The plain strategy's one inputs patch (gnome-window's
     /// plain-mode ceiling): a toplevel cannot slide itself
@@ -1415,6 +1434,7 @@ impl Shell {
             palette: None,
             palette_focus_repair: None,
             settings_focus_repair: None,
+            wizard_focus_repair: None,
             dialog: None,
             dialog_focus: Vec::new(),
             dialog_focus_repair: Vec::new(),
@@ -1623,26 +1643,49 @@ impl Shell {
         (self.extension_page.switch_on)(shell_extension::uuid());
     }
 
-    /// The standing wizard's handle, if one does (PE2): what a second
-    /// opener closes.
-    pub(crate) fn standing_wizard(&self) -> Option<gpui::AnyWindowHandle> {
-        self.wizard.as_ref().map(|(handle, _)| *handle)
-    }
-
     /// The standing wizard's view, if one does (PE2): the door an
     /// offer knocks on.
     pub(crate) fn wizard_view(&self) -> Option<Entity<crate::onboarding::WizardView>> {
-        self.wizard.as_ref().map(|(_, view)| view.clone())
+        self.wizard.as_ref().map(|wizard| wizard.view.clone())
     }
 
-    /// Records the wizard now standing (PE2). The close watcher clears
+    /// Records the wizard now standing (PE2) and asks for the frame
+    /// that mounts it: the render lays the popup over the terminal
+    /// (onboarding-popup spec, R1). The keyboard handle is read here,
+    /// at App level, where nothing leases the view. The close clears
     /// the record; this sets it.
     pub(crate) fn record_wizard(
         &mut self,
-        handle: gpui::AnyWindowHandle,
         view: Entity<crate::onboarding::WizardView>,
+        cx: &mut Context<Self>,
     ) {
-        self.wizard = Some((handle, view));
+        let focus = view.read(cx).focus_handle();
+        self.wizard = Some(StandingWizard { view, focus });
+        // A close's repair slot dies with the reopen, the Settings
+        // reopen's rule: the popup's own claim holds the keyboard now.
+        self.wizard_focus_repair = None;
+        cx.notify();
+    }
+
+    /// Every wizard close's landing (onboarding-popup spec, R3): the
+    /// header's close, Escape with no capture armed, the footer's
+    /// Close, Finish, and a second opener's replacement, each through
+    /// the view's one `Request::Close`. The wizard leaves and the
+    /// page stays owed: nothing is written, nothing is hidden, and
+    /// nothing is sent. The repair slot (keyboard rule 3) returns the
+    /// keyboard to the popup beneath, Settings when it is showing,
+    /// else the active pane; the handle outlives the view, so the
+    /// pane's claim would never fire on its own.
+    pub(crate) fn close_wizard(&mut self, cx: &mut Context<Self>) {
+        let Some(wizard) = self.wizard.take() else {
+            return;
+        };
+        self.wizard_focus_repair = Some(wizard.focus);
+        println!(
+            "dropterm: setup wizard closed at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        cx.notify();
     }
 
     /// Applies what the look's thread decided about the page
@@ -3000,11 +3043,8 @@ fn shell_extension_line(decision: shell_extension::Decision) -> &'static str {
 /// has no window to close (settings-popup spec, R1).
 pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell>) {
     let owned = shell.clone();
-    let watcher = cx.on_window_closed(move |cx, id| {
-        let is_wizard = matches!(
-            owned.read(cx).wizard,
-            Some((handle, _)) if handle.window_id() == id
-        );
+    let watcher = cx.on_window_closed(move |cx, _id| {
+        let is_wizard = owned.read(cx).wizard.is_some();
         if is_wizard {
             owned.update(cx, |shell, _| shell.wizard = None);
         }
@@ -3346,33 +3386,29 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             // the standing view decides under the cursor rule, and the
             // join's line reads here, at the App-level apply point.
             let facts = shell.read(cx).onboarding_facts();
-            match shell.read(cx).wizard_view() {
-                Some(view) => {
-                    if view.update(cx, |view, cx| {
-                        view.offer(dropterm::core::onboarding::Page::GnomeExtension, facts, cx)
-                    }) {
-                        println!("dropterm: setup wizard: the extension page joined");
-                    }
+            if let Some(view) = shell.read(cx).wizard_view() {
+                if view.update(cx, |view, cx| {
+                    view.offer(dropterm::core::onboarding::Page::GnomeExtension, facts, cx)
+                }) {
+                    println!("dropterm: setup wizard: the extension page joined");
                 }
+            } else {
                 // The boot's offer, with no wizard standing, opens the
                 // wizard on the page — or on the summon page, when that
                 // one is still owed and comes first in the walk. The
                 // line names the page that actually opened; the walks
                 // grep it.
-                None => {
-                    if let Some((_, view)) = crate::onboarding::open_onboarding(
-                        cx,
-                        shell,
-                        crate::onboarding::Origin::FirstRun,
-                    ) {
-                        if view.read(cx).current_page()
-                            == Some(dropterm::core::onboarding::Page::GnomeExtension)
-                        {
-                            println!("dropterm: setup wizard: opened on the extension page");
-                        } else {
-                            println!("dropterm: setup wizard: opened");
-                        }
-                    }
+                let view = crate::onboarding::open_onboarding(
+                    cx,
+                    shell,
+                    crate::onboarding::Origin::FirstRun,
+                );
+                if view.read(cx).current_page()
+                    == Some(dropterm::core::onboarding::Page::GnomeExtension)
+                {
+                    println!("dropterm: setup wizard: opened on the extension page");
+                } else {
+                    println!("dropterm: setup wizard: opened");
                 }
             }
         }
@@ -5619,12 +5655,19 @@ impl Shell {
     }
 
     /// The top popup's focus handle while one shows (settings-popup
-    /// spec, keyboard rule 2): Settings' while it is open, the only
-    /// popup until `onboarding-popup` adds the stacking rule.
+    /// spec, keyboard rule 2): the wizard's while one stands, then
+    /// Settings' while it is open (onboarding-popup spec, POP3). The
+    /// rules bind the top popup alone, so a popup beneath never claims
+    /// while another shows over it.
     fn top_popup_focus(&self) -> Option<gpui::FocusHandle> {
-        self.settings
-            .open
-            .then(|| self.settings_capture_focus.clone())
+        self.wizard
+            .as_ref()
+            .map(|wizard| wizard.focus.clone())
+            .or_else(|| {
+                self.settings
+                    .open
+                    .then(|| self.settings_capture_focus.clone())
+            })
     }
 
     /// The departed handles' repairs, the render's own focus work
@@ -5674,11 +5717,13 @@ impl Shell {
         let Self {
             palette_focus_repair,
             settings_focus_repair,
+            wizard_focus_repair,
             dialog_focus_repair,
             ..
         } = self;
         Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
+        Self::repair_modal_focus(wizard_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
     }
 
@@ -8704,12 +8749,14 @@ impl gpui::Render for Shell {
         // work: one rule for where their keyboard goes.
         self.repair_departed_handles(window, cx);
         let pending = self.pending_close;
-        // The column, the popup layer over it, then the slide
-        // (settings-popup spec, R7): the layer wraps the band before
-        // the slide applies, so show and hide carry the terminal and
-        // its popup as one.
+        // The column, the popup layer over it, the wizard's layer over
+        // that, then the slide (settings-popup spec, R7;
+        // onboarding-popup spec, R7): each layer wraps the one before
+        // the slide applies, so show and hide carry the terminal,
+        // its Settings, and its wizard as one.
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
+        band = self.wizard_layer(band);
         band = self.slide(band);
         if !self.floating.is_empty() {
             band = self.floating_overlay(band, cx);
@@ -8746,6 +8793,24 @@ impl Shell {
             .relative()
             .child(band.into_any_element())
             .child(view.clone())
+            .into_any_element()
+    }
+
+    /// Composes the standing wizard over the band and the Settings
+    /// layer (onboarding-popup spec, R1, R5): the band beneath,
+    /// Settings over it, the wizard above both whole, a sibling of
+    /// the terminal's column and never inside the pane's div, so no
+    /// key bubbles into the pane or into Settings. The render applies
+    /// it before the slide, like the Settings layer.
+    fn wizard_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
+        let Some(wizard) = self.wizard.as_ref() else {
+            return band.into_any_element();
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(band.into_any_element())
+            .child(wizard.view.clone())
             .into_any_element()
     }
 
@@ -16069,55 +16134,68 @@ deploy:line('deploy started')";
         // pages are settled in the fixture, so these two arms isolate
         // the summon page's own facts. The check itself must run at
         // App level — the old shape ran `open_onboarding` inside a
-        // shell update and panicked on its own snapshot read.
+        // shell update and panicked on its own snapshot read. The
+        // wizard is a popup (onboarding-popup spec, R4): a cold boot
+        // that owes a page records it on the shell, and the render
+        // mounts it with the terminal's first show, so the arms read
+        // the record, not a window count.
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
 
-        // Fresh: the flow owes, one window opens.
+        // Fresh: the flow owes, the wizard is recorded on the shell,
+        // on the landing page.
         let ((shell, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
-            let before = cx.windows().len();
+        cx.update(|_window, cx| {
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+            let view = shell
+                .read(cx)
+                .wizard_view()
+                .expect("a fresh config records the wizard on the shell");
             assert_eq!(
-                cx.windows().len(),
-                before + 1,
-                "a fresh config opens the onboarding window"
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::SummonKey),
+                "the wizard stands on the landing page"
             );
         });
 
         // Bound: the key retires the summon page; with the walk's
-        // later pages settled too, nothing is owed and nothing opens.
+        // later pages settled too, nothing is owed and nothing is
+        // recorded.
         let ((shell2, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = vec!["Ctrl+Shift+Q".to_string()];
                 shell.config.onboarding_autocomplete_settled = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
-            assert_eq!(cx.windows().len(), before, "a bound key opens nothing");
+            assert!(
+                shell2.read(cx).wizard_view().is_none(),
+                "a bound key records no wizard"
+            );
         });
 
         // Retired: the flag retires the flow too — the arm settles
         // the walk's third page itself and does not rely on the
         // bound arm's fixture, so a fresh shell here stays green.
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = Vec::new();
                 shell.config.onboarding_dismissed = true;
                 shell.config.onboarding_autocomplete_settled = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
-            assert_eq!(cx.windows().len(), before, "a retired flow opens nothing");
+            assert!(
+                shell2.read(cx).wizard_view().is_none(),
+                "a retired flow records no wizard"
+            );
         });
     }
 
@@ -16131,35 +16209,25 @@ deploy:line('deploy started')";
         // the flag false, the suggestions page is owed and the wizard
         // opens on it; the same boot in `Rich` owes nothing — the page
         // is never offered while the mode is already on (R5) — and
-        // nothing opens.
+        // nothing opens. The record is the read (onboarding-popup R4).
         let ((shell, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.config.onboarding_dismissed = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
-            assert_eq!(
-                cx.windows().len(),
-                before + 1,
-                "a native boot owing only the suggestions page opens the wizard"
-            );
-            assert!(
-                shell.read(cx).standing_wizard().is_some(),
-                "the window that opened is the wizard's"
-            );
             let view = shell
                 .read(cx)
                 .wizard_view()
-                .expect("the standing wizard's view");
+                .expect("a native boot owing only the suggestions page records the wizard");
             assert_eq!(
                 view.read(cx).current_page(),
                 Some(dropterm::core::onboarding::Page::Suggestions),
-                "the wizard opened on the suggestions page"
+                "the wizard stands on the suggestions page"
             );
         });
 
@@ -16168,17 +16236,15 @@ deploy:line('deploy started')";
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.config.onboarding_dismissed = true;
                 shell.config.input_mode = dropterm::core::config::InputMode::Rich;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
-            assert_eq!(cx.windows().len(), before, "a rich boot opens nothing");
             assert!(
-                shell2.read(cx).standing_wizard().is_none(),
+                shell2.read(cx).wizard_view().is_none(),
                 "no wizard stands over a rich boot"
             );
         });
@@ -22356,6 +22422,237 @@ end)";
         (WizardRig { shell, store }, cx)
     }
 
+    /// The terminal's window (onboarding-popup spec, POP7): the shell
+    /// hosted under the Kit Root, the app's own hosting, with nothing
+    /// open over it — the settings rig's window before its Settings
+    /// opens. The wizard tests click their `onboarding-*` selectors in
+    /// it and read the shell's state, as the settings tests do.
+    fn terminal_window(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(gpui::px(960.), gpui::px(720.)),
+                    })),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        KitRoot::new(shell.clone(), window, cx).bg(gpui::transparent_black())
+                    })
+                },
+            )
+            .expect("the window opens")
+        });
+        let terminal = gpui::VisualTestContext::from_window(window.into(), cx);
+        terminal.run_until_parked();
+        terminal
+    }
+
+    /// The standing wizard's keyboard handle, read off the shell's
+    /// record: the handle the top-popup rules answer while it shows.
+    fn wizard_focus(shell: &Entity<Shell>, cx: &App) -> gpui::FocusHandle {
+        shell
+            .read(cx)
+            .wizard_view()
+            .expect("the wizard stands")
+            .read(cx)
+            .focus_handle()
+    }
+
+    /// Whether the scratch store at `dir` holds nothing: no settings
+    /// file was written to it.
+    fn nothing_written(dir: &std::path::Path) -> bool {
+        dropterm::core::config::store::load::<DropTermConfig>(
+            &dir.join(dropterm::core::config::store::SETTINGS_FILE),
+        )
+        .is_none()
+    }
+
+    /// The wizard covers the terminal whole, over the terminal and
+    /// over an open Settings (onboarding-popup spec, R1, R5): the top
+    /// layer, whether or not Settings stands beneath it, and it stays
+    /// when Settings closes under it.
+    #[gpui::test]
+    fn the_wizard_renders_over_the_terminal_and_over_settings(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, mut terminal) =
+            settings_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-cover");
+        terminal.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
+        });
+        terminal.run_until_parked();
+        let covers = |terminal: &mut gpui::VisualTestContext, over: &str| {
+            let bounds = terminal.update(|window, _| window.bounds());
+            assert_eq!(
+                terminal.debug_bounds("onboarding-root"),
+                Some(bounds),
+                "the wizard covers the terminal whole over {over}"
+            );
+        };
+        terminal.update(|_, cx| assert!(shell.read(cx).settings.open, "arranged: Settings shows"));
+        covers(&mut terminal, "the open Settings");
+        assert!(
+            terminal.debug_bounds("onboarding-header-close").is_some(),
+            "the wizard's header lays over Settings"
+        );
+        // Settings closes beneath it: the wizard stays, still covering
+        // the terminal.
+        terminal.update(|_, cx| shell.update(cx, Shell::close_settings));
+        terminal.run_until_parked();
+        terminal.update(|_, cx| {
+            assert!(!shell.read(cx).settings.open, "arranged: Settings closed");
+            assert!(
+                shell.read(cx).wizard_view().is_some(),
+                "the wizard stays over the terminal"
+            );
+        });
+        covers(&mut terminal, "the terminal");
+    }
+
+    /// A wizard close route under test: its name, the origin that
+    /// offers it, and the press that closes.
+    type CloseRoute<'a> = (
+        &'a str,
+        crate::onboarding::Origin,
+        fn(&mut gpui::VisualTestContext),
+    );
+
+    /// Closing returns the keyboard (onboarding-popup spec, criterion
+    /// 3, keyboard rule 3): the header's close, Escape, and the
+    /// footer's Close each drop the wizard and write nothing, and the
+    /// keyboard returns to Settings' handle when Settings is showing,
+    /// to the active pane's otherwise.
+    #[gpui::test]
+    fn closing_the_wizard_returns_the_keyboard_to_settings_else_the_pane(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, pane, _terminal_engine, mut terminal) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-close");
+        let settings = terminal.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = terminal.update(|_, cx| pane.read(cx).focus_handle().clone());
+        let routes: [CloseRoute<'_>; 3] = [
+            (
+                "the header's close",
+                crate::onboarding::Origin::FirstRun,
+                |window| click_selector(window, "onboarding-header-close"),
+            ),
+            ("Escape", crate::onboarding::Origin::FirstRun, |window| {
+                window.simulate_keystrokes("escape");
+            }),
+            (
+                "the footer's Close",
+                crate::onboarding::Origin::Replay,
+                |window| click_selector(window, "onboarding-close"),
+            ),
+        ];
+        for (route, origin, close) in routes {
+            for settings_showing in [true, false] {
+                terminal.update(|_, cx| {
+                    shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+                    if settings_showing {
+                        Shell::open_settings(
+                            &shell,
+                            dropterm::core::settings::SettingsPage::Appearance,
+                            cx,
+                        );
+                    } else {
+                        shell.update(cx, Shell::close_settings);
+                    }
+                    crate::onboarding::open_onboarding(cx, &shell, origin);
+                });
+                paint_settings(&mut terminal);
+                let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+                assert!(
+                    holds_the_keyboard(&mut terminal, &wizard),
+                    "{route}, Settings {settings_showing}: arranged, the wizard holds the keyboard"
+                );
+                close(&mut terminal);
+                terminal.update(|_, cx| {
+                    assert_eq!(
+                        shell.read(cx).settings.open,
+                        settings_showing,
+                        "{route}: the close leaves Settings as it was"
+                    );
+                    assert!(
+                        shell.read(cx).wizard_view().is_none(),
+                        "{route}, Settings {settings_showing}: the shell holds no wizard"
+                    );
+                });
+                assert!(
+                    nothing_written(&store.0),
+                    "{route}: the close writes nothing"
+                );
+                paint_settings(&mut terminal);
+                let (back, not_back) = if settings_showing {
+                    (&settings, &pane_focus)
+                } else {
+                    (&pane_focus, &settings)
+                };
+                assert!(
+                    holds_the_keyboard(&mut terminal, back),
+                    "{route}, Settings {settings_showing}: the keyboard returned to {}",
+                    if settings_showing {
+                        "Settings"
+                    } else {
+                        "the pane"
+                    }
+                );
+                assert!(
+                    !holds_the_keyboard(&mut terminal, not_back),
+                    "{route}, Settings {settings_showing}: the keyboard is nowhere else"
+                );
+            }
+        }
+    }
+
+    /// Settings beneath the wizard never claims the keyboard
+    /// (onboarding-popup spec, the keyboard rules): the top popup's
+    /// claim answers the wizard first (POP3), so Settings' handle,
+    /// focused by hand, loses the keyboard on the next render.
+    #[gpui::test]
+    fn settings_under_the_wizard_never_takes_the_keyboard(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _pane, _terminal_engine, mut terminal) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-top");
+        terminal.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::SummonKey);
+        });
+        paint_settings(&mut terminal);
+        let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+        let settings = terminal.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "the wizard, the top popup, holds the keyboard over Settings"
+        );
+        terminal.update(|window, cx| {
+            settings.focus(window, cx);
+            assert!(
+                settings.is_focused(window),
+                "arranged: Settings' handle holds the keyboard by hand"
+            );
+        });
+        paint_settings(&mut terminal);
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "the next render gives the wizard the keyboard back"
+        );
+        assert!(
+            !holds_the_keyboard(&mut terminal, &settings),
+            "and Settings beneath it never holds it"
+        );
+    }
+
     #[gpui::test]
     fn a_first_run_onboarding_skip_persists_the_flag_through_the_shell(
         cx: &mut gpui::TestAppContext,
@@ -22364,19 +22661,13 @@ end)";
         // real wizard, Skip, and the flag in a store of the test's
         // own. The production report maps the press's write through
         // `Shell::write_settings` into `settings_dir`.
-        let (rig, cx) = wizard_rig(cx, DropTermConfig::default());
-        let handle = cx.update(|_, cx| {
-            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
-                .expect("the wizard opens over the shell")
-                .0
-                .into()
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
         });
-        let mut wizard = gpui::VisualTestContext::from_window(handle, cx);
-        let forward = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Skip rendered");
-        wizard.simulate_click(forward.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        terminal.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert_eq!(
             rig.dismissed_in_the_store(),
             Some(true),
@@ -22417,6 +22708,8 @@ end)";
         // R11 over a settled summon page: every askable page, settled
         // or not, with Back, Next, and Close — Back absent on the
         // first page, and the summon page's answer button standing.
+        // The opener stacks the wizard over the Settings it was
+        // pressed in (onboarding-popup spec, R5).
         let config = DropTermConfig {
             onboarding_dismissed: true,
             ..DropTermConfig::default()
@@ -22427,40 +22720,27 @@ end)";
             cx,
             dropterm::core::settings::SettingsPage::Advanced,
         );
-        let before = settings.update(|_, cx| cx.windows().len());
-        let button = settings
-            .debug_bounds("settings-run-setup-again")
-            .expect("the Run setup again button rendered");
-        settings.simulate_click(button.center(), gpui::Modifiers::default());
-        settings.run_until_parked();
-        let wizard_handle = settings.update(|_, cx| {
-            assert_eq!(
-                cx.windows().len(),
-                before + 1,
-                "the click opened one more window"
+        click_selector(&mut settings, "settings-run-setup-again");
+        settings.update(|_, cx| {
+            let read = rig.shell.read(cx);
+            assert!(read.settings.open, "Settings stays open beneath the wizard");
+            assert!(
+                read.wizard_view().is_some(),
+                "the opener recorded the wizard over Settings"
             );
-            cx.windows()
-                .iter()
-                .find_map(gpui::AnyWindowHandle::downcast::<crate::onboarding::WizardView>)
-                .expect("the new window is the wizard")
         });
-        let mut wizard = gpui::VisualTestContext::from_window(wizard_handle.into(), cx);
-        assert!(
-            wizard.debug_bounds("onboarding-close").is_some(),
-            "Close renders in replay"
-        );
-        assert!(
-            wizard.debug_bounds("onboarding-forward").is_some(),
-            "Next renders over the settled page"
-        );
-        assert!(
-            wizard.debug_bounds("onboarding-back").is_none(),
-            "no Back on the first page"
-        );
-        assert!(
-            wizard.debug_bounds("onboarding-set-key").is_some(),
-            "the summon page shows while the flag is true"
-        );
+        for (part, renders) in [
+            ("onboarding-close", true),
+            ("onboarding-forward", true),
+            ("onboarding-back", false),
+            ("onboarding-set-key", true),
+        ] {
+            assert_eq!(
+                settings.debug_bounds(part).is_some(),
+                renders,
+                "{part}, over the settled page"
+            );
+        }
     }
 
     /// The boot's consultation under cheap facts that settle it: no
@@ -22521,9 +22801,9 @@ end)";
     fn extension_page_no_boot_opens_a_standalone_ask(cx: &mut gpui::TestAppContext) {
         // R1: the wizard is the only surface that asks. The boot's
         // offer, with no wizard standing, is the page's offer — the
-        // action opens the wizard on it, never a second window of its
+        // action opens the wizard on it, never a second ask of its
         // own.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22531,25 +22811,26 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let before = cx.update(|_window, cx| cx.windows().len());
-        rig.next_look(cx, LookPurpose::Boot)
+        let mut terminal = terminal_window(&rig.shell, cx);
+        rig.next_look(&mut terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
 
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the boot queues the page's offer");
         assert!(
             matches!(action, Action::OfferExtensionPage),
             "the boot offers the page, never the old ask"
         );
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
-        assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
-            before + 1,
-            "the offer opens one window, the wizard's"
-        );
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the offer opens the wizard, the one surface that asks"
+            );
+        });
         assert_eq!(rig.asked_in_the_store(), None, "the offer writes nothing");
         assert_eq!(rig.switched_on(), Vec::<String>::new());
     }
@@ -22612,7 +22893,7 @@ end)";
         // earlier run, so the extension page is the landing. The flow
         // is the production one — the look runs, the drain records the
         // Shell's word and queues the action, the tick applies it.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22620,31 +22901,24 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let before = cx.update(|_window, cx| cx.windows().len());
-        rig.next_look(cx, LookPurpose::Boot)
+        let mut terminal = terminal_window(&rig.shell, cx);
+        rig.next_look(&mut terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the boot queues the page's offer");
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
 
-        assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
-            before + 1,
-            "the action opens one window, the wizard's"
-        );
-        let wizard_handle = cx
-            .update(|_, cx| {
-                cx.windows()
-                    .iter()
-                    .find_map(gpui::AnyWindowHandle::downcast::<crate::onboarding::WizardView>)
-            })
-            .expect("the opened window is the wizard");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard_handle.into(), cx);
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the action opens the wizard at App level"
+            );
+        });
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the wizard opened on the extension page"
@@ -22672,16 +22946,14 @@ end)";
             Some(true),
         );
         rig.hold_the_next_look();
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard opens over the shell"
+            );
+        });
 
         rig.started_look(LOOK_TEST_TIMEOUT)
             .expect("the replay open started a look");
@@ -22691,7 +22963,7 @@ end)";
         // look's thread. The drain's (replay, wizard standing) →
         // offer mapping pumps for real in the sibling pin
         // (`…_run_setup_again_shows_the_page_after_a_skip`).
-        let (purpose, _decision) = cx.update(|_, cx| {
+        let (purpose, _decision) = terminal.update(|_window, cx| {
             rig.shell.update(cx, |shell, _| {
                 shell
                     .extension_page_decisions
@@ -22701,18 +22973,14 @@ end)";
         });
         assert_eq!(purpose, LookPurpose::Replay);
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, Action::OfferExtensionPage));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, Action::OfferExtensionPage));
+        terminal.run_until_parked();
 
         // The page joined behind the cursor; Skip brings the wizard to
         // it.
-        let bounds = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Next rendered");
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the joined page stands after the summon page"
@@ -22725,7 +22993,7 @@ end)";
         // R7's other half: "Set up the summon key…" never consults the
         // Shell. No look is started at the open, so nothing ever
         // signals.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             true,
@@ -22733,11 +23001,19 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        cx.update(|_, cx| {
-            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::SummonKey)
-        })
-        .expect("the summon page alone opens over the shell");
-        cx.run_until_parked();
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(
+                cx,
+                &rig.shell,
+                crate::onboarding::Origin::SummonKey,
+            );
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the summon page alone opens over the shell"
+            );
+        });
+        terminal.run_until_parked();
 
         assert!(
             rig.started_look(Duration::from_secs(1)).is_err(),
@@ -22750,8 +23026,9 @@ end)";
         cx: &mut gpui::TestAppContext,
     ) {
         // R6, assumption 2: a closed wizard does not reopen by itself.
-        // Only the boot's look may open one.
-        let (rig, cx) = ask_rig(
+        // Only the boot's look may open one. Gone is the shell's own
+        // read: it holds no wizard.
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             true,
@@ -22759,32 +23036,31 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        cx.update(|_, cx| {
-            let _ = wizard.update(cx, |_, window, _| window.remove_window());
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
         });
-        cx.run_until_parked();
-        let after_close = cx.update(|_window, cx| cx.windows().len());
+        terminal.run_until_parked();
+        click_selector(&mut terminal, "onboarding-close");
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_none(),
+                "arranged: the wizard is gone, the shell holds no wizard"
+            );
+        });
 
-        rig.next_look(cx, LookPurpose::Replay)
+        rig.next_look(&mut terminal, LookPurpose::Replay)
             .expect("the replay look is armed")();
         assert!(
-            rig.queued_extension_action(cx).is_none(),
+            rig.queued_extension_action(&mut terminal).is_none(),
             "the replay look's answer queues nothing for a wizard that is gone"
         );
-        assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
-            after_close,
-            "nothing opens"
-        );
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_none(),
+                "nothing opens: the shell still holds no wizard"
+            );
+        });
     }
 
     #[gpui::test]
@@ -22793,7 +23069,7 @@ end)";
         // the replay look runs (PE1) and its offer joins the page as
         // settled — Skip on the summon page meets it, and Turn on
         // renders there.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             true,
@@ -22801,32 +23077,26 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard opens over the shell"
+            );
+        });
 
-        rig.next_look(cx, LookPurpose::Replay)
+        rig.next_look(&mut terminal, LookPurpose::Replay)
             .expect("the replay look consults the Shell despite the flag")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
 
-        let bounds = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Next rendered");
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the page shows as settled after a Skip"
@@ -22834,11 +23104,7 @@ end)";
         // Settled earlier: skipping it writes nothing — an open page's
         // Skip would write the flag, so an untouched store is the
         // settled join's evidence.
-        let second = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Next rendered on the settled page");
-        wizard.simulate_click(second.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert_eq!(
             rig.asked_in_the_store(),
             None,
@@ -22850,7 +23116,7 @@ end)";
     fn extension_page_a_replay_look_retires_as_the_boots_does(cx: &mut gpui::TestAppContext) {
         // The Shell says the extension is already on: the replay look's
         // Retire writes the flag as the boot's does (R5).
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22858,16 +23124,20 @@ end)";
             Seen::State(1),
             Some(true),
         );
-        cx.update(|_, cx| {
-            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay)
-        })
-        .expect("the wizard opens over the shell");
-        cx.run_until_parked();
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard opens over the shell"
+            );
+        });
+        terminal.run_until_parked();
 
-        rig.next_look(cx, LookPurpose::Replay)
+        rig.next_look(&mut terminal, LookPurpose::Replay)
             .expect("the replay look consults the Shell")();
-        cx.update(|_window, cx| rig.shell.update(cx, Shell::pump));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| rig.shell.update(cx, Shell::pump));
+        terminal.run_until_parked();
 
         assert_eq!(
             rig.asked_in_the_store(),
@@ -22881,11 +23151,12 @@ end)";
         cx: &mut gpui::TestAppContext,
     ) {
         // R6: the answer that lands while the wizard stands joins the
-        // page into that session and opens no second window. The
-        // wizard stands on the final page, so the joined page shows —
-        // from the summon page the same offer joins ahead of the
-        // cursor without moving it (the model's pin).
-        let (rig, cx) = ask_rig(
+        // page into that session and opens no second wizard: the
+        // record still names the same view. The wizard stands on the
+        // final page, so the joined page shows — from the summon page
+        // the same offer joins ahead of the cursor without moving it
+        // (the model's pin).
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22893,48 +23164,45 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
+        });
+        terminal.run_until_parked();
         // Skip through the walk's two question pages, so the wizard
         // stands on the final page when the answer lands: once a later
         // question page is current the offer inserts nothing (the
         // model's pin), and the page would wait for a later cold start.
         for _ in 0..2 {
-            let bounds = wizard
-                .debug_bounds("onboarding-forward")
-                .expect("Skip rendered");
-            wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-            cx.run_until_parked();
+            click_selector(&mut terminal, "onboarding-forward");
         }
-        let before = cx.update(|_window, cx| cx.windows().len());
+        let before = terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx));
 
-        rig.next_look(cx, LookPurpose::Boot)
+        rig.next_look(&mut terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
 
         assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
+            terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx)),
             before,
-            "no second window opens"
+            "no second wizard opens: the same one stands"
         );
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the extension page shows in the standing wizard"
         );
+    }
+
+    /// The standing wizard's entity id, `None` while none stands: the
+    /// one-wizard pins compare ids.
+    fn standing_wizard_id(shell: &Entity<Shell>, cx: &App) -> Option<gpui::EntityId> {
+        shell.read(cx).wizard_view().map(|view| view.entity_id())
     }
 
     #[gpui::test]
@@ -22943,7 +23211,7 @@ end)";
     ) {
         // PE2: a second opener closes the standing wizard before
         // opening its own; one wizard stands, and the record names it.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22951,46 +23219,35 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (first, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the first wizard opens");
-        cx.run_until_parked();
-        let (second, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the second opener opens its own");
-        cx.run_until_parked();
+        let mut terminal = terminal_window(&rig.shell, cx);
+        let first = terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
+        });
+        terminal.run_until_parked();
+        let second = terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay)
+        });
+        terminal.run_until_parked();
 
-        assert!(
-            cx.update(|_, cx| first.update(cx, |_, _, _| ()).is_err()),
-            "the standing wizard closed"
+        assert_ne!(
+            first.entity_id(),
+            second.entity_id(),
+            "the second opener opens its own"
         );
-        assert!(
-            cx.update(|_, cx| second.update(cx, |_, _, _| ()).is_ok()),
-            "one wizard stands"
-        );
-        assert!(
-            cx.update(|_, cx| rig.shell.read(cx).wizard.is_some()),
-            "the record names the standing one"
-        );
+        terminal.update(|_, cx| {
+            assert_eq!(
+                standing_wizard_id(&rig.shell, cx),
+                Some(second.entity_id()),
+                "one wizard stands, and the record names the standing one"
+            );
+        });
     }
 
     #[gpui::test]
     fn extension_page_closing_the_wizard_clears_the_standing_record(cx: &mut gpui::TestAppContext) {
-        // PE2: the record clears through the one close dispatcher, so
-        // the drain never offers to a window that is gone.
-        let (rig, cx) = ask_rig(
+        // PE2: the record clears through the one close, so the drain
+        // never offers to a wizard that is gone.
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22998,30 +23255,27 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        cx.run_until_parked();
-        assert!(
-            cx.update(|_, cx| rig.shell.read(cx).wizard.is_some()),
-            "the wizard stands"
-        );
-
-        cx.update(|_, cx| {
-            let _ = wizard.update(cx, |_, window, _| window.remove_window());
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
         });
-        cx.run_until_parked();
+        terminal.run_until_parked();
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard stands"
+            );
+        });
 
-        assert!(
-            cx.update(|_, cx| rig.shell.read(cx).wizard.is_none()),
-            "the record cleared"
-        );
+        click_selector(&mut terminal, "onboarding-header-close");
+        terminal.run_until_parked();
+
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_none(),
+                "the record cleared"
+            );
+        });
     }
 
     /// Opens the wizard on the summon page, skips the summon and
@@ -23031,62 +23285,38 @@ end)";
     /// (extension criterion 7's first sentence; once a later question
     /// page is current the offer inserts nothing — the model's pin —
     /// so the walk must stand at the tail when it lands). The wizard
-    /// stands on the extension page when this answers.
-    fn wizard_with_the_extension_page(
-        rig: &AskRig,
-        cx: &mut gpui::VisualTestContext,
-    ) -> gpui::WindowHandle<crate::onboarding::WizardView> {
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut view = gpui::VisualTestContext::from_window(wizard.into(), cx);
+    /// stands on the extension page in `terminal`'s window when this
+    /// answers.
+    fn wizard_with_the_extension_page(rig: &AskRig, terminal: &mut gpui::VisualTestContext) {
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
+        });
+        terminal.run_until_parked();
         for _ in 0..2 {
-            let bounds = view
-                .debug_bounds("onboarding-forward")
-                .expect("Skip rendered");
-            view.simulate_click(bounds.center(), gpui::Modifiers::default());
-            cx.run_until_parked();
+            click_selector(terminal, "onboarding-forward");
         }
-        rig.next_look(cx, LookPurpose::Boot)
+        rig.next_look(terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(terminal)
             .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
         // The wizard stands on the final page, so the joined page
         // shows.
         assert!(
-            view.debug_bounds("onboarding-extension-turn-on").is_some(),
+            terminal
+                .debug_bounds("onboarding-extension-turn-on")
+                .is_some(),
             "the extension page stands"
         );
-        wizard
-    }
-
-    fn click_in(
-        window: gpui::WindowHandle<crate::onboarding::WizardView>,
-        button: &'static str,
-        cx: &mut gpui::VisualTestContext,
-    ) {
-        let mut wizard = gpui::VisualTestContext::from_window(window.into(), cx);
-        let bounds = wizard
-            .debug_bounds(button)
-            .unwrap_or_else(|| panic!("{button} rendered no button"));
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
     }
 
     #[gpui::test]
     fn extension_page_turn_on_writes_the_key_and_switches_the_extension_on(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23094,9 +23324,10 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let wizard = wizard_with_the_extension_page(&rig, cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        wizard_with_the_extension_page(&rig, &mut terminal);
 
-        click_in(wizard, "onboarding-extension-turn-on", cx);
+        click_selector(&mut terminal, "onboarding-extension-turn-on");
 
         assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
         assert_eq!(
@@ -23108,7 +23339,7 @@ end)";
 
     #[gpui::test]
     fn extension_page_skip_writes_the_key_and_switches_nothing_on(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23116,11 +23347,12 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let wizard = wizard_with_the_extension_page(&rig, cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        wizard_with_the_extension_page(&rig, &mut terminal);
 
         // Skip on the extension page: the footer's forward press
         // settles it and calls nothing.
-        click_in(wizard, "onboarding-forward", cx);
+        click_selector(&mut terminal, "onboarding-forward");
 
         assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
         assert_eq!(
@@ -23131,8 +23363,13 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_the_compositors_close_gesture_sets_nothing(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
+    fn extension_page_the_headers_close_sets_nothing(cx: &mut gpui::TestAppContext) {
+        // The header's close is the leave door the compositor's close
+        // gesture was for the wizard's window (onboarding-popup spec,
+        // R2, R3): the page stays owed, so the close writes no key and
+        // switches nothing on — the store's false, if any, is the
+        // summon Skip's whole-config write.
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23140,15 +23377,11 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let wizard = wizard_with_the_extension_page(&rig, cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        wizard_with_the_extension_page(&rig, &mut terminal);
 
-        // The test platform's `simulate_close` runs a window's
-        // should-close hook and nothing else: `false` means the view
-        // arms none, so nothing in it answers the close, and the
-        // compositor's own close simply removes the window.
-        let hooked = gpui::VisualTestContext::from_window(wizard.into(), cx).simulate_close();
+        click_selector(&mut terminal, "onboarding-header-close");
 
-        assert!(!hooked, "the wizard arms no close hook");
         assert_ne!(
             rig.asked_in_the_store(),
             Some(true),
