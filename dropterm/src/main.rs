@@ -158,7 +158,13 @@ fn main() {
     // unbootable session from ever hosting an instance (the
     // frontend's ordering, kept).
     if args.is_visible {
+        #[cfg(target_os = "linux")]
         let (visible, code) = dbus_state::is_visible_decision(transport::query_visibility());
+        // Windows has no bus to ask (windows-build, W8; the wire is
+        // `windows-transport`'s): not running, `false` and exit 1, the
+        // decision core's own answer for a stale or absent owner.
+        #[cfg(not(target_os = "linux"))]
+        let (visible, code) = dbus_state::is_visible_decision(None);
         println!("{visible}");
         std::process::exit(i32::from(code));
     }
