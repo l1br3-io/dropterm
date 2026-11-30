@@ -365,10 +365,14 @@ pub(crate) struct SettingsWindow {
     /// PSP7): one `Select` over the page titles, shown in the header
     /// below the column's width.
     page_select: Entity<SelectState<Vec<SharedString>>>,
-    /// The items the page dropdown last carried (the narrow layout):
-    /// the state is rewritten only when they or the open page move, so
-    /// an open popover is not reset every frame.
+    /// The items the page dropdown last carried, and the title it
+    /// last asked the selection to be (the narrow layout): the state
+    /// is rewritten only when either moves, so an open popover is not
+    /// reset every frame. What was asked is kept, not what the Kit's
+    /// selection reads back: under a query no page matches, the list
+    /// is empty and nothing can be selected, and that is settled.
     page_options_applied: Vec<SharedString>,
+    page_selected_applied: Option<SharedString>,
     _page_subscription: gpui::Subscription,
     _observe: gpui::Subscription,
 }
@@ -416,7 +420,8 @@ impl SettingsWindow {
         });
         let keybind_search = {
             let target = shell.clone();
-            let state = cx.new(|cx| InputState::new(window, cx));
+            let query = shell.read(cx).settings.keybind_search.clone();
+            let state = cx.new(|cx| InputState::new(window, cx).default_value(query));
             cx.subscribe(
                 &state,
                 move |emitter: Entity<InputState>,
@@ -477,6 +482,7 @@ impl SettingsWindow {
                 _default_subscription: default_subscription,
                 page_select,
                 page_options_applied: Vec::new(),
+                page_selected_applied: None,
                 _page_subscription: page_subscription,
                 _observe: observe,
             }
@@ -502,14 +508,17 @@ impl SettingsWindow {
 
     /// The sidebar search box's input state (settings-search SS2):
     /// its changes ride the shell's display-only `settings_search`
-    /// funnel — never a write.
+    /// funnel — never a write. It opens on the shell's own query: the
+    /// shell is the ledger, and a view built for a shown window (the
+    /// show reset drops the last) opens with the query in its box.
     fn build_search_box(
         shell: &Entity<Shell>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<InputState> {
         let target = shell.clone();
-        let state = cx.new(|cx| InputState::new(window, cx));
+        let query = shell.read(cx).settings.search.clone();
+        let state = cx.new(|cx| InputState::new(window, cx).default_value(query));
         cx.subscribe(
             &state,
             move |emitter: Entity<InputState>, event: &gpui_component::input::InputEvent, cx| {
@@ -546,7 +555,10 @@ impl SettingsWindow {
             #[cfg(target_os = "macos")]
             TextField::Hotkey,
         ] {
-            let seeded = SettingsBuffer::default().text(field, config);
+            // From the shell's ledger, which holds the config's value
+            // until a draft is buffered: a view built for a shown
+            // window opens with its drafts as they were left.
+            let seeded = shell.read(cx).settings.buffer.text(field, config);
             let state = cx.new(|cx| InputState::new(window, cx).default_value(seeded));
             let target = shell.clone();
             cx.subscribe(
@@ -3339,12 +3351,23 @@ impl Render for SettingsWindow {
                       _window: &mut gpui::Window,
                       cx: &mut gpui::App| {
                     // Escape peels one layer at a time (settings-window
-                    // SW7; settings-search SS3, assumption 6): an open
-                    // profile draft cancels first — the popup stands
-                    // — then a non-empty sidebar query clears, the
-                    // popup standing with it, and only with neither
+                    // SW7; settings-search SS3, assumption 6; the
+                    // popup's R6). An armed keybind capture comes
+                    // first, then an open profile draft cancels — the
+                    // popup stands — then a non-empty query clears,
+                    // the popup standing with it, and only with neither
                     // does Escape close, through the shell's one close.
                     target.update(cx, |shell, cx| {
+                        if shell.settings.keybind_capture.is_some() {
+                            // Escape peels the capture first: the
+                            // binding dispatches before this root's own
+                            // key listener and consumes the key, so the
+                            // cancel is the action's first layer. The
+                            // popup's handle already holds the keyboard
+                            // (arming focused it), so nothing moves.
+                            shell.keybind_capture_disarm(cx);
+                            return;
+                        }
                         if shell.settings.profile_draft.is_some()
                             || shell.settings.profile_delete_armed.is_some()
                         {
@@ -3400,10 +3423,41 @@ impl SettingsWindow {
         self.page_select.clone()
     }
 
+    /// The search box's text and focus handle, and a text field's, for
+    /// a test to read and drive the popup's own inputs.
+    #[cfg(test)]
+    pub(crate) fn search_box_text(&self, cx: &App) -> String {
+        self.search_input.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn search_box_focus(&self, cx: &App) -> gpui::FocusHandle {
+        gpui::Focusable::focus_handle(self.search_input.read(cx), cx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn field_text(&self, field: TextField, cx: &App) -> Option<String> {
+        self.inputs
+            .iter()
+            .find(|(held, _)| held == &field)
+            .map(|(_, state)| state.read(cx).value().to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn field_focus(&self, field: TextField, cx: &App) -> gpui::FocusHandle {
+        self.inputs
+            .iter()
+            .find(|(held, _)| held == &field)
+            .map(|(_, state)| gpui::Focusable::focus_handle(state.read(cx), cx))
+            .expect("the field's input stands")
+    }
+
     /// The narrow layout keeps its dropdown true (settings-popup spec,
     /// R2): the items follow the filter under a query, the open page is
     /// the selection, and the state is rewritten only when either
-    /// moves, so an open popover is not reset every frame.
+    /// moves, by what was last applied, so an open popover is not reset
+    /// every frame and a query nothing matches is not a rewrite a
+    /// frame.
     fn sync_page_select(
         &mut self,
         filter: Option<&dropterm::core::settings::SearchFilter>,
@@ -3414,9 +3468,10 @@ impl SettingsWindow {
         let options = page_options(filter);
         let open: SharedString = page_title(shown_page).into();
         let stale = self.page_options_applied != options
-            || self.page_select.read(cx).selected_value() != Some(&open);
+            || self.page_selected_applied.as_ref() != Some(&open);
         if stale {
             self.page_options_applied.clone_from(&options);
+            self.page_selected_applied = Some(open.clone());
             self.page_select.update(cx, |state, cx| {
                 state.set_items(options, window, cx);
                 state.set_selected_value(&open, window, cx);
@@ -3464,13 +3519,27 @@ impl SettingsWindow {
                 .text_size(gpui::px(16.))
                 .child("Settings")
                 .into_any_element(),
+            // The search box takes the lead's spare width up to 220 px
+            // and gives way first when the terminal is narrow; the
+            // dropdown keeps its own width, and the close button (a
+            // flex-none child below) is never squeezed out: at the
+            // config's floor, 30% of the output, the button still lays
+            // whole at the header's right end.
             dropterm::core::popup::NavMode::Dropdown => h_flex()
                 .flex_1()
+                .min_w_0()
                 .gap_2()
-                .child(gpui::div().w(gpui::px(220.)).child(self.search_slot()))
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(gpui::px(220.))
+                        .child(self.search_slot()),
+                )
                 .child(
                     gpui::div()
                         .debug_selector(|| "settings-popup-nav".to_owned())
+                        .flex_none()
                         .child(Select::new(&self.page_select).w_full()),
                 )
                 .into_any_element(),
@@ -3485,6 +3554,7 @@ impl SettingsWindow {
             .child(
                 gpui::div()
                     .debug_selector(|| "settings-popup-close".to_owned())
+                    .flex_none()
                     .child(
                         Button::new("settings-popup-close-button")
                             .icon(IconName::Close)
