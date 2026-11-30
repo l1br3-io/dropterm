@@ -8,7 +8,7 @@
 - **The kitty graphics protocol** — the field's second standard, through the APC escape: the subset real emitters use, with live query detection (`kitten icat` works with nothing but itself installed). See [the kitty section](#the-kitty-graphics-protocol).
 - **PNG, JPEG, GIF, and WebP** decode. Everything else renders nothing — quietly, never half.
 - Images ride the **grid like text**: a placement is diced across the cells it covers, so scrollback, reflow, resize, and alt-screen clearing treat it exactly as they treat characters. There is no floating overlay to fall out of sync.
-- The kill switch: `images_enabled` (default `true`, the Terminal page of the [Settings window](settings.md)) makes the whole pipeline inert — the sequence stays parsed but nothing decodes or places. A flip applies live.
+- The kill switch: `images_enabled` (default `true`, the Terminal page of the [Settings](settings.md)) makes the whole pipeline inert — the sequence stays parsed but nothing decodes or places. A flip applies live.
 
 ## Pasting images
 
