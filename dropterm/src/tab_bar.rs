@@ -1692,8 +1692,8 @@ impl TabBarView {
             })
     }
 
-    /// One corner affordance — the `+` or the gear — a square glyph
-    /// target at the strip's right corner.
+    /// One corner affordance, the `+`: a square glyph target at the
+    /// strip's right corner, with no id, no hover, and no tip.
     fn glyph_button(glyph: &'static str, fg: gpui::Hsla, on_press: CornerFn) -> gpui::Div {
         gpui::div()
             .size(gpui::px(GLYPH_SIZE))
@@ -1714,7 +1714,8 @@ impl TabBarView {
     /// (close-button spec, R5): the [`glyph_button`](Self::glyph_button)
     /// shape made stateful, so it takes an id, a hover background,
     /// and a hover tip. The tip is the Kit's `Tooltip`, through
-    /// gpui's own, like a row's decoration.
+    /// gpui's own, like a row's decoration: an element carrying the
+    /// `<id>-tip` selector, so a test can see where it stands.
     fn tip_button(
         id: &'static str,
         content: impl IntoElement,
@@ -1735,7 +1736,16 @@ impl TabBarView {
             .cursor_pointer()
             .hover(|style| style.bg(gpui::Hsla { a: 0.12, ..fg }))
             .when_some(tip, |button, tip| {
-                button.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                let tip = std::rc::Rc::new(tip);
+                button.tooltip(move |window, cx| {
+                    let tip = std::rc::Rc::clone(&tip);
+                    Tooltip::element(move |_, _| {
+                        gpui::div()
+                            .debug_selector(move || format!("{id}-tip"))
+                            .child(tip.as_ref().to_owned())
+                    })
+                    .build(window, cx)
+                })
             })
             .child(content)
             .on_mouse_down(

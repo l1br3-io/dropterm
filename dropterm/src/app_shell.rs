@@ -4613,6 +4613,10 @@ impl Shell {
     /// running; a tab, its scrollback, and its running program are
     /// intact on the next show.
     fn request_hide(&mut self) {
+        println!(
+            "dropterm: hide button pressed -> the hide funnel at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
         if let Err(err) = self.signals_tx.send(view::PaneSignal::Hide) {
             println!("dropterm: hide button signal failed: {err}");
         }
@@ -7916,10 +7920,6 @@ impl Shell {
         clippy::let_and_return,
         reason = "the one binding names the built element between the long builder chain and the return"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one view, one wiring block: every callback beside the input it answers, the corner's three buttons included"
-    )]
     fn tab_strip(
         &self,
         cx: &mut Context<Self>,
@@ -8000,19 +8000,7 @@ impl Shell {
             // The hide button (close-button R1 to R3): shown while the
             // key is on, its arrow by the edge, its tip naming the
             // chord the keybind table holds for the hide action.
-            .hide_button(self.config.hide_button_enabled.then(|| {
-                tab_bar::HideButton {
-                    icon: tab_bar::hide_button_icon(self.inputs.geometry.edge),
-                    tip: format!(
-                        "Hide DropTerm ({})",
-                        dropterm::core::keybinds::effective_binding_display(
-                            "hide",
-                            &self.config.custom_key_binds,
-                        )
-                    )
-                    .into(),
-                }
-            }))
+            .hide_button(self.hide_button())
             .settings_tip(Some("Settings".into()))
             .on_settings({
                 let shell = shell.clone();
@@ -8037,6 +8025,27 @@ impl Shell {
                 |bar, (tab, state)| bar.renaming(tab, state),
             );
         bar
+    }
+
+    /// The hide button the strip is handed (close-button spec, R1 to
+    /// R3, 2026-11-30): nothing while the key is off; otherwise the
+    /// arrow by the terminal's edge and a tip naming the chord the
+    /// keybind table holds for the hide action, the default or a
+    /// rebound one.
+    fn hide_button(&self) -> Option<tab_bar::HideButton> {
+        self.config
+            .hide_button_enabled
+            .then(|| tab_bar::HideButton {
+                icon: tab_bar::hide_button_icon(self.inputs.geometry.edge),
+                tip: format!(
+                    "Hide DropTerm ({})",
+                    dropterm::core::keybinds::effective_binding_display(
+                        "hide",
+                        &self.config.custom_key_binds,
+                    )
+                )
+                .into(),
+            })
     }
 
     /// The band, translated by the live slide: GPUI's animation
@@ -17785,6 +17794,86 @@ deploy:line('deploy started')";
                 && visual.debug_bounds("strip-gear").is_some(),
             "the corner keeps its `+` and gear"
         );
+        close_probe(visual);
+    }
+
+    /// The shell shapes the hide button by the key, the edge, and the
+    /// chord (close-button R1 to R3): on by default, the arrow up on
+    /// a top-edge terminal, the default chord in the tip; a rebound
+    /// `hide` is the chord named; a bottom-edge terminal points the
+    /// arrow down; the key off hands the strip nothing.
+    #[gpui::test]
+    fn the_shell_shapes_the_hide_button_by_the_key_the_edge_and_the_chord(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "hide-button-shape", 1);
+        let shaped = |cx: &mut gpui::TestAppContext| cx.update(|cx| shell.read(cx).hide_button());
+        assert_eq!(
+            shaped(cx),
+            Some(tab_bar::HideButton {
+                icon: gpui_kit_assets::IconName::ChevronUp,
+                tip: "Hide DropTerm (Ctrl + Shift + Q)".into(),
+            }),
+            "the default: on, the arrow up, the default chord"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.custom_key_binds.insert(
+                    "hide".to_owned(),
+                    dropterm::core::keybinds::Binding {
+                        modifiers: vec![
+                            dropterm::core::keybinds::ModifierName::Ctrl,
+                            dropterm::core::keybinds::ModifierName::Shift,
+                        ],
+                        key: "Y".to_owned(),
+                    },
+                );
+            });
+        });
+        assert_eq!(
+            shaped(cx).map(|hide| hide.tip),
+            Some("Hide DropTerm (Ctrl + Shift + Y)".into()),
+            "a rebound `hide` is the chord the tip names"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.inputs.geometry.edge = Edge::Bottom);
+        });
+        assert_eq!(
+            shaped(cx).map(|hide| hide.icon),
+            Some(gpui_kit_assets::IconName::ChevronDown),
+            "a bottom-edge terminal points the arrow down"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.config.hide_button_enabled = false);
+        });
+        assert_eq!(shaped(cx), None, "the key off hands the strip nothing");
+    }
+
+    /// The shell passes the corner its two tips (close-button R5): in
+    /// the real strip the pointer resting on the gear or on the hide
+    /// button stands that button's tip.
+    #[gpui::test]
+    fn the_shell_passes_the_corner_its_tips(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "strip-corner-tips", 2);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        for (button, tip) in [
+            ("strip-gear", "strip-gear-tip"),
+            ("strip-hide", "strip-hide-tip"),
+        ] {
+            let at = bounds_of(&mut visual, button).center();
+            visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+            visual
+                .executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            visual.run_until_parked();
+            draw_a_frame(&mut visual);
+            assert!(
+                visual.debug_bounds(tip).is_some(),
+                "{tip} stands over {button}"
+            );
+        }
         close_probe(visual);
     }
 

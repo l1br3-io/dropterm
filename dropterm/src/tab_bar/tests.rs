@@ -1531,9 +1531,68 @@ fn a_press_on_the_hide_button_calls_on_hide_once(cx: &mut gpui::TestAppContext) 
     assert_eq!(*presses.borrow(), ["hide"]);
 }
 
-/// The section keeps the tips the shell passed (close-button R5). A
-/// tooltip's drawing cannot be read headless, so the text is a field
-/// read; the hover and the tip's look are the owner's walk (CB-w1).
+/// The pointer resting on a button arms the tip's timer.
+fn rest_the_pointer_on(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    let at = center(visual, selector);
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    draw(visual);
+}
+
+/// A passed tip stands over the hide button once the pointer rests
+/// there (close-button R5), and only over the button under the
+/// pointer.
+#[gpui::test]
+fn a_passed_tip_stands_over_the_hide_button_on_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, _presses) = open_strip(cx, Some(hide_button_for(Edge::Top)));
+    rest_the_pointer_on(&mut visual, "strip-hide");
+    assert!(
+        visual.debug_bounds("strip-hide-tip").is_some(),
+        "the hide button's tip stands"
+    );
+    assert!(
+        visual.debug_bounds("strip-gear-tip").is_none(),
+        "and only over the button under the pointer"
+    );
+}
+
+/// A passed tip stands over the gear once the pointer rests there
+/// (close-button R5), and only over the button under the pointer.
+#[gpui::test]
+fn a_passed_tip_stands_over_the_gear_on_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, _presses) = open_strip(cx, Some(hide_button_for(Edge::Top)));
+    rest_the_pointer_on(&mut visual, "strip-gear");
+    assert!(
+        visual.debug_bounds("strip-gear-tip").is_some(),
+        "the gear's tip stands"
+    );
+    assert!(
+        visual.debug_bounds("strip-hide-tip").is_none(),
+        "and only over the button under the pointer"
+    );
+}
+
+/// No tip stands over a button that was handed none (close-button
+/// R5): the bare section's gear.
+#[gpui::test]
+fn no_tip_stands_over_a_button_handed_none(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut visual = open_section(cx, 2, 0);
+    rest_the_pointer_on(&mut visual, "strip-gear");
+    assert!(
+        visual.debug_bounds("strip-gear-tip").is_none(),
+        "a tip stands only where one was passed"
+    );
+}
+
+/// The builders keep what the shell passed (close-button R5): the
+/// tips' text is a field read; where each tip stands is the hover
+/// pins above, and how it draws is the owner's walk (CB-w1).
 #[test]
 fn the_corner_buttons_keep_the_tips_the_shell_passed() {
     let (strip, fg) = strip_pair(None);
