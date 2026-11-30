@@ -1853,7 +1853,13 @@ fn the_settings_pairing_stays_out_of_the_source() {
         split_key("Settings", "Coexist"),
         split_key("Close", "SettingsWindow"),
         split_key("open_settings_", "window"),
-        split_key("settings_window_", "closed"),
+        split_key("settings_", "window_closed"),
+        // The handle's own name (criterion 1: no Settings window
+        // exists): nothing legitimate spells it with an underscore;
+        // the key context and the element id take a hyphen. Every
+        // entry here spells its own underscore split, this file being
+        // one of the sources the gate reads.
+        split_key("settings_", "window"),
         split_key("hid_", "terminal"),
         split_key("terminal_", "effect"),
         split_key("Terminal", "Effect"),
@@ -1867,4 +1873,52 @@ fn the_settings_pairing_stays_out_of_the_source() {
             );
         }
     }
+}
+
+/// Criterion 1's other half (settings-popup spec, R1): the view opens
+/// no window of its own. The shell's door is pinned where it stands;
+/// the view's source names no window opening at all.
+#[test]
+fn the_settings_view_opens_no_window() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+        .expect("the settings source beside the crate root");
+    assert!(
+        !source.contains("open_window("),
+        "the Settings view must open no window:\n{} window openings named",
+        source.matches("open_window(").count()
+    );
+}
+
+/// The stale line leaves with the next write (settings-popup spec,
+/// R5; criterion 8): a write saves the whole section, so a file that
+/// loaded with the pairing's key no longer carries it once any
+/// setting is saved, and every surviving value is as the file had it.
+#[test]
+fn the_next_write_drops_a_stale_pairing_line() {
+    let dir = TempDir::new("stale-pairing-line-leaves");
+    let stale = split_key("settings_", "coexist");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        &format!("(height_percent: 70, {stale}: true, opacity: 55)"),
+    );
+    let mut loaded = load_config(&dir);
+    assert!(
+        std::fs::read_to_string(dir.join(store::SETTINGS_FILE))
+            .expect("the stale file stands")
+            .contains(&stale),
+        "arranged: the file still carries the stale line before any write"
+    );
+    // The next write of any setting.
+    loaded.opacity = 60;
+    save_sections(&dir, &loaded);
+    let saved =
+        std::fs::read_to_string(dir.join(store::SETTINGS_FILE)).expect("the saved section stands");
+    assert!(
+        !saved.contains(&stale),
+        "the stale line left with the write:\n{saved}"
+    );
+    let again = load_config(&dir);
+    assert_eq!(again.height_percent, 70, "the untouched value stayed");
+    assert_eq!(again.opacity, 60, "and the written one landed");
 }
