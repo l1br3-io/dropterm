@@ -241,6 +241,14 @@ pub struct DropTermConfig {
     /// gated), and the decision reads this key at request time, so a
     /// mid-session flip applies to the very next close.
     pub close_confirmation_enabled: bool,
+    /// Whether the tab strip shows its hide button (close-button
+    /// spec, R3 and R4, 2026-11-30): the arrow left of the gear whose
+    /// press puts the terminal away, the `Ctrl+Shift+Q` action.
+    /// Defaults to `true`, so a fresh install carries the one door
+    /// that needs no chord; `false` (the Tabs page's "Show the hide
+    /// button" switch) removes the button on the next frame. Like the
+    /// gear, it renders only while the strip lays its corner buttons.
+    pub hide_button_enabled: bool,
     /// Whether the Settings window and the drop-down run as
     /// independent windows instead of the exclusive pair
     /// (settings-window SW2–SW4). Defaults to `false` — the shipped
@@ -564,6 +572,7 @@ impl Default for DropTermConfig {
             command_finish_notification_after_secs: 5,
             new_tab_after_current: true,
             close_confirmation_enabled: true,
+            hide_button_enabled: true,
             settings_coexist: false,
             theme_preference: ThemePreference::default(),
             profiles: Vec::new(),
