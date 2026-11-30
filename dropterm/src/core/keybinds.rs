@@ -92,9 +92,11 @@ pub fn panel_from_id(id: &str) -> Option<&str> {
 /// The `custom_key_binds` namespace the bands' toggles bind under:
 /// `toggle_band_<id>`, the band's own id under the prefix (panel-bands
 /// ruling 15). No registry row carries the prefix (pinned by test), so
-/// the namespace cannot collide. The chips band is the exception: its
-/// row is the registry's `toggle_status_bar`, kept so a binding the
-/// user customized survives.
+/// the namespace cannot collide. The shell's own two bands are the
+/// exceptions, each on a registry row kept so a binding the user
+/// customized survives: the chips band's `toggle_status_bar`, the tab
+/// strip's `toggle_tab_strip`. Their ids under the prefix still parse
+/// (`toggle_band_tab-strip`), so a binding stored there keeps working.
 pub const BAND_TOGGLE_PREFIX: &str = "toggle_band_";
 
 /// The persisted id a band's toggle binds under: `toggle_band_<id>`.
@@ -241,6 +243,11 @@ const BINDING_ROWS: &[BindingRow] = &[
     // label that names the band.
     BindingRow { id: "toggle_status_bar", label: "Toggle the chips band", group: "Other",
         defaults: &[(CS, "B")] },
+    // The tab strip's toggle: the way back once its own menu hid the
+    // band, gear and all. A registry row shipped bound, so the chord,
+    // the Keybindings page, and the palette all name one row.
+    BindingRow { id: "toggle_tab_strip", label: "Toggle the tab bar", group: "Other",
+        defaults: &[(CS, "J")] },
     // The side panel's toggle (rail-settings spec) ships unbound, like
     // copy_primary: a default chord was declined, so the row reads
     // None until the user binds one.
@@ -817,9 +824,9 @@ mod registry_tests {
 
     /// The id namespace of the bands' toggles (panel-bands ruling 15):
     /// `toggle_band_<id>`, the band's id under the prefix, both ways,
-    /// and uncollidable with every registry row. The chips band's row
-    /// is the registry's `toggle_status_bar`, so it is not in the
-    /// namespace.
+    /// and uncollidable with every registry row. The shell's two bands
+    /// are on registry rows, `toggle_status_bar` and `toggle_tab_strip`,
+    /// so neither is in the namespace.
     #[test]
     fn a_band_toggle_s_id_names_its_band_under_an_uncollidable_prefix() {
         assert_eq!(band_toggle_id("build"), "toggle_band_build");
@@ -828,6 +835,11 @@ mod registry_tests {
             band_from_toggle_id("toggle_status_bar"),
             None,
             "the chips band's row is a registry row's"
+        );
+        assert_eq!(
+            band_from_toggle_id("toggle_tab_strip"),
+            None,
+            "the tab strip's row is a registry row's too"
         );
         assert_eq!(band_from_toggle_id("toggle_band_"), None);
         for row in binding_rows() {
@@ -853,6 +865,30 @@ mod registry_tests {
         assert_eq!(
             effective_binding("toggle_status_bar", &custom(&[])).as_deref(),
             Some("Ctrl + Shift + B")
+        );
+    }
+
+    /// The tab strip's row is the registry's own, shipped bound: it is
+    /// the way back once the strip's own menu hid the band, gear and
+    /// all, so the chord, the Keybindings page, and the palette all
+    /// name one row. A registry row's id, it lays outside the band
+    /// namespace like the chips band's.
+    #[test]
+    fn the_tab_strip_s_toggle_ships_as_a_bound_registry_row() {
+        let row = binding_rows()
+            .iter()
+            .find(|row| row.id == "toggle_tab_strip")
+            .expect("the registry carries the toggle");
+        assert_eq!(row.label, "Toggle the tab bar");
+        assert_eq!(row.group, "Other");
+        assert_eq!(
+            effective_binding("toggle_tab_strip", &custom(&[])).as_deref(),
+            Some("Ctrl + Shift + J")
+        );
+        assert_eq!(
+            band_from_toggle_id("toggle_tab_strip"),
+            None,
+            "a registry row's id, not a band namespace one"
         );
     }
 
