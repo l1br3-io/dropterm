@@ -749,6 +749,7 @@ struct RenameSlotHost {
     fg: gpui::Hsla,
     tab: TabId,
     state: gpui::Entity<gpui_component::input::InputState>,
+    scroll: std::rc::Rc<StripScroll>,
 }
 
 impl gpui::Render for RenameSlotHost {
@@ -757,8 +758,13 @@ impl gpui::Render for RenameSlotHost {
         _window: &mut gpui::Window,
         _cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        TabBarView::new(self.tabs.rows(), self.strip, self.fg)
-            .renaming(self.tab, self.state.clone())
+        TabBarView::new(
+            self.tabs.rows(),
+            self.strip,
+            self.fg,
+            std::rc::Rc::clone(&self.scroll),
+        )
+        .renaming(self.tab, self.state.clone())
     }
 }
 
@@ -797,6 +803,7 @@ fn the_open_rename_banks_caret_and_selection_in_the_row_slot(cx: &mut gpui::Test
             fg,
             tab,
             state,
+            scroll: std::rc::Rc::default(),
         }
     });
     cx.run_until_parked();
@@ -981,15 +988,20 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
 
 // --- the strip band's section (panel-bands, PB12) ---
 
-/// The section mounted as a window root: `tabs` rows, `docked`
-/// chips standing in for the ones the shell builds, and `decorations`
-/// standing in for the answers the shell lands.
+/// The section mounted as a window root: `tabs` rows with row `active`
+/// flagged, `docked` chips standing in for the ones the shell builds,
+/// `decorations` standing in for the answers the shell lands, and an
+/// open rename on `rename`'s tab, if any. The row area's scroll state
+/// is the host's own, as the shell's is the shell's.
 struct SectionHost {
     tabs: usize,
+    active: usize,
     docked: usize,
     decorations: Vec<(u32, TabDecoration)>,
+    rename: Option<(TabId, gpui::Entity<gpui_component::input::InputState>)>,
     strip: gpui::Hsla,
     fg: gpui::Hsla,
+    scroll: std::rc::Rc<StripScroll>,
 }
 
 impl gpui::Render for SectionHost {
@@ -1004,7 +1016,7 @@ impl gpui::Render for SectionHost {
                 RowVm {
                     id: TabId(id),
                     label: format!("tab {k}"),
-                    is_active: k == 0,
+                    is_active: k == self.active,
                     is_pinned: false,
                     attention: Attention::None,
                     decoration: self
@@ -1023,11 +1035,73 @@ impl gpui::Render for SectionHost {
                     .into_any_element()
             })
             .collect();
-        TabBarView::new(rows, self.strip, self.fg).docked(docked)
+        TabBarView::new(rows, self.strip, self.fg, std::rc::Rc::clone(&self.scroll))
+            .docked(docked)
+            .when_some(self.rename.clone(), |bar, (tab, state)| {
+                bar.renaming(tab, state)
+            })
     }
 }
 
-/// The section painted in one frame, in an 800 px window.
+/// The section mounted in an 800 px window, at its widest: the host
+/// (to change its state between frames), its visual context, and the
+/// row area's scroll state.
+fn mount_section(
+    cx: &mut gpui::TestAppContext,
+    tabs: usize,
+    active: usize,
+    docked: usize,
+    decorations: Vec<(u32, TabDecoration)>,
+    rename: Option<u32>,
+) -> (
+    gpui::Entity<SectionHost>,
+    gpui::VisualTestContext,
+    std::rc::Rc<StripScroll>,
+) {
+    let (strip, fg) = strip_pair(None);
+    let scroll = std::rc::Rc::new(StripScroll::default());
+    let host = cx.update(|cx| {
+        cx.new(|_| SectionHost {
+            tabs,
+            active,
+            docked,
+            decorations,
+            rename: None,
+            strip,
+            fg,
+            scroll: std::rc::Rc::clone(&scroll),
+        })
+    });
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(gpui::px(800.), gpui::px(80.)),
+                })),
+                ..Default::default()
+            },
+            |window, cx| {
+                // The rename's input state, as `start_rename` builds
+                // it: once, with the window.
+                if let Some(tab) = rename {
+                    let state = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
+                    host.update(cx, |host, _| host.rename = Some((TabId(tab), state)));
+                }
+                host.clone()
+            },
+        )
+        .expect("the window opens")
+    });
+    (
+        host,
+        gpui::VisualTestContext::from_window(window.into(), cx),
+        scroll,
+    )
+}
+
+/// The section painted in one frame, in an 800 px window, the first
+/// tab active.
 fn open_section(
     cx: &mut gpui::TestAppContext,
     tabs: usize,
@@ -1044,30 +1118,7 @@ fn open_section_with(
     docked: usize,
     decorations: Vec<(u32, TabDecoration)>,
 ) -> gpui::VisualTestContext {
-    let (strip, fg) = strip_pair(None);
-    let host = cx.update(|cx| {
-        cx.new(|_| SectionHost {
-            tabs,
-            docked,
-            decorations,
-            strip,
-            fg,
-        })
-    });
-    let window = cx.update(|cx| {
-        cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                    origin: gpui::Point::default(),
-                    size: gpui::size(gpui::px(800.), gpui::px(80.)),
-                })),
-                ..Default::default()
-            },
-            |_window, _cx| host.clone(),
-        )
-        .expect("the window opens")
-    });
-    gpui::VisualTestContext::from_window(window.into(), cx)
+    mount_section(cx, tabs, 0, docked, decorations, None).1
 }
 
 /// A painted selector's right edge.
@@ -1145,6 +1196,212 @@ fn a_docked_view_lays_after_the_last_tab_row_and_before_the_plus(cx: &mut gpui::
         last_row <= first_chip && first_chip < last_chip && last_chip <= plus && plus < gear,
         "rows, then the docked chips, then the `+`, then the gear: {last_row} {first_chip} {last_chip} {plus} {gear}"
     );
+}
+
+// --- the strip's overflow ---
+
+/// A row's selector: `tab-row-7` for tab 7.
+fn row(tab: u32) -> &'static str {
+    Box::leak(format!("tab-row-{tab}").into_boxed_str())
+}
+
+/// Whether `bounds` lays whole inside the row area's viewport.
+fn inside_viewport(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    viewport: gpui::Bounds<gpui::Pixels>,
+) -> bool {
+    bounds.origin.x >= viewport.origin.x
+        && bounds.origin.x + bounds.size.width <= viewport.origin.x + viewport.size.width
+}
+
+/// Many tabs never push the corner off the strip and never squeeze a
+/// row below the floor: the `+` and the gear lay inside the section at
+/// any tab count, every row keeps at least `MIN_BUTTON_WIDTH`, and the
+/// row area is the part that gives — its scroller has room to travel.
+#[gpui::test]
+fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let (_, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    let section = visual
+        .debug_bounds("strip-section")
+        .expect("the section lays");
+    let section_right = section.origin.x + section.size.width;
+    let plus_right = right_of(&mut visual, "strip-plus");
+    let gear_right = right_of(&mut visual, "strip-gear");
+    assert!(
+        gear_right <= section_right && plus_right <= section_right,
+        "the corner lays inside the section: + ends at {plus_right}, gear at {gear_right}, the section at {section_right}"
+    );
+    for tab in [1, 15, 30] {
+        let width = visual
+            .debug_bounds(row(tab))
+            .unwrap_or_else(|| panic!("{} lays", row(tab)))
+            .size
+            .width;
+        assert!(
+            width >= gpui::px(MIN_BUTTON_WIDTH),
+            "{} squeezes to {width:?}, under the floor {MIN_BUTTON_WIDTH}",
+            row(tab)
+        );
+    }
+    assert!(
+        scroll.handle.max_offset().x > gpui::px(0.),
+        "the row area scrolls, {}px of travel",
+        scroll.handle.max_offset().x
+    );
+}
+
+/// A fleet that fits lays as it always did: every row whole inside
+/// the row area, and nothing to scroll.
+#[gpui::test]
+fn a_fitting_fleet_lays_whole_with_nothing_to_scroll(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_, mut visual, scroll) = mount_section(cx, 5, 0, 0, Vec::new(), None);
+    let viewport = scroll.handle.bounds();
+    assert_eq!(
+        scroll.handle.max_offset().x,
+        gpui::px(0.),
+        "nothing to scroll"
+    );
+    for tab in 1..=5 {
+        let bounds = visual
+            .debug_bounds(row(tab))
+            .unwrap_or_else(|| panic!("{} lays", row(tab)));
+        assert!(
+            inside_viewport(bounds, viewport),
+            "{} lays inside the row area: {bounds:?} in {viewport:?}",
+            row(tab)
+        );
+    }
+}
+
+/// A plain wheel over the row area scrolls the rows by its lines, and
+/// the corner stays where it was: the mouse wheel's vertical lines are
+/// its only axis, and the row area takes them as travel.
+#[gpui::test]
+fn a_wheel_scrolls_the_rows_and_leaves_the_corner_standing(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    // The strip's follow-up frame (its first reveal) lands first, as
+    // it does before any pointer event at launch.
+    draw(&mut visual);
+    let first_row = left_of(&mut visual, "tab-row-1");
+    let plus = left_of(&mut visual, "strip-plus");
+    let at = center(&mut visual, "strip-rows");
+    let wheel = |lines: f32| gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., -lines)),
+        ..Default::default()
+    };
+    visual.simulate_event(wheel(1.));
+    visual.run_until_parked();
+    draw(&mut visual);
+    let one_line = scroll.handle.offset().x;
+    assert!(
+        one_line < gpui::px(0.),
+        "one line of wheel travels the row area"
+    );
+
+    // Each further line travels the same distance.
+    visual.simulate_event(wheel(3.));
+    visual.run_until_parked();
+    draw(&mut visual);
+    let travelled = scroll.handle.offset().x;
+    assert_eq!(travelled, 4. * one_line, "four lines, four travels");
+    assert_eq!(
+        left_of(&mut visual, "tab-row-1"),
+        first_row + travelled,
+        "the rows travelled with the scroll"
+    );
+    assert_eq!(
+        left_of(&mut visual, "strip-plus"),
+        plus,
+        "the corner stayed"
+    );
+}
+
+/// The active row comes into view when the activation moves to it,
+/// the least travel that shows it whole; a frame with the same
+/// activation moves nothing, so the user's own scrolling stands.
+#[gpui::test]
+fn the_active_row_scrolls_into_view_when_the_activation_moves(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    assert_eq!(
+        scroll.handle.offset().x,
+        gpui::px(0.),
+        "the first row is in view from the start"
+    );
+    visual.update(|_, cx| {
+        host.update(cx, |host, cx| {
+            host.active = 29;
+            cx.notify();
+        });
+    });
+    draw(&mut visual);
+    let viewport = scroll.handle.bounds();
+    let last = visual.debug_bounds(row(30)).expect("the active row lays");
+    assert!(
+        inside_viewport(last, viewport),
+        "the active row is whole inside the row area: {last:?} in {viewport:?}"
+    );
+    let revealed_to = scroll.handle.offset().x;
+    assert!(revealed_to < gpui::px(0.), "the row area travelled");
+
+    // The user scrolls back to the start: a frame with the same
+    // activation leaves it there.
+    scroll
+        .handle
+        .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+    draw(&mut visual);
+    draw(&mut visual);
+    assert_eq!(
+        scroll.handle.offset().x,
+        gpui::px(0.),
+        "no reveal without a change of the active row"
+    );
+}
+
+/// The strip's first frame is no exception: an active row beyond the
+/// viewport at launch — a session restored onto a far tab — comes into
+/// view although the scroller cannot answer the ask before its first
+/// paint. The ask waits for the follow-up frame the strip requests;
+/// the repaint here stands in for it.
+#[gpui::test]
+fn the_first_frame_reveals_an_active_row_beyond_the_viewport(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_, mut visual, scroll) = mount_section(cx, 30, 29, 0, Vec::new(), None);
+    draw(&mut visual);
+    let viewport = scroll.handle.bounds();
+    let last = visual.debug_bounds(row(30)).expect("the active row lays");
+    assert!(
+        inside_viewport(last, viewport),
+        "the active row is whole inside the row area from the start: {last:?} in {viewport:?}"
+    );
+}
+
+/// An open rename brings its row into view too: the renamed row
+/// claims the full max width, and a row at the right edge would
+/// otherwise grow out of the row area.
+#[gpui::test]
+fn an_open_rename_scrolls_its_row_into_view(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), Some(30));
+    draw(&mut visual);
+    let viewport = scroll.handle.bounds();
+    let renamed = visual.debug_bounds(row(30)).expect("the renamed row lays");
+    assert_eq!(
+        renamed.size.width,
+        gpui::px(MAX_BUTTON_WIDTH),
+        "the renamed row claims the full max width"
+    );
+    assert!(
+        inside_viewport(renamed, viewport),
+        "the renamed row is whole inside the row area: {renamed:?} in {viewport:?}"
+    );
+    assert!(scroll.handle.offset().x < gpui::px(0.));
 }
 
 // --- the strip's decoration (panel-bands decision 13) ---
