@@ -10,7 +10,7 @@ Which theme mode is active - and with it which of the two color schemes wears, t
 - `Dark` / `Light`: the app pins that mode independently of the system. Everything resolves from the pin - scheme selection, window background, tab/grab-bar chrome, and Settings - and the pin survives OS flips: the desktop can flip back and forth while the terminal keeps wearing the pinned mode.
 - Switching back to `Follow system` re-derives the current system mode on the spot, and system flips resume driving the app.
 
-Picks apply live (config key `theme_preference`: `System`, `Dark`, or `Light` - a missing key loads as `System`). A theme pick applies to the running tabs at once even though the terminal is hidden while Settings stands - the cells, background, and chrome restyle in the same pass, and the window restyles along with them; the effect is seen on return.
+Picks apply live (config key `theme_preference`: `System`, `Dark`, or `Light` - a missing key loads as `System`). A theme pick applies to the running tabs at once, under the Settings popup - the cells, background, and chrome restyle in the same pass, and the popup restyles along with them; the effect is seen when Settings closes.
 
 ## Color schemes
 

@@ -4,9 +4,9 @@
 
 **TL;DR — yes: every one of the three becomes a popup drawn inside the
 drop-down, over the terminal's own column, and no window of DropTerm's
-remains outside the terminal. A popup cannot land behind another window,
-because it is painted by the surface that is already kept above them; the
-window could, and on three desktops it did. The pairing the 2026-11-23
+remains outside the terminal. A popup can never land behind the terminal,
+because the terminal's own surface paints it; a separate window could,
+and on other desktops it did. The pairing the 2026-11-23
 record built for that window (the drop-down hides while Settings stands,
 returns when it closes, and `settings_coexist` lets the two coexist) has
 nothing left to do and goes with it. The 2026-11-23 record's height
@@ -28,15 +28,18 @@ terminal?
 
 1. **The window lands behind other windows off COSMIC.** The owner's
    report, 2026-11-30: "this is a problem for other platforms, Linux is
-   fine. The settings window is behind of other windows." DropTerm is
-   kept above other windows by its desktop: on COSMIC it is a
-   layer-shell surface, and on GNOME the bundled extension raises it
-   (`gnome-extension/window.js`, `#shape`, lines 508–520 at this date:
-   `window.make_above()` and `window.stick()`). A second, ordinary
-   toplevel opened beside it is not raised with it, so on GNOME, X11,
-   and macOS it opens underneath. A popup drawn inside the terminal is
-   painted by the raised surface itself and inherits its place; nothing
-   it draws can be behind anything.
+   fine. The settings window is behind of other windows." It names no
+   desktop. DropTerm is kept above other windows where its desktop
+   does it: on COSMIC it is a layer-shell surface, and on GNOME the
+   bundled extension raises it (`gnome-extension/window.js`, `#shape`,
+   lines 508–520 at this date: `window.make_above()` and
+   `window.stick()`); on X11 nothing raises it (window mode has no
+   keep-above, `docs/known-issues.md`). A second, ordinary toplevel
+   opened beside a raised terminal is not raised with it, so there it
+   opens underneath; where nothing raises the terminal, nothing raises
+   the window either. A popup drawn inside the terminal is painted by
+   the terminal's surface itself and goes wherever the terminal goes;
+   it can never land behind the terminal.
 
 2. **The pairing existed only because of stacking.** The 2026-11-23
    record found (its finding 1, "Stacking forces the hide"): the
@@ -62,7 +65,8 @@ terminal?
 
 4. **The keyboard can be held by a popup without a click.** The pane's
    chords are a map lookup on the pane's own key listener
-   (`dropterm/src/terminal/input.rs`), key events bubble only through the
+   (`dropterm/src/terminal/input.rs:388`, `:415`, asked from the pane's
+   own listener, `dropterm/src/terminal/view.rs:2139`), key events bubble only through the
    focused element's ancestors, and the pane claims the keyboard
    cooperatively when nothing is focused (`dropterm/src/terminal/view.rs`,
    the render-time claim at lines 2016–2019 at this date). So a popup
@@ -86,19 +90,38 @@ terminal?
    `deny_unknown_fields`, and the store parses with `ron::from_str`
    (`dropterm/src/core/config/store.rs:38`, `:56`), so a file still
    carrying `settings_coexist: true` loads and ignores the line, and the
-   next write of any setting drops it, because a write saves the whole
-   section. Pinned (`a_stale_coexist_line_still_loads_and_other_keys_apply`).
+   next write to `config.ron` drops it, because that write saves the
+   whole section (a profile, a keybind, or a panel writes another
+   file). Pinned (`a_stale_coexist_line_still_loads_and_other_keys_apply`,
+   `the_next_write_drops_a_stale_pairing_line`).
 
 7. **The Kit's popovers draw above non-deferred content.** The select's
-   popover is deferred (`carried/gpui-component/src/select.rs`), so the
+   popover is deferred (`carried/gpui-component/src/select.rs:464`,
+   `:637`), so the
    pickers in Settings open above the popup. This one is read from the
    source and not walked: it is the owner's SP-w6.
+
+## What DropTerm has today
+
+The seat (`settings-popup`): `NavMode` and `nav_mode` in
+`dropterm/src/core/popup.rs`, the 640 px threshold among them; on the
+shell, the layer over the terminal's column and inside the slide
+(`Shell::popup_layer`), the one door and the one close
+(`Shell::open_settings`, `Shell::close_settings`), the popup's claim on
+the keyboard (`Shell::keep_the_keyboard_on_the_top_popup`) and the
+departed handles' repairs (`Shell::repair_departed_handles`); the view
+in `dropterm/src/settings.rs` with its header and its two shapes, built
+by the first frame of each window that shows it. The pairing's key,
+write, switch, and docs are gone, and a stale line in `config.ron`
+loads and is ignored, pinned by test. The wizard and About are still
+toplevels of their own.
 
 ## The decision
 
 - Settings, the wizard, and About are popups inside the terminal. The
-  module that builds the seat (the layer inside the slide, the keyboard's
-  four rules, one popup at a time over the terminal's own overlays) is
+  module that builds the seat (the layer inside the slide, the
+  keyboard's rules, three of the four pinned and the fourth left open,
+  one popup at a time over the terminal's own overlays) is
   `settings-popup`; the wizard and About follow in `onboarding-popup` and
   `about-popup`.
 - The hotkey and the tray toggle hide or show the whole terminal,
@@ -145,17 +168,18 @@ is superseded, its height finding stands, and its record is not edited.
   the height measurement, and the pairing this record retires; read
   2026-11-30.
 - `gnome-extension/window.js`, `#shape` — `make_above()` and `stick()`;
-  read 2026-11-30.
+  read 2026-11-30 at `f1996ac`.
 - `dropterm/src/core/config.rs` — `DEFAULT_HEIGHT_PERCENT`; read
-  2026-11-30.
+  2026-11-30 at `f1996ac`.
 - `dropterm/src/core/config/store.rs` — `ron::from_str`, the tolerant
-  parse; read 2026-11-30.
+  parse; read 2026-11-30 at `f1996ac`.
 - `dropterm/src/terminal/view.rs` — the pane's cooperative claim and the
-  pane-only opacity; read 2026-11-30.
+  pane-only opacity; read 2026-11-30 at `f1996ac`.
 - `dropterm/src/terminal/input.rs` — the pane's chord lookup; read
-  2026-11-30.
+  2026-11-30 at `f1996ac`.
 - `dropterm/src/core/popup.rs`, `dropterm/src/app_shell.rs` — the seat:
   `nav_mode`, `popup_layer`, `open_settings`, `close_settings`,
-  `top_popup_focus`, and the render-time claim; written 2026-11-30.
+  `top_popup_focus`, and the render-time claim; written 2026-11-30,
+  read back at `f1996ac`.
 - `carried/gpui-component/src/select.rs` — the deferred popover; read
-  2026-11-30.
+  2026-11-30 at `f1996ac`.
