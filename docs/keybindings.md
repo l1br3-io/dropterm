@@ -32,12 +32,15 @@ Every app-level shortcut and its default chords, in the same groups the Settings
 | Open the command palette | `Ctrl+Shift+P` | `command_palette` |
 | Open the images panel | `Ctrl+Shift+O` | `images_panel` |
 | Toggle the chips band | `Ctrl+Shift+B` | `toggle_status_bar` |
+| Toggle the tab bar | `Ctrl+Shift+J` | `toggle_tab_strip` |
 | Toggle the side panel | *None* - ships unbound | `toggle_panel_rail` |
 | Toggle the left side panel | *None* - ships unbound | `toggle_left_rail` |
 
 Every default binds `Ctrl+Shift+<key>` - the only exceptions are the three sanctioned families: the zoom cluster (`Ctrl+=`/`Ctrl++`/`Ctrl+-`/`Ctrl+0`), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`), and `Shift+Insert` for primary paste. New defaults follow this standard; a bare `Ctrl+<letter>` is always the shell's byte, never the app's. `Ctrl+Space` is the shell's too - the NUL byte (readline's set-mark) - with one exception, which is a rule of `rich` mode and not a binding: at a live prompt `rich` mode takes plain `Ctrl+Space` to show or hide the completion list when a row has letters to add, as it takes Tab and Right when they have something to type ([the menu](autosuggestions.md#the-menu)).
 
 The numbered activation binds are cosmic-term's exact rule: digits 1-8 activate that tab strictly, and 9 always takes the last tab. The cycling pair is browser-style - `Ctrl+Tab` / `Ctrl+Shift+Tab` walk the tab list alongside `Ctrl+PageUp`/`PageDown`. `copy_primary` ships unbound because middle-click already pastes the primary selection; it is still bindable like every other action. The two rail toggles, `toggle_panel_rail` and `toggle_left_rail`, ship unbound too: no chord was ruled for either, and both are bindable the same way.
+
+The tab bar's toggle is the strip's way back: the strip's own right-click menu can hide the whole band, gear and all, and `Ctrl+Shift+J` - or its row in the [command palette](command-palette.md), **Toggle the tab bar** - shows it again. A binding stored under the band's namespace id, `toggle_band_tab-strip`, still reaches the same action.
 
 The per-profile verbs - New profile tab and Switch profile tab - are deliberately not keybindable: they act on a config-list index, which is not a stable user-facing id, so they live only in the context menus.
 

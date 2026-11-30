@@ -57,9 +57,11 @@ pub(crate) enum TermAction {
     ImagesPanel,
     ToggleStatusBar,
     /// Show or hide the band `id` (panel-bands ruling 15): a shell
-    /// verb like the rail's toggle, shipped unbound. Its id is
-    /// `toggle_band_<id>`, and a withdrawn band's id still parses, so
-    /// the press reaches the shell, which answers with one line.
+    /// verb like the rail's toggle. A plugin's band ships unbound
+    /// under `toggle_band_<id>`, and a withdrawn band's id still
+    /// parses, so the press reaches the shell, which answers with one
+    /// line. The tab strip's own row, `toggle_tab_strip`, ships bound
+    /// on `Ctrl+Shift+J`.
     ToggleBand(String),
     /// Summon the Panel `id` (panel-float decision 15): a shell verb
     /// like the band's toggle, shipped unbound. Its id is
@@ -155,7 +157,13 @@ pub(crate) fn action_id(action: &TermAction) -> Option<String> {
         TermAction::Settings => Some("settings".into()),
         TermAction::ImagesPanel => Some("images_panel".into()),
         TermAction::ToggleStatusBar => Some("toggle_status_bar".into()),
-        TermAction::ToggleBand(band) => Some(dropterm::core::keybinds::band_toggle_id(band)),
+        TermAction::ToggleBand(band) => {
+            Some(if band == dropterm::core::plugins_manifest::SHELL_BAND_ID {
+                "toggle_tab_strip".to_owned()
+            } else {
+                dropterm::core::keybinds::band_toggle_id(band)
+            })
+        }
         TermAction::PanelSummon(panel) => Some(dropterm::core::keybinds::panel_id(panel)),
         TermAction::TogglePanelRail => Some("toggle_panel_rail".into()),
         TermAction::ToggleLeftRail => Some("toggle_left_rail".into()),
@@ -202,6 +210,9 @@ pub(crate) fn action_from_id(id: &str) -> Option<TermAction> {
         "settings" => Some(TermAction::Settings),
         "images_panel" => Some(TermAction::ImagesPanel),
         "toggle_status_bar" => Some(TermAction::ToggleStatusBar),
+        "toggle_tab_strip" => Some(TermAction::ToggleBand(
+            dropterm::core::plugins_manifest::SHELL_BAND_ID.to_owned(),
+        )),
         "toggle_panel_rail" => Some(TermAction::TogglePanelRail),
         "toggle_left_rail" => Some(TermAction::ToggleLeftRail),
         "command_palette" => Some(TermAction::CommandPalette),
@@ -292,7 +303,7 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     // (core `keybinds::BINDING_ROWS`), one chord for one verb, the
     // pane matching and the shell executing. The pair audit against
     // the pane's own fifteen above: every letter seat (t h d w r i
-    // p b o) is fresh, the numbered seats ride Ctrl+Shift+1..9 where
+    // p b o j) is fresh, the numbered seats ride Ctrl+Shift+1..9 where
     // only the Ctrl-held 0/-/=/+ cluster lives, and the PageUp/Down
     // seats split by modifier exactly as the reference does —
     // Ctrl+PageUp/Down cycles, Ctrl+Shift+PageUp/Down moves, the
@@ -319,6 +330,12 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     map.insert(chord(cs, "i"), TermAction::Settings);
     map.insert(chord(cs, "o"), TermAction::ImagesPanel);
     map.insert(chord(cs, "b"), TermAction::ToggleStatusBar);
+    // The tab bar's toggle is the strip band's own verb under its
+    // registry row, the way back once the strip's menu hid it.
+    map.insert(
+        chord(cs, "j"),
+        TermAction::ToggleBand(dropterm::core::plugins_manifest::SHELL_BAND_ID.to_owned()),
+    );
     map
 }
 
@@ -971,11 +988,12 @@ mod tests {
         );
     }
 
-    /// A band's toggle (panel-bands ruling 15) is a shell verb whose
-    /// id is `toggle_band_<id>`: the id round-trips, a withdrawn
+    /// A plugin's band toggle (panel-bands ruling 15) is a shell verb
+    /// whose id is `toggle_band_<id>`: the id round-trips, a withdrawn
     /// band's id still parses (the script namespace's structural rule),
     /// no default chord fires it, and a custom chord matches through
-    /// the overlay.
+    /// the overlay. The tab strip's own row is the exception, with its
+    /// default chord.
     #[test]
     fn a_band_toggle_s_id_round_trips_and_matches_only_a_custom_chord() {
         let action = TermAction::ToggleBand("build".to_owned());
@@ -991,10 +1009,10 @@ mod tests {
 
         let defaults = default_key_binds();
         assert!(
-            !defaults
-                .values()
-                .any(|action| matches!(action, TermAction::ToggleBand(_))),
-            "no default chord fires it"
+            !defaults.values().any(|action| {
+                matches!(action, TermAction::ToggleBand(band) if band != dropterm::core::plugins_manifest::SHELL_BAND_ID)
+            }),
+            "no default chord fires a plugin's band"
         );
 
         let mut custom = BTreeMap::new();
@@ -1010,6 +1028,32 @@ mod tests {
         mods.alt = true;
         let pressed = key(mods, "g", None);
         assert_eq!(matched_action(&binds, &pressed), Some(action));
+    }
+
+    /// The tab bar's toggle is the way back from a hide: the registry
+    /// id `toggle_tab_strip` round-trips to the strip band's verb, its
+    /// default chord `Ctrl+Shift+J` fires it, and a binding stored
+    /// under the band's structural id reaches the same verb.
+    #[test]
+    fn the_tab_bar_s_toggle_round_trips_and_fires_its_default_chord() {
+        let action =
+            TermAction::ToggleBand(dropterm::core::plugins_manifest::SHELL_BAND_ID.to_owned());
+        assert_eq!(action_id(&action).as_deref(), Some("toggle_tab_strip"));
+        assert_eq!(action_from_id("toggle_tab_strip"), Some(action.clone()));
+        assert_eq!(
+            action_from_id(&dropterm::core::keybinds::band_toggle_id(
+                dropterm::core::plugins_manifest::SHELL_BAND_ID,
+            )),
+            Some(action.clone()),
+            "the band namespace's id still reaches the same verb"
+        );
+        assert!(action.is_shell_verb());
+        let pressed = key(ctrl_shift(), "j", None);
+        assert_eq!(
+            translate(&pressed, &default_key_binds(), plain_modes()),
+            KeyInput::Action(action),
+            "the default chord fires the toggle"
+        );
     }
 
     /// A Panel's summon (panel-float decision 15): its id is
@@ -1069,10 +1113,10 @@ mod tests {
         // clipboard pair, the primary paste, select-all,
         // clear-scrollback, the scroll-to-bottom jump, the zoom
         // cluster's six, the hide) plus the shell family's
-        // twenty-four (the six letter verbs, the cycle pair's four,
+        // twenty-five (the six letter verbs, the cycle pair's four,
         // the moves' two, the eight numbered seats, the last seat,
-        // settings, images, the band, the palette).
-        assert_eq!(default_key_binds().len(), 38);
+        // settings, images, the band, the tab bar, the palette).
+        assert_eq!(default_key_binds().len(), 39);
     }
 
     #[test]

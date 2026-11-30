@@ -59,6 +59,9 @@ Nothing names it yet: a tab reads `Terminal N` until a plugin names it, through 
 **Why do the tabs scroll instead of all fitting?**
 A row stops shrinking once its title would stop being readable (the default `Terminal 30` fits whole), and past that the row area scrolls: a wheel or a trackpad swipe over the tabs, with the `+` and the gear fixed at the right corner. The active tab scrolls into view by itself, so the tab you are on is never hidden at the edge ([how to](howto.md#tabs-profiles-and-directories)).
 
+**I hid the tab bar. How do I get it back?**
+`Ctrl+Shift+J` toggles it, and so does **Toggle the tab bar** in the [command palette](command-palette.md) (`Ctrl+Shift+P`). The strip's own right-click menu can hide the whole band, settings gear included, and nothing else on the drop-down names it - which is what the chord and the row are for ([bands](bands.md)).
+
 **Why don't autosuggestions work over ssh?**
 They are local-machine knowledge by design: history comes from this tab and the spawn-time shell, paths and command names from this machine's filesystem and `$PATH`, so a tab running ssh stays silent rather than suggesting your local directories on the remote host ([autosuggestions](autosuggestions.md)).
 
