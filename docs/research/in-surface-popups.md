@@ -99,7 +99,7 @@ terminal?
    popover is deferred (`carried/gpui-component/src/select.rs:464`,
    `:637`), so the
    pickers in Settings open above the popup. This one is read from the
-   source and not walked: it is the owner's SP-w6.
+   source and not walked: it is the owner's SPP-w6.
 
 ## What DropTerm has today
 
@@ -130,7 +130,7 @@ toplevels of their own.
 - The Settings window, its pairing, and `settings_coexist` are removed.
   A stale value in an old file is ignored.
 - The proof is walked by hand on COSMIC, GNOME, X11, and macOS
-  (`docs/testing.md`, SP-w1 to SP-w11).
+  (`docs/testing.md`, SPP-w1 to SPP-w11).
 
 ## Alternatives rejected
 
