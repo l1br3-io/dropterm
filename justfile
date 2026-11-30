@@ -517,7 +517,6 @@ deps:
                 exit 1
             fi
         fi
-        fi
     fi
 
     # Rust side (never as root — see the recipe comment above).
