@@ -397,6 +397,8 @@ pub(crate) fn apply_kit_theme(
 /// degrade, never an error surface. Env-and-filesystem glue around
 /// core's pure model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
+// The summon key's road is a Linux-session shape (windows-build, W8).
+#[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
     let environment = gs::detect_environment(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
@@ -1399,6 +1401,7 @@ impl Shell {
             close_confirm_focused: None,
             rename: None,
             settings: crate::settings::SettingsState {
+                #[cfg(target_os = "linux")]
                 summon: load_summon_snapshot(),
                 ..crate::settings::SettingsState::default()
             },
@@ -1555,7 +1558,12 @@ impl Shell {
     /// `input_mode`, and the three settled flags.
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
+            #[cfg(target_os = "linux")]
             summon_bound: !self.settings.summon.display.is_empty(),
+            // No summon key exists off Linux (windows-build, W8): the
+            // wizard is never owed the summon page there.
+            #[cfg(not(target_os = "linux"))]
+            summon_bound: false,
             summon_settled: self.config.onboarding_dismissed,
             // R2: the page is askable only on a look's word in this
             // process, never on the flag — the drain records that word.
@@ -15372,6 +15380,8 @@ deploy:line('deploy started')";
         });
     }
 
+    // It writes `settings.summon`, Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[gpui::test]
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
         cx: &mut gpui::TestAppContext,

@@ -22,6 +22,7 @@
 //! the flow is one nameable thing whose contents change together and
 //! need nothing from the drawer but its `SummonSnapshot`.
 
+#[cfg(target_os = "linux")]
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -36,11 +37,19 @@ use gpui_component::stepper::{Stepper, StepperItem};
 use gpui_component::{Sizable, h_flex, v_flex};
 
 use dropterm::core::APP_ID;
+// The summon key's road is a Linux-session shape (windows-build, W8):
+// `core::global_shortcut` is Linux's, so everything in this file over
+// it is too, today's code under the attribute. Windows keeps every
+// other page; the summon page is `windows-hotkey`'s (P47).
+#[cfg(target_os = "linux")]
 use dropterm::core::global_shortcut as gs;
 use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session};
 use dropterm::core::settings::PlannedWrite;
 
-use crate::app_shell::{Shell, load_summon_snapshot};
+use crate::app_shell::Shell;
+#[cfg(target_os = "linux")]
+use crate::app_shell::load_summon_snapshot;
+#[cfg(target_os = "linux")]
 use crate::settings::SummonSnapshot;
 
 pub(crate) use dropterm::core::onboarding::Origin;
@@ -55,6 +64,8 @@ pub(crate) enum Request {
     /// The Global row's snapshot to adopt — a found chord's re-read or
     /// the seat's commit, refreshing the Global row exactly as the
     /// old shell-held shape did (R8).
+    // Linux's (windows-build, W8), with the snapshot it carries.
+    #[cfg(target_os = "linux")]
     Summon(SummonSnapshot),
     /// The extension page's **Turn on**: switch the Shell extension on,
     /// by uuid, through the shell's seam (onboarding-extension R4).
@@ -74,12 +85,17 @@ pub(crate) struct WizardInput {
     /// The facts the model decides over.
     pub(crate) facts: Facts,
     /// The Global row's snapshot: the environment, the walk, the seat.
+    ///
+    /// The three summon inputs are Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     pub(crate) snapshot: SummonSnapshot,
     /// The session's custom-shortcuts store: the `setup_options`
     /// input.
+    #[cfg(target_os = "linux")]
     pub(crate) store: gs::ReadCustom,
     /// Check again's re-read (the Global row's live read). Injected so
     /// a test never touches the machine's shortcut store.
+    #[cfg(target_os = "linux")]
     pub(crate) reread: Rc<dyn Fn() -> SummonSnapshot>,
     /// The family the terminal renders with (PA2,
     /// onboarding-autocomplete): the example line borrows it, so the
@@ -90,30 +106,43 @@ pub(crate) struct WizardInput {
 /// The wizard window's view: the session's state plus the summon
 /// page's kept halves. The flow's logic lives in the session, the
 /// shell's actions live behind the report.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "view state: each bool is its own render concern (the session family, the writer's seat, the not-found line)"
+// The bools are the summon page's, Linux's (windows-build, W8): the
+// expectation rides with them.
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::struct_excessive_bools,
+        reason = "view state: each bool is its own render concern (the session family, the writer's seat, the not-found line)"
+    )
 )]
 pub(crate) struct WizardView {
     session: Session,
     report: Report,
+    // The seven summon fields (windows-build, W8).
+    #[cfg(target_os = "linux")]
     reread: Rc<dyn Fn() -> SummonSnapshot>,
+    #[cfg(target_os = "linux")]
     walk: &'static [&'static str],
+    #[cfg(target_os = "linux")]
     cosmic: bool,
     /// The session's answer from `setup_options`: the configure-for-me
     /// seat renders only while this is true (the writer's COSMIC arm
     /// over a writable store).
+    #[cfg(target_os = "linux")]
     configure_for_me: bool,
     /// A "Check again" that found nothing leaves the line standing
     /// under the walk.
+    #[cfg(target_os = "linux")]
     not_found: bool,
     /// The configure-for-me capture's armed flag: the next key press
     /// takes the verdict path (Escape cancels; a bare modifier keeps
     /// the capture armed, the keyboard page's own behavior).
+    #[cfg(target_os = "linux")]
     capture_armed: bool,
     /// The seat's inline error — a conflict naming its holder, an
     /// unsupported key, or a refused write. Cleared on the next
     /// attempt.
+    #[cfg(target_os = "linux")]
     seat_error: Option<String>,
     /// The window's keyboard anchor: the capture reads keys through
     /// the root's `on_key_down`, which needs a focused node.
@@ -129,16 +158,24 @@ impl WizardView {
         report: impl Fn(Request, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(target_os = "linux")]
         let options = gs::setup_options(input.snapshot.environment, &input.store);
         Self {
             session: Session::new(input.origin, &input.facts),
             report: Box::new(report),
+            #[cfg(target_os = "linux")]
             reread: input.reread,
+            #[cfg(target_os = "linux")]
             walk: gs::summon_walk(input.snapshot.environment),
+            #[cfg(target_os = "linux")]
             cosmic: input.snapshot.environment == gs::Environment::Cosmic,
+            #[cfg(target_os = "linux")]
             configure_for_me: options.configure_for_me,
+            #[cfg(target_os = "linux")]
             not_found: false,
+            #[cfg(target_os = "linux")]
             capture_armed: false,
+            #[cfg(target_os = "linux")]
             seat_error: None,
             focus: cx.focus_handle(),
             example_font: input.font,
@@ -147,15 +184,23 @@ impl WizardView {
 
     /// Every advance and every confirm disarms the capture and clears
     /// the seat's error: the next page starts clean.
+    #[cfg(target_os = "linux")]
     fn disarm(&mut self) {
         self.capture_armed = false;
         self.seat_error = None;
     }
 
+    // Windows has no capture to disarm and no seat error to clear
+    // (windows-build, W8): nothing arms there.
+    #[cfg(not(target_os = "linux"))]
+    fn disarm(&mut self) {}
+
     /// "I've set the key" (R7): the user's word that the key is bound.
     /// Its press settles the page and advances, reading nothing; in
     /// replay over a settled page it answers no write (PW1). Wrapped
     /// for the test platform's selector.
+    // The summon key's road is a Linux-session shape (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn render_set_key(cx: &mut Context<Self>) -> gpui::Div {
         let set_key = cx.listener(
             move |view: &mut Self,
@@ -181,6 +226,8 @@ impl WizardView {
     /// (PW1): seen once means asked once, whatever origin. In the
     /// summon-only origin no page follows, so the window closes
     /// (PW5).
+    // The summon key's road is a Linux-session shape (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn set_key_by_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.disarm();
         if let Some(write) = self.session.complete(Answer::SummonSetByHand) {
@@ -347,6 +394,8 @@ impl WizardView {
     /// The summon page: the intro, the walk, the deep link, the
     /// check, the not-found line, and the seat — or, once a chord is
     /// confirmed, the inline line in their place (R8).
+    // The summon key's road is a Linux-session shape (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn render_ask(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(PageState::Answered(Answer::SummonConfirmed(chord))) =
             self.session.state_of(Page::SummonKey)
@@ -452,6 +501,8 @@ impl WizardView {
     /// The "Configure for me" seat (the writer's contents): the two
     /// buttons, the armed capture's hint, and the inline error —
     /// rendered only while the arm is on, never a dead control.
+    // The summon key's road is a Linux-session shape (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn render_seat(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.configure_for_me {
             return None;
@@ -531,6 +582,8 @@ impl WizardView {
     /// confirmation: the verdict over the effective map, the write
     /// through the seam, the snapshot refresh, the answer. Nothing
     /// writes except on this path's button presses.
+    // The summon key's road is a Linux-session shape (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn commit_chord(
         &mut self,
         binding: &gs::Binding,
@@ -613,6 +666,8 @@ impl WizardView {
 
     /// The commit's landing: the Global row's snapshot refresh
     /// reported to the owner and the inline confirmation set (R8).
+    // The summon key's road is a Linux-session shape (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn finish(&mut self, binding: &gs::Binding, cx: &mut Context<Self>) {
         let snapshot = (self.reread)();
         let chord = gs::binding_display(binding);
@@ -805,8 +860,10 @@ pub(crate) fn open_onboarding(
         let _ = standing.update(cx, |_, window, _| window.remove_window());
     }
     let facts = shell.read(cx).onboarding_facts();
+    #[cfg(target_os = "linux")]
     let snapshot = shell.read(cx).settings.summon.clone();
     let font = shell.read(cx).rendered_font_family().to_string();
+    #[cfg(target_os = "linux")]
     let store = read_session_store();
     let reporting = shell.clone();
     let opened = open_with(
@@ -814,13 +871,17 @@ pub(crate) fn open_onboarding(
         WizardInput {
             origin,
             facts,
+            #[cfg(target_os = "linux")]
             snapshot,
+            #[cfg(target_os = "linux")]
             store,
+            #[cfg(target_os = "linux")]
             reread: Rc::new(load_summon_snapshot),
             font,
         },
         move |request, cx| match request {
             Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
+            #[cfg(target_os = "linux")]
             Request::Summon(snapshot) => {
                 reporting.update(cx, |shell, _| shell.settings.summon = snapshot);
             }
@@ -866,6 +927,8 @@ fn open_with(
 /// The session's custom-shortcuts store as it stands right now — the
 /// `setup_options` input. Absent off-COSMIC (the file is COSMIC's);
 /// every degrade answers guidance, never an error surface.
+// The summon key's road is a Linux-session shape (windows-build, W8).
+#[cfg(target_os = "linux")]
 fn read_session_store() -> gs::ReadCustom {
     match std::env::var_os("HOME").map(std::path::PathBuf::from) {
         Some(home) => gs::read_custom(&gs::custom_shortcuts_path(&home)),
@@ -875,6 +938,8 @@ fn read_session_store() -> gs::ReadCustom {
 
 /// `drawer.rs`'s secondary small button, local to this module: the
 /// flow's guidance verbs (the deep link).
+// The summon key's road is a Linux-session shape (windows-build, W8).
+#[cfg(target_os = "linux")]
 fn small_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -915,7 +980,14 @@ impl Render for WizardView {
                 Some(Page::Suggestions) => self.render_suggestions(cx),
                 // The summon page; also the summon-only origin's ended
                 // instant, whose window is already on its way out.
+                #[cfg(target_os = "linux")]
                 _ => self.render_ask(cx),
+                // No summon page off Linux (windows-build, W8): the
+                // hotkey is `windows-hotkey`'s (P47), and the model
+                // never lands here once `windows-boot`'s
+                // `summon_askable` is in. An empty element.
+                #[cfg(not(target_os = "linux"))]
+                _ => gpui::div().into_any_element(),
             }
         };
         // The step indicator (PW4): one item per question page and one
@@ -960,39 +1032,52 @@ impl WizardView {
     /// anything else takes the verdict path. With no capture armed an
     /// Escape closes the window (R5), and any other key does nothing.
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
         if !self.capture_armed {
             if event.keystroke.key == "escape" {
                 window.remove_window();
             }
             return;
         }
-        let keystroke = &event.keystroke;
-        if keystroke.key == "escape" {
-            self.capture_armed = false;
-            cx.notify();
-            return;
+        // The capture is Linux's (windows-build, W8): off Linux the
+        // unarmed half alone stands, and nothing ever arms.
+        #[cfg(not(target_os = "linux"))]
+        if event.keystroke.key == "escape" {
+            window.remove_window();
         }
-        let modifiers = gs::Modifiers {
-            ctrl: keystroke.modifiers.control,
-            alt: keystroke.modifiers.alt,
-            shift: keystroke.modifiers.shift,
-            logo: keystroke.modifiers.platform,
-        };
-        match gs::captured_chord(modifiers, &keystroke.key) {
-            gs::CapturedChord::Binding(binding) => self.commit_chord(&binding, window, cx),
-            // Still arming: the press was only a modifier.
-            gs::CapturedChord::BareModifier => {}
-            gs::CapturedChord::Unresolvable => {
+        #[cfg(target_os = "linux")]
+        {
+            let keystroke = &event.keystroke;
+            if keystroke.key == "escape" {
                 self.capture_armed = false;
-                self.seat_error = Some(format!(
-                    "'{}' cannot be used as a summon key.",
-                    keystroke.key
-                ));
                 cx.notify();
+                return;
+            }
+            let modifiers = gs::Modifiers {
+                ctrl: keystroke.modifiers.control,
+                alt: keystroke.modifiers.alt,
+                shift: keystroke.modifiers.shift,
+                logo: keystroke.modifiers.platform,
+            };
+            match gs::captured_chord(modifiers, &keystroke.key) {
+                gs::CapturedChord::Binding(binding) => self.commit_chord(&binding, window, cx),
+                // Still arming: the press was only a modifier.
+                gs::CapturedChord::BareModifier => {}
+                gs::CapturedChord::Unresolvable => {
+                    self.capture_armed = false;
+                    self.seat_error = Some(format!(
+                        "'{}' cannot be used as a summon key.",
+                        keystroke.key
+                    ));
+                    cx.notify();
+                }
             }
         }
     }
 }
 
 #[cfg(test)]
+// Every pin opens the wizard through `gs::Environment` (windows-build, W8):
+// the portable ones are `windows-tests`'s to keep.
+#[cfg(target_os = "linux")]
 mod tests;
