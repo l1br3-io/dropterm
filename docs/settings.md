@@ -184,7 +184,7 @@ These toggles (the Tabs and Dropdown pages) default to `true`, which is exactly 
 - `slide_animation_enabled` ships `false`: show/hide is instant unless you opt into the 150 ms slide with `true`.
 - `new_tab_after_current`: `false` appends new tabs at the end of the list (Guake's default ordering) instead of directly after the active tab. `Ctrl+Shift+T`, `Ctrl+Shift+H`, the tab bar's `+`, and the remote `new-tab` follow it; duplicates always land after the active tab, and session restore keeps the saved order.
 - `close_confirmation_enabled`: `false` restores instant, unconfirmed closes ([configuration](configuration.md#close-confirmation)).
-- `hide_button_enabled` is the one of them with no pre-settings behavior to match: the strip's hide button is new and ships shown; `false` removes it, live ([configuration](configuration.md#behavior-toggles)).
+- `hide_button_enabled`: the strip's hide button ships shown; `false` removes it, live ([configuration](configuration.md#behavior-toggles)).
 
 ## Input ranges and limitations
 
