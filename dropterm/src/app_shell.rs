@@ -5515,12 +5515,25 @@ impl Shell {
     /// no hide: Settings is a popup over the terminal, built at the
     /// shell's first render after the open. Call at App level, as every
     /// door does; a caller inside a shell update defers first
-    /// (`Window::defer`), the chord's own shape.
+    /// (`Window::defer`), the chord's own shape. Swallowed while a
+    /// tab's close confirmation is up (R6).
     pub(crate) fn open_settings(
         shell: &Entity<Shell>,
         page: dropterm::core::settings::SettingsPage,
         cx: &mut App,
     ) {
+        // A trigger does nothing while a tab's close confirmation is
+        // up (R6), the palette's own guard: the modal holds the
+        // keyboard and its scrim covers the gear, but a palette
+        // already open when a remote close arms the modal still
+        // reaches this door, as does the chord's deferred call.
+        if shell.read(cx).pending_close.is_some() {
+            println!(
+                "dropterm: settings trigger swallowed (the close-confirm holds the modal) at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+            return;
+        }
         if shell.read(cx).settings.open {
             shell.update(cx, |shell, cx| {
                 shell.set_settings_page(page, cx);
@@ -13641,6 +13654,62 @@ mod tests {
             !holds_the_keyboard(&mut settings, &pane_focus),
             "and the pane beneath does not"
         );
+    }
+
+    /// A trigger does nothing while a tab's close confirmation is up
+    /// (R6). The modal holds the keyboard and its scrim covers the
+    /// gear, but a palette already open when a remote close arms the
+    /// modal still reaches the one door: with a close pending, the
+    /// door is swallowed, opened and already open alike.
+    #[gpui::test]
+    fn a_trigger_does_nothing_under_a_close_confirmation(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::settings::SettingsPage;
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, SettingsPage::Appearance);
+        let tab = settings.update(|_, cx| shell.read(cx).tabs.records()[0].id);
+        settings.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.close_settings(cx);
+                shell.pending_close = Some(tab);
+                cx.notify();
+            });
+        });
+        settings.update(|_, cx| Shell::open_settings(&shell, SettingsPage::Profiles, cx));
+        settings.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                read.pending_close.is_some(),
+                "arranged: the confirmation stands"
+            );
+            assert!(!read.settings.open, "the trigger did not open Settings");
+            assert!(read.settings_view.is_none(), "and no view stands");
+        });
+        // Already open, with a confirmation armed under it: a trigger
+        // switches nothing.
+        settings.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pending_close = None;
+                cx.notify();
+            });
+        });
+        paint_settings(&mut settings);
+        settings.update(|_, cx| Shell::open_settings(&shell, SettingsPage::Profiles, cx));
+        settings.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pending_close = Some(tab);
+                cx.notify();
+            });
+        });
+        settings.update(|_, cx| Shell::open_settings(&shell, SettingsPage::Keybindings, cx));
+        settings.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(read.settings.open, "Settings stands as it was");
+            assert_eq!(
+                read.settings.page,
+                SettingsPage::Profiles,
+                "and the trigger under the confirmation switched nothing"
+            );
+        });
     }
 
     /// While Settings shows the images panel does not open (one thing
