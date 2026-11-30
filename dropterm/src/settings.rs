@@ -221,12 +221,6 @@ pub(crate) struct SettingsState {
     pub(crate) page: SettingsPage,
     pub(crate) buffer: SettingsBuffer,
     pub(crate) refreshing: bool,
-    /// Whether this open hid the drop-down (the coexist rule,
-    /// settings-window SW2–SW4): recorded at open — the config can
-    /// flip mid-open through the window's own toggle, so the close
-    /// must consult what the open did, not what the file now says.
-    /// `false` (a coexist open) queues no return at close.
-    pub(crate) hid_terminal: bool,
     /// Fields awaiting a blur-revert (the audit's F1): an invalid
     /// blur'd edit's stored text. The input subscriber has no
     /// `Window`, so the reseed rides the render path's echo pass —
@@ -271,7 +265,6 @@ impl Default for SettingsState {
             page: SettingsPage::Appearance,
             buffer: SettingsBuffer::default(),
             refreshing: false,
-            hid_terminal: false,
             pending_reverts: Vec::new(),
             config_epoch: 0,
             profile_selection: None,
@@ -3260,24 +3253,48 @@ impl Render for SettingsWindow {
             Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
             None => None,
         };
-        h_flex()
+        // The row the window showed: the nav column and the content
+        // pane beside it, under the popup's header.
+        let row = h_flex()
+            .flex_1()
+            .min_h_0()
+            .child(nav)
+            // The content pane: the open page's rows, the full width
+            // beside the nav. `h_full` is load-bearing: the Kit's
+            // `h_flex` installs `items_center`, so a pane without a
+            // height hugs its content and centers vertically instead
+            // of filling the row.
+            .child(
+                v_flex()
+                    .id("settings-content")
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.page_element(window, cx, shown_page, &search, &search_rows_all)),
+            );
+        // The popup's root (settings-popup spec, R1): the header over
+        // that row, absolute against the shell's popup layer so it
+        // covers the terminal whole. The id and the context keep the
+        // window's names: the Escape binding and the per-open chord
+        // binding resolve by context.
+        v_flex()
             .id("settings-window")
             .key_context("settings-window")
             .track_focus(&self.shell.read(cx).settings_capture_focus)
+            .debug_selector(|| "settings-popup-root".to_owned())
             .on_action({
                 let target = shell.clone();
                 move |_: &crate::app_shell::DismissSettings,
-                      window: &mut gpui::Window,
+                      _window: &mut gpui::Window,
                       cx: &mut gpui::App| {
                     // Escape peels one layer at a time (settings-window
                     // SW7; settings-search SS3, assumption 6): an open
-                    // profile draft cancels first — the window stands
+                    // profile draft cancels first — the popup stands
                     // — then a non-empty sidebar query clears, the
-                    // window standing with it, and only with neither
-                    // does Escape close, the cause set in one short
-                    // shell update, `remove_window` at App level
-                    // (SW3's rule).
-                    let mut closes = false;
+                    // popup standing with it, and only with neither
+                    // does Escape close, through the shell's one close.
                     target.update(cx, |shell, cx| {
                         if shell.settings.profile_draft.is_some()
                             || shell.settings.profile_delete_armed.is_some()
@@ -3288,14 +3305,9 @@ impl Render for SettingsWindow {
                         } else if !shell.settings.search.is_empty() {
                             shell.settings_search(String::new(), cx);
                         } else {
-                            shell.settings_close_cause =
-                                Some(dropterm::core::settings::CloseCause::User);
-                            closes = true;
+                            shell.close_settings(cx);
                         }
                     });
-                    if closes {
-                        window.remove_window();
-                    }
                 }
             })
             .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
@@ -3304,30 +3316,49 @@ impl Render for SettingsWindow {
                 });
             })
             .when(armed, gpui::Styled::border_1)
-            .size_full()
+            .absolute()
+            .inset_0()
             .min_w_0()
             .bg(root_paint(root.background.as_ref()).unwrap_or(cx.theme().background))
             .text_color(root_paint(root.color.as_ref()).unwrap_or(cx.theme().foreground))
-            .child(nav)
-            // The content pane: the open page's rows, the terminal's
-            // window full width beside the nav. `h_full` is load-
-            // bearing: the Kit's `h_flex` installs `items_center`, so
-            // a pane without a height hugs its content and centers
-            // vertically instead of filling the window.
-            .child(
-                v_flex()
-                    .id("settings-content")
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.page_element(window, cx, shown_page, &search, &search_rows_all)),
-            )
+            .child(self.header())
+            .child(row)
     }
 }
 
 impl SettingsWindow {
+    /// The popup's header (settings-popup spec, R6): a bar across the
+    /// top, the title at its left and the close button at its right
+    /// end, in the images panel header's shape. The button closes
+    /// through the shell's one close.
+    fn header(&self) -> impl IntoElement {
+        let target = self.shell.clone();
+        h_flex()
+            .h_10()
+            .flex_none()
+            .justify_between()
+            .px_4()
+            .debug_selector(|| "settings-popup-header".to_owned())
+            .child(
+                gpui::div()
+                    .debug_selector(|| "settings-popup-title".to_owned())
+                    .text_size(gpui::px(16.))
+                    .child("Settings"),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "settings-popup-close".to_owned())
+                    .child(
+                        Button::new("settings-popup-close-button")
+                            .icon(IconName::Close)
+                            .small()
+                            .ghost()
+                            .on_click(move |_, _, cx| {
+                                target.update(cx, crate::app_shell::Shell::close_settings);
+                            }),
+                    ),
+            )
+    }
     /// The nav column's slug for a page — the test hook's suffix,
     /// lowercase and hyphenated ("Side panel" reads `side-panel`).
     fn page_slug(page: SettingsPage) -> String {
