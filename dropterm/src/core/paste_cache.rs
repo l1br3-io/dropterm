@@ -369,6 +369,8 @@ mod tests {
         dir
     }
 
+    // The 0600 mode is a Unix notion (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn the_first_cache_write_takes_counter_one_at_owner_only_perms() {
         use std::os::unix::fs::PermissionsExt;
@@ -386,6 +388,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // The 0600 mode is a Unix notion (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn a_jpeg_payload_caches_as_jpg_at_owner_only_perms() {
         // PU-4: the cache name follows the bytes' own sniffed format —
@@ -434,6 +438,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // A Unix symlink is the fixture (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn a_planted_symlink_is_stepped_past_never_followed() {
         // A symlink at a candidate name is a taken name to the

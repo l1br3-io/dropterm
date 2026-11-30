@@ -798,6 +798,8 @@ fn program_is_runnable_checks_a_path_directly() {
     assert!(!program_is_runnable(""));
 }
 
+// The execute bit, a file mode, is a Unix notion (windows-build, W8).
+#[cfg(unix)]
 #[test]
 fn program_is_runnable_requires_an_execute_bit() {
     use std::os::unix::fs::PermissionsExt;
