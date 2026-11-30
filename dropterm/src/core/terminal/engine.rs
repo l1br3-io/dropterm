@@ -38,10 +38,13 @@ use cosmic_text::{
     Stretch, Weight,
 };
 use indexmap::IndexSet;
+// The command catalog's set: the Linux walk's alone (windows-build, W8).
+#[cfg(unix)]
+use std::collections::BTreeSet;
 use std::{
     borrow::Cow,
     cell::Cell,
-    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs, io, mem,
     path::{Path, PathBuf},
     sync::{
@@ -1102,6 +1105,7 @@ fn read_sorted_entries(dir: &Path) -> Vec<(String, bool)> {
 /// the shape the candidate logic scans. A missing or unreadable PATH
 /// directory contributes nothing, never a guess; a non-UTF-8 name
 /// could never be safely suggested, so it is skipped too.
+#[cfg(unix)]
 fn command_catalog_from_path(path: Option<&str>) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1128,6 +1132,13 @@ fn command_catalog_from_path(path: Option<&str>) -> Vec<String> {
         }
     }
     names.into_iter().collect()
+}
+
+// Windows has no execute bit to walk by (windows-build, W8; plan
+// decision: silence is never a guess), so the catalog is empty there.
+#[cfg(not(unix))]
+fn command_catalog_from_path(_path: Option<&str>) -> Vec<String> {
+    Vec::new()
 }
 
 // The generator contract (suggest-generators spec): the program
@@ -1263,6 +1274,7 @@ fn generator_command(
 /// (regular file, execute bit, symlinks followed), resolved
 /// against truth a mid-session PATH re-export cannot move. `None`
 /// is silence: no git, no generators.
+#[cfg(unix)]
 fn resolve_generator_binary(spawn_path: Option<&str>, program: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1276,6 +1288,14 @@ fn resolve_generator_binary(spawn_path: Option<&str>, program: &str) -> Option<P
             return Some(candidate);
         }
     }
+    None
+}
+
+// No execute bit to resolve by on Windows (windows-build, W8; plan
+// decision): no generator binary, no generators, until a later module
+// spawns one.
+#[cfg(not(unix))]
+fn resolve_generator_binary(_spawn_path: Option<&str>, _program: &str) -> Option<PathBuf> {
     None
 }
 
@@ -1511,7 +1531,19 @@ fn run_under_deadline(mut command: std::process::Command, deadline: Duration) ->
             // wait() and its send would additionally require
             // immediate pid reuse, which Linux's sequential pid
             // allocation makes effectively unreachable.
-            unsafe { libc::kill(i32::try_from(pid).unwrap_or(-1), libc::SIGKILL) };
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(i32::try_from(pid).unwrap_or(-1), libc::SIGKILL)
+            };
+            // Windows has no SIGKILL (windows-build): taskkill ends the
+            // generator and, with /T, its children; its status is
+            // ignored, as the kill's is — silence.
+            #[cfg(not(unix))]
+            {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .status();
+            }
             let _ = waiter.join();
             None
         }
@@ -5167,7 +5199,9 @@ impl ImageStore {
 /// `ssh host -W %h:%p` all yield their host token, because the
 /// value-taking options' arguments are skipped and a bare `--`
 /// ends the option walk. `None` when nothing survives: the local
-/// path stands, never a wrong host.
+/// path stands, never a wrong host. Linux's with its one caller
+/// ([`read_ssh_destination`] reads `/proc`; windows-build).
+#[cfg(target_os = "linux")]
 pub fn ssh_destination(argv: &[&str]) -> Option<String> {
     /// The short options whose *separate* next argument is a value,
     /// not an operand — ssh(1)'s own consuming set (the 9.6 usage
