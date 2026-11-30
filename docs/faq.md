@@ -56,6 +56,9 @@ Whatever you point it at: the `shell` key takes a path (`/usr/bin/fish`), the se
 **Why did my tab title change to "Terminal N"?**
 Nothing names it yet: a tab reads `Terminal N` until a plugin names it, through `dropterm.tab_title`, or you rename it by hand. DropTerm sets no title of its own, and a manual rename always wins ([script tab titles](tab-titles.md)).
 
+**Why do the tabs scroll instead of all fitting?**
+A row stops shrinking once its title would stop being readable (the default `Terminal 30` fits whole), and past that the row area scrolls: a wheel or a trackpad swipe over the tabs, with the `+` and the gear fixed at the right corner. The active tab scrolls into view by itself, so the tab you are on is never hidden at the edge ([how to](howto.md#tabs-profiles-and-directories)).
+
 **Why don't autosuggestions work over ssh?**
 They are local-machine knowledge by design: history comes from this tab and the spawn-time shell, paths and command names from this machine's filesystem and `$PATH`, so a tab running ssh stays silent rather than suggesting your local directories on the remote host ([autosuggestions](autosuggestions.md)).
 
