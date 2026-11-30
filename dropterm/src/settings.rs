@@ -30,10 +30,11 @@ use dropterm::core::profile::Profile;
 use dropterm::core::settings::{
     self, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX, FONT_SIZE_MIN, H_ALIGN_OPTIONS,
     INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS, NAV_GROUPS, NEW_TAB_CWD_OPTIONS,
-    ProfileField, SettingsBuffer, SettingsPage, TAB_POSITION_OPTIONS, TAB_TITLE_MODE_OPTIONS,
-    THEME_PREFERENCE_OPTIONS, TextField, blur_decision, drawer_description, dropdown_selected,
-    etc_shells_content, page_section, page_title, profile_scheme_selected, shell_dropdown_selected,
-    shell_label, shell_picker_options, toggle_write,
+    ProfileField, SearchRow, SettingsBuffer, SettingsPage, TAB_POSITION_OPTIONS,
+    TAB_TITLE_MODE_OPTIONS, THEME_PREFERENCE_OPTIONS, TextField, blur_decision,
+    command_search_rows, drawer_description, dropdown_selected, etc_shells_content, page_section,
+    page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
+    shell_dropdown_selected, shell_label, shell_picker_options, toggle_write,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -42,11 +43,12 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 use crate::app_shell::Shell;
 use crate::pickers::{self, FontPickerHandle, SchemePickerHandle};
@@ -254,6 +256,14 @@ pub(crate) struct SettingsState {
     pub(crate) keybind_search: String,
     pub(crate) keybind_capture: Option<String>,
     pub(crate) keybind_conflict: Option<(String, String)>,
+    /// The sidebar's search query (settings-search SS2) and the two
+    /// pages its selection rule needs: the page open when the query
+    /// started (`search_origin`) and the page the user chose while
+    /// searching (`search_picked`). Display only — never written,
+    /// never persisted — and dropped with the window.
+    pub(crate) search: String,
+    pub(crate) search_origin: SettingsPage,
+    pub(crate) search_picked: Option<SettingsPage>,
     /// The global-summon snapshot (global-toggle-guidance spec):
     /// loaded at cold startup, read-only here — the writer module's
     /// commits are the one future refresher.
@@ -276,6 +286,9 @@ impl Default for SettingsState {
             keybind_search: String::new(),
             keybind_capture: None,
             keybind_conflict: None,
+            search: String::new(),
+            search_origin: SettingsPage::Appearance,
+            search_picked: None,
             summon: SummonSnapshot::default(),
         }
     }
@@ -337,6 +350,10 @@ pub(crate) struct SettingsWindow {
     seen_epoch: u64,
     /// The Keybindings page's search box.
     keybind_search: Entity<InputState>,
+    /// The sidebar's search box (settings-search SS2) — the nav's
+    /// header slot's input, its text riding the shell's
+    /// display-only query state.
+    search_input: Entity<InputState>,
     /// The profile form's inputs, with the draft identity they were
     /// built for (mode/index hash and env-row count).
     form: (FormIdentity, Option<FormInputs>),
@@ -411,6 +428,10 @@ impl SettingsWindow {
             .detach();
             state
         };
+        // The sidebar search box (settings-search SS2): a keystroke
+        // updates the shell's display-only query — nothing here
+        // writes, and the window's close drops the state.
+        let search_input = Self::build_search_box(&shell, window, cx);
         let default_target = shell.clone();
         let default_subscription = cx.subscribe(
             &default_picker,
@@ -442,6 +463,7 @@ impl SettingsWindow {
                 scheme_light,
                 shell_control,
                 keybind_search,
+                search_input,
                 seen_epoch: 0,
                 form: (None, None),
                 default_picker,
@@ -451,6 +473,29 @@ impl SettingsWindow {
                 _observe: observe,
             }
         })
+    }
+
+    /// The sidebar search box's input state (settings-search SS2):
+    /// its changes ride the shell's display-only `settings_search`
+    /// funnel — never a write.
+    fn build_search_box(
+        shell: &Entity<Shell>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<InputState> {
+        let target = shell.clone();
+        let state = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe(
+            &state,
+            move |emitter: Entity<InputState>, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    let value = emitter.read(cx).value().to_string();
+                    target.update(cx, |shell, cx| shell.settings_search(value, cx));
+                }
+            },
+        )
+        .detach();
+        state
     }
 
     /// The text inputs: drafts buffer on change (guarded — an echo's
@@ -762,7 +807,11 @@ impl SettingsWindow {
                             shell.update(cx, |shell, _| shell.write_settings(&write));
                         }
                     });
-                h_flex().justify_end().child(toggle).into_any_element()
+                h_flex()
+                    .justify_end()
+                    .debug_selector(move || format!("settings-toggle-{}", key.key_name()))
+                    .child(toggle)
+                    .into_any_element()
             }
             ControlKind::Slider => {
                 let Some((_, state)) = self.sliders.iter().find(|(k, _)| *k == key) else {
@@ -1222,9 +1271,18 @@ impl SettingsWindow {
 
     /// The open page: the section cards (the Profiles and
     /// Keybindings pages carry their own bodies — their increments).
-    fn page_element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn page_element(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        page: SettingsPage,
+        query: &str,
+        rows: &[SearchRow],
+    ) -> gpui::AnyElement {
+        // The style engine's node carries the shown page's word even
+        // under a query — the no-match state renders before any
+        // page body exists.
         let config = self.shell.read(cx).config.clone();
-        let page = self.shell.read(cx).settings.page;
         // The page root's rules (style-engine SE4): `settings-page`
         // + the page's class — its background and color, unset
         // leaving the theme's look.
@@ -1258,6 +1316,29 @@ impl SettingsWindow {
         if let Some(color) = paint(resolved.color.as_ref()) {
             content = content.text_color(color);
         }
+        // The no-match state (settings-search SS2): under a query
+        // with no matching page, the pane names the query and shows
+        // nothing else.
+        let searching = !query.is_empty();
+        if searching && search_filter(rows, query, page).pages.is_empty() {
+            content = content.child(
+                gpui::div()
+                    .flex_1()
+                    .min_h_0()
+                    .debug_selector(|| "settings-no-match".to_string())
+                    .child(
+                        Empty::new().header(
+                            EmptyHeader::new()
+                                .title(EmptyTitle::new().child("No matching settings".to_string()))
+                                .description(
+                                    EmptyDescription::new()
+                                        .child(format!("Nothing matches “{query}”.")),
+                                ),
+                        ),
+                    ),
+            );
+            return content.into_any_element();
+        }
         match page {
             SettingsPage::Profiles => {
                 content = content.child(self.profiles_page(window, cx));
@@ -1270,9 +1351,10 @@ impl SettingsWindow {
             }
             _ => {
                 if let Some(section) = page_section(page) {
-                    content = content.child(self.section_group(section, &config, window, cx));
+                    content = content
+                        .child(self.section_group(section, &config, window, cx, query, rows));
                 }
-                if page == SettingsPage::Advanced {
+                if page == SettingsPage::Advanced && !searching {
                     content = content.child(self.setup_card(cx));
                 }
             }
@@ -1335,29 +1417,46 @@ impl SettingsWindow {
     /// bordered, rounded group of its rows with hairlines between
     /// them (settings-window SW5, the Obsidian shape). The fold-away
     /// cards retired: a window has the room for every row at once.
+    /// Under a query (settings-search SS2) only the keys whose row
+    /// answers render — a control in a filtered row edits exactly as
+    /// it does unfiltered. Every row carries the test hook
+    /// `settings-row-<key name>`.
     fn section_group(
         &self,
         section: dropterm::core::settings::Section,
         config: &DropTermConfig,
         window: &mut Window,
         cx: &App,
+        query: &str,
+        rows: &[SearchRow],
     ) -> gpui::AnyElement {
-        let keys = section.keys();
-        let mut rows = v_flex().min_w_0();
+        let searching = !query.is_empty();
+        let keys: Vec<&ConfigKey> = section
+            .keys()
+            .iter()
+            .filter(|key| {
+                !searching
+                    || rows
+                        .iter()
+                        .any(|row| row.key == Some(**key) && row_matches(row, query))
+            })
+            .collect();
+        let mut body = v_flex().min_w_0();
         for (index, key) in keys.iter().enumerate() {
             // The hairline between rows: every row but the last
-            // carries a bottom border — the group's own border closes
-            // the tail.
+            // visible one carries a bottom border — the group's own
+            // border closes the tail.
             let hairline = index + 1 < keys.len();
-            rows = rows.child(
+            body = body.child(
                 gpui::div()
                     .min_w_0()
                     .px_4()
                     .py_3()
+                    .debug_selector(move || format!("settings-row-{}", key.key_name()))
                     .when(hairline, |row| {
                         row.border_b_1().border_color(cx.theme().border)
                     })
-                    .child(self.control_row(*key, config, window, cx)),
+                    .child(self.control_row(**key, config, window, cx)),
             );
         }
         v_flex()
@@ -1383,7 +1482,7 @@ impl SettingsWindow {
                     .border_color(cx.theme().border)
                     .bg(cx.theme().popover)
                     .overflow_hidden()
-                    .child(rows),
+                    .child(body),
             )
             .into_any_element()
     }
@@ -2490,6 +2589,24 @@ impl Render for SettingsWindow {
         self.refresh_from_echo(window, cx);
         let shell = self.shell.clone();
         let page = self.shell.read(cx).settings.page;
+        // The sidebar search (settings-search SS2): while a query
+        // stands, the searchable rows build from the live config (a
+        // description can carry live state) and the filter decides
+        // both the nav's pages and the pane's page. An empty query
+        // skips the build — the unfiltered window renders from the
+        // nav's single source alone.
+        let search = self.shell.read(cx).settings.search.clone();
+        let search_rows_all = if search.is_empty() {
+            Vec::new()
+        } else {
+            let config = self.shell.read(cx).config.clone();
+            let commands = self.shell.read(cx).script_commands.clone();
+            let mut rows = search_rows(&config);
+            rows.extend(command_search_rows(&commands));
+            rows
+        };
+        let filter = (!search.is_empty()).then(|| search_filter(&search_rows_all, &search, page));
+        let shown_page = filter.as_ref().map_or(page, |filter| filter.show);
         // The nav column (settings-window SW5, the Obsidian shape):
         // two headers with their pages in `NAV_GROUPS` order, the
         // open page marked with the accent band — the tab strip's
@@ -2497,7 +2614,7 @@ impl Render for SettingsWindow {
         // takes its active colors from `sidebar_accent` tokens the
         // scheme generator does not produce. A click swaps the page
         // and writes nothing: navigation, never a write path.
-        let nav = self.nav_column(page, cx);
+        let nav = self.nav_column(shown_page, &search, &search_rows_all, cx);
         let armed = self.shell.read(cx).settings.keybind_capture.is_some();
         let target = self.shell.clone();
         // The window root's rules (style-engine SE4): `settings` —
@@ -2575,7 +2692,7 @@ impl Render for SettingsWindow {
                     .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(self.page_element(window, cx)),
+                    .child(self.page_element(window, cx, shown_page, &search, &search_rows_all)),
             )
     }
 }
@@ -2587,14 +2704,42 @@ impl SettingsWindow {
         page_title(page).to_lowercase().replace(' ', "-")
     }
 
-    /// The nav column: 240px of sidebar carrying the two headers and
-    /// their nine pages, the open page marked with the accent band.
-    /// Rows carry the test hooks `settings-nav-<slug>` and, on the
-    /// open page, `settings-nav-active` (the mark sits inside the
-    /// row's own bounds); the two headers carry
-    /// `settings-nav-header-<group>`.
-    fn nav_column(&self, page: SettingsPage, cx: &App) -> gpui::AnyElement {
+    /// The nav column's header slot: the search box
+    /// (`settings-search`), its icon prefix marking it — the Kit's
+    /// plain `Input` has no placeholder API in the carried 0.9.1.
+    fn search_slot(&self) -> impl IntoElement {
+        h_flex()
+            .px_2()
+            .pt_1()
+            .pb_2()
+            .debug_selector(|| "settings-search".to_string())
+            .child(
+                Input::new(&self.search_input)
+                    .small()
+                    .prefix(Icon::new(IconName::Search))
+                    .w_full(),
+            )
+    }
+
+    /// The nav column: 240px of sidebar carrying the search box in
+    /// its header slot, then the two headers and their pages, the
+    /// open page marked with the accent band. Under a query
+    /// (settings-search SS2) only the pages with a match render, and
+    /// a header with no visible page hides. Rows carry the test hooks
+    /// `settings-nav-<slug>` and, on the open page,
+    /// `settings-nav-active` (the mark sits inside the row's own
+    /// bounds); the two headers carry `settings-nav-header-<group>`.
+    fn nav_column(
+        &self,
+        page: SettingsPage,
+        query: &str,
+        rows: &[SearchRow],
+        cx: &App,
+    ) -> gpui::AnyElement {
         let shell = self.shell.clone();
+        let searching = !query.is_empty();
+        let filter = searching.then(|| search_filter(rows, query, page));
+        let visible = |page: &SettingsPage| filter.as_ref().is_none_or(|f| f.pages.contains(page));
         let mut column = v_flex()
             .id("settings-nav")
             .w(gpui::px(240.))
@@ -2605,8 +2750,12 @@ impl SettingsWindow {
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
             .pt_2()
-            .pb_4();
+            .pb_4()
+            .child(self.search_slot());
         for (group_index, (header, pages)) in NAV_GROUPS.iter().enumerate() {
+            if !pages.iter().any(visible) {
+                continue;
+            }
             let header_hook = format!(
                 "settings-nav-header-{}",
                 // "Profiles & keys" reads `profiles-keys`: the ampersand
@@ -2631,6 +2780,9 @@ impl SettingsWindow {
                     .debug_selector(move || header_hook.clone()),
             );
             for (row_index, listed) in pages.iter().enumerate() {
+                if !visible(listed) {
+                    continue;
+                }
                 let selected = *listed == page;
                 let target = shell.clone();
                 let slug = Self::page_slug(*listed);
