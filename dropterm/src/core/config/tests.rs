@@ -1015,7 +1015,6 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
-=======
 fn shell_integration_defaults_on() {
     // The integration ships injected (shell-integration spec, the
     // map row's ruling): every spawned bash/zsh/fish reports the
