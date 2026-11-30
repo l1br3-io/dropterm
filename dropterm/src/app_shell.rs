@@ -381,6 +381,8 @@ fn apply_resolved_theme(cx: &mut App, theme: &ResolvedTheme) {
 /// theme and apply it before any window opens — also the kill
 /// check's entry onto the same route, so its chrome evidences the
 /// real path.
+// Its callers are the walk harness, Linux's, and the tests (windows-build, W8).
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn apply_kit_theme(
     cx: &mut App,
     config: &DropTermConfig,
@@ -1515,6 +1517,8 @@ impl Shell {
 
     /// The probe's granted-bounds slot, cloned into each measuring
     /// window this shell opens.
+    // The layer-shell show's: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn measured_slot(&self) -> Arc<Mutex<Option<(u32, u32)>>> {
         Arc::clone(&self.measured)
     }
@@ -3051,10 +3055,20 @@ fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<
 /// until its About window lands (T4; no dead menu item, no phantom
 /// verb).
 fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
+    // The tray's activations: the backend is Linux's, the pins too
+    // (windows-build, W8).
+    #[cfg(any(target_os = "linux", test))]
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
         crate::tray::TrayAction::Quit => Some(cli::Action::Quit),
         crate::tray::TrayAction::About => None,
+    }
+    // No tray backend stands off Linux: no activation reaches the
+    // drain, and the enum carries no variant there.
+    #[cfg(not(any(target_os = "linux", test)))]
+    {
+        let _ = action;
+        None
     }
 }
 
@@ -3223,6 +3237,8 @@ fn open_shaped_window(
 )]
 fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     match action {
+        // The layer-shell show's: Linux's (windows-build, W8).
+        #[cfg(target_os = "linux")]
         Action::OpenMeasuring { handle, options } => {
             let slot = shell.read(cx).measured_slot();
             let opened = Instant::now();
@@ -3255,6 +3271,8 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             reset_show_watch(cx, shell);
             open_shaped_window(cx, shell, handle, options, "steady-state show");
         }
+        // The layer-shell show's: Linux's (windows-build, W8).
+        #[cfg(target_os = "linux")]
         Action::SwapWindow {
             handle,
             options,
@@ -9602,12 +9620,15 @@ impl Shell {
     }
 }
 
+// The layer-shell show's: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 struct MeasureProbe {
     slot: Arc<Mutex<Option<(u32, u32)>>>,
     opened: Instant,
     fired: bool,
 }
 
+#[cfg(target_os = "linux")]
 impl gpui::Render for MeasureProbe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let b = window.bounds().size;

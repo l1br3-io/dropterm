@@ -24,6 +24,8 @@
 //! same role the libcosmic executor's private `Request` list plays.
 
 use std::collections::HashMap;
+// For `SwapReason`'s Display, the layer-shell show's (windows-build, W8).
+#[cfg(target_os = "linux")]
 use std::fmt;
 
 // The plain-window pins name these core types too, so they stay in
@@ -65,6 +67,8 @@ pub(crate) enum Action {
     /// compositor grants the whole output and the granted bounds carry
     /// the output's real size — [`cx.displays`] is never read, dodging
     /// the integer-rounded display-metadata debt by construction.
+    // The layer-shell show's: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     OpenMeasuring {
         handle: SurfaceHandle,
         options: WindowOptions,
@@ -73,6 +77,8 @@ pub(crate) enum Action {
     /// `options`: the show's second pass (measuring surface becomes
     /// the shaped one), the recreate path for anchor/margin/alignment
     /// edits, and the only way a keyboard hold can change at this pin.
+    // The layer-shell show's: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     SwapWindow {
         handle: SurfaceHandle,
         options: WindowOptions,
@@ -125,6 +131,8 @@ pub(crate) enum Action {
 
 /// Why a [`Action::SwapWindow`] recreates the window — the evidence
 /// rows name it, and the walks pin each reason's timing class.
+// The layer-shell show's: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) enum SwapReason {
     /// The two-surface show's second pass: the measuring surface
@@ -142,6 +150,8 @@ pub(crate) enum SwapReason {
     PanelRespect,
 }
 
+// The layer-shell show's: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 impl fmt::Display for SwapReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {

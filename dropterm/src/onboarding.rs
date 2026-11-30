@@ -1040,10 +1040,14 @@ impl WizardView {
             return;
         }
         // The capture is Linux's (windows-build, W8): off Linux the
-        // unarmed half alone stands, and nothing ever arms.
+        // unarmed half alone stands, nothing ever arms, and `cx` has
+        // nothing to notify.
         #[cfg(not(target_os = "linux"))]
-        if event.keystroke.key == "escape" {
-            window.remove_window();
+        {
+            let _ = cx;
+            if event.keystroke.key == "escape" {
+                window.remove_window();
+            }
         }
         #[cfg(target_os = "linux")]
         {

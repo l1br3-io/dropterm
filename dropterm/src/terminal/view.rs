@@ -3372,6 +3372,10 @@ pub(crate) fn boot_pane(
         working_directory: request.cwd,
         drain_on_exit: true,
         env: request.env,
+        // The Windows shell's arguments escape by the C runtime's rules
+        // (windows-boot's Amendment 1, P77); the field is Windows-only.
+        #[cfg(target_os = "windows")]
+        escape_args: true,
     };
     let mut options = suggest::pane_options(config, specs_table);
     options.spawned_program = request.spawned_as;
