@@ -19,6 +19,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 - **Make every new tab start in one fixed directory** - set `new_tab_cwd` to `Default` and `default_cwd` to the path; `Inherit` (the default) instead follows the active tab's directory ([configuration](configuration.md#shell-and-directories)).
 - **Keep the session across reboots** - on by default: tabs, their directories and profiles save on change and restore on launch; `session_persistence_enabled` is the switch ([sessions](sessions.md)).
 - **Close a tab without the confirmation prompt** - the guardrail asks before closing tabs that run a foreground process; `close_confirmation_enabled: false` restores instant closes ([configuration](configuration.md#close-confirmation)).
+- **Reach a tab the strip cannot show** - the tab strip scrolls rather than squeezing its rows into slivers: past a readable row width the row area takes a wheel or a trackpad swipe over the tabs, the `+` and the gear stay at the right corner, and the active tab scrolls into view on its own, so a tab you switch to, open, or restore at the far end shows whole ([bands](bands.md)).
 
 ## Look and feel
 
