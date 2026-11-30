@@ -46,6 +46,7 @@ pub mod onboarding;
 pub mod palette;
 pub mod paste_cache;
 pub mod plugins_manifest;
+pub mod popup;
 pub mod profile;
 pub mod session;
 pub mod settings;

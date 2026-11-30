@@ -148,22 +148,6 @@ fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
     );
 }
 
-// --- the close's terminal effect (settings-window SW2) ---
-
-#[test]
-fn a_user_close_returns_the_terminal_and_a_supersede_returns_nothing() {
-    // The exclusive pair's response rule: the user closed the
-    // window — the title bar's ✕, Escape at the top layer, the
-    // settings chord inside the window — so the drop-down returns;
-    // the terminal's own re-show closed it, there is nothing to
-    // return.
-    assert_eq!(terminal_effect(CloseCause::User), TerminalEffect::Return);
-    assert_eq!(
-        terminal_effect(CloseCause::Superseded),
-        TerminalEffect::None
-    );
-}
-
 #[test]
 fn a_close_clears_the_buffer_for_a_fresh_reopen() {
     // The close-clears rule the window carries: the buffer's own
@@ -224,7 +208,6 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::FontSize(14),
         PlannedWrite::Opacity(100),
         PlannedWrite::HideOnFocusLoss(true),
-        PlannedWrite::SettingsCoexist(false),
         PlannedWrite::SessionPersistenceEnabled(true),
         PlannedWrite::SlideAnimationEnabled(true),
         PlannedWrite::BellNotificationEnabled(true),
@@ -245,6 +228,7 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::AutosuggestionsDelayMs(0),
         PlannedWrite::ImagesEnabled(true),
         PlannedWrite::ShellIntegration(true),
+        PlannedWrite::HideButtonEnabled(true),
         PlannedWrite::NewTabAfterCurrent(true),
         PlannedWrite::NewTabCwd(NewTabCwd::Inherit),
         PlannedWrite::CloseConfirmationEnabled(true),
@@ -288,7 +272,6 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::FontSize, "font_size"),
         (ConfigKey::Opacity, "opacity"),
         (ConfigKey::HideOnFocusLoss, "hide_on_focus_loss"),
-        (ConfigKey::SettingsCoexist, "settings_coexist"),
         (
             ConfigKey::SessionPersistenceEnabled,
             "session_persistence_enabled",
@@ -331,6 +314,7 @@ fn key_names_match_the_config_file_fields() {
             ConfigKey::AutosuggestionsDelayMs,
             "autosuggestions_delay_ms",
         ),
+        (ConfigKey::HideButtonEnabled, "hide_button_enabled"),
         (ConfigKey::NewTabAfterCurrent, "new_tab_after_current"),
         (ConfigKey::NewTabCwd, "new_tab_cwd"),
         (ConfigKey::DefaultCwd, "default_cwd"),
@@ -579,6 +563,9 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // `Hold` intent): the exclusive grab downgrades before the
         // next focus loss, not at it.
         ConfigKey::HideOnFocusLoss,
+        // The hide button's switch (close-button R3): the button
+        // leaves or returns on the strip's next frame.
+        ConfigKey::HideButtonEnabled,
         // The rail's gate (rail-settings spec): the rail stands or
         // leaves on the next frame.
         ConfigKey::PanelRailEnabled,
@@ -980,16 +967,12 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
 #[test]
 fn the_dropdown_card_hosts_the_dropdown_mechanics() {
     // The Dropdown page: the drop-down's own mechanics — the
-    // focus-loss hide, the Settings window's coexist sever (the
-    // exclusive pair's opt-out), and the slide. The drawer's
-    // click-close row retired with the drawer (settings-window SW6).
+    // focus-loss hide and the slide. The drawer's click-close row
+    // retired with the drawer (settings-window SW6), and the Settings
+    // window's coexist sever with the window (settings-popup R5).
     assert_eq!(
         Section::Dropdown.keys(),
-        &[
-            ConfigKey::HideOnFocusLoss,
-            ConfigKey::SettingsCoexist,
-            ConfigKey::SlideAnimationEnabled
-        ]
+        &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled]
     );
 }
 
@@ -1021,6 +1004,32 @@ fn close_confirmation_joins_the_tabs_card() {
             .expect("a toggle key always plans a write")
             .key(),
         ConfigKey::CloseConfirmationEnabled
+    );
+}
+
+/// The hide button's switch joins the Tabs card (close-button R3):
+/// its flip commits the config bool through the single `PlannedWrite`
+/// path, under the field's exact file spelling.
+#[test]
+fn the_hide_button_joins_the_tabs_card() {
+    assert_eq!(ConfigKey::HideButtonEnabled.label(), "Show the hide button");
+    assert_eq!(
+        ConfigKey::HideButtonEnabled.key_name(),
+        "hide_button_enabled"
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::HideButtonEnabled, true),
+        Some(PlannedWrite::HideButtonEnabled(true))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::HideButtonEnabled, false),
+        Some(PlannedWrite::HideButtonEnabled(false))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::HideButtonEnabled, true)
+            .expect("a toggle key always plans a write")
+            .key(),
+        ConfigKey::HideButtonEnabled
     );
 }
 
@@ -1377,14 +1386,15 @@ fn the_window_card_carries_the_geometry_four() {
 // --- the Tabs card ---
 
 /// The Tabs card after the strip's rows left it (panel-bands PB17):
-/// new-tab placement and its default directory, close confirmation,
-/// and session persistence. The band's own rules took the strip's
-/// four.
+/// the hide button's switch leads (close-button R3), then new-tab
+/// placement and its default directory, close confirmation, and
+/// session persistence. The band's own rules took the strip's four.
 #[test]
-fn the_tabs_card_lists_its_four_surviving_keys() {
+fn the_tabs_card_lists_the_hide_button_then_its_four_surviving_keys() {
     assert_eq!(
         Section::Tabs.keys(),
         &[
+            ConfigKey::HideButtonEnabled,
             ConfigKey::NewTabAfterCurrent,
             ConfigKey::NewTabCwd,
             ConfigKey::CloseConfirmationEnabled,

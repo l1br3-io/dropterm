@@ -1,6 +1,6 @@
 # Configuration
 
-DropTerm keeps every setting in plain RON files under one directory and reloads them live - changes apply without a restart, whether made in the [Settings window](settings.md) or by editing a file directly.
+DropTerm keeps every setting in plain RON files under one directory and reloads them live - changes apply without a restart, whether made in [Settings](settings.md) or by editing a file directly.
 
 ```
 ~/.config/io.github.l1br3_io.dropterm/
@@ -20,7 +20,7 @@ The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset). Each `.
 )
 ```
 
-Most keys are editable in the [Settings window](settings.md); one is reserved for behavior that does not ship yet ([Parked and reserved keys](#parked-and-reserved-keys)).
+Most keys are editable in [Settings](settings.md); one is reserved for behavior that does not ship yet ([Parked and reserved keys](#parked-and-reserved-keys)).
 
 This layout starts fresh: versions before it kept settings under `~/.config/cosmic/<app id>/v1/` (one file per key, through cosmic-config), and nothing here reads or imports those files - the first start of this version begins from the defaults. Copy over any setting you want to keep by writing it into the section file that owns it.
 
@@ -54,7 +54,6 @@ A fresh install has no files here at all - each appears the first time something
 | `opacity` | `100` |
 | `scrollback_lines` | `10000` |
 | `hide_on_focus_loss` | `true` |
-| `settings_coexist` | `false` |
 | `session_persistence_enabled` | `true` |
 | `slide_animation_enabled` | `false` |
 | `bell_notification_enabled` | `true` |
@@ -62,6 +61,7 @@ A fresh install has no files here at all - each appears the first time something
 | `command_finish_notification_after_secs` | `5` |
 | `new_tab_after_current` | `true` |
 | `close_confirmation_enabled` | `true` |
+| `hide_button_enabled` | `true` |
 | `theme_preference` | `System` |
 | `new_tab_cwd` | `Inherit` |
 | `panel_rail_enabled` | `false` |
@@ -103,7 +103,7 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `font_name` | font family name | `Noto Sans Mono` | The terminal's typeface. The default family ships inside the app, so it renders on every platform — including systems that install no fonts at all (box-drawing and block glyphs included). The Settings window's picker lists the installed monospace families; a name the renderer cannot resolve falls back through the platform natives (Menlo, Consolas, and their peers) to the bundled default, keeping your value in the file. |
+| `font_name` | font family name | `Noto Sans Mono` | The terminal's typeface. The default family ships inside the app, so it renders on every platform — including systems that install no fonts at all (box-drawing and block glyphs included). Settings' picker lists the installed monospace families; a name the renderer cannot resolve falls back through the platform natives (Menlo, Consolas, and their peers) to the bundled default, keeping your value in the file. |
 | `font_size` | points | `14` | The terminal's font size. |
 | `opacity` | 0-100 | `100` | Background opacity. Below `100` it needs a running compositor: on an X11 session with the compositor off, there is nothing behind the window to show through (experimental [window mode](known-issues.md)). |
 | `color_scheme_dark` | scheme name | `GitHub Dark` | Scheme used while the system is in dark mode. |
@@ -206,7 +206,7 @@ and name stands.
 `panel_rail_enabled` stands above the list: with the rail off, the
 list changes nothing in the composition, though the two log lines
 are still said. Both keys are edited on the Side panel page of the
-[Settings window](settings.md#side-panel-page), and the gate also
+[Settings](settings.md#side-panel-page), and the gate also
 flips from the palette's `Toggle the side panel` row; a press in
 either lands at once. A hand edit to either key applies live, on the
 config echo's next view pass. No script writes either one: they are
@@ -237,7 +237,7 @@ left list's gaps, each said once when its set changes, saying `left
 rail sections configured but not standing: [...]` and `left rail
 sections standing but not listed: [...]`. `left_rail_enabled` stands
 above its list, as on the right. Both keys are edited on the Side panel
-page of the [Settings window](settings.md#side-panel-page), and the
+page of the [Settings](settings.md#side-panel-page), and the
 gate also flips from the palette's `Toggle the left side panel` row; a
 press in either lands at once. No script writes either one.
 
@@ -271,9 +271,8 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | Key | Default | What it does |
 |---|---|---|
 | `hide_on_focus_loss` | `true` | Hide the terminal when it loses keyboard focus. The opposite of Yakuake, Guake, and Ghostty's quick terminal - for a hotkey-driven drop-down, focus is the whole interaction model. Write `false` to keep the overlay open; it then shares keyboard focus like a normal window - click away to type elsewhere, click the terminal to take focus back - instead of holding an exclusive grab. Applies live: a shown drop-down's keyboard grab downgrades (or returns to the configured mode) in place; a hidden one resolves on its next show. A stay-open surface also follows the images panel's launches out on its own (Open / Open folder hand it a hide), so a launched viewer is never left sitting behind the mapped drop-down. Applies in window mode too: the window hides when it loses keyboard focus. On an X11 session under a window manager set to focus-follows-mouse, that means the window hides as soon as the pointer leaves it (experimental [window mode](known-issues.md)). |
-| `settings_coexist` | `false` | Run the [Settings window](settings.md) and the drop-down as independent windows instead of the exclusive pair ([settings](settings.md)). The default `false` keeps the shipped pairing: opening Settings hides the drop-down, summoning the drop-down closes Settings, and closing Settings brings the drop-down back. `true` severs all three: Settings opens over whatever the drop-down is doing, a summon leaves Settings standing, and closing Settings returns nothing (the drop-down never left - the return fires only when the open itself hid it, so a flip mid-open is honored correctly). To watch an edit live - drag the opacity slider with the drop-down on screen - pair this with `hide_on_focus_loss: false`; with the focus-loss hide on (the default), focusing the Settings window still retracts the shown drop-down, that rule being its own key. Applies at the next trigger: the next Settings open, drop-down show, or close. |
 | `session_persistence_enabled` | `true` | Save the session on change and restore it on launch ([sessions](sessions.md)). `false` stops saves and skips restore; the saved file is never deleted, so re-enabling resumes over it. |
-| `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)): on layer-shell desktops the app draws it, and `true` opts into the animation there. On GNOME (window mode, experimental) the slide is not supported - the walk found no animation - so the switch is disabled in the Settings window and the terminal appears and leaves at once whatever the file says ([known issues](known-issues.md)). |
+| `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)): on layer-shell desktops the app draws it, and `true` opts into the animation there. On GNOME (window mode, experimental) the slide is not supported - the walk found no animation - so the switch is disabled in Settings and the terminal appears and leaves at once whatever the file says ([known issues](known-issues.md)). |
 | `bell_notification_enabled` | `true` | Post a desktop notification when a bell rings while the terminal is hidden ([bell](bell.md)). |
 | `command_finish_notification_enabled` | `true` | Post a desktop notification when a command finishes while the terminal is hidden, carrying its duration and its name when one was sampled ([bell](bell.md)). One notification per tab per hide period; `false` silences them. |
 | `command_finish_notification_after_secs` | `5` | Minimum command duration, in seconds, that posts the finished-command notification. A hidden `ls` never pings; a finish exactly at the threshold counts. |
@@ -283,6 +282,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | `gnome_extension_asked` | `false` | The setup wizard's GNOME extension page, settled ([settings](settings.md)): on GNOME, and any session without layer-shell, the page is offered when the Shell reports the extension installed and switched off. **Turn on** and **Skip** both set this key, so the page is asked once and never again at a cold start. To change your mind, use GNOME's Extensions app, run `gnome-extensions enable dropterm@l1br3-io.github.io`, or open the page again with **Run setup again** (Settings, the Advanced page) (experimental). |
 | `onboarding_autocomplete_settled` | `false` | The setup wizard's suggestions page, settled ([settings](settings.md)): `true` means the page was answered, by **Turn on suggestions** or by **Skip**, and a cold start never offers it again. The mode itself is `input_mode`, whose default stays `native`; this key owns only the question. |
 | `new_tab_after_current` | `true` | New tabs land directly after the active tab. `false` appends at the end of the list (Guake's ordering); `duplicate-tab` always lands after the active tab. |
+| `hide_button_enabled` | `true` | A toggle on the tab strip that puts the terminal away, the `Ctrl+Shift+Q` action. Its arrow follows `edge`. It lays with the `+` and the gear, from the second tab on. Applies live. |
 | `scrollback_lines` | `10000` | Scrollback capacity per terminal - a hard ring cap. Applies to the next spawn - capacity is fixed when a terminal is created. Worst-case resident cost at the default and 200 columns: ~53 MB (50.5 MiB) per saturated tab - one 24-byte cell per column per line, history plus visible rows plus the engine's ≤1 000-row reallocation headroom - so ten saturated tabs sit near 0.5 GB; the cost scales linearly with this value. |
 
 The toggles apply at their next natural trigger - the session toggle at the next save/restore cycle, the slide toggle at the next transition, the bell toggle at the next bell, placement at the next new tab.
@@ -339,7 +339,7 @@ With an autohide panel, the hidden panel still reserves its handle strip, so a r
 
 ## Profiles
 
-Profiles are named presets of what a tab runs, managed on the [Settings window](settings.md)'s Profiles page - or hand-edited in `profiles.ron`, in this shape:
+Profiles are named presets of what a tab runs, managed on [Settings](settings.md)' Profiles page - or hand-edited in `profiles.ron`, in this shape:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/profiles.ron
@@ -382,7 +382,7 @@ The appearance fields resolve per field, never per profile: a set field wins, an
 
 ## Keybindings
 
-Keybindings are customized in the Settings window's Keybindings page or by hand in `keybinds.ron`. `custom_key_binds` (default empty - all defaults) maps one action id to one binding; the full action-id table lives in [keybindings](keybindings.md):
+Keybindings are customized in Settings' Keybindings page or by hand in `keybinds.ron`. `custom_key_binds` (default empty - all defaults) maps one action id to one binding; the full action-id table lives in [keybindings](keybindings.md):
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/keybinds.ron

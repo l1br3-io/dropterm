@@ -35,7 +35,7 @@ A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its 
 
 ## The kill switch
 
-`shell_integration` (default `true`, the Terminal page of the [Settings window](settings.md)) skips the whole path when `false`: no scripts materialized, no argv or environment change, byte-identical spawns. The key is read once per spawn — a flip governs the shells spawned after it; a running shell keeps the integration it was spawned with until it exits.
+`shell_integration` (default `true`, the Terminal page of the [Settings](settings.md)) skips the whole path when `false`: no scripts materialized, no argv or environment change, byte-identical spawns. The key is read once per spawn — a flip governs the shells spawned after it; a running shell keeps the integration it was spawned with until it exits.
 
 The emitters are written from the public OSC 133/7 specifications; the design survey and the rejected alternative (the 2026-10-02 no-injection ruling this feature reverses) are [in the research log](research/warp-editor-behavior.md).
 

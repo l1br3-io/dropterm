@@ -167,7 +167,7 @@ field name in the store and in `ctx.settings`), `label`, `type`, and
 | `array` | `[]` | a JSON text area |
 | `object` | `{}` | a JSON text area |
 
-Rows render on the settings window's Plugins page, grouped by plugin,
+Rows render on Settings' Plugins page, grouped by plugin,
 with no interpreter alive. A save writes the store and pushes the
 values to the host; an invalid JSON edit or a wrong-typed value keeps
 the prior value and shows the row's inline error. An enum default
@@ -177,7 +177,7 @@ error - logged once, the row skipped.
 ### Profiles
 
 `profiles[]` declares shell profiles the plugin offers - nothing more.
-The host lists each one on the settings window's
+The host lists each one on Settings'
 [Plugins page](settings.md#plugins-page) with the command it would run,
 and nothing runs until you add it:
 
@@ -308,7 +308,7 @@ slugs from a closed vocabulary; today one slug stands:
 ```
 
 A permission is a declaration the user sees, not a boundary. The
-settings window's [Plugins page](settings.md#plugins-page) shows **Can
+Settings' [Plugins page](settings.md#plugins-page) shows **Can
 watch the clipboard** on the plugin's card, and a plugin that declares
 only a permission still gets a card. It gates nothing a script can do:
 the [trust model](#the-trust-model-stated-plainly) is the same with or
