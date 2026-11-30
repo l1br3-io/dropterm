@@ -17594,6 +17594,82 @@ deploy:line('deploy started')";
         );
     }
 
+    /// The tab bar's chord is the way back from a hide: `Ctrl+Shift+J`
+    /// fires the strip band's verb from the default key map, and that
+    /// verb hides and shows the band through the state file, never the
+    /// config (the chips band's own chord's shape).
+    #[gpui::test]
+    fn the_tab_bar_s_chord_hides_and_shows_the_strip_band_through_the_state_file(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (_dir, state) = band_state_scratch("strip-chord");
+        let plugin_dir = ScratchDir::new("strip-chord-plugins");
+        std::fs::create_dir_all(plugin_dir.0.join("plugins")).expect("the plugins dir");
+        let shell = shell_over_plugins_with_state(plugin_dir.0.join("plugins"), &state, cx);
+        keep_scratch(plugin_dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.tabs.spawn(false);
+                shell.tabs.spawn(false);
+            });
+        });
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+        let mut visual = draw_band_probe(&shell, None, cx);
+
+        // The chord's action, as the key map resolves the press.
+        let pressed = gpui::Keystroke {
+            key: "j".to_owned(),
+            key_char: None,
+            modifiers: gpui::Modifiers {
+                control: true,
+                shift: true,
+                ..gpui::Modifiers::default()
+            },
+        };
+        let chord = crate::terminal::input::matched_action(
+            &crate::terminal::input::default_key_binds(),
+            &pressed,
+        )
+        .expect("the chord fires an action");
+        assert_eq!(
+            chord,
+            crate::terminal::input::TermAction::ToggleBand(SHELL_BAND_ID.to_owned()),
+            "the strip band's own verb"
+        );
+
+        verb(&mut visual, &shell, &chord);
+        pump_panels(&shell, cx);
+        assert_eq!(
+            laid_band(&shell, cx, SHELL_BAND_ID),
+            None,
+            "hidden by the chord"
+        );
+        assert_eq!(
+            written_strip(&state).map(|entry| entry.hidden),
+            Some(true),
+            "the hide is written"
+        );
+
+        verb(&mut visual, &shell, &chord);
+        pump_panels(&shell, cx);
+        assert_eq!(
+            laid_band(&shell, cx, SHELL_BAND_ID),
+            Some((crate::panels::BandEdge::Bottom, 32)),
+            "shown again by the same chord, where it was left"
+        );
+        assert_eq!(
+            written_strip(&state).map(|entry| entry.hidden),
+            Some(false),
+            "the show is written"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.clone()),
+            config,
+            "never the config"
+        );
+    }
+
     /// No content lays under the handle (panel-bands decision 25): a
     /// band's chips and the strip's tab rows stay clear of the lane
     /// the frame keeps at the pane-facing edge, on both band edges. A
@@ -17978,10 +18054,11 @@ deploy:line('deploy started')";
     /// The catalog lists one `Bands` row per band, in declaration
     /// order, the strip band's first since it is a band too
     /// (panel-bands PB12): the chips band's is the registry's
-    /// `toggle_status_bar` row under its chord, the others are
-    /// `toggle_band_<id>` and unbound until bound. No id stands twice
-    /// in the catalog, and a hidden band keeps its row, since it
-    /// needs it to come back.
+    /// `toggle_status_bar` row and the strip's the registry's
+    /// `toggle_tab_strip` row, each under its default chord, and the
+    /// others are `toggle_band_<id>` and unbound until bound. No id
+    /// stands twice in the catalog, and a hidden band keeps its row,
+    /// since it needs it to come back.
     #[expect(
         clippy::too_many_lines,
         reason = "the catalog's one walk: ids, chords, labels, verbs, a bound chord, the script rows' order, and a hidden band's row"
@@ -17994,7 +18071,7 @@ deploy:line('deploy started')";
         assert_eq!(
             band_row_ids(&unbound),
             [
-                "toggle_band_tab-strip",
+                "toggle_tab_strip",
                 "toggle_status_bar",
                 "toggle_band_build",
                 "toggle_band_logs",
@@ -18003,10 +18080,15 @@ deploy:line('deploy started')";
         );
         assert_eq!(
             band_row_chords(&unbound),
-            [None, Some("Ctrl + Shift + B".to_owned()), None, None],
-            "the chips band's chord, and no other"
+            [
+                Some("Ctrl + Shift + J".to_owned()),
+                Some("Ctrl + Shift + B".to_owned()),
+                None,
+                None
+            ],
+            "the strip's and the chips band's chords, and no other"
         );
-        assert_eq!(band_row(&unbound, 0).label, "Toggle the tab-strip band");
+        assert_eq!(band_row(&unbound, 0).label, "Toggle the tab bar");
         assert_eq!(band_row(&unbound, 1).label, "Toggle the chips band");
         assert_eq!(
             band_row(&unbound, 0).verb,
@@ -18052,12 +18134,12 @@ deploy:line('deploy started')";
         assert_eq!(
             band_row_chords(&catalog(&shell, cx)),
             [
-                None,
+                Some("Ctrl + Shift + J".to_owned()),
                 Some("Alt + J".to_owned()),
                 Some("Alt + G".to_owned()),
                 None
             ],
-            "a customized binding survives on the kept id, and a band's own id is keybindable"
+            "a customized binding survives on the kept ids, and a band's own id is keybindable"
         );
 
         // The script commands follow the bands: each row searchable

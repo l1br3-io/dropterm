@@ -114,7 +114,7 @@ Scheme names come from the built-in registry - the same names the drawer's picke
 
 ## Bands
 
-The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, a band's right-click menu moves or hides it, and its handle resizes it.
+The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it), a band's right-click menu moves or hides it, and its handle resizes it.
 
 What you do to a band is state, not config, and it lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (`$XDG_STATE_HOME` is honored when set to an absolute path). DropTerm reads the file once, at startup, and rewrites it whole after a change; it does not watch it.
 

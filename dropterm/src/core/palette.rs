@@ -15,7 +15,7 @@
 //! `SPEC-command-palette.md`.
 
 use crate::core::keybinds::{Binding, BindingRow, band_toggle_id, binding_rows, effective_binding};
-use crate::core::plugins_manifest::CHIPS_BAND_ID;
+use crate::core::plugins_manifest::{CHIPS_BAND_ID, SHELL_BAND_ID};
 use crate::core::profile::Profile;
 use crate::core::settings::{SettingsPage, page_title};
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
@@ -162,8 +162,8 @@ pub fn compose(
     // 1. The keybind registry, in its own display order, each row's
     //    chord the effective one (a custom override wins wholesale).
     //    A row an `extra` row names by id stands where the extra puts
-    //    it: the bands' chips row is the `toggle_status_bar` row,
-    //    under `Bands`.
+    //    it: the bands' chips and tab strip rows are the registry's
+    //    `toggle_status_bar` and `toggle_tab_strip` rows, under `Bands`.
     for registry_row in binding_rows() {
         if extra.iter().any(|command| command.id == registry_row.id) {
             continue;
@@ -285,23 +285,24 @@ pub fn panel_rows<'a>(
 }
 
 /// The registry row a band's palette row is, when it is one: the
-/// chips band's is the `toggle_status_bar` row (panel-bands ruling 32).
+/// shell's own two bands sit on registry rows (panel-bands ruling 32,
+/// and the tab strip's own way back from a hide), the chips band's
+/// `toggle_status_bar` and the tab strip's `toggle_tab_strip`.
 fn registry_seat(band: &str) -> Option<&'static BindingRow> {
-    (band == CHIPS_BAND_ID)
-        .then(|| {
-            binding_rows()
-                .iter()
-                .find(|row| row.id == "toggle_status_bar")
-        })
-        .flatten()
+    let id = match band {
+        CHIPS_BAND_ID => "toggle_status_bar",
+        SHELL_BAND_ID => "toggle_tab_strip",
+        _ => return None,
+    };
+    binding_rows().iter().find(|row| row.id == id)
 }
 
 /// The bands' palette rows (panel-bands ruling 15): one per band, in
 /// the order given, shown or hidden alike, since a hidden band needs
-/// its row to come back. The chips band's row is the registry's
-/// `toggle_status_bar` row, its id, its label, and its effective
-/// chord, so a binding the user customized survives. Every other
-/// band's row is `toggle_band_<id>`, unbound until the user binds it.
+/// its row to come back. The chips band's and the tab strip's rows are
+/// the registry's, with its id, its label, and its effective chord, so
+/// a binding the user customized survives. Every other band's row is
+/// `toggle_band_<id>`, unbound until the user binds it.
 pub fn band_rows<B: AsRef<str>>(
     bands: impl IntoIterator<Item = B>,
     custom_binds: &std::collections::BTreeMap<String, Binding>,
@@ -696,6 +697,37 @@ mod tests {
             band_rows([CHIPS_BAND_ID], &custom)[0].chord.as_deref(),
             Some("Alt + J"),
             "a customized binding on the kept id shows on the row"
+        );
+    }
+
+    /// The tab strip's row is the registry's `toggle_tab_strip` row,
+    /// the chips band's shape: the registry's id and label, the
+    /// effective chord (its default shows, a rebind survives), and the
+    /// verb carrying the strip band's own id.
+    #[test]
+    fn the_tab_strip_s_row_is_the_registry_s_toggle_under_its_effective_chord() {
+        let rows = band_rows([SHELL_BAND_ID], &no_binds());
+        assert_eq!(
+            rows,
+            vec![Command {
+                id: "toggle_tab_strip".to_owned(),
+                label: "Toggle the tab bar".to_owned(),
+                section: Section::Bands,
+                chord: Some("Ctrl + Shift + J".to_owned()),
+                verb: Verb::ToggleBand("tab-strip".to_owned()),
+            }]
+        );
+        let custom = std::collections::BTreeMap::from([(
+            "toggle_tab_strip".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Alt],
+                key: "B".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            band_rows([SHELL_BAND_ID], &custom)[0].chord.as_deref(),
+            Some("Alt + B"),
+            "a customized binding on the registry id shows on the row"
         );
     }
 
