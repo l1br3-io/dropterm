@@ -1,27 +1,34 @@
-# Settings window
+# Settings
 
-Every DropTerm setting is editable in the Settings window, and every edit applies the moment you commit it - there is no Apply button. The one exception is the Profiles page's edit form, a transactional draft with its own Save and Cancel.
+Every DropTerm setting is editable in Settings, and every edit applies the moment you commit it - there is no Apply button. The one exception is the Profiles page's edit form, a transactional draft with its own Save and Cancel.
 
-While the window is open the drop-down terminal hides - the two are an exclusive pair - so the terminal is not visible while a setting is changed. Edits still apply to the running tabs immediately; the result is seen on return. Closing the window (any route below) brings the drop-down back. The pair has an opt-out: [`settings_coexist`](configuration.md) severs it, so the window and the drop-down stand together - open Settings without hiding the drop-down, summon the drop-down without closing the window, and close the window without the drop-down returning. To watch an edit live (the opacity slider with the terminal on screen), pair it with `hide_on_focus_loss: false`, since focusing the window otherwise retracts the drop-down on its own rule.
+Settings is a popup drawn inside the drop-down. It covers the terminal - the tab strip, the pane, the bands - and the terminal keeps its size, so nothing moves when it opens and nothing is hidden to make room for it. Edits apply to the running tabs at once, and the result is seen when Settings closes.
+
+The hotkey (`Ctrl+Shift+Q`) and the tray toggle hide or show the whole terminal, whatever is on it. A popup returns as it was left: on its page, with its query and an unsaved profile draft intact. A popup follows the terminal's [`hide_on_focus_loss`](configuration.md#behavior-toggles) switch and has no rule of its own. With the switch off, Settings stays over the terminal when another window is clicked, until it is closed or the terminal is hidden. With the switch on, clicking away hides the terminal with Settings on it, and the next show returns it as left.
 
 ## Opening Settings
 
-Four ways in:
+Five ways in:
 
 - press `Ctrl+Shift+I` while the terminal has keyboard focus,
 - pick "Settings…" in the terminal's context menu,
 - click the gear button at the right end of the tab strip,
-- pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)).
+- pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)),
+- pick "Settings…" in a band's right-click menu.
 
-Every trigger opens exactly one window at the requested page (Appearance when none is named) and hides the drop-down in both `hide_on_focus_loss` modes - unless `settings_coexist` is on, which skips the hide. A trigger while the window is open switches the page and asks for focus instead of opening a second window. Summoning the terminal while the window is open - the summon key, the tray toggle, any forwarded verb - closes the window first and queues no return: the show that closed it is the show. With `settings_coexist` on the summon closes nothing: both windows stand together.
+Every trigger opens Settings on the requested page (Appearance when none is named). A trigger while it is open switches the page. The terminal stays exactly where it is: nothing is hidden for Settings, and nothing is brought back when it closes.
+
+## The header and the layout
+
+A header runs across the top of the popup: the title "Settings" at its left and a close button at its right end, with the page column and the content under it. The terminal never changes size for Settings. When the terminal is shorter than the content, the content scrolls and the header stays where it is. Below 640 px of width the page column is gone, and the header carries the search box and a dropdown naming the open page. The dropdown lists every page, or under a query only the pages with a match, and the content pane fills the rest.
 
 ## The sidebar
 
-The window's left column lists eleven pages under three headers, the open page marked:
+The page column on the left lists eleven pages under three headers, the open page marked:
 
 | Header | Pages |
 |---|---|
-| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (the hide button, new-tab placement and directory, close confirmation, session persistence), Side panel (each side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, keep Settings open with the terminal, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
+| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (the hide button, new-tab placement and directory, close confirmation, session persistence), Side panel (each side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, slide animation - disabled in window mode, pinned off), Terminal (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on, `layer`, `keyboard_mode`) and the **Run setup again** button. |
 | **Profiles & keys** | Profiles (the profile manager - its own section below), Keybindings (the shortcut editor - its own section below). |
 | **Plugins** | Plugins (the plugin manager - its own section below). |
 
@@ -31,17 +38,17 @@ Clicking a page swaps the content pane and writes nothing - navigation, never a 
 
 ## Search
 
-The box at the top of the sidebar (the magnifier) narrows the window as you type. A row matches when every whitespace-separated word of the query appears in its title, its description, or a keyword - every row's config key name is a keyword, so `font_size` and "font size" both find the font-size row - ignoring case. The sidebar keeps only the pages with a match, under their surviving headers, and the content pane keeps only the matching rows, which stay fully editable: a toggle in a filtered row writes through the same path as any other. No match anywhere shows a "No matching settings" state naming the query. Clearing the query restores every page and lands on the page you picked while searching, or on the page that was open before you typed. The query is display-only: searching itself never writes, and its state drops with the window.
+The search box (the magnifier) sits at the top of the page column, or in the header when the terminal is narrow. It narrows the pages and their rows as you type. A row matches when every whitespace-separated word of the query appears in its title, its description, or a keyword - every row's config key name is a keyword, so `font_size` and "font size" both find the font-size row - ignoring case. The sidebar keeps only the pages with a match, under their surviving headers, and the content pane keeps only the matching rows, which stay fully editable: a toggle in a filtered row writes through the same path as any other. No match anywhere shows a "No matching settings" state naming the query. Clearing the query restores every page and lands on the page you picked while searching, or on the page that was open before you typed. The query is display-only: searching itself never writes, and its state drops when Settings closes.
 
 Two pages answer differently. The Profiles page matches as a whole, by keyword (profile, shell, command, environment), and always shows whole. The Keybindings page answers the query with its own rows - the same filter its own box uses - and hides its own box for the duration, so two search boxes never compete; the box returns when the query clears, with its own text intact.
 
-Escape takes the query as a layer of its own: with a non-empty query it clears and the window stands; with an empty one it goes on to the next layer (below).
+Escape takes the query as a layer of its own: with a non-empty query it clears and Settings stands; with an empty one it goes on to the next layer (below).
 
 The command palette's `Settings: …` rows are a separate surface and do not answer the search's keywords.
 
 ## Keybindings page
 
-At the top, above the in-app groups, the **Global** group holds the summon key's row - "Toggle the overlay" - with the chords that currently summon DropTerm read-only (`None` while unbound), the setup walk for your desktop beneath, on COSMIC an "Open keyboard settings" button that opens the page the walk describes, and a "Set up the summon key…" button that opens the wizard's summon page alone (below) over the standing Settings window. While DropTerm set a key itself, the row also carries **Remove the key DropTerm set**: it deletes exactly the entry DropTerm wrote and touches nothing you bound by hand. The global key is a different animal from every row below it: it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more, it never captures. (Linux only: on macOS the summon is DropTerm's own in-app key with its **Summon hotkey** field in the Drop-down card - see [keybindings](keybindings.md#the-summon-key).)
+At the top, above the in-app groups, the **Global** group holds the summon key's row - "Toggle the overlay" - with the chords that currently summon DropTerm read-only (`None` while unbound), the setup walk for your desktop beneath, on COSMIC an "Open keyboard settings" button that opens the page the walk describes, and a "Set up the summon key…" button that opens the wizard's summon page alone (below), a window over Settings. While DropTerm set a key itself, the row also carries **Remove the key DropTerm set**: it deletes exactly the entry DropTerm wrote and touches nothing you bound by hand. The global key is a different animal from every row below it: it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more, it never captures. (Linux only: on macOS the summon is DropTerm's own in-app key with its **Summon hotkey** field in the Drop-down card - see [keybindings](keybindings.md#the-summon-key).)
 
 On first run, with a setup question still owed, the **setup wizard** opens: one window ("Set up - DropTerm") that asks each question once, a page at a time, a step indicator above and Back and a forward button below. Each page is asked once: its own button or the footer's **Skip** settles it for good (persisted as [`onboarding_dismissed`](configuration.md) for the summon page, [`gnome_extension_asked`](configuration.md) for the extension page), and a settled page never returns by itself. On GNOME the wizard carries a second page, the GNOME Shell extension (experimental): it appears only when the desktop reports the extension installed and switched off, and **Turn on** or **Skip** settles it. A third page turns on suggestions as you type ([rich input](rich-input.md)); it is not offered while that mode is already on. Closing the window answers nothing, and the next cold start offers the same page again. The page has two paths. **Set up manually** shows the walk and - on COSMIC - an "Open keyboard settings" button plus **Check again**, which re-reads the shortcut store: a found chord replaces the page's content with one line, "DropTerm is summoned with <chord>.", and the Global row's display updates to show it; nothing found leaves the page standing with a "No summon key was found yet." line. **I've set the key** (every desktop) takes your word that the key is bound, settles the page, and moves on; DropTerm reads nothing. **Configure for me** is the writer's own seat: on COSMIC it appears wherever the shortcut store can carry a write - a store already holding entries, or a fresh session with none yet - and stays away on other desktops and wherever the store cannot be read, never as a dead control. **Use F12** assigns Yakuake's default in one press; **Choose another key…** arms a capture, and the next chord takes the same path - a bare modifier press keeps the capture armed, Escape cancels. A chord another entry already holds is refused with that entry's name and nothing is written; the system defaults' own chords are refused the same way; a chord you `Disable`d in COSMIC Settings is taken over. A commit writes exactly one entry into COSMIC's custom shortcuts - it appears in COSMIC Settings → Keyboard → Custom Shortcuts listed as "DropTerm" and running your installed `dropterm` - refreshes the Global row's display, and lands on that same line with the chord. Nothing writes except on one of the seat's button presses.
 
@@ -51,7 +58,7 @@ The Advanced page ends with a **Setup** card whose row, **First-run setup**, car
 
 The editor is a search box on top, then every bindable action grouped (Clipboard, Tabs, Zoom, Other). Each row shows its effective binding: the custom chord if one is set, otherwise every default chord joined (`Ctrl + + / Ctrl + = / Ctrl + Shift + + / Ctrl + Shift + =` for zoom-in), or `None` for actions that ship unbound. The full default table lives in [keybindings](keybindings.md).
 
-Rebinding is two presses: press the row's binding to arm the capture, then press the chord. While armed, the capture owns every key press inside the window - nothing reaches the terminal. Escape or the hint's Cancel ends it without changes; capturing a chord another action already holds shows an inline error naming the holder and writes nothing.
+Rebinding is two presses: press the row's binding to arm the capture, then press the chord. While armed, the capture owns every key press inside Settings - nothing reaches the terminal. Escape or the hint's Cancel ends it without changes; capturing a chord another action already holds shows an inline error naming the holder and writes nothing.
 
 Rules worth knowing:
 
@@ -72,7 +79,7 @@ The page holds the profile list, the edit form, and the default-profile picker. 
 
 ### The edit form
 
-The form is the window's one buffered island: nothing writes until Save - the footer's button or an Enter in any input. Its fields:
+The form is the one buffered island in Settings: nothing writes until Save - the footer's button or an Enter in any input. Its fields:
 
 | Field | Rules |
 |---|---|
@@ -86,7 +93,7 @@ Save validates the whole draft at once and writes exactly once when every field 
 
 The scheme recolors the profile's running tabs live; command, cwd, font size, scrollback, and env apply to the profile's next spawn - a running tab is never re-launched. Add and Clone open the same form, Clone seeding a copy under a unique `name (copy)` name.
 
-A draft is page-local: leaving the page - or closing the window - clears it and any armed delete, so a reopened Profiles page starts from the config. Cancel and Escape both drop the draft with no write; the window stays open beneath Escape.
+A draft is page-local: leaving the page - or closing Settings - clears it and any armed delete, so a reopened Profiles page starts from the config. Cancel and Escape both drop the draft with no write; Settings stays open beneath Escape.
 
 ## Plugins page
 
@@ -138,25 +145,27 @@ Under it, **Sections** lists the rail's sections in the order the rail shows the
 
 A listed id nothing stands behind - a plugin not installed, or a lazy one not loaded yet - is a ticked row marked *not loaded*; untick it to drop the entry from the list. With no section standing, the page says so and lists nothing.
 
-The list is written whole, as [`panel_rail_sections`](configuration.md#panel-rail). Nothing is written before the first press, and that press writes every standing section with its one change. A press lands on the running config at once, so two quick presses cannot leave the page behind the file; the rail itself is seen on return, since the drop-down is hidden while the window is open. The same switch is a palette row, **Toggle the side panel**, which ships without a chord and can be bound on the [Keybindings page](#keybindings-page) or in `keybindings.ron` under `toggle_panel_rail`. Both keys are yours alone: no script writes either one.
+The list is written whole, as [`panel_rail_sections`](configuration.md#panel-rail). Nothing is written before the first press, and that press writes every standing section with its one change. A press lands on the running config at once, so two quick presses cannot leave the page behind the file; the rail itself is seen when Settings closes, since it sits under the popup while that is open. The same switch is a palette row, **Toggle the side panel**, which ships without a chord and can be bound on the [Keybindings page](#keybindings-page) or in `keybindings.ron` under `toggle_panel_rail`. Both keys are yours alone: no script writes either one.
 
 Below the right's, the page carries the left side panel's own pair, the same two cards one rail over. **Show the left side panel** stands or removes the rail at the drawer's left edge, where a plugin's view is seated by its author's `container = 'left-rail'` ([panel views](plugins.md#panel-views)). Under it, its **Sections** list holds that rail's views alone, since no output channel stands on the left, with the same one rule, the same *hidden* and *not loaded* marks, and **Up** and **Down** as the right's. The list is written whole, as [`left_rail_sections`](configuration.md#the-left-rail), and a press lands on the running config at once, like a press on the right's. The same switch is a palette row, **Toggle the left side panel**, shipped without a chord and bindable on the [Keybindings page](#keybindings-page) or in `keybindings.ron` under `toggle_left_rail`. Both rails may stand at once, the column between them; both keys are yours alone, as the right's are.
 
-## While the window is open
+## While Settings is open
 
-The drop-down is hidden, so the terminal takes no input; the window's own inputs type normally. Escape peels one layer at a time: an open picker popover (scheme or font) closes first, then an open profile draft cancels, then a non-empty sidebar search clears (the window standing, [search](#search)), and only with neither a draft nor a query does Escape close the window and bring the drop-down back. The title bar's ✕ closes it too, as does the summon chord (`Ctrl+Shift+I`) pressed inside the window. A user close - ✕, Escape, the chord - drops the window's drafts and per-open page state (the reopen-fresh rule, the search state with them) and returns the terminal.
+The terminal takes no input while Settings covers it: typing goes to the popup's own inputs and nowhere else, and nothing a mouse does over the popup reaches the terminal, the bands, or their menus beneath it. Escape peels one layer at a time: an open picker popover (scheme or font) closes first, then an open profile draft cancels, then a non-empty sidebar search clears (Settings standing, [search](#search)), and only with neither a draft nor a query does Escape close Settings. The header's close button closes it too, as does the chord (`Ctrl+Shift+I`) pressed inside it. A close - the button, Escape, the chord - drops the drafts and per-open page state (the reopen-fresh rule, the search state with them) and returns the keyboard to the terminal, so typing lands at the prompt with no click.
+
+While Settings shows, the command palette, the images panel, and a band's menu do not open, and opening Settings closes the palette. A tab's close confirmation still draws above Settings, as it draws above every overlay.
 
 ## When each edit takes effect
 
-Each control states next to it when its edit applies. With the terminal hidden while the window is open, "live" means it applies to the running tabs at once - the effect is seen on return:
+Each control states next to it when its edit applies. With Settings covering the terminal, "live" means it applies to the running tabs at once - the effect is seen when Settings closes:
 
 | Field | Applies |
 |---|---|
-| `height_percent`, `width_percent`, `h_align`, `edge` | live - reshapes the surface in place, seen on return (deferred mid-drag and mid-slide) |
-| `panel_rail_enabled` | live - the rail stands or leaves on the next frame; a press in the window or the palette lands at once |
-| `panel_rail_sections` | live - the rail lays its sections in the new order on the next frame; a press in the window lands at once |
-| `left_rail_enabled` | live - the left rail stands or leaves on the next frame; a press in the window or the palette lands at once |
-| `left_rail_sections` | live - the left rail lays its views in the new order on the next frame; a press in the window lands at once |
+| `height_percent`, `width_percent`, `h_align`, `edge` | live - reshapes the surface in place, seen when Settings closes (deferred mid-drag and mid-slide) |
+| `panel_rail_enabled` | live - the rail stands or leaves on the next frame; a press in Settings or the palette lands at once |
+| `panel_rail_sections` | live - the rail lays its sections in the new order on the next frame; a press in Settings lands at once |
+| `left_rail_enabled` | live - the left rail stands or leaves on the next frame; a press in Settings or the palette lands at once |
+| `left_rail_sections` | live - the left rail lays its views in the new order on the next frame; a press in Settings lands at once |
 | `hide_button_enabled` | live - the hide button leaves or returns on the tab strip's next frame |
 | `font_name`, `font_size`, `opacity`, `color_scheme_dark`, `color_scheme_light`, `theme_preference` | live, applied to the running tabs at once. `font_size` and the scheme pair apply to every tab whose profile does not override that field |
 | `respect_panel` | live - a shown drop-down re-places itself in place (one recreate with the shape standing, the anchor-edit path); a hidden one picks the value up at its next show. In window mode the switch is disabled and pinned on: the setting has no effect there ([known issues](known-issues.md)) |
