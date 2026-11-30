@@ -28,6 +28,16 @@ Every exposed control appears exactly once across the ten pages - none lost, non
 
 Clicking a page swaps the content pane and writes nothing - navigation, never a write path. An in-flight draft elsewhere survives the turn (start typing in a field, flip pages, flip back - the text is still there); the one exception is leaving Profiles, which clears its draft and any armed delete, so a reopened Profiles page starts from the config.
 
+## Search
+
+The box at the top of the sidebar (the magnifier) narrows the window as you type. A row matches when every whitespace-separated word of the query appears in its title, its description, or a keyword - every row's config key name is a keyword, so `font_size` and "font size" both find the font-size row - ignoring case. The sidebar keeps only the pages with a match, under their surviving headers, and the content pane keeps only the matching rows, which stay fully editable: a toggle in a filtered row writes through the same path as any other. No match anywhere shows a "No matching settings" state naming the query. Clearing the query restores every page and lands on the page you picked while searching, or on the page that was open before you typed. The query is display-only: searching itself never writes, and its state drops with the window.
+
+Two pages answer differently. The Profiles page matches as a whole, by keyword (profile, shell, command, environment), and always shows whole. The Keybindings page answers the query with its own rows - the same filter its own box uses - and hides its own box for the duration, so two search boxes never compete; the box returns when the query clears, with its own text intact.
+
+Escape takes the query as a layer of its own: with a non-empty query it clears and the window stands; with an empty one it goes on to the next layer (below).
+
+The command palette's `Settings: …` rows are a separate surface and do not answer the search's keywords.
+
 ## Keybindings page
 
 At the top, above the in-app groups, the **Global** group holds the summon key's row - "Toggle the overlay" - with the chords that currently summon DropTerm read-only (`None` while unbound), the setup walk for your desktop beneath, on COSMIC an "Open keyboard settings" button that opens the page the walk describes, and a "Set up the summon key…" button that opens the wizard's summon page alone (below) over the standing Settings window. While DropTerm set a key itself, the row also carries **Remove the key DropTerm set**: it deletes exactly the entry DropTerm wrote and touches nothing you bound by hand. The global key is a different animal from every row below it: it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more, it never captures.
@@ -79,7 +89,7 @@ A draft is page-local: leaving the page - or closing the window - clears it and 
 
 ## While the window is open
 
-The drop-down is hidden, so the terminal takes no input; the window's own inputs type normally. Escape peels one layer at a time: an open picker popover (scheme or font) closes first, then an open profile draft cancels, and only with neither does Escape close the window and bring the drop-down back. The title bar's ✕ closes it too, as does the summon chord (`Ctrl+Shift+I`) pressed inside the window. A user close - ✕, Escape, the chord - drops the window's drafts and per-open page state (the reopen-fresh rule) and returns the terminal.
+The drop-down is hidden, so the terminal takes no input; the window's own inputs type normally. Escape peels one layer at a time: an open picker popover (scheme or font) closes first, then an open profile draft cancels, then a non-empty sidebar search clears (the window standing, [search](#search)), and only with neither a draft nor a query does Escape close the window and bring the drop-down back. The title bar's ✕ closes it too, as does the summon chord (`Ctrl+Shift+I`) pressed inside the window. A user close - ✕, Escape, the chord - drops the window's drafts and per-open page state (the reopen-fresh rule, the search state with them) and returns the terminal.
 
 ## When each edit takes effect
 
