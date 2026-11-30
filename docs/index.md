@@ -34,7 +34,7 @@ the panel and dock unless you tell it not to ([theming](theming.md)).
 
 ## In depth
 
-- [Settings window](settings.md) — the eleven pages, and when each edit applies
+- [Settings](settings.md) — the eleven pages, and when each edit applies
 - [Bands and chips](bands.md) — the chips band and any band a plugin declares: chips, what a click does, the tabs' verbs and decorations
 - [Session persistence](sessions.md) — what is saved, and how restore behaves
 - [Theming](theming.md) — the theme pin, the 12 built-in schemes, your own scheme files
