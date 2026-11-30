@@ -57,4 +57,4 @@ DropTerm reads your line off the screen, which sets these limits:
 
 ## The settings
 
-The Settings window's Auto complete page carries every key (see [Configuration](configuration.md#auto-complete) for the full table): the mode, the ghost and menu toggles, the auto-popup, and the menu's chrome - row descriptions, type badges, row icons, the argument hint line, each its own key, all default on, with `compact_rows` as the density switch.
+Settings' Auto complete page carries every key (see [Configuration](configuration.md#auto-complete) for the full table): the mode, the ghost and menu toggles, the auto-popup, and the menu's chrome - row descriptions, type badges, row icons, the argument hint line, each its own key, all default on, with `compact_rows` as the density switch.

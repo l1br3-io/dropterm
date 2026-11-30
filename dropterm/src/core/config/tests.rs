@@ -1808,6 +1808,26 @@ fn the_retired_pairing_keys_never_serialize() {
     );
 }
 
+/// No page that describes the build may name the pairing's key
+/// (settings-popup spec, R5): it is gone from the config, and a user
+/// doc naming it would offer a switch that is not there. `releases.md`
+/// and the research records are history and records, not descriptions,
+/// and stay out, as the input's gate keeps them out.
+#[test]
+fn no_user_doc_names_the_pairing_key() {
+    let key = split_key("settings_", "coexist");
+    let mut offenders = Vec::new();
+    for (page, text) in user_doc_pages() {
+        if text.to_lowercase().contains(&key) {
+            offenders.push(page);
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a user doc still names the pairing's key: {offenders:#?}"
+    );
+}
+
 /// None of the removed pairing's identifiers may reappear anywhere
 /// under this crate's source: a partial reintroduction (the key
 /// without its switch, say) fails here rather than half-working. The

@@ -341,7 +341,7 @@ With an autohide panel, the hidden panel still reserves its handle strip, so a r
 
 ## Profiles
 
-Profiles are named presets of what a tab runs, managed on [Settings](settings.md)'s Profiles page - or hand-edited in `profiles.ron`, in this shape:
+Profiles are named presets of what a tab runs, managed on [Settings](settings.md)' Profiles page - or hand-edited in `profiles.ron`, in this shape:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/profiles.ron
