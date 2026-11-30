@@ -14195,7 +14195,7 @@ mod tests {
     /// draft, and a profile draft standing. The scaffold boots hidden,
     /// so the walk is show, hide, show, and it ends at the state: the
     /// shown window's popup is the first two tasks' pins and the
-    /// owner's SP-w3.
+    /// owner's SPP-w3.
     #[gpui::test]
     fn a_hide_and_show_leaves_settings_open_on_its_page(cx: &mut gpui::TestAppContext) {
         let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
@@ -14271,7 +14271,7 @@ mod tests {
         // And once more: the show. Headless it stops at the measuring
         // window, whose root is the probe and not the shell, so the
         // popup's view and keyboard in the shown window are the first
-        // two tasks' pins and the owner's SP-w3.
+        // two tasks' pins and the owner's SPP-w3.
         std::thread::sleep(debounce);
         verbs
             .send(cli::Action::Toggle)
