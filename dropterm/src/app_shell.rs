@@ -4168,6 +4168,15 @@ impl Shell {
             );
             return;
         }
+        // One thing over the terminal (settings-popup spec): while a
+        // popup shows, the palette does not open.
+        if self.settings.open {
+            println!(
+                "dropterm: palette chord swallowed (Settings shows) at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            return;
+        }
         if self.palette.is_some() {
             self.close_palette(cx);
             return;
@@ -6621,6 +6630,15 @@ impl Shell {
     /// tab's ledger, its missing thumbnails decoding off the UI
     /// thread's clock — the reference panel's batch-open arm.
     fn open_images_panel(&mut self, cx: &mut Context<Self>) {
+        // One thing over the terminal (settings-popup spec): while a
+        // popup shows, the images panel does not open.
+        if self.settings.open {
+            println!(
+                "dropterm: images panel swallowed (Settings shows) at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            return;
+        }
         // No focus claim: the panel never holds the keyboard — the
         // pane keeps it under the veil (the paste-cover rule).
         self.images_panel.open(None);
@@ -9712,6 +9730,7 @@ fn close_confirm_layer(
     };
     let card = gpui::div()
         .id("close-confirm-card")
+        .debug_selector(|| "close-confirm-card".to_owned())
         .occlude()
         .w(gpui::px(320.))
         .rounded_md()
@@ -13695,6 +13714,218 @@ mod tests {
         let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
         let settings = settings_rig_over(&shell, cx, page);
         (shell, settings)
+    }
+
+    /// While Settings shows the palette chord does nothing (settings-
+    /// popup spec, one thing over the terminal): the verb is
+    /// swallowed, as it is under a close confirmation.
+    #[gpui::test]
+    fn the_palette_chord_does_nothing_while_settings_shows(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.toggle_palette(window, cx));
+        });
+        settings.update(|_, cx| {
+            assert!(
+                shell.read(cx).palette.is_none(),
+                "the palette opened over Settings"
+            );
+            assert!(shell.read(cx).settings.open, "and Settings stands");
+        });
+    }
+
+    /// Opening Settings closes the palette first: one thing over the
+    /// terminal at a time.
+    #[gpui::test]
+    fn opening_settings_closes_the_palette(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.close_settings(cx);
+                shell.toggle_palette(window, cx);
+            });
+        });
+        settings.update(|_, cx| {
+            assert!(
+                shell.read(cx).palette.is_some(),
+                "arranged: the palette stands over the terminal"
+            );
+        });
+        settings.update(|_, cx| {
+            Shell::open_settings(
+                &shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        settings.update(|_, cx| {
+            assert!(
+                shell.read(cx).palette.is_none(),
+                "opening Settings closed the palette"
+            );
+            assert!(shell.read(cx).settings.open, "and Settings stands");
+        });
+    }
+
+    /// While Settings shows the images panel does not open (one thing
+    /// over the terminal): its one door is swallowed like the palette's.
+    #[gpui::test]
+    fn the_images_panel_does_not_open_under_settings(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        settings.update(|_, cx| {
+            shell.update(cx, Shell::open_images_panel);
+        });
+        settings.update(|_, cx| {
+            assert!(
+                !shell.read(cx).images_panel.is_open(),
+                "the images panel opened under Settings"
+            );
+        });
+    }
+
+    /// The popup's root stops the mouse (one thing over the terminal,
+    /// the band menu's half): the menu hangs on the band's own right
+    /// press, with no shell door to guard, so what keeps it shut is
+    /// the popup covering the band and occluding it. Pinned on the
+    /// root's source, since no selector reads the Kit's menu, beside
+    /// the overlays that already occlude.
+    #[test]
+    fn the_popup_root_occludes_the_terminal_beneath_it() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+                .expect("the settings source beside the crate root");
+        let root = source
+            .split(".debug_selector(|| \"settings-popup-root\".to_owned())")
+            .nth(1)
+            .expect("the popup's root stands")
+            .split(
+                "\n        .child(self.header())
+",
+            )
+            .next()
+            .expect("the root's chain down to its first child");
+        assert!(
+            root.contains(".occlude()"),
+            "the popup's root must occlude the terminal beneath it:\n{root}"
+        );
+    }
+
+    /// A close confirmation stacks above Settings: with a close
+    /// pending, its card lays over the popup's bounds, and it holds
+    /// the keyboard, which the popup's claim leaves alone.
+    #[gpui::test]
+    fn a_close_confirmation_stacks_above_settings(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let tab = settings.update(|_, cx| shell.read(cx).tabs.records()[0].id);
+        settings.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.pending_close = Some(tab);
+                cx.notify();
+            });
+        });
+        paint_settings(&mut settings);
+        let popup = settings
+            .debug_bounds("settings-popup-root")
+            .expect("the popup's root laid");
+        let card = settings
+            .debug_bounds("close-confirm-card")
+            .expect("the close confirmation's card laid");
+        assert!(
+            popup.contains(&card.center()),
+            "the card lays over the popup: {card:?} in {popup:?}"
+        );
+        let modal = settings.update(|_, cx| shell.read(cx).modal_focus.clone());
+        assert!(
+            holds_the_keyboard(&mut settings, &modal),
+            "the card holds the keyboard, the popup's claim notwithstanding"
+        );
+    }
+
+    /// A hide and a show leave Settings as it was (settings-popup spec,
+    /// R4): the hotkey hides the whole terminal, popup and all, and
+    /// the next show returns it on its page with its draft standing,
+    /// The scaffold boots hidden, so the walk is show, hide, show, and
+    /// it ends at the state: the shown window's popup is the first two
+    /// tasks' pins and the owner's SP-w3.
+    #[gpui::test]
+    fn a_hide_and_show_leaves_settings_open_on_its_page(cx: &mut gpui::TestAppContext) {
+        let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        let debounce = dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+            + std::time::Duration::from_millis(10);
+        cx.update(|_, cx| {
+            Shell::open_settings(&shell, dropterm::core::settings::SettingsPage::Profiles, cx);
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+                cx.notify();
+            });
+        });
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the scaffold's surface stands hidden before the walk"
+            );
+        });
+        let unchanged = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let read = shell.read(cx);
+                assert!(read.settings.open, "Settings stays open");
+                assert_eq!(
+                    read.settings.page,
+                    dropterm::core::settings::SettingsPage::Profiles,
+                    "on its page"
+                );
+                assert!(
+                    read.settings.profile_draft.is_some(),
+                    "with its draft standing"
+                );
+            });
+        };
+        // The hotkey: the show, the terminal with Settings on it.
+        std::thread::sleep(debounce);
+        verbs.send(cli::Action::Toggle).expect("the show queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hotkey showed the terminal"
+            );
+        });
+        unchanged(cx);
+        // The hotkey again: the hide, the surface gone, Settings
+        // staying as it is.
+        std::thread::sleep(debounce);
+        verbs.send(cli::Action::Toggle).expect("the hide queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the hotkey hid the terminal"
+            );
+        });
+        unchanged(cx);
+        // And once more: the show. Headless it stops at the measuring
+        // window, whose root is the probe and not the shell, so the
+        // popup's view and keyboard in the shown window are the first
+        // two tasks' pins and the owner's SP-w3.
+        std::thread::sleep(debounce);
+        verbs
+            .send(cli::Action::Toggle)
+            .expect("the second show queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hotkey showed the terminal again"
+            );
+        });
+        unchanged(cx);
     }
 
     /// A trigger opens Settings over the terminal and sends no hide
