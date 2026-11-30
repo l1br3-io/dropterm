@@ -92,6 +92,7 @@ impl Section {
                 ConfigKey::Edge,
             ],
             Section::Tabs => &[
+                ConfigKey::HideButtonEnabled,
                 ConfigKey::NewTabAfterCurrent,
                 ConfigKey::NewTabCwd,
                 ConfigKey::CloseConfirmationEnabled,
@@ -256,6 +257,10 @@ pub enum ConfigKey {
     NewTabAfterCurrent,
     NewTabCwd,
     CloseConfirmationEnabled,
+    /// The tab strip's hide button (close-button spec, R3, 2026-11-30):
+    /// the Tabs card's "Show the hide button" switch. `true` (the
+    /// default) lays the arrow left of the gear; a flip applies live.
+    HideButtonEnabled,
     Shell,
     Args,
     DefaultCwd,
@@ -626,6 +631,7 @@ impl ConfigKey {
             ConfigKey::ShellIntegration => "shell_integration",
             ConfigKey::AutosuggestionsDelayMs => "autosuggestions_delay_ms",
             ConfigKey::NewTabAfterCurrent => "new_tab_after_current",
+            ConfigKey::HideButtonEnabled => "hide_button_enabled",
             ConfigKey::NewTabCwd => "new_tab_cwd",
             ConfigKey::CloseConfirmationEnabled => "close_confirmation_enabled",
             ConfigKey::Shell => "shell",
@@ -696,6 +702,7 @@ pub enum PlannedWrite {
     ShellIntegration(bool),
     AutosuggestionsDelayMs(u16),
     NewTabAfterCurrent(bool),
+    HideButtonEnabled(bool),
     NewTabCwd(NewTabCwd),
     CloseConfirmationEnabled(bool),
     Shell(String),
@@ -789,6 +796,7 @@ impl PlannedWrite {
             PlannedWrite::ShellIntegration(_) => ConfigKey::ShellIntegration,
             PlannedWrite::AutosuggestionsDelayMs(_) => ConfigKey::AutosuggestionsDelayMs,
             PlannedWrite::NewTabAfterCurrent(_) => ConfigKey::NewTabAfterCurrent,
+            PlannedWrite::HideButtonEnabled(_) => ConfigKey::HideButtonEnabled,
             PlannedWrite::NewTabCwd(_) => ConfigKey::NewTabCwd,
             PlannedWrite::CloseConfirmationEnabled(_) => ConfigKey::CloseConfirmationEnabled,
             PlannedWrite::Shell(_) => ConfigKey::Shell,
@@ -930,6 +938,7 @@ impl PlannedWrite {
                 section.autosuggestions_delay_ms = *value;
             }
             PlannedWrite::NewTabAfterCurrent(value) => section.new_tab_after_current = *value,
+            PlannedWrite::HideButtonEnabled(value) => section.hide_button_enabled = *value,
             PlannedWrite::NewTabCwd(value) => section.new_tab_cwd = *value,
             PlannedWrite::CloseConfirmationEnabled(value) => {
                 section.close_confirmation_enabled = *value;
@@ -1237,6 +1246,9 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::PanelRailSections
         | ConfigKey::LeftRailEnabled
         | ConfigKey::LeftRailSections
+        // The hide button's switch (close-button spec, R3): the
+        // button leaves or returns on the strip's next frame.
+        | ConfigKey::HideButtonEnabled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -2747,6 +2759,7 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::ImagesEnabled => Some(PlannedWrite::ImagesEnabled(checked)),
         ConfigKey::ShellIntegration => Some(PlannedWrite::ShellIntegration(checked)),
         ConfigKey::NewTabAfterCurrent => Some(PlannedWrite::NewTabAfterCurrent(checked)),
+        ConfigKey::HideButtonEnabled => Some(PlannedWrite::HideButtonEnabled(checked)),
         ConfigKey::CloseConfirmationEnabled => {
             Some(PlannedWrite::CloseConfirmationEnabled(checked))
         }
@@ -2810,6 +2823,7 @@ impl ConfigKey {
             ConfigKey::ShellIntegration => "Shell integration",
             ConfigKey::AutosuggestionsDelayMs => "Suggestion delay (milliseconds)",
             ConfigKey::NewTabAfterCurrent => "New tabs after current tab",
+            ConfigKey::HideButtonEnabled => "Show the hide button",
             ConfigKey::NewTabCwd => "New tab directory",
             ConfigKey::CloseConfirmationEnabled => "Confirm closing a tab with a running process",
             ConfigKey::RespectPanel => "Respect panel",

@@ -63,6 +63,7 @@ A fresh install has no files here at all - each appears the first time something
 | `command_finish_notification_after_secs` | `5` |
 | `new_tab_after_current` | `true` |
 | `close_confirmation_enabled` | `true` |
+| `hide_button_enabled` | `true` |
 | `theme_preference` | `System` |
 | `new_tab_cwd` | `Inherit` |
 | `panel_rail_enabled` | `false` |
@@ -285,6 +286,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | `gnome_extension_asked` | `false` | The setup wizard's GNOME extension page, settled ([settings](settings.md)): on GNOME, and any session without layer-shell, the page is offered when the Shell reports the extension installed and switched off. **Turn on** and **Skip** both set this key, so the page is asked once and never again at a cold start. To change your mind, use GNOME's Extensions app, run `gnome-extensions enable dropterm@l1br3-io.github.io`, or open the page again with **Run setup again** (Settings, the Advanced page) (experimental). |
 | `onboarding_autocomplete_settled` | `false` | The setup wizard's suggestions page, settled ([settings](settings.md)): `true` means the page was answered, by **Turn on suggestions** or by **Skip**, and a cold start never offers it again. The mode itself is `input_mode`, whose default stays `native`; this key owns only the question. |
 | `new_tab_after_current` | `true` | New tabs land directly after the active tab. `false` appends at the end of the list (Guake's ordering); `duplicate-tab` always lands after the active tab. |
+| `hide_button_enabled` | `true` | A toggle on the tab strip that puts the terminal away, the `Ctrl+Shift+Q` action. Its arrow follows `edge`. Applies live. |
 | `scrollback_lines` | `10000` | Scrollback capacity per terminal - a hard ring cap. Applies to the next spawn - capacity is fixed when a terminal is created. Worst-case resident cost at the default and 200 columns: ~53 MB (50.5 MiB) per saturated tab - one 24-byte cell per column per line, history plus visible rows plus the engine's ≤1 000-row reallocation headroom - so ten saturated tabs sit near 0.5 GB; the cost scales linearly with this value. |
 
 The toggles apply at their next natural trigger - the session toggle at the next save/restore cycle, the slide toggle at the next transition, the bell toggle at the next bell, placement at the next new tab.
