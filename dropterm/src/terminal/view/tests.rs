@@ -2815,6 +2815,7 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
 
 // --- select-accuracy S1: the release expands its sides ---
 
+#[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the gpui test scheduler's thread-affinity gate; intermittent across the suite under load (three of three isolated gate runs at 92855d4, one of three at b6da3b1), green alone — read the stdout, not the exit code (just test a_released_drag -- --ignored)"]
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
