@@ -186,10 +186,10 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 }
 
 #[test]
-fn the_exactly_once_count_is_42() {
+fn the_exactly_once_count_is_43() {
     // One planned-write variant per exposed key, each in exactly one
-    // section: forty-two rows across the eleven pages.
-    assert_eq!(section_keys().len(), 42);
+    // section: forty-three rows across the eleven pages.
+    assert_eq!(section_keys().len(), 43);
 }
 
 /// The window lists eleven pages and no Status bar page
@@ -245,6 +245,7 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::AutosuggestionsDelayMs(0),
         PlannedWrite::ImagesEnabled(true),
         PlannedWrite::ShellIntegration(true),
+        PlannedWrite::HideButtonEnabled(true),
         PlannedWrite::NewTabAfterCurrent(true),
         PlannedWrite::NewTabCwd(NewTabCwd::Inherit),
         PlannedWrite::CloseConfirmationEnabled(true),
@@ -331,6 +332,7 @@ fn key_names_match_the_config_file_fields() {
             ConfigKey::AutosuggestionsDelayMs,
             "autosuggestions_delay_ms",
         ),
+        (ConfigKey::HideButtonEnabled, "hide_button_enabled"),
         (ConfigKey::NewTabAfterCurrent, "new_tab_after_current"),
         (ConfigKey::NewTabCwd, "new_tab_cwd"),
         (ConfigKey::DefaultCwd, "default_cwd"),
@@ -579,6 +581,9 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // `Hold` intent): the exclusive grab downgrades before the
         // next focus loss, not at it.
         ConfigKey::HideOnFocusLoss,
+        // The hide button's switch (close-button R3): the button
+        // leaves or returns on the strip's next frame.
+        ConfigKey::HideButtonEnabled,
         // The rail's gate (rail-settings spec): the rail stands or
         // leaves on the next frame.
         ConfigKey::PanelRailEnabled,
@@ -1024,6 +1029,32 @@ fn close_confirmation_joins_the_tabs_card() {
     );
 }
 
+/// The hide button's switch joins the Tabs card (close-button R3):
+/// its flip commits the config bool through the single `PlannedWrite`
+/// path, under the field's exact file spelling.
+#[test]
+fn the_hide_button_joins_the_tabs_card() {
+    assert_eq!(ConfigKey::HideButtonEnabled.label(), "Show the hide button");
+    assert_eq!(
+        ConfigKey::HideButtonEnabled.key_name(),
+        "hide_button_enabled"
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::HideButtonEnabled, true),
+        Some(PlannedWrite::HideButtonEnabled(true))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::HideButtonEnabled, false),
+        Some(PlannedWrite::HideButtonEnabled(false))
+    );
+    assert_eq!(
+        toggle_write(ConfigKey::HideButtonEnabled, true)
+            .expect("a toggle key always plans a write")
+            .key(),
+        ConfigKey::HideButtonEnabled
+    );
+}
+
 /// The Side panel page's switch (rail-settings spec). `toggle_write`
 /// falls through to `None` for a key it does not name, so its arm is
 /// pinned: a switch without it would write nothing, whatever the
@@ -1377,14 +1408,15 @@ fn the_window_card_carries_the_geometry_four() {
 // --- the Tabs card ---
 
 /// The Tabs card after the strip's rows left it (panel-bands PB17):
-/// new-tab placement and its default directory, close confirmation,
-/// and session persistence. The band's own rules took the strip's
-/// four.
+/// the hide button's switch leads (close-button R3), then new-tab
+/// placement and its default directory, close confirmation, and
+/// session persistence. The band's own rules took the strip's four.
 #[test]
-fn the_tabs_card_lists_its_four_surviving_keys() {
+fn the_tabs_card_lists_the_hide_button_then_its_four_surviving_keys() {
     assert_eq!(
         Section::Tabs.keys(),
         &[
+            ConfigKey::HideButtonEnabled,
             ConfigKey::NewTabAfterCurrent,
             ConfigKey::NewTabCwd,
             ConfigKey::CloseConfirmationEnabled,
