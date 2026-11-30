@@ -850,12 +850,26 @@ fn bare_rich_pane(
     (terminal, sink, visual)
 }
 
+/// The tests' temp base. The typed-line tests scrape the cursor's
+/// one grid row (the engine's own read), so a typed `cd <path>` must
+/// fit that row: macOS's per-user temp seat is a ~50-character path
+/// that wraps the line a 71-column grid cannot hold, and the scrape
+/// then reads a fragment. A short base keeps the line single-row on
+/// every OS; Linux's `temp_dir()` is `/tmp` already.
+fn test_temp_base() -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        std::path::PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 /// A private directory for the Tab pins: a path under it was in no
 /// history when the test began, and the view harness seeds its panes
 /// from the real history store, so nothing but the path provider can
 /// extend a token inside it.
 fn tab_fixture(name: &str, entries: &[&str]) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("dropterm-{name}-{}", std::process::id()));
+    let dir = test_temp_base().join(format!("dropterm-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for entry in entries {
         std::fs::create_dir_all(dir.join(entry)).expect("fixture entry");

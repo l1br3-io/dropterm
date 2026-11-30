@@ -223,7 +223,12 @@ fn write_on(backend: Backend, text: String, primary: bool, focused: bool, cx: &A
     }
     let item = ClipboardItem::new_string(text);
     if primary {
+        // The primary write is the X11 road (a Wayland-focused copy is
+        // never primary); nothing off Linux carries the selection.
+        #[cfg(target_os = "linux")]
         cx.write_to_primary(item);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (cx, item);
     } else {
         cx.write_to_clipboard(item);
     }
@@ -248,7 +253,15 @@ pub(crate) fn read(cx: &App) -> Option<String> {
 /// for an empty selection or an offer holding no text entry. The X11
 /// road, read on the UI thread (the module docs say why).
 pub(crate) fn read_primary(cx: &App) -> Option<String> {
-    cx.read_from_primary().and_then(text_of)
+    #[cfg(target_os = "linux")]
+    return cx.read_from_primary().and_then(text_of);
+    // No primary selection exists off Linux; the honest `None` is the
+    // same answer an empty selection gives.
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        None
+    }
 }
 
 /// One data-control read of the primary selection, the Wayland road:
@@ -432,8 +445,10 @@ pub(crate) fn read_image_blocking(primary: bool) -> ImageRead {
     ImageRead::Bytes(bytes)
 }
 
-/// The non-Linux arm (mb-2): no image offer can stand — the paste's
-/// honest silence.
+/// The non-Linux arm (mb-2): no image offer can stand off the
+/// data-control road — the paste's honest silence. (The GPUI road
+/// exists everywhere: mac's regular image paste rides
+/// [`read_image_gpui`], the platform clipboard.)
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn read_image_blocking(primary: bool) -> ImageRead {
     let _ = primary;
@@ -462,12 +477,16 @@ pub(crate) fn paste_cache_holds(format: gpui::ImageFormat) -> bool {
 /// the format in one line. The paste cap lands after the read, as
 /// after every other. The cache's own sniff of the bytes stays the
 /// content gate; the format named here is never trusted for it.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 pub(crate) fn read_image_gpui(cx: &App, primary: bool) -> ImageRead {
+    #[cfg(target_os = "linux")]
     let item = if primary {
         cx.read_from_primary()
     } else {
         cx.read_from_clipboard()
     };
+    #[cfg(not(target_os = "linux"))]
+    let item = cx.read_from_clipboard();
     let Some((format, bytes)) = image_offer_of(item) else {
         return ImageRead::None;
     };
@@ -597,6 +616,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(target_os = "linux")]
     fn an_x11_regular_write_lands_in_gpuis_clipboard_and_nowhere_else(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -614,6 +634,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(target_os = "linux")]
     fn an_x11_primary_write_lands_in_gpuis_primary_selection_and_nowhere_else(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -629,6 +650,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(target_os = "linux")]
     fn an_x11_primary_read_reads_gpuis_primary_selection_and_nothing_else(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -644,6 +666,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(target_os = "linux")]
     fn an_x11_primary_paste_read_carries_the_paste_cap(cx: &mut gpui::TestAppContext) {
         // The cap lands after the X11 read, as after every other: at
         // it the text is the paste's payload, one byte past it the
@@ -689,6 +712,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(target_os = "linux")]
     fn an_x11_image_paste_read_answers_in_the_three_outcomes(cx: &mut gpui::TestAppContext) {
         use dropterm::core::paste_cache::PASTE_PAYLOAD_CAP;
         use dropterm::core::status::PasteRefusal;

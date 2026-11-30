@@ -127,6 +127,12 @@ pub(crate) fn spawn_service() -> Served {
 /// Reads the published machine phase (the shell writes it; a poisoned
 /// lock reads as the last resting state rather than taking the bus
 /// down).
+fn served_placement(placement: &Mutex<dbus_state::Placement>) -> dbus_state::Placement {
+    *placement
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn visible_phase(phase: &Mutex<SurfacePhase>) -> SurfacePhase {
     phase.lock().map_or(SurfacePhase::Hidden, |phase| *phase)
 }
@@ -382,6 +388,7 @@ pub(crate) fn spawn_socket_service(listener: std::os::unix::net::UnixListener) -
     let (served, state, verbs_tx) = Served::new();
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -390,7 +397,9 @@ pub(crate) fn spawn_socket_service(listener: std::os::unix::net::UnixListener) -
             Ok(runtime) => runtime,
             Err(err) => return eprintln!("dropterm: tokio rt failed: {err:?}"),
         };
-        runtime.block_on(serve_socket(listener, state, verbs_tx, phase, tabs));
+        runtime.block_on(serve_socket(
+            listener, state, verbs_tx, phase, tabs, placement,
+        ));
     });
     served
 }
@@ -408,6 +417,7 @@ async fn serve_socket(
     verbs: Sender<Action>,
     phase: Arc<Mutex<SurfacePhase>>,
     tabs: Arc<Mutex<u32>>,
+    placement: Arc<Mutex<dbus_state::Placement>>,
 ) {
     if let Err(err) = listener.set_nonblocking(true) {
         return eprintln!("dropterm: control socket cannot go async: {err}");
@@ -428,6 +438,7 @@ async fn serve_socket(
         Arc::clone(&state),
         phase,
         tabs,
+        placement,
     ));
     // The drain the Linux serve runs inline, on its own task here
     // beside the accept loop: every forwarded verb decodes through
@@ -495,10 +506,11 @@ async fn mirror_sockets(
     state: Arc<Mutex<dbus_state::State>>,
     phase: Arc<Mutex<SurfacePhase>>,
     tabs: Arc<Mutex<u32>>,
+    placement: Arc<Mutex<dbus_state::Placement>>,
 ) {
     // The first snapshot mirrors whatever phase the shell has
     // published — hidden at boot — before any comparison runs.
-    let mut mirrored = dbus_state::derive(visible_phase(&phase), 0);
+    let mut mirrored = dbus_state::derive(visible_phase(&phase), 0, served_placement(&placement));
     loop {
         tokio::time::sleep(Duration::from_millis(50)).await;
         // Scoped: the guard never crosses an await (the future must
@@ -509,7 +521,11 @@ async fn mirror_sockets(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard
         };
-        let snapshot = dbus_state::derive(visible_phase(&phase), tab_count);
+        let snapshot = dbus_state::derive(
+            visible_phase(&phase),
+            tab_count,
+            served_placement(&placement),
+        );
         let diff = dbus_state::changed(mirrored, snapshot);
         if !diff.visible && !diff.tab_count {
             continue;

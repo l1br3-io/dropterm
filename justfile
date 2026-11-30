@@ -250,7 +250,7 @@ ext-run-tests:
     trap 'rm -f "$out"' EXIT
     status=0
     (cd gnome-extension && node --test --test-reporter=tap) >"$out" 2>&1 || status=$?
-    count() { sed -n "s/^# $1 \([0-9]\+\)\$/\1/p" "$out" | head -n1; }
+    count() { sed -n "s/^# $1 \([0-9][0-9]*\)\$/\1/p" "$out" | head -n1; }
     tests="$(count tests)"
     if [ "$status" -ne 0 ] || [ "$(count fail)" != 0 ] || [ -z "$tests" ] || [ "$tests" -lt 1 ]; then
         cat "$out"

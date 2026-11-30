@@ -770,6 +770,13 @@ impl SettingsWindow {
 impl SettingsWindow {
     /// One row of a section card: the key's label, its description,
     /// and its control.
+    #[cfg_attr(
+        target_os = "macos",
+        expect(
+            clippy::too_many_lines,
+            reason = "one row builder across the three control kinds plus the macOS hotkey status line"
+        )
+    )]
     fn control_row(
         &self,
         key: ConfigKey,
@@ -1601,6 +1608,7 @@ impl SettingsWindow {
                     content = content
                         .child(self.section_group(section, &config, window, cx, query, rows));
                 }
+                #[cfg(target_os = "linux")]
                 if page == SettingsPage::Advanced && !searching {
                     content = content.child(self.setup_card(cx));
                 }
@@ -1615,6 +1623,7 @@ impl SettingsWindow {
     /// askable page (R11) — every askable page, settled or not, with
     /// Back, Next, and Close; an answer there settles the page like a
     /// first-run answer.
+    #[cfg(target_os = "linux")]
     fn setup_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let shell = self.shell.clone();
         v_flex()
