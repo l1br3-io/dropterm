@@ -98,11 +98,7 @@ impl Section {
                 ConfigKey::CloseConfirmationEnabled,
                 ConfigKey::SessionPersistenceEnabled,
             ],
-            Section::Dropdown => &[
-                ConfigKey::HideOnFocusLoss,
-                ConfigKey::SettingsCoexist,
-                ConfigKey::SlideAnimationEnabled,
-            ],
+            Section::Dropdown => &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled],
             Section::Terminal => &[
                 ConfigKey::Shell,
                 ConfigKey::Args,
@@ -155,12 +151,6 @@ pub enum ConfigKey {
     FontSize,
     Opacity,
     HideOnFocusLoss,
-    /// The exclusive pair's sever flag (settings-window SW2–SW4, the
-    /// coexist setting): with it on, the Settings window and the
-    /// drop-down ignore each other — no hide at open, no supersede at
-    /// show, no return at close. Default `false` keeps the shipped
-    /// pairing.
-    SettingsCoexist,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
@@ -593,7 +583,6 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
-            ConfigKey::SettingsCoexist => "settings_coexist",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
             ConfigKey::BellNotificationEnabled => "bell_notification_enabled",
@@ -657,11 +646,6 @@ pub enum PlannedWrite {
     FontSize(u16),
     Opacity(u8),
     HideOnFocusLoss(bool),
-    /// The coexist flip (settings-window SW2–SW4): severs the
-    /// exclusive pair — see [`ConfigKey::SettingsCoexist`]. The
-    /// open's hide, the show's supersede, and the close's return all
-    /// read the echoed flag, so the flip lands at the next trigger.
-    SettingsCoexist(bool),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
     BellNotificationEnabled(bool),
@@ -745,7 +729,6 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
-            PlannedWrite::SettingsCoexist(_) => ConfigKey::SettingsCoexist,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
             PlannedWrite::BellNotificationEnabled(_) => ConfigKey::BellNotificationEnabled,
@@ -877,7 +860,6 @@ impl PlannedWrite {
             PlannedWrite::FontSize(value) => section.font_size = *value,
             PlannedWrite::Opacity(value) => section.opacity = *value,
             PlannedWrite::HideOnFocusLoss(value) => section.hide_on_focus_loss = *value,
-            PlannedWrite::SettingsCoexist(value) => section.settings_coexist = *value,
             PlannedWrite::SessionPersistenceEnabled(value) => {
                 section.session_persistence_enabled = *value;
             }
@@ -1231,13 +1213,6 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::ShellIntegration => ApplyTiming::NewTab,
         ConfigKey::SessionPersistenceEnabled
         | ConfigKey::SlideAnimationEnabled
-        // The coexist flag rides the trigger-timing group too
-        // (settings-window SW2–SW4): the three gates (the open's
-        // hide, the show's supersede, the close's return) read the
-        // echoed flag at their own trigger, so a mid-session flip
-        // governs the next open, show, or close — a pair standing
-        // right now keeps its current arrangement.
-        | ConfigKey::SettingsCoexist
         | ConfigKey::BellNotificationEnabled
         | ConfigKey::CommandFinishNotificationEnabled
         | ConfigKey::CommandFinishNotificationAfterSecs
@@ -1383,43 +1358,12 @@ pub fn slider_release_write(key: ConfigKey, value: f32) -> Option<PlannedWrite> 
     }
 }
 
-/// Why the Settings window closed — the one fact the terminal's
-/// response depends on (settings-window SW2, the exclusive pair).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseCause {
-    /// The user closed it: the title bar's ✕, Escape at the top
-    /// layer, the settings chord inside the window. The terminal
-    /// returns.
-    User,
-    /// The terminal's own re-show closed it: nothing to return.
-    Superseded,
-}
-
-/// What the terminal does after the Settings window closes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalEffect {
-    /// The drop-down's return request rides the pane-signal funnel.
-    Return,
-    /// Nothing: the terminal's own re-show closed the window.
-    None,
-}
-
-/// The close's one decision, headless-testable: a user close brings
-/// the drop-down back, a supersede does not (the show that closed
-/// the window is the show).
-pub const fn terminal_effect(cause: CloseCause) -> TerminalEffect {
-    match cause {
-        CloseCause::User => TerminalEffect::Return,
-        CloseCause::Superseded => TerminalEffect::None,
-    }
-}
-
-/// The settings window's in-flight state: text drafts buffered only
-/// until submit, slider positions buffered for the live value
-/// readout until the next change. Both are display-only — the view
-/// renders from `DropTermConfig` with a draft winning over the
-/// file's value while one exists — and [`SettingsBuffer::clear`] on
-/// window close is what makes reopening fresh.
+/// Settings' in-flight state: text drafts buffered only until
+/// submit, slider positions buffered for the live value readout
+/// until the next change. Both are display-only — the view renders
+/// from `DropTermConfig` with a draft winning over the file's value
+/// while one exists — and [`SettingsBuffer::clear`] on close is what
+/// makes reopening fresh.
 #[derive(Debug, Default)]
 pub struct SettingsBuffer {
     texts: HashMap<TextField, String>,
@@ -2684,7 +2628,6 @@ pub fn font_pick_write(families: &[String], stored: &str, index: usize) -> Optio
 pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite> {
     match key {
         ConfigKey::HideOnFocusLoss => Some(PlannedWrite::HideOnFocusLoss(checked)),
-        ConfigKey::SettingsCoexist => Some(PlannedWrite::SettingsCoexist(checked)),
         ConfigKey::SessionPersistenceEnabled => {
             Some(PlannedWrite::SessionPersistenceEnabled(checked))
         }
@@ -2753,7 +2696,6 @@ impl ConfigKey {
             ConfigKey::FontSize => "Font size",
             ConfigKey::Opacity => "Opacity",
             ConfigKey::HideOnFocusLoss => "Hide on focus loss",
-            ConfigKey::SettingsCoexist => "Keep Settings open with the terminal",
             ConfigKey::SessionPersistenceEnabled => "Session persistence",
             ConfigKey::SlideAnimationEnabled => "Slide animation",
             ConfigKey::BellNotificationEnabled => "Bell notifications",

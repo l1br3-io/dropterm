@@ -148,22 +148,6 @@ fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
     );
 }
 
-// --- the close's terminal effect (settings-window SW2) ---
-
-#[test]
-fn a_user_close_returns_the_terminal_and_a_supersede_returns_nothing() {
-    // The exclusive pair's response rule: the user closed the
-    // window — the title bar's ✕, Escape at the top layer, the
-    // settings chord inside the window — so the drop-down returns;
-    // the terminal's own re-show closed it, there is nothing to
-    // return.
-    assert_eq!(terminal_effect(CloseCause::User), TerminalEffect::Return);
-    assert_eq!(
-        terminal_effect(CloseCause::Superseded),
-        TerminalEffect::None
-    );
-}
-
 #[test]
 fn a_close_clears_the_buffer_for_a_fresh_reopen() {
     // The close-clears rule the window carries: the buffer's own
@@ -186,10 +170,10 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 }
 
 #[test]
-fn the_exactly_once_count_is_43() {
+fn the_exactly_once_count_is_42() {
     // One planned-write variant per exposed key, each in exactly one
-    // section: forty-three rows across the eleven pages.
-    assert_eq!(section_keys().len(), 43);
+    // section: forty-two rows across the eleven pages.
+    assert_eq!(section_keys().len(), 42);
 }
 
 /// The window lists eleven pages and no Status bar page
@@ -224,7 +208,6 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::FontSize(14),
         PlannedWrite::Opacity(100),
         PlannedWrite::HideOnFocusLoss(true),
-        PlannedWrite::SettingsCoexist(false),
         PlannedWrite::SessionPersistenceEnabled(true),
         PlannedWrite::SlideAnimationEnabled(true),
         PlannedWrite::BellNotificationEnabled(true),
@@ -289,7 +272,6 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::FontSize, "font_size"),
         (ConfigKey::Opacity, "opacity"),
         (ConfigKey::HideOnFocusLoss, "hide_on_focus_loss"),
-        (ConfigKey::SettingsCoexist, "settings_coexist"),
         (
             ConfigKey::SessionPersistenceEnabled,
             "session_persistence_enabled",
@@ -985,16 +967,12 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
 #[test]
 fn the_dropdown_card_hosts_the_dropdown_mechanics() {
     // The Dropdown page: the drop-down's own mechanics — the
-    // focus-loss hide, the Settings window's coexist sever (the
-    // exclusive pair's opt-out), and the slide. The drawer's
-    // click-close row retired with the drawer (settings-window SW6).
+    // focus-loss hide and the slide. The drawer's click-close row
+    // retired with the drawer (settings-window SW6), and the Settings
+    // window's coexist sever with the window (settings-popup R5).
     assert_eq!(
         Section::Dropdown.keys(),
-        &[
-            ConfigKey::HideOnFocusLoss,
-            ConfigKey::SettingsCoexist,
-            ConfigKey::SlideAnimationEnabled
-        ]
+        &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled]
     );
 }
 
