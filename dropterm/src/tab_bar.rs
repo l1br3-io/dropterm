@@ -17,17 +17,22 @@
 //! last row. A row wears the decoration the strip's source answered
 //! for its tab (panel-bands decision 13): a badge, a class its style
 //! node carries, and a hover tip. The label is always the record's
-//! title.
+//! title. The hide button (close-button spec) is the shell's to hand
+//! over: the arrow left of the gear, laid under the gear's own rule,
+//! and both corner buttons carry a hover background and a tip.
 
 use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui_component::{
+    Icon, Sizable,
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
 };
+use gpui_kit_assets::IconName;
 
 use crate::panels::strip_shows_chrome;
+use dropterm::core::config::Edge;
 use dropterm::core::tabs::{
     Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, close_tab,
     commit_rename, insert_new_tab, move_target, next_default_title, reorder_tabs, resolve_title,
@@ -944,7 +949,7 @@ type SelectFn = std::rc::Rc<dyn Fn(TabId, &mut gpui::Window, &mut gpui::App)>;
 /// The strip's close callback: one tab id into the shell's gated
 /// front door (the `×` glyph's press and the row's middle-click).
 type CloseFn = std::rc::Rc<dyn Fn(TabId, &mut gpui::Window, &mut gpui::App)>;
-/// The strip's corner-affordance callbacks (`+`, gear).
+/// The strip's corner-affordance callbacks (`+`, the hide button, gear).
 type CornerFn = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 /// The strip's rename trigger: one tab id (a double-click on the row).
 type RenameFn = std::rc::Rc<dyn Fn(TabId, &mut gpui::Window, &mut gpui::App)>;
@@ -960,6 +965,33 @@ type CancelRenameFn = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 /// the plain default spawn (the `+`'s own funnel), `Some(index)`
 /// launches the profile at the config index.
 type PlusMenuFn = std::rc::Rc<dyn Fn(Option<usize>, &mut gpui::Window, &mut gpui::App)>;
+
+/// The hide button the shell hands the strip (close-button spec, R1,
+/// R5, 2026-11-30): a ready icon and tip, or nothing. The strip
+/// resolves neither the edge nor the chord; it lays what it is given,
+/// left of the gear.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HideButton {
+    /// The arrow, by the terminal's edge (R2).
+    pub(crate) icon: IconName,
+    /// What the hover shows: the hide action's name and its chord.
+    pub(crate) tip: gpui::SharedString,
+}
+
+/// The hide button's icon (close-button spec, R2): an arrow pointing
+/// where the terminal goes, so the button reads the same on either
+/// edge. Both icons are in the Kit's default set; nothing ships.
+// Not consumed outside the tests yet: the shell resolves the edge
+// and calls this with its wiring (close-button task 3), the holding
+// pattern `input.rs`'s `action_id` sat in, and the allow comes off
+// with it.
+#[allow(dead_code)]
+pub(crate) fn hide_button_icon(edge: Edge) -> IconName {
+    match edge {
+        Edge::Top => IconName::ChevronUp,
+        Edge::Bottom => IconName::ChevronDown,
+    }
+}
 
 /// One frame's resolved strip styles (style-engine SE3): the
 /// `tabstrip` background and each row's `tab`/`tab.active` paint —
@@ -1048,6 +1080,12 @@ pub(crate) struct TabBarView {
     on_cancel_rename: CancelRenameFn,
     on_new_tab: CornerFn,
     on_settings: CornerFn,
+    /// The hide button, when the shell hands one (close-button R1,
+    /// R4): the arrow left of the gear, laid under the gear's own rule.
+    hide_button: Option<HideButton>,
+    on_hide: CornerFn,
+    /// The gear's hover tip (close-button R5): the shell's own text.
+    settings_tip: Option<gpui::SharedString>,
     /// The `+` dropdown's pick (py-5), routed like every corner
     /// affordance.
     on_plus_menu: PlusMenuFn,
@@ -1082,6 +1120,9 @@ impl TabBarView {
             on_cancel_rename: std::rc::Rc::new(|_, _| {}),
             on_new_tab: std::rc::Rc::new(|_, _| {}),
             on_settings: std::rc::Rc::new(|_, _| {}),
+            hide_button: None,
+            on_hide: std::rc::Rc::new(|_, _| {}),
+            settings_tip: None,
             on_plus_menu: std::rc::Rc::new(|_, _, _| {}),
             profile_names: Vec::new(),
             rename: None,
@@ -1213,6 +1254,35 @@ impl TabBarView {
         on_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ) -> Self {
         self.on_settings = std::rc::Rc::new(on_settings);
+        self
+    }
+
+    /// The hide button the shell hands over, or nothing (close-button
+    /// R1): the arrow lays left of the gear, and only while the strip
+    /// lays its corner buttons (R4).
+    // The three inputs below await the shell's wiring (close-button
+    // task 3): the same holding pattern as `hide_button_icon` above.
+    #[allow(dead_code)]
+    pub(crate) fn hide_button(mut self, hide_button: Option<HideButton>) -> Self {
+        self.hide_button = hide_button;
+        self
+    }
+
+    /// The hide button's press, reported like every other corner press.
+    #[allow(dead_code)]
+    pub(crate) fn on_hide(
+        mut self,
+        on_hide: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_hide = std::rc::Rc::new(on_hide);
+        self
+    }
+
+    /// The gear's hover tip (close-button R5), in the shell's words;
+    /// nothing leaves the gear without a tip.
+    #[allow(dead_code)]
+    pub(crate) fn settings_tip(mut self, tip: Option<gpui::SharedString>) -> Self {
+        self.settings_tip = tip;
         self
     }
 
@@ -1458,11 +1528,53 @@ impl TabBarView {
                 move |_, window: &mut gpui::Window, cx: &mut gpui::App| on_press(window, cx),
             )
     }
+
+    /// One tip-carrying corner affordance, the hide button or the gear
+    /// (close-button spec, R5): the [`glyph_button`](Self::glyph_button)
+    /// shape made stateful, so it takes an id, a hover background,
+    /// and a hover tip. The tip is the Kit's `Tooltip`, through
+    /// gpui's own, like a row's decoration.
+    fn tip_button(
+        id: &'static str,
+        content: impl IntoElement,
+        fg: gpui::Hsla,
+        tip: Option<gpui::SharedString>,
+        on_press: CornerFn,
+    ) -> gpui::Stateful<gpui::Div> {
+        gpui::div()
+            .id(gpui::ElementId::Name(id.into()))
+            .size(gpui::px(GLYPH_SIZE))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .text_color(fg)
+            .text_size(gpui::px(GLYPH_FONT_SIZE))
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|style| style.bg(gpui::Hsla { a: 0.12, ..fg }))
+            .when_some(tip, |button, tip| {
+                button.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
+            .child(content)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                move |_, window: &mut gpui::Window, cx: &mut gpui::App| on_press(window, cx),
+            )
+    }
 }
 
 impl gpui::RenderOnce for TabBarView {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one section, one wiring block: the rows, the docked chips, and the corner's three buttons, each with its own callbacks"
+    )]
     fn render(self, _window: &mut gpui::Window, _cx: &mut gpui::App) -> impl gpui::IntoElement {
         let fg = self.fg;
+        let hide_button = self.hide_button;
+        let on_hide = self.on_hide;
+        let settings_tip = self.settings_tip;
+        let on_settings = self.on_settings;
         let count = self.rows.len();
         let on_cancel_rename = std::rc::Rc::clone(&self.on_cancel_rename);
         // The strip's rules resolve once per frame (style-engine
@@ -1571,10 +1683,31 @@ impl gpui::RenderOnce for TabBarView {
                                 .child(Self::glyph_button("+", fg, self.on_new_tab)),
                         )
                     })
+                    // The hide button (close-button R1, R4): between
+                    // the `+` and the gear, only while the corner lays.
+                    .when_some(hide_button, |bar, hide| {
+                        bar.child(
+                            gpui::div()
+                                .debug_selector(|| "strip-hide".to_owned())
+                                .child(Self::tip_button(
+                                    "strip-hide",
+                                    Icon::new(hide.icon).with_size(gpui::px(GLYPH_FONT_SIZE)),
+                                    fg,
+                                    Some(hide.tip),
+                                    on_hide,
+                                )),
+                        )
+                    })
                     .child(
                         gpui::div()
                             .debug_selector(|| "strip-gear".to_owned())
-                            .child(Self::glyph_button("⚙", fg, self.on_settings)),
+                            .child(Self::tip_button(
+                                "strip-gear",
+                                "⚙",
+                                fg,
+                                settings_tip,
+                                on_settings,
+                            )),
                     )
             })
     }
