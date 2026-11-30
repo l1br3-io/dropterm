@@ -1121,6 +1121,12 @@ impl Shell {
         // `from_config` reads the user's toggle, which stays moot in
         // this mode.
         let inputs = Self::plain_mode_inputs(mode, inputs);
+        // The backend's drag mode, decided once here: the mac
+        // executor's height change recreates the window, so its drags
+        // settle at release only, and the machine keeps every path to
+        // that (the layer shell drags live).
+        let mut machine = SurfaceMachine::default();
+        machine.drag_mode = ShellExecutor::DRAG_MODE;
         // The booted fleet baked this opacity into its skins (the
         // live-opacity fix's baseline).
         let rendered_opacity = config.opacity;
@@ -1156,7 +1162,7 @@ impl Shell {
             last_bounds: None,
             deferred_actions: Vec::new(),
             queued_verbs: Vec::new(),
-            machine: SurfaceMachine::default(),
+            machine,
             #[cfg(target_os = "linux")]
             mode,
             #[cfg(target_os = "macos")]
@@ -2040,9 +2046,34 @@ impl Shell {
     /// The drag edge's live move: only while the machine holds the
     /// drag (a move with no press arming does nothing) — the
     /// cadence-gated applies and the trailing timer ride the same
-    /// machinery the walk drove.
-    pub(crate) fn drag_edge_move(&mut self, pointer_y: f32, actions: &mut Vec<Action>) {
+    /// machinery the walk drove. `button_held` is the move's own
+    /// button state: a move holding none cannot belong to a held
+    /// drag, so it ends the drag — the release settles, whatever
+    /// became of the release's own event.
+    pub(crate) fn drag_edge_move(
+        &mut self,
+        pointer_y: f32,
+        button_held: bool,
+        actions: &mut Vec<Action>,
+    ) {
         if self.machine.drag.is_none() {
+            return;
+        }
+        // A drag cannot outlive its button (the 2026-11-30 mac stuck
+        // drag's lesson): the release once had one road, the MouseUp
+        // event, and a drag that lost it stayed armed for good, the
+        // height following the pointer. Every backend reports the
+        // held button on each move — mac's dragged/moved event
+        // split, Wayland's and X11's button state — so a move holding
+        // none settles the drag here, at the last position the
+        // pointer stood with the button down.
+        if !button_held {
+            println!(
+                "dropterm: drag release recovered — a move with no button held reached an \
+                 armed drag; settling at the last held position at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            self.drag_edge_release(actions);
             return;
         }
         // The mac degraded drag (macos-surface ms-5's ruling, the
@@ -7102,7 +7133,11 @@ impl Shell {
                             event.pressed_button
                         );
                         queue_shell_actions(&move_shell, cx, |shell, actions| {
-                            shell.drag_edge_move(event.position.y.as_f32(), actions);
+                            shell.drag_edge_move(
+                                event.position.y.as_f32(),
+                                event.pressed_button.is_some(),
+                                actions,
+                            );
                         });
                     },
                 );
@@ -14401,5 +14436,293 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             Vec::<String>::new(),
             "nothing is switched on"
         );
+    }
+}
+
+// The drag edge's tests, on every target. The shell suite above is
+// Linux-gated (macos-surface ms-2), so the mac drag path had no
+// headless coverage — and the stuck drag of 2026-11-30 lived exactly
+// there: a release-only drag that still applied live, each apply
+// recreating the window and losing the release. These need no live
+// session: a paneless shell, the show derived through the real
+// executor, and the production capture canvas.
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+
+    /// A per-test scratch dir standing in for the settings store,
+    /// removed best-effort on drop: a drag's release persists its
+    /// percent, and no test may reach the real store.
+    struct ScratchDir(std::path::PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "dropterm-drag-edge-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ));
+            std::fs::create_dir_all(&path).expect("create the scratch settings dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// A paneless Shell whose surface is shown and at rest, the way a
+    /// real show leaves it: the retained output seeded (mac's boot read
+    /// of the display list, the layer shell's measuring pass), then the
+    /// show derived through the real executor so it holds the handle's
+    /// creation. The open's window action is dropped — no window opens,
+    /// and every later drag verb finds a surface it may shape. Slides
+    /// are off, so nothing animates on a real clock.
+    fn shown_shell(cx: &mut gpui::TestAppContext) -> (Entity<Shell>, ScratchDir) {
+        cx.update(gpui_component::init);
+        let config = DropTermConfig {
+            slide_animation_enabled: false,
+            session_persistence_enabled: false,
+            ..DropTermConfig::default()
+        };
+        let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        // The backend's own executor, built the way boot builds it: mac
+        // seeds the PopUp translation with one 1512×982 display, Linux
+        // threads the layer-shell verdict.
+        #[cfg(target_os = "macos")]
+        let executor = ShellExecutor::new(vec![crate::executor::macos::DisplayArea {
+            id: gpui::DisplayId::new(1),
+            usable: dropterm::core::geometry::UsableArea {
+                origin: (0, 0),
+                size: (1512, 982),
+            },
+        }]);
+        #[cfg(target_os = "linux")]
+        let executor = ShellExecutor::with_mode(Verdict::LayerShell);
+        let shell = cx.update(|cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&config),
+                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    Arc::new(Mutex::new(0u32)),
+                    verbs_rx,
+                    cli::Action::default(),
+                    tab_bar::TabList::default(),
+                    HashMap::new(),
+                    config,
+                    signals_tx,
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    executor,
+                    // Dormant: nothing dispatches Lua in this scaffold.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
+                )
+            })
+        });
+        let store = ScratchDir::new();
+        // The retained output matches the display the executor holds.
+        let output = if cfg!(target_os = "macos") {
+            (1512, 982)
+        } else {
+            (1920, 1080)
+        };
+        let store_dir = store.0.clone();
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_dir = Some(store_dir);
+                shell.machine.output_size = Some(output);
+                let mut actions = Vec::new();
+                shell.show_intent(&mut actions);
+            });
+        });
+        (shell, store)
+    }
+
+    /// The drag capture's probe: the shell's own raw listeners — the
+    /// production canvas and nothing beside it — mounted bare in a
+    /// window, so a dispatched move reaches exactly what a real one
+    /// would.
+    struct DragCaptureProbe(Entity<Shell>);
+
+    impl gpui::Render for DragCaptureProbe {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let shell = self.0.clone();
+            let capture = shell.update(cx, |_, cx| Shell::drag_capture(cx));
+            gpui::div().size_full().child(capture)
+        }
+    }
+
+    /// Arms the drag on `shell` through the edge's own press verb, at
+    /// window y 300.
+    fn press_edge(shell: &Entity<Shell>, cx: &mut App) {
+        shell.update(cx, |shell, _| {
+            let mut actions = Vec::new();
+            shell.drag_edge_press(300.0, &mut actions);
+        });
+    }
+
+    fn drag_armed(shell: &Entity<Shell>, cx: &App) -> bool {
+        shell.read(cx).machine.drag.is_some()
+    }
+
+    #[gpui::test]
+    fn a_held_move_keeps_the_drag_armed_and_an_unheld_move_ends_it(cx: &mut gpui::TestAppContext) {
+        // The release once had one road — the MouseUp event — and a
+        // drag that lost it stayed armed for good, the height
+        // following the pointer. A move that reports no button held
+        // cannot belong to a held drag: it ends the drag, settling
+        // where the pointer last stood with the button down. A move
+        // with the button held is an ordinary drag move.
+        let (shell, _store) = shown_shell(cx);
+        cx.update(|cx| press_edge(&shell, cx));
+        // The held move at the machine: the pointer tracked, and
+        // whether anything has applied. Linux drags live — the press
+        // already applied the anchored height; mac drags release-only
+        // — nothing has.
+        let tracked = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_move(330.0, true, &mut actions);
+                assert!(
+                    shell.machine.drag.is_some(),
+                    "a held move keeps the drag armed"
+                );
+                shell
+                    .machine
+                    .drag
+                    .as_ref()
+                    .map(|drag| (drag.pointer_y, drag.applied.is_none()))
+            })
+        });
+        assert_eq!(
+            tracked,
+            Some((330.0, !cfg!(target_os = "linux"))),
+            "the held move tracks"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_move(360.0, false, &mut actions);
+                assert!(shell.machine.drag.is_none(), "an unheld move ends the drag");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn the_capture_listener_ends_the_drag_on_a_move_with_no_button(cx: &mut gpui::TestAppContext) {
+        // The same guard through the real wiring: the capture canvas's
+        // listener hands the shell the move's own button state, so a
+        // lost release recovers on the first move that follows it —
+        // and a dragged move, button held, still only tracks.
+        let (shell, _store) = shown_shell(cx);
+        let handle = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(600.), px(400.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| DragCaptureProbe(shell.clone())),
+                )
+            })
+            .expect("open the capture probe window");
+        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+        // One draw registers the canvas's listeners into the frame.
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|_window, cx| press_edge(&shell, cx));
+
+        cx.simulate_mouse_move(
+            gpui::point(px(10.), px(330.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        assert!(
+            cx.update(|_window, cx| drag_armed(&shell, cx)),
+            "a dragged move keeps the drag armed"
+        );
+
+        cx.simulate_mouse_move(
+            gpui::point(px(10.), px(340.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        assert!(
+            !cx.update(|_window, cx| drag_armed(&shell, cx)),
+            "a move with no button held ends the drag"
+        );
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "macos")]
+    fn a_drag_applies_nothing_until_its_release_swaps_once(cx: &mut gpui::TestAppContext) {
+        // The mac drag's whole contract (ms-5's ruling) through the
+        // real executor: between the press and the release nothing
+        // reaches the window — the pump's walk step, the trailing
+        // fire's home, included — and the release is one recreate at
+        // the anchored bounds. Anything earlier recreates the window
+        // holding the press and takes the release with it.
+        let (shell, _store) = shown_shell(cx);
+        let actions = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_press(300.0, &mut actions);
+                shell.drag_edge_move(480.0, true, &mut actions);
+                for _ in 0..3 {
+                    shell.drag_walk_step(&mut actions);
+                }
+                assert!(
+                    actions.is_empty(),
+                    "nothing applies before the release: {actions:?}"
+                );
+                shell.drag_edge_release(&mut actions);
+                actions
+            })
+        });
+        let [
+            Action::SwapWindow {
+                reason: crate::executor::macos::SwapReason::AnchorEdit,
+                ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("the release is one recreate at the anchored bounds: {actions:?}");
+        };
     }
 }

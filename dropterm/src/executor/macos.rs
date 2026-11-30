@@ -47,6 +47,7 @@ use dropterm::core::geometry::{self, Geometry, UsableArea};
 use dropterm::core::intent::{
     ExclusiveZone, ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
 };
+use dropterm::core::surface_lifecycle::DragMode;
 
 /// One window-system action the `PopUp` executor derives from an
 /// intent: the mac twin of the layer-shell executor's list, the same
@@ -328,6 +329,17 @@ pub(crate) struct PopUpExecutor {
 }
 
 impl PopUpExecutor {
+    /// How this backend's surface takes a drag: release-only
+    /// (macos-surface ms-5's ruling, the degraded drag). [`reconcile`]
+    /// recreates on a top-anchored height change, and a recreate
+    /// destroys the window that took the press — the release with
+    /// it — so nothing may apply between the press and the release.
+    /// The bottom edge's in-place resize rides the same mode: both
+    /// edges drag alike, one swap per drag. The layer-shell twin
+    /// answers live; the shell hands whichever it compiled to the
+    /// machine at construction, and the machine keeps the drag to it.
+    pub(crate) const DRAG_MODE: DragMode = DragMode::ReleaseOnly;
+
     /// The executor for a seeded display list, primary first (the
     /// shell's boot read of `cx.displays()`; the retained output the
     /// decision layer keeps is the same read's usable sizes).

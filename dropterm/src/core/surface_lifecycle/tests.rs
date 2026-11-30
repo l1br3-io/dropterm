@@ -1115,6 +1115,74 @@ fn pointer_tracking_without_applies_feeds_the_release_settle() {
 }
 
 #[test]
+fn a_release_only_drag_applies_nothing_before_its_release() {
+    // The mac stuck drag's root cause (2026-11-30): the release-only
+    // drag was once enforced at one entry point alone — the frontend
+    // tracked moves through `drag_pointer`, but the pump's trailing
+    // fire still ran the live decide. On a backend whose top-anchored
+    // height change recreates the window, each such apply destroyed
+    // the window holding the grab; the release never arrived, and the
+    // drag stayed armed for good. The mode is the machine's now: no
+    // entry point may apply before the release.
+    let handle = SurfaceHandle::next();
+    let mut machine = SurfaceMachine {
+        output_size: Some((1920, 1080)),
+        drag_mode: DragMode::ReleaseOnly,
+        ..SurfaceMachine::default()
+    };
+    machine.state = SurfaceState::Shown(handle);
+    let inputs = plain_inputs(true);
+    let pressed = std::time::Instant::now();
+
+    // The press arms the drag and, unlike a live drag's, applies
+    // nothing — not even the anchored no-op a live press lands.
+    let armed = machine.drag_move(30.0, pressed, inputs);
+    assert!(machine.drag.is_some(), "the press arms the drag");
+    assert_eq!(armed.applied, None);
+    assert!(armed.intents.is_empty());
+    assert!(!armed.trailing_timer);
+
+    // A move past both cadence gates, then the pump's trailing fire
+    // at each of three later intervals: the pointer is tracked, and
+    // nothing applies on any of them.
+    let moved = machine.drag_move(230.0, pressed + geometry::DRAG_APPLY_INTERVAL, inputs);
+    assert_eq!(moved.applied, None);
+    assert!(moved.intents.is_empty());
+    for later in 1..=3u32 {
+        let trailing =
+            machine.drag_trailing(pressed + geometry::DRAG_APPLY_INTERVAL * later, inputs);
+        assert!(
+            trailing.intents.is_empty(),
+            "trailing fire #{later} applied: {:?}",
+            trailing.intents
+        );
+        assert_eq!(trailing.applied, None);
+        assert!(!trailing.trailing_timer);
+    }
+    assert_eq!(
+        machine.drag.as_ref().map(|drag| drag.pointer_y),
+        Some(230.0),
+        "the release-only drag still tracks its pointer"
+    );
+
+    // The release settles once, exactly where the pointer stopped:
+    // 200 px past the press — 740 of 1080 — quantizing to 69%.
+    let (intents, settled, write) = machine.drag_release(inputs);
+    assert_eq!(settled.height_percent, 69);
+    assert_eq!(write, Some(69));
+    assert_eq!(
+        intents,
+        vec![SurfaceIntent::Shape {
+            handle,
+            geometry: settled,
+            output: (1920, 1080),
+            height: ShapeHeight::Percent,
+        }]
+    );
+    assert!(machine.drag.is_none(), "the release ends the drag");
+}
+
+#[test]
 fn pointer_tracking_never_arms_a_drag() {
     // Tracking is bookkeeping on an armed drag, never an arming
     // path: a stray move with no press arms nothing.
