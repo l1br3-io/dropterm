@@ -981,11 +981,6 @@ pub(crate) struct HideButton {
 /// The hide button's icon (close-button spec, R2): an arrow pointing
 /// where the terminal goes, so the button reads the same on either
 /// edge. Both icons are in the Kit's default set; nothing ships.
-// Not consumed outside the tests yet: the shell resolves the edge
-// and calls this with its wiring (close-button task 3), the holding
-// pattern `input.rs`'s `action_id` sat in, and the allow comes off
-// with it.
-#[allow(dead_code)]
 pub(crate) fn hide_button_icon(edge: Edge) -> IconName {
     match edge {
         Edge::Top => IconName::ChevronUp,
@@ -1260,16 +1255,12 @@ impl TabBarView {
     /// The hide button the shell hands over, or nothing (close-button
     /// R1): the arrow lays left of the gear, and only while the strip
     /// lays its corner buttons (R4).
-    // The three inputs below await the shell's wiring (close-button
-    // task 3): the same holding pattern as `hide_button_icon` above.
-    #[allow(dead_code)]
     pub(crate) fn hide_button(mut self, hide_button: Option<HideButton>) -> Self {
         self.hide_button = hide_button;
         self
     }
 
     /// The hide button's press, reported like every other corner press.
-    #[allow(dead_code)]
     pub(crate) fn on_hide(
         mut self,
         on_hide: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
@@ -1280,7 +1271,6 @@ impl TabBarView {
 
     /// The gear's hover tip (close-button R5), in the shell's words;
     /// nothing leaves the gear without a tip.
-    #[allow(dead_code)]
     pub(crate) fn settings_tip(mut self, tip: Option<gpui::SharedString>) -> Self {
         self.settings_tip = tip;
         self
