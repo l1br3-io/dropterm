@@ -28,7 +28,6 @@ use gpui::{
 use dropterm::core::config::DropTermConfig;
 use dropterm::core::config::Edge;
 use dropterm::core::config::InputMode;
-use dropterm::core::config::TabTitleMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::lua_host::PanelSeat;
@@ -1646,6 +1645,45 @@ impl Shell {
     /// (onboarding-extension): the thread only decides, and the
     /// decision is applied here, where a settings write and a queued
     /// window open both have the context they need.
+    /// The tray's activations, mapped onto the verb queue's own
+    /// actions: a tray Toggle rides the debounced funnel, a tray Quit
+    /// the bypassing peel, and Help arrives as the About window's
+    /// open action. A Toggle the click's own focus loss already
+    /// satisfied is swallowed (only the tray's — a click on the icon
+    /// unfocuses the surface, a forwarded verb never does).
+    fn drain_tray_actions(
+        &mut self,
+        cx: &mut Context<Self>,
+        actions: &mut Vec<Action>,
+        tab_verbs: &mut Vec<cli::Action>,
+    ) {
+        while let Ok(action) = self.tray_actions.try_recv() {
+            if let Some(verb) = tray_verb(action) {
+                if matches!(verb, cli::Action::Toggle)
+                    && tray_toggle_swallowed(
+                        &self.machine.state,
+                        self.focus_loss_hide_at,
+                        Instant::now(),
+                    )
+                {
+                    println!(
+                        "dropterm: tray toggle swallowed — the same click's focus loss \
+                         already hid the surface at +{}ms",
+                        self.boot.elapsed().as_millis()
+                    );
+                    continue;
+                }
+                self.dispatch(cx, verb, actions, tab_verbs);
+            } else {
+                println!(
+                    "dropterm: tray help -> the about window at +{}ms",
+                    self.boot.elapsed().as_millis()
+                );
+                actions.push(Action::OpenAbout);
+            }
+        }
+    }
+
     fn drain_extension_page_decisions(&mut self, actions: &mut Vec<Action>) {
         let decisions: Vec<_> = self.extension_page_decisions.try_iter().collect();
         for (purpose, decision) in decisions {
@@ -1683,6 +1721,14 @@ impl Shell {
         // file echo later confirms it from disk.
         self.config.gnome_extension_asked = true;
         self.write_settings(&dropterm::core::settings::PlannedWrite::GnomeExtensionAsked(true));
+    }
+
+    /// The two followers of a swapped-in config (the served
+    /// placement's `Edge`/`HAlign` on the bus, and the context menu's
+    /// rows): one call after `apply_config_reload` lands the config.
+    fn after_config_swap(&mut self) {
+        self.publish_placement();
+        self.note_menu_rows();
     }
 
     /// Publishes the config's placement for the served-state mirror,
@@ -2047,31 +2093,7 @@ impl Shell {
         // click's own focus loss already satisfied is swallowed
         // (only the tray's — a click on the icon unfocuses the
         // surface, a forwarded verb never does).
-        while let Ok(action) = self.tray_actions.try_recv() {
-            if let Some(verb) = tray_verb(action) {
-                if matches!(verb, cli::Action::Toggle)
-                    && tray_toggle_swallowed(
-                        &self.machine.state,
-                        self.focus_loss_hide_at,
-                        Instant::now(),
-                    )
-                {
-                    println!(
-                        "dropterm: tray toggle swallowed — the same click's focus loss \
-                         already hid the surface at +{}ms",
-                        self.boot.elapsed().as_millis()
-                    );
-                    continue;
-                }
-                self.dispatch(cx, verb, &mut actions, &mut tab_verbs);
-            } else {
-                println!(
-                    "dropterm: tray help -> the about window at +{}ms",
-                    self.boot.elapsed().as_millis()
-                );
-                actions.push(Action::OpenAbout);
-            }
-        }
+        self.drain_tray_actions(cx, &mut actions, &mut tab_verbs);
         self.drain_extension_page_decisions(&mut actions);
         // The window manager's close request (the plain strategy's X
         // button): the window's close hook queues it at whatever moment
@@ -2394,18 +2416,15 @@ impl Shell {
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
-        self.config.clone_from(config);
-        // The served placement follows the config the shell now
-        // holds, so `Edge` and `HAlign` reach the bus with the echo.
-        self.publish_placement();
-        self.note_menu_rows();
+        self.config.clone_from(&config);
+        self.after_config_swap();
         self.settings.config_epoch += 1;
         // gpui-parity Task 1: the config echo reloads the
         // completions table on a background thread — an edited
         // `completions.toml` or the extended toggle's flip applies
         // live at the pane pass below (the libcosmic echo's own
         // re-arm).
-        self.specs.arm_reload(config);
+        self.specs.arm_reload(&config);
         // The theme-files rescan (F2): every echo re-reads the themes
         // dir — the themes watch and the config watch share this
         // channel — so a dropped, edited, or deleted scheme file is
@@ -2418,7 +2437,7 @@ impl Shell {
         // theme-defaults td-2: the funnel is shared with the
         // system-mode flip (a config echo and an OS flip stage the
         // same way).
-        self.stage_theme_if_changed(config);
+        self.stage_theme_if_changed(&config);
         // The live-opacity fix: an opacity edit stages the fleet
         // retune — the alpha is baked into each pane's skin at
         // spawn, so the live flip is the tick's apply point (the
@@ -2443,7 +2462,7 @@ impl Shell {
             );
             self.pending_font_family = Some(config.font_name.clone());
         }
-        let new_inputs = SurfaceInputs::from_config(config);
+        let new_inputs = SurfaceInputs::from_config(&config);
         let old_geometry = self.inputs.geometry;
         let old_zone = ExclusiveZone::from_panel_respect(self.inputs.respect_panel);
         let new_zone = ExclusiveZone::from_panel_respect(new_inputs.respect_panel);
@@ -12251,6 +12270,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::X11Window);
+    }
+
     /// The live reload's law (`docs/configuration.md`, "How edits
     /// apply"): a section file that does not parse right now changes
     /// nothing while the app runs. The last good values stay in
@@ -14482,7 +14503,7 @@ deploy:line('deploy started')";
             "every page is back after the clear"
         );
         assert!(
-            settings.debug_bounds("settings-row-tab_position").is_some(),
+            settings.debug_bounds("settings-row-new_tab_cwd").is_some(),
             "the picked page's full rows are back after the clear"
         );
         cx.update(|_, cx| {
@@ -21817,6 +21838,8 @@ end)";
             Vec::<String>::new(),
             "nothing is switched on"
         );
+    }
+
     // --- the output channels through the shell (output-channels, OC2) ---
 
     /// The seats the shell's channel store holds, in creation order.
