@@ -4469,6 +4469,25 @@ impl Shell {
         cx.notify();
     }
 
+    /// The sidebar search's one funnel (settings-search SS2): a
+    /// query's start pins the origin page, its clear lands on the
+    /// page the selection rule names — the picked page, else the
+    /// origin (assumption 4). Display-only state: nothing writes.
+    pub(crate) fn settings_search(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.settings.search.is_empty() && !text.is_empty() {
+            self.settings.search_origin = self.settings.page;
+            self.settings.search_picked = None;
+        } else if !self.settings.search.is_empty() && text.is_empty() {
+            self.settings.page = dropterm::core::settings::page_after_clear(
+                self.settings.search_picked,
+                self.settings.search_origin,
+            );
+            self.settings.search_picked = None;
+        }
+        self.settings.search = text;
+        cx.notify();
+    }
+
     /// Duplicates the tab with `source` (the menu's row): a fresh
     /// plain-shell pane in its cwd carrying its rename pin, landing
     /// after the active tab and activated (the record through core;
@@ -5018,6 +5037,11 @@ impl Shell {
             self.settings.profile_delete_armed = None;
         }
         self.settings.page = page;
+        // A page chosen while the search stands is the picked page
+        // the clear rule lands on (settings-search SS2, assumption 4).
+        if !self.settings.search.is_empty() {
+            self.settings.search_picked = Some(page);
+        }
         cx.notify();
     }
 
@@ -5044,6 +5068,11 @@ impl Shell {
         self.settings.keybind_search.clear();
         self.settings.keybind_capture = None;
         self.settings.keybind_conflict = None;
+        // The search rides the same reopen-fresh rule (settings-search
+        // SS2): query, origin, and pick drop with the window.
+        self.settings.search.clear();
+        self.settings.search_origin = dropterm::core::settings::SettingsPage::Appearance;
+        self.settings.search_picked = None;
         self.settings.pending_reverts.clear();
         self.settings.profile_selection = None;
         self.settings.profile_draft = None;
@@ -11310,6 +11339,266 @@ mod tests {
                     .text(dropterm::core::settings::TextField::Shell, &config),
                 "/bin/tcsh",
                 "the in-flight draft survived the page turn"
+            );
+        });
+    }
+
+    // --- the sidebar search (settings-search SS2) ---
+
+    /// The SS2 rig: the signal-wire shell, the close watcher, and the
+    /// settings window standing open at `page` — the shape every
+    /// search test drives.
+    fn search_rig(
+        cx: &mut gpui::TestAppContext,
+        page: dropterm::core::settings::SettingsPage,
+    ) -> (
+        Entity<Shell>,
+        gpui::VisualTestContext,
+        &mut gpui::VisualTestContext,
+    ) {
+        let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            Shell::open_settings_window(&shell, page, cx);
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let settings = gpui::VisualTestContext::from_window(handle.expect("the window"), cx);
+        (shell, settings, cx)
+    }
+
+    #[gpui::test]
+    fn an_empty_query_lists_every_page(cx: &mut gpui::TestAppContext) {
+        // Acceptance: an empty query shows the search box, every
+        // page, and the full page — the window unfiltered.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        assert!(
+            settings.debug_bounds("settings-search").is_some(),
+            "the search box rendered in the nav's header slot"
+        );
+        for hook in NAV_PAGE_HOOKS {
+            assert!(
+                settings.debug_bounds(hook).is_some(),
+                "{hook} rendered no row"
+            );
+        }
+        for header in [
+            "settings-nav-header-terminal",
+            "settings-nav-header-profiles-keys",
+        ] {
+            assert!(
+                settings.debug_bounds(header).is_some(),
+                "{header} rendered no group header"
+            );
+        }
+        assert!(
+            settings.debug_bounds("settings-row-font_name").is_some(),
+            "the font row rendered"
+        );
+        assert!(
+            settings.debug_bounds("settings-row-opacity").is_some(),
+            "the opacity row rendered"
+        );
+        // The query is empty, so nothing about the shell's search
+        // state moved.
+        cx.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(read.settings.search.is_empty());
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Appearance
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_query_narrows_the_nav_and_the_rows(cx: &mut gpui::TestAppContext) {
+        // Acceptance: a query leaves only the pages with a match in
+        // the nav, under their headers (a header with no visible page
+        // hides), and only the matching rows in the content pane.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("font size".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-nav-appearance").is_some(),
+            "the matching page stays in the nav"
+        );
+        assert!(
+            settings.debug_bounds("settings-nav-profiles").is_none(),
+            "a page without a match leaves the nav"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-nav-header-terminal")
+                .is_some(),
+            "a header with a visible page stays"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-nav-header-profiles-keys")
+                .is_none(),
+            "a header with no visible page hides"
+        );
+        assert!(
+            settings.debug_bounds("settings-row-font_size").is_some(),
+            "the matching row rendered"
+        );
+        assert!(
+            settings.debug_bounds("settings-row-opacity").is_none(),
+            "a row without a match left the pane"
+        );
+    }
+
+    #[gpui::test]
+    fn a_toggle_in_a_filtered_row_writes(cx: &mut gpui::TestAppContext) {
+        // Acceptance: a control in a filtered row still writes
+        // through the single path — the filtered switch's press lands
+        // in the store of the test's own.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Dropdown);
+        let store = ScratchDir::new("settings-search-toggle");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("focus".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        let toggle = settings
+            .debug_bounds("settings-toggle-hide_on_focus_loss")
+            .expect("the filtered toggle rendered");
+        settings.simulate_click(toggle.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let written = dropterm::core::config::store::load::<DropTermConfig>(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+        )
+        .expect("the toggle's press persisted the section");
+        assert!(
+            !written.hide_on_focus_loss,
+            "the filtered toggle wrote the flip (the default is on)"
+        );
+    }
+
+    #[gpui::test]
+    fn no_match_shows_the_empty_state(cx: &mut gpui::TestAppContext) {
+        // Acceptance: no match shows a state naming the query and
+        // nothing else — no pages, no rows — and the search itself
+        // never writes.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("settings-search-no-match");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("zzqqx".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-no-match").is_some(),
+            "the empty state rendered"
+        );
+        assert!(
+            settings.debug_bounds("settings-nav-appearance").is_none(),
+            "no page lists in the nav"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-nav-header-terminal")
+                .is_none(),
+            "no header lists either"
+        );
+        assert!(
+            settings.debug_bounds("settings-row-font_name").is_none(),
+            "no page row renders behind the state"
+        );
+        assert!(
+            !store
+                .0
+                .join(dropterm::core::config::store::SETTINGS_FILE)
+                .exists(),
+            "the search wrote nothing"
+        );
+    }
+
+    #[gpui::test]
+    fn clearing_the_query_restores_the_pages_and_the_selection(cx: &mut gpui::TestAppContext) {
+        // Acceptance: clearing restores every page and lands on the
+        // page the selection rule names — the page picked during the
+        // search, else the page open before it was typed.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        // "tab" matches the Tabs page and the Keybindings page's
+        // binding rows; the pick goes to the former, a section page
+        // whose full rows carry hooks the assertion can read.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("tab".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.set_settings_page(dropterm::core::settings::SettingsPage::Tabs, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-nav-appearance").is_none(),
+            "the query still narrows the nav before the clear"
+        );
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search(String::new(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-nav-appearance").is_some(),
+            "every page is back after the clear"
+        );
+        assert!(
+            settings.debug_bounds("settings-row-tab_position").is_some(),
+            "the picked page's full rows are back after the clear"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(
+                shell.read(cx).settings.page,
+                dropterm::core::settings::SettingsPage::Tabs,
+                "the picked page wins the clear"
+            );
+        });
+        // The origin leg: a query typed and cleared with no pick
+        // returns to the page that was open when it started — now the
+        // Tabs page itself.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("tab".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search(String::new(), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                shell.read(cx).settings.page,
+                dropterm::core::settings::SettingsPage::Tabs,
+                "no pick returns to the origin page"
             );
         });
     }
