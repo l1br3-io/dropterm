@@ -116,6 +116,21 @@ write, switch, and docs are gone, and a stale line in `config.ron`
 loads and is ignored, pinned by test. The wizard and About are still
 toplevels of their own.
 
+## What DropTerm has today
+
+The seat (`settings-popup`): `NavMode` and `nav_mode` in
+`dropterm/src/core/popup.rs`, the 640 px threshold among them; on the
+shell, the layer over the terminal's column and inside the slide
+(`Shell::popup_layer`), the one door and the one close
+(`Shell::open_settings`, `Shell::close_settings`), the popup's claim on
+the keyboard (`Shell::keep_the_keyboard_on_the_top_popup`) and the
+departed handles' repairs (`Shell::repair_departed_handles`); the view
+in `dropterm/src/settings.rs` with its header and its two shapes, built
+by the first frame of each window that shows it. The pairing's key,
+write, switch, and docs are gone, and a stale line in `config.ron`
+loads and is ignored, pinned by test. The wizard and About are still
+toplevels of their own.
+
 ## The decision
 
 - Settings, the wizard, and About are popups inside the terminal. The
