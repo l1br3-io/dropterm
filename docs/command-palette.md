@@ -11,7 +11,7 @@ The catalog composes fresh at every open, so it always matches the session as it
 - **New tab: <profile>** and **Switch to profile: <profile>** - one pair per profile, in config order
 - **Go to tab: <title>** - one row per open tab, covering positions beyond the nine keybound slots
 - **Settings: <page>** - each of the [Settings window](settings.md)'s eleven pages, opening the window directly at it
-- **Toggle the <band> band** - one row per band, shown or hidden alike: the chips band (`Toggle the chips band`) and every band a plugin declares
+- **Toggle the <band> band** - one row per band, shown or hidden alike: the chips band (`Toggle the chips band`, `Ctrl+Shift+B`), the tab strip (**Toggle the tab bar**, `Ctrl+Shift+J` - the way back once the strip's own menu hid it), and every band a plugin declares
 - **<Panel title>** - one row per standing [Panel](plugins.md#panels), under **Plugin panels**: picking the row summons that Panel alone, revealing its sections in the side panel or floating them as a titled window inside the drop-down, and picking it again is the other way round; unbound until you bind `panel/<id>`
 - **Scheme: <name>** - every scheme in the merged registry (the built-ins plus your own [theme files](theming.md#user-defined-scheme-files)), applied live
 
