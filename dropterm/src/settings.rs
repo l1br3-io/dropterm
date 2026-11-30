@@ -1602,6 +1602,23 @@ fn pinned_note(key: ConfigKey) -> Option<&'static str> {
     }
 }
 
+/// The conflict line's holder label: the binding row's label, else
+/// the script command's name, else the id verbatim — the holder a
+/// conflict names, read the way the page's own rows render it.
+fn keybind_holder_label(holder: &str) -> String {
+    dropterm::core::keybinds::binding_rows()
+        .iter()
+        .find(|row| row.id == holder)
+        .map_or_else(
+            || {
+                dropterm::core::keybinds::command_name_from_id(holder)
+                    .unwrap_or(holder)
+                    .to_string()
+            },
+            |row| row.label.to_string(),
+        )
+}
+
 fn row_card(
     label: &str,
     description: String,
@@ -2117,15 +2134,34 @@ impl SettingsWindow {
     /// row's binding text is the arm affordance; the revert rides
     /// beside it while a custom entry exists), the armed hint, and
     /// the conflict's inline error — core's registry rendering,
-    /// core's verdicts writing.
+    /// core's verdicts writing. Under the sidebar's query
+    /// (settings-search SS3) the page answers it with its own rows
+    /// and its own box hides for the duration.
     fn keybindings_page(&self, cx: &App) -> gpui::AnyElement {
         let shell = self.shell.read(cx);
         let custom = shell.config.custom_key_binds.clone();
-        let search = shell.settings.keybind_search.clone();
+        // The query the page answers (settings-search SS3): the
+        // sidebar's query while it stands — the page's own box hides
+        // so the two never compete — else the page's own text. The
+        // own text survives the detour untouched and governs again on
+        // the global query's clear.
+        let global_search = shell.settings.search.clone();
+        let searching_globally = !global_search.is_empty();
+        let search = if searching_globally {
+            global_search
+        } else {
+            shell.settings.keybind_search.clone()
+        };
         let armed = shell.settings.keybind_capture.clone();
         let conflict = shell.settings.keybind_conflict.clone();
         let mut page = v_flex().gap_3().min_w_0();
-        page = page.child(Input::new(&self.keybind_search).w_full());
+        if !searching_globally {
+            page = page.child(
+                h_flex()
+                    .debug_selector(|| "settings-keybind-search".to_string())
+                    .child(Input::new(&self.keybind_search).w_full()),
+            );
+        }
         if armed.is_some() {
             let target = self.shell.clone();
             page = page.child(
@@ -2147,17 +2183,7 @@ impl SettingsWindow {
             );
         }
         if let Some((id, holder)) = conflict {
-            let holder_label = dropterm::core::keybinds::binding_rows()
-                .iter()
-                .find(|row| row.id == holder)
-                .map_or_else(
-                    || {
-                        dropterm::core::keybinds::command_name_from_id(&holder)
-                            .unwrap_or(&holder)
-                            .to_string()
-                    },
-                    |row| row.label.to_string(),
-                );
+            let holder_label = keybind_holder_label(&holder);
             page = page.child(
                 gpui::div()
                     .text_size(gpui::px(13.))
@@ -2175,13 +2201,18 @@ impl SettingsWindow {
             if !dropterm::core::keybinds::row_matches_search(row, &search) {
                 continue;
             }
-            page = page.child(self.keybind_row(
-                row,
-                row_ix,
-                armed.as_deref() == Some(row.id),
-                custom.contains_key(row.id),
-                &custom,
-                cx,
+            // The row's hook (settings-search SS3): the test
+            // platform reads the page's filtered rows through it.
+            let row_hook = format!("settings-keybind-row-{}", row.id);
+            page = page.child(gpui::div().debug_selector(move || row_hook.clone()).child(
+                self.keybind_row(
+                    row,
+                    row_ix,
+                    armed.as_deref() == Some(row.id),
+                    custom.contains_key(row.id),
+                    &custom,
+                    cx,
+                ),
             ));
             row_ix += 1;
         }
@@ -2644,11 +2675,13 @@ impl Render for SettingsWindow {
                       window: &mut gpui::Window,
                       cx: &mut gpui::App| {
                     // Escape peels one layer at a time (settings-window
-                    // SW7): an open profile draft cancels first — the
-                    // window stands — and only with neither draft nor
-                    // armed delete does Escape close, the cause set in
-                    // one short shell update, `remove_window` at App
-                    // level (SW3's rule).
+                    // SW7; settings-search SS3, assumption 6): an open
+                    // profile draft cancels first — the window stands
+                    // — then a non-empty sidebar query clears, the
+                    // window standing with it, and only with neither
+                    // does Escape close, the cause set in one short
+                    // shell update, `remove_window` at App level
+                    // (SW3's rule).
                     let mut closes = false;
                     target.update(cx, |shell, cx| {
                         if shell.settings.profile_draft.is_some()
@@ -2657,6 +2690,8 @@ impl Render for SettingsWindow {
                             shell.settings.profile_draft = None;
                             shell.settings.profile_delete_armed = None;
                             cx.notify();
+                        } else if !shell.settings.search.is_empty() {
+                            shell.settings_search(String::new(), cx);
                         } else {
                             shell.settings_close_cause =
                                 Some(dropterm::core::settings::CloseCause::User);

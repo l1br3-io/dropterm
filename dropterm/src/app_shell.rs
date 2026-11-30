@@ -11603,6 +11603,149 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn the_keybindings_page_under_a_query_hides_its_own_search_box(cx: &mut gpui::TestAppContext) {
+        // SS3: under the sidebar's query the Keybindings page answers
+        // with its own rows (the predicate its own box uses) and
+        // hides its own box — two search boxes on one page would
+        // compete. The own text survives untouched and governs again
+        // when the global query clears.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Keybindings);
+        // The page's own query first: it narrows the page's rows.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.keybind_search("select".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-keybind-search").is_some(),
+            "the page's own box renders with no global query"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-row-select_all")
+                .is_some(),
+            "the own query narrows the page's rows"
+        );
+        // The global query takes the page over: the own box hides,
+        // the rows answer the global query.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("copy".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-keybind-search").is_none(),
+            "the page's own box hides under the global query"
+        );
+        assert!(
+            settings.debug_bounds("settings-keybind-row-copy").is_some(),
+            "the page's rows answer the global query"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-row-select_all")
+                .is_none(),
+            "a row the global query misses leaves the page"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(
+                shell.read(cx).settings.keybind_search,
+                "select",
+                "the own query text survives the detour"
+            );
+        });
+        // The global query clears: the box returns, the own text
+        // governs again.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search(String::new(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-keybind-search").is_some(),
+            "the own box returns when the global query clears"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-row-select_all")
+                .is_some(),
+            "the own text governs the rows again"
+        );
+        assert!(
+            settings.debug_bounds("settings-keybind-row-copy").is_none(),
+            "a row the own text misses stays hidden"
+        );
+    }
+
+    #[gpui::test]
+    fn escape_clears_the_query_and_leaves_the_window_open(cx: &mut gpui::TestAppContext) {
+        // SS3 (spec assumption 6): Escape with a non-empty query
+        // clears it and the window stands; with an empty one it goes
+        // on to the next layer — the close.
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("font".to_string(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-nav-profiles").is_none(),
+            "the query narrowed the nav"
+        );
+        // Escape's dispatch (the SW7 layering test's shape): the
+        // action the keymap's Escape binding fires in the
+        // settings-window context — the fixture registers no keymap,
+        // so the test binds the same line production's boot does.
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let _ = handle
+            .expect("the window stands")
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::app_shell::DismissSettings) as Box<dyn gpui::Action>,
+                    cx,
+                );
+            });
+        cx.run_until_parked();
+        assert!(
+            settings.debug_bounds("settings-nav-profiles").is_some(),
+            "the clear restored every page"
+        );
+        cx.update(|_, cx| {
+            assert!(
+                shell.read(cx).settings.search.is_empty(),
+                "Escape cleared the query"
+            );
+            assert!(
+                shell.read(cx).settings_window.is_some(),
+                "the window stands after the query's Escape"
+            );
+        });
+        // The query is empty now: Escape goes on to the next layer.
+        let handle = cx.update(|_, cx| shell.read(cx).settings_window);
+        let _ = handle
+            .expect("the window stands for the second Escape")
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::app_shell::DismissSettings) as Box<dyn gpui::Action>,
+                    cx,
+                );
+            });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                shell.read(cx).settings_window.is_none(),
+                "the empty query's Escape closed the window"
+            );
+        });
+    }
+
     #[test]
     fn the_nav_click_writes_nothing() {
         // The nav is navigation (settings-window SW5): its one job is
