@@ -928,10 +928,15 @@ const GLYPH_SIZE: f32 = 24.0;
 const GLYPH_FONT_SIZE: f32 = 24.0;
 /// Title text size in logical pixels.
 const TITLE_FONT_SIZE: f32 = 14.0;
-/// Narrowest a tab button may get under squeeze or with an empty
-/// title; widest no matter how long the title (longer titles
-/// ellipsize at the button edge).
-const MIN_BUTTON_WIDTH: f32 = 48.0;
+/// Narrowest a tab button gets, and the width the strip stops
+/// squeezing at: past it the row area scrolls instead, so a row never
+/// shrinks into an unreadable sliver. The row's chrome alone — the two
+/// paddings, the gap, the close glyph — takes 50 px; the rest holds
+/// the default title, `Terminal 30`, whole at 14 px in the UI sans
+/// (77 px in Noto Sans), so two-digit tabs stay tellable apart at the
+/// floor. An empty title lays at the same floor. Widest no matter how
+/// long the title (longer titles ellipsize at the button edge).
+const MIN_BUTTON_WIDTH: f32 = 128.0;
 const MAX_BUTTON_WIDTH: f32 = 200.0;
 /// The hairline's alpha — the strip foreground at low strength,
 /// hierarchy by alpha, never a new hue (the reference bar's
@@ -1024,18 +1029,90 @@ struct TabStyle {
     weight: Option<gpui::FontWeight>,
 }
 
+/// The rows the strip last brought into view: the active row, and the
+/// row hosting the open rename (whose editor claims the full max width,
+/// so a row at the right edge would otherwise grow out of the
+/// viewport). `None` while the strip has no such row.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Revealed {
+    active: Option<usize>,
+    renaming: Option<usize>,
+}
+
+/// The strip's scroll state, the shell's across frames and across the
+/// band's hides: the row area's handle, and the rows it last revealed
+/// — the memory that keeps a reveal to a change of those rows, never a
+/// per-frame snap that would fight the user's own scrolling.
+#[derive(Debug, Default)]
+pub(crate) struct StripScroll {
+    handle: gpui::ScrollHandle,
+    revealed: std::cell::Cell<Option<Revealed>>,
+}
+
+impl StripScroll {
+    /// Whether the scroller has painted once: GPUI answers a
+    /// `scroll_to_item` in prepaint from a flag the scroller's own
+    /// paint raises, so a reveal asked before that first paint is
+    /// dropped.
+    fn painted(&self) -> bool {
+        self.handle.bounds().size.width > gpui::px(0.)
+    }
+
+    /// Bring a row into view when it is new to its seat: the renamed
+    /// row while a rename just opened, else the active one when the
+    /// activation just moved. The scroller moves the least that shows
+    /// the row whole. A rename that ends moves nothing — the view
+    /// stays where the user left it. Returns `true` while the ask
+    /// waits on the scroller's first paint, so the caller renders one
+    /// more frame and asks again.
+    fn reveal(&self, now: Revealed) -> bool {
+        let before = self.revealed.get();
+        let renamed_now = now
+            .renaming
+            .is_some_and(|row| before.is_none_or(|before| before.renaming != Some(row)));
+        let moved = now
+            .active
+            .is_some_and(|row| before.is_none_or(|before| before.active != Some(row)));
+        let target = if renamed_now {
+            now.renaming
+        } else if moved {
+            now.active
+        } else {
+            None
+        };
+        let Some(row) = target else {
+            self.revealed.set(Some(now));
+            return false;
+        };
+        if !self.painted() {
+            return true;
+        }
+        self.revealed.set(Some(now));
+        self.handle.scroll_to_item(row);
+        false
+    }
+}
+
 /// The tab strip element, the strip band's section (panel-bands
-/// decision 12): one row filling the band's frame — the tab buttons,
-/// the chips of the views docked in the band, then the `+` and gear
-/// at the right corner. The frame owns the height, the hairline, and
-/// the side (`band.rs`); the rows, the `+`, and the gear lay from two
-/// tabs on. Built per frame by the shell from the tab list's view
-/// model; every behavior is a callback into the shell.
+/// decision 12): one row filling the band's frame — the tab buttons
+/// and the chips of the views docked in the band, in a row area that
+/// scrolls once they outgrow it, then the `+` and gear pinned at the
+/// right corner. The frame owns the height, the hairline, and the
+/// side (`band.rs`); the rows, the `+`, and the gear lay from two tabs
+/// on. A row squeezes no narrower than [`MIN_BUTTON_WIDTH`]: past it
+/// the row area scrolls — a wheel, a trackpad, or the reveal that
+/// brings the active row into view — and the corner never leaves the
+/// strip. Built per frame by the shell from the tab list's view
+/// model; every behavior is a callback into the shell, and the scroll
+/// state is the shell's [`StripScroll`].
 #[derive(IntoElement)]
 pub(crate) struct TabBarView {
     rows: Vec<RowVm>,
     strip: gpui::Hsla,
     fg: gpui::Hsla,
+    /// The row area's scroll state, shared with the shell that owns
+    /// it across frames.
+    scroll: std::rc::Rc<StripScroll>,
     /// The docked views' chips (panel-bands decision 14): one slot,
     /// after the last tab row and before the `+`. The shell builds
     /// the chips; the section lays them.
@@ -1068,11 +1145,17 @@ pub(crate) struct TabBarView {
 }
 
 impl TabBarView {
-    pub(crate) fn new(rows: Vec<RowVm>, strip: gpui::Hsla, fg: gpui::Hsla) -> Self {
+    pub(crate) fn new(
+        rows: Vec<RowVm>,
+        strip: gpui::Hsla,
+        fg: gpui::Hsla,
+        scroll: std::rc::Rc<StripScroll>,
+    ) -> Self {
         Self {
             rows,
             strip,
             fg,
+            scroll,
             docked: Vec::new(),
             on_select: std::rc::Rc::new(|_, _, _| {}),
             on_close: std::rc::Rc::new(|_, _, _| {}),
@@ -1214,6 +1297,86 @@ impl TabBarView {
     ) -> Self {
         self.on_settings = std::rc::Rc::new(on_settings);
         self
+    }
+
+    /// The tab rows, in strip order, each wired to the shell's
+    /// callbacks and wearing its resolved style.
+    fn row_elements(
+        &self,
+        fg: gpui::Hsla,
+        tab_styles: Vec<TabStyle>,
+    ) -> impl Iterator<Item = impl gpui::IntoElement> + '_ {
+        let count = self.rows.len();
+        self.rows.iter().enumerate().map(move |(index, row)| {
+            Self::row_element(
+                row,
+                index,
+                count,
+                fg,
+                tab_styles[index],
+                &self.profile_names,
+                std::rc::Rc::clone(&self.on_select),
+                std::rc::Rc::clone(&self.on_close),
+                std::rc::Rc::clone(&self.on_rename),
+                std::rc::Rc::clone(&self.on_move),
+                &self.on_menu_pick,
+                self.rename
+                    .as_ref()
+                    .filter(|(tab, _)| *tab == row.id)
+                    .map(|(_, state)| state),
+            )
+        })
+    }
+
+    /// The strip's corner, after the row area and never pushed off
+    /// it: the `+`, then the gear. The `+`'s right press opens the
+    /// profile dropdown (py-5, the reference `+` dropdown): New Tab
+    /// first, then one row per profile in config order, on the Kit's
+    /// popover path. Zero profiles keep the flat shape: no context
+    /// menu arms, a right press no-ops.
+    fn corner(
+        fg: gpui::Hsla,
+        profile_names: Vec<String>,
+        on_new_tab: CornerFn,
+        on_plus_menu: PlusMenuFn,
+        on_settings: CornerFn,
+    ) -> impl gpui::IntoElement {
+        let plus: gpui::AnyElement = if profile_names.is_empty() {
+            Self::glyph_button("+", fg, on_new_tab).into_any_element()
+        } else {
+            Self::glyph_button("+", fg, on_new_tab)
+                .context_menu(move |menu, _window, _cx| {
+                    let mut menu = menu;
+                    for entry in dropdown_rows(&profile_names) {
+                        let pick_profile = entry.profile;
+                        let on_plus_menu = std::rc::Rc::clone(&on_plus_menu);
+                        menu = menu.item(PopupMenuItem::new(entry.label).on_click(
+                            move |_event, window, cx| {
+                                on_plus_menu(pick_profile, window, cx);
+                            },
+                        ));
+                    }
+                    menu
+                })
+                .into_any_element()
+        };
+        gpui::div()
+            .debug_selector(|| "strip-corner".to_owned())
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(gpui::px(BUTTON_GAP))
+            .child(
+                gpui::div()
+                    .debug_selector(|| "strip-plus".to_owned())
+                    .child(plus),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "strip-gear".to_owned())
+                    .child(Self::glyph_button("⚙", fg, on_settings)),
+            )
     }
 
     /// One tab button: pill background and brighter text when active,
@@ -1461,7 +1624,7 @@ impl TabBarView {
 }
 
 impl gpui::RenderOnce for TabBarView {
-    fn render(self, _window: &mut gpui::Window, _cx: &mut gpui::App) -> impl gpui::IntoElement {
+    fn render(self, window: &mut gpui::Window, _cx: &mut gpui::App) -> impl gpui::IntoElement {
         let fg = self.fg;
         let count = self.rows.len();
         let on_cancel_rename = std::rc::Rc::clone(&self.on_cancel_rename);
@@ -1472,10 +1635,26 @@ impl gpui::RenderOnce for TabBarView {
             resolve_strip_styles(&self.engine.borrow(), &self.palette, &self.rows);
         let strip = strip_background.unwrap_or(self.strip);
         let chrome = strip_shows_chrome(count);
+        // The reveal, before the rows move into the scroller: the
+        // renamed row while a rename stands, else the active one, each
+        // on its change (`StripScroll::reveal`). An ask the scroller
+        // cannot answer before its first paint comes again next frame.
+        let renaming = self
+            .rename
+            .as_ref()
+            .and_then(|(tab, _)| self.rows.iter().position(|row| row.id == *tab));
+        let now = Revealed {
+            active: self.rows.iter().position(|row| row.is_active),
+            renaming,
+        };
+        if self.scroll.reveal(now) {
+            let view = window.current_view();
+            window.on_next_frame(move |_, cx| cx.notify(view));
+        }
         // The band's frame owns the height, the hairline, and the side
         // (panel-bands decision 12): the section fills it, one row of
-        // the tab rows, the docked views' chips, and the corner buttons.
-        let mut bar = gpui::div()
+        // the row area, then the corner buttons.
+        let bar = gpui::div()
             .debug_selector(|| "strip-section".to_owned())
             .size_full()
             .flex()
@@ -1486,97 +1665,69 @@ impl gpui::RenderOnce for TabBarView {
             .bg(strip)
             .text_size(gpui::px(TITLE_FONT_SIZE))
             .overflow_hidden();
+        // The row area's scroller: the tab rows, then the docked views'
+        // chips (panel-bands decision 14: one slot, after the last tab
+        // row). A row stops shrinking at `MIN_BUTTON_WIDTH` and the
+        // scroller takes the rest. The axis lock hands a trackpad's
+        // gesture to the scroller's own listener by its dominant axis;
+        // a plain wheel has no horizontal axis, so the Kit's mask below
+        // turns its vertical lines into the scroll.
+        let mut scroller = gpui::div()
+            .id("strip-rows-scroller")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(gpui::px(BUTTON_GAP))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.scroll.handle);
         if chrome {
-            let on_select = std::rc::Rc::clone(&self.on_select);
-            let on_close = std::rc::Rc::clone(&self.on_close);
-            let on_rename = std::rc::Rc::clone(&self.on_rename);
-            let on_move = std::rc::Rc::clone(&self.on_move);
-            bar = bar.children(self.rows.iter().enumerate().map(|(index, row)| {
-                Self::row_element(
-                    row,
-                    index,
-                    count,
-                    fg,
-                    tab_styles[index],
-                    &self.profile_names,
-                    std::rc::Rc::clone(&on_select),
-                    std::rc::Rc::clone(&on_close),
-                    std::rc::Rc::clone(&on_rename),
-                    std::rc::Rc::clone(&on_move),
-                    &self.on_menu_pick,
-                    self.rename
-                        .as_ref()
-                        .filter(|(tab, _)| *tab == row.id)
-                        .map(|(_, state)| state),
-                )
-            }));
+            scroller = scroller.children(self.row_elements(fg, tab_styles));
         }
+        bar.child(
+            gpui::div()
+                .debug_selector(|| "strip-rows".to_owned())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_row()
+                .relative()
+                .child(
+                    scroller.child(
+                        gpui::div()
+                            .debug_selector(|| "strip-docked".to_owned())
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .children(self.docked),
+                    ),
+                )
+                .child(gpui_component::scroll::ScrollableMask::vertical_wheel(
+                    &self.scroll.handle,
+                )),
+        )
         // The rename's Escape: the focused input propagates an Escape
         // it does not consume, and this context, on the input's own
         // ancestor, catches it (the context only ever matches while a
         // rename's input holds the keyboard inside the section).
-        bar.key_context("tab-rename")
-            .on_action(
-                move |_: &CancelTabRename, window: &mut gpui::Window, cx: &mut gpui::App| {
-                    on_cancel_rename(window, cx);
-                },
-            )
-            // The docked views' chips (panel-bands decision 14): one
-            // slot, after the last tab row and before the `+`.
-            .child(
-                gpui::div()
-                    .debug_selector(|| "strip-docked".to_owned())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .children(self.docked),
-            )
-            .when(chrome, |bar| {
-                bar.child(gpui::div().flex_1())
-                    // The `+`'s right press opens the profile dropdown
-                    // (py-5, the reference `+` dropdown): New Tab first,
-                    // then one row per profile in config order, on the
-                    // Kit's popover path. Zero profiles keep the flat
-                    // shape: no context menu arms, a right press no-ops.
-                    .when(!self.profile_names.is_empty(), |bar| {
-                        let dropdown_profiles = self.profile_names.clone();
-                        let on_plus_menu = std::rc::Rc::clone(&self.on_plus_menu);
-                        let on_new_tab = std::rc::Rc::clone(&self.on_new_tab);
-                        bar.child(
-                            gpui::div()
-                                .debug_selector(|| "strip-plus".to_owned())
-                                .child(Self::glyph_button("+", fg, on_new_tab).context_menu(
-                                    move |menu, _window, _cx| {
-                                        let mut menu = menu;
-                                        for entry in dropdown_rows(&dropdown_profiles) {
-                                            let pick_profile = entry.profile;
-                                            let on_plus_menu = std::rc::Rc::clone(&on_plus_menu);
-                                            menu = menu.item(
-                                                PopupMenuItem::new(entry.label).on_click(
-                                                    move |_event, window, cx| {
-                                                        on_plus_menu(pick_profile, window, cx);
-                                                    },
-                                                ),
-                                            );
-                                        }
-                                        menu
-                                    },
-                                )),
-                        )
-                    })
-                    .when(self.profile_names.is_empty(), |bar| {
-                        bar.child(
-                            gpui::div()
-                                .debug_selector(|| "strip-plus".to_owned())
-                                .child(Self::glyph_button("+", fg, self.on_new_tab)),
-                        )
-                    })
-                    .child(
-                        gpui::div()
-                            .debug_selector(|| "strip-gear".to_owned())
-                            .child(Self::glyph_button("⚙", fg, self.on_settings)),
-                    )
-            })
+        .key_context("tab-rename")
+        .on_action(
+            move |_: &CancelTabRename, window: &mut gpui::Window, cx: &mut gpui::App| {
+                on_cancel_rename(window, cx);
+            },
+        )
+        .when(chrome, |bar| {
+            bar.child(Self::corner(
+                fg,
+                self.profile_names,
+                self.on_new_tab,
+                self.on_plus_menu,
+                self.on_settings,
+            ))
+        })
     }
 }
 

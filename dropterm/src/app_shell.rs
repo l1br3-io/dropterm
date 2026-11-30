@@ -634,6 +634,10 @@ pub(crate) struct Shell {
     /// The left rail's own scroll container's handle (left-rail spec):
     /// a reveal's scroll goes through the handle of the rail it named.
     left_reveal_scroll: gpui::ScrollHandle,
+    /// The tab strip's row area's scroll state (the strip's overflow
+    /// rule): the scroller's handle and the row it last revealed, the
+    /// shell's across frames like the rails' handles.
+    strip_scroll: std::rc::Rc<tab_bar::StripScroll>,
     /// The declared, memberless Panels whose summon waits on the views
     /// report that follows their wake (panel-float decision 7), each
     /// with the kind of summon it waits to perform; a report performs
@@ -1370,6 +1374,7 @@ impl Shell {
             reveal_flash: None,
             left_reveal_scroll: gpui::ScrollHandle::new(),
             reveal_scroll: gpui::ScrollHandle::new(),
+            strip_scroll: std::rc::Rc::default(),
             pending_summons: std::collections::BTreeMap::new(),
             images_thumbs: HashMap::new(),
             tab_count,
@@ -7609,7 +7614,8 @@ impl Shell {
             [alacritty_terminal::vte::ansi::NamedColor::Background]
             .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
         let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
-        let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg)
+        let scroll = std::rc::Rc::clone(&self.strip_scroll);
+        let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg, scroll)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
             .on_select({
                 let shell = shell.clone();
