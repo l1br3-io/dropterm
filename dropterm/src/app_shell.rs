@@ -3153,6 +3153,14 @@ fn reset_show_watch(cx: &mut App, shell: &Entity<Shell>) {
         // listeners to it. The ledger keeps the text, and the next
         // show's first frame builds the new window its own.
         shell.panel_inputs.clear();
+        // The Settings popup's view dies with that window for the same
+        // reason (settings-popup spec, R4): carried into the shown
+        // window, its inputs would never report focus or blur again,
+        // so a field's blur commit would never land. The shell's
+        // settings state is the ledger — the page, the query, the
+        // drafts — and the shown window's first frame builds its own
+        // view from it (`Shell::ensure_settings_view`).
+        shell.settings_view = None;
     });
 }
 
@@ -4060,9 +4068,9 @@ impl Shell {
     /// and the repair. `true` when a dialog actually closed (the
     /// caller notifies).
     /// A departed modal's repair (the palette's and the dialog's one
-    /// shape): where the keyboard returns is the target, the active
-    /// pane's handle. The slot drops once anything else holds the
-    /// keyboard.
+    /// shape): where the keyboard returns is the target — the active
+    /// pane's handle, or the top popup's while one shows — and the
+    /// slot drops once anything else holds the keyboard.
     fn repair_modal_focus(
         departed: &mut Option<gpui::FocusHandle>,
         target: Option<&gpui::FocusHandle>,
@@ -4996,7 +5004,7 @@ impl Shell {
     }
 
     pub(crate) fn keybind_capture_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.keybind_capture = None;
+        self.keybind_capture_disarm(cx);
         // The keyboard returns to the open popup (settings-popup spec:
         // the capture's hand-off has a seat to leave from), or, with
         // none showing, to the active pane (the modal repair's rule).
@@ -5005,6 +5013,14 @@ impl Shell {
         } else if let Some(pane) = self.active_pane() {
             pane.read(cx).focus_handle().focus(window, cx);
         }
+    }
+
+    /// The armed capture's end with no focus move, for the close
+    /// action's first layer (Escape while armed): the popup's handle
+    /// already holds the keyboard there, since arming focused it.
+    pub(crate) fn keybind_capture_disarm(&mut self, cx: &mut Context<Self>) {
+        println!("dropterm: keybind capture canceled");
+        self.settings.keybind_capture = None;
         cx.notify();
     }
 
@@ -5022,7 +5038,6 @@ impl Shell {
             return;
         };
         if keystroke.key == "escape" {
-            println!("dropterm: keybind capture canceled");
             self.keybind_capture_end(window, cx);
             return;
         }
@@ -5597,6 +5612,61 @@ impl Shell {
         self.settings
             .open
             .then(|| self.settings_capture_focus.clone())
+    }
+
+    /// The departed handles' repairs, the render's own focus work
+    /// after the popup's claim: a rename input's slot, a respawned
+    /// pane's, the palette's list, a dialog's, a closed popup's own.
+    /// Where the keyboard returns is the repair target — the top
+    /// popup's handle while one shows, the active pane's otherwise —
+    /// because a repair that landed on the pane under a showing popup
+    /// would hold the keyboard there until the next render's claim: a
+    /// frame of typing into the terminal. Each slot drops once anything
+    /// else holds the keyboard.
+    fn repair_departed_handles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let repair_target = self
+            .top_popup_focus()
+            .or_else(|| self.active_pane().map(|pane| pane.read(cx).focus_handle()));
+        // The rename's own repair: a departed input's handle hands the
+        // keyboard to the repair target, the slot dropping once
+        // anything else holds it.
+        if let Some(departed) = self.rename_focus_repair.take()
+            && departed.is_focused(window)
+        {
+            if let Some(target) = repair_target.as_ref() {
+                target.focus(window, cx);
+            }
+            // Keep watching until the repair lands.
+            if departed.is_focused(window) {
+                self.rename_focus_repair = Some(departed);
+            }
+        }
+        // The respawn's own repair: a profile respawn's departed pane
+        // hands the keyboard to the repair target the same way (its
+        // handle belongs to no live pane, so the tab swap's repair
+        // can't catch it), the slot dropping once anything else holds
+        // it.
+        if let Some(departed) = self.respawn_focus_repair.take()
+            && departed.is_focused(window)
+        {
+            if let Some(target) = repair_target.as_ref() {
+                target.focus(window, cx);
+            }
+            if departed.is_focused(window) {
+                self.respawn_focus_repair = Some(departed);
+            }
+        }
+        // The palette's, the dialog's, and a closed popup's slots walk
+        // the same repair, one handle at a time.
+        let Self {
+            palette_focus_repair,
+            settings_focus_repair,
+            dialog_focus_repair,
+            ..
+        } = self;
+        Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
+        Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
+        Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
     }
 
     /// The width picks the page list's shape (settings-popup spec, R2):
@@ -8617,53 +8687,9 @@ impl gpui::Render for Shell {
         if self.pending_close.is_some() && !self.modal_focus.is_focused(window) {
             self.modal_focus.focus(window, cx);
         }
-        // The rename's own repair: a departed input's handle hands
-        // the keyboard to the active pane the same way, and the slot
-        // drops once anything else holds the keyboard.
-        if let Some(departed) = self.rename_focus_repair.take()
-            && departed.is_focused(window)
-        {
-            if let Some(pane) = self.active_pane() {
-                pane.read(cx).focus_handle().focus(window, cx);
-            }
-            // Keep watching until the repair lands (anything else
-            // holding the keyboard needs no repair).
-            if departed.is_focused(window) {
-                self.rename_focus_repair = Some(departed);
-            }
-        }
-        // The respawn's own repair: a profile respawn's departed
-        // pane hands the keyboard to the active pane the same way
-        // (its handle belongs to no live pane, so the tab swap's
-        // repair above can't catch it), and the slot drops once
-        // anything else holds the keyboard.
-        if let Some(departed) = self.respawn_focus_repair.take()
-            && departed.is_focused(window)
-        {
-            if let Some(pane) = self.active_pane() {
-                pane.read(cx).focus_handle().focus(window, cx);
-            }
-            // Keep watching until the repair lands (anything else
-            // holding the keyboard needs no repair).
-            if departed.is_focused(window) {
-                self.respawn_focus_repair = Some(departed);
-            }
-        }
-        // The palette's repair: a dismissed palette's list handle
-        // dangles the same way a departed rename input's does — the
-        // keyboard returns to the active pane, the slot dropping once
-        // anything else holds it. The dialog's repair walks its own
-        // slot the same way, one handle at a time.
-        let pane_focus = self.active_pane().map(|pane| pane.read(cx).focus_handle());
-        let Self {
-            palette_focus_repair,
-            settings_focus_repair,
-            dialog_focus_repair,
-            ..
-        } = self;
-        Self::repair_modal_focus(palette_focus_repair, pane_focus.as_ref(), window, cx);
-        Self::repair_modal_focus(settings_focus_repair, pane_focus.as_ref(), window, cx);
-        Self::repair_modal_focus_many(dialog_focus_repair, pane_focus.as_ref(), window, cx);
+        // The departed handles' repairs, the render's remaining focus
+        // work: one rule for where their keyboard goes.
+        self.repair_departed_handles(window, cx);
         let pending = self.pending_close;
         // The column, the popup layer over it, then the slide
         // (settings-popup spec, R7): the layer wraps the band before
@@ -13198,6 +13224,20 @@ mod tests {
         });
     }
 
+    /// A departed-handle repair slot under test: its name, and how a
+    /// test arms it.
+    type RepairSlot = (&'static str, fn(&mut Shell, gpui::FocusHandle));
+
+    /// One frame and no more: a single draw, with the draws a parked
+    /// loop would add left out. What the render leaves behind is what
+    /// that frame shows, and a later render cannot repair it first.
+    fn draw_one_frame(settings: &mut gpui::VisualTestContext) {
+        settings.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
     /// Whether `handle` holds the keyboard in the popup's window.
     fn holds_the_keyboard(
         settings: &mut gpui::VisualTestContext,
@@ -13274,16 +13314,104 @@ mod tests {
             holds_the_keyboard(&mut settings, &popup),
             "the next render gives the popup the keyboard back"
         );
+        // The claim's other half: the popup's own inputs are no pane's
+        // handle, so the search box, focused by hand, keeps the
+        // keyboard across a render.
+        let box_focus = settings.update(|_, cx| {
+            shell
+                .read(cx)
+                .settings_view
+                .as_ref()
+                .expect("the view stands")
+                .read(cx)
+                .search_box_focus(cx)
+        });
+        settings.update(|window, cx| {
+            box_focus.focus(window, cx);
+            assert!(
+                box_focus.is_focused(window),
+                "arranged: the search box holds the keyboard by hand"
+            );
+        });
+        paint_settings(&mut settings);
+        assert!(
+            holds_the_keyboard(&mut settings, &box_focus),
+            "the popup's own input keeps the keyboard across a render"
+        );
+    }
+
+    /// Keyboard rule 2 against the repairs (settings-popup spec): a
+    /// departed handle's repair — the rename input's slot, a respawned
+    /// pane's, the palette's list — hands the keyboard to its target
+    /// in the shell's render, after the popup's own claim. While a
+    /// popup shows that target is the popup, never the active pane
+    /// beneath it: with the popup painted, a repair firing in a render
+    /// leaves the keyboard on the popup in that same frame. A repair
+    /// that landed on the pane would hold it there until the next
+    /// render's claim, one frame of typing into the terminal under the
+    /// popup.
+    #[gpui::test]
+    fn a_departed_handle_s_repair_keeps_the_keyboard_on_a_showing_popup(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let popup = settings.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        let slots: [RepairSlot; 3] = [
+            ("the rename input's slot", |shell, handle| {
+                shell.rename_focus_repair = Some(handle);
+            }),
+            ("the respawned pane's slot", |shell, handle| {
+                shell.respawn_focus_repair = Some(handle);
+            }),
+            ("the palette's slot", |shell, handle| {
+                shell.palette_focus_repair = Some(handle);
+            }),
+        ];
+        for (slot, arm) in slots {
+            // A handle whose element is gone, as every departed one is.
+            // Arming the slot marks the window dirty, and the test
+            // context paints a dirty window at the end of the update:
+            // that paint is the frame under test, and the read below
+            // runs inside the next update, before its own paint.
+            let departed = settings.update(|window, cx| {
+                let departed = cx.focus_handle();
+                shell.update(cx, |shell, cx| {
+                    arm(shell, departed.clone());
+                    cx.notify();
+                });
+                departed.focus(window, cx);
+                assert!(
+                    departed.is_focused(window),
+                    "arranged: the departed handle holds the keyboard"
+                );
+                departed
+            });
+            assert!(
+                holds_the_keyboard(&mut settings, &popup),
+                "{slot}: the repair left the keyboard on the popup in that frame"
+            );
+            assert!(
+                !holds_the_keyboard(&mut settings, &pane_focus),
+                "{slot}: the pane beneath never held it"
+            );
+            assert!(
+                !holds_the_keyboard(&mut settings, &departed),
+                "{slot}: the slot is spent"
+            );
+        }
     }
 
     /// Close returns the keyboard (keyboard rule 3): Escape with
-    /// nothing to peel closes Settings, and the active pane's handle
-    /// is focused again.
+    /// nothing to peel closes Settings, drops every draft and per-open
+    /// page state, and the active pane's handle is focused again.
     #[gpui::test]
     fn escape_closes_settings_and_returns_the_keyboard_to_the_pane(cx: &mut gpui::TestAppContext) {
         let (shell, pane, _terminal, mut settings) =
-            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Profiles);
         let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        settings.update(|_, cx| leave_drafts_behind(&shell, cx));
         settings.update(|window, cx| {
             window.dispatch_action(
                 Box::new(crate::app_shell::DismissSettings) as Box<dyn gpui::Action>,
@@ -13291,7 +13419,7 @@ mod tests {
             );
         });
         paint_settings(&mut settings);
-        settings.update(|_, cx| assert!(!shell.read(cx).settings.open, "Escape closed Settings"));
+        settings.update(|_, cx| assert_the_open_state_dropped(&shell, cx));
         assert!(
             holds_the_keyboard(&mut settings, &pane_focus),
             "the keyboard returned to the pane"
@@ -13299,15 +13427,68 @@ mod tests {
     }
 
     /// The chord from inside closes it (R6): `Ctrl+Shift+I`, typed
-    /// while the popup holds the keyboard, closes Settings.
+    /// while the popup holds the keyboard, closes Settings, drops
+    /// every draft and per-open page state, and the keyboard sits on
+    /// the active pane again.
     #[gpui::test]
     fn the_chord_inside_settings_closes_it(cx: &mut gpui::TestAppContext) {
-        let (shell, _pane, _terminal, mut settings) =
-            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Profiles);
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
+        settings.update(|_, cx| leave_drafts_behind(&shell, cx));
         settings.simulate_keystrokes("ctrl-shift-i");
         paint_settings(&mut settings);
-        settings
-            .update(|_, cx| assert!(!shell.read(cx).settings.open, "the chord closed Settings"));
+        settings.update(|_, cx| assert_the_open_state_dropped(&shell, cx));
+        assert!(
+            holds_the_keyboard(&mut settings, &pane_focus),
+            "the keyboard returned to the pane"
+        );
+    }
+
+    /// Escape peels one layer at a time (R6), with real key events and
+    /// the app's own binding of Escape on the popup's context in
+    /// place: with a keybind capture armed it ends the capture and
+    /// Settings stands; pressed again, with nothing left to peel, it
+    /// closes Settings.
+    #[gpui::test]
+    fn escape_ends_an_armed_capture_before_it_closes_settings(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Keybindings);
+        settings.update(|_, cx| {
+            cx.bind_keys([gpui::KeyBinding::new(
+                "escape",
+                crate::app_shell::DismissSettings,
+                Some("settings-window"),
+            )]);
+        });
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.keybind_capture_start("zoom_in".to_string(), window, cx);
+            });
+        });
+        settings.update(|_, cx| {
+            assert!(
+                shell.read(cx).settings.keybind_capture.is_some(),
+                "arranged: a capture is armed"
+            );
+        });
+        settings.simulate_keystrokes("escape");
+        settings.update(|_, cx| {
+            let read = shell.read(cx);
+            assert!(
+                read.settings.keybind_capture.is_none(),
+                "the Escape ended the capture"
+            );
+            assert!(read.settings.open, "and left Settings open");
+        });
+        // The control: with nothing left to peel, the same key closes.
+        settings.simulate_keystrokes("escape");
+        settings.update(|_, cx| {
+            assert!(
+                !shell.read(cx).settings.open,
+                "the second Escape closed Settings"
+            );
+        });
     }
 
     /// While Settings shows no keystroke reaches the pane (the seat's
@@ -13347,8 +13528,11 @@ mod tests {
     }
 
     /// A finished keybind capture leaves the keyboard on Settings
-    /// (the window-era rule, in place): the capture's end hands it to
-    /// the popup's handle, not to the pane beneath.
+    /// (the window-era rule, in place): the capture's end itself hands
+    /// it to the popup's handle, not to the pane beneath. Read before
+    /// any render: the popup's own claim would move a pane's keyboard
+    /// to the popup in the next render and hide a hand-back that went
+    /// wrong.
     #[gpui::test]
     fn a_finished_capture_returns_the_keyboard_to_settings(cx: &mut gpui::TestAppContext) {
         let (shell, pane, _terminal, mut settings) =
@@ -13362,15 +13546,19 @@ mod tests {
         });
         settings.update(|window, cx| {
             shell.update(cx, |shell, cx| shell.keybind_capture_end(window, cx));
+            assert!(
+                popup.is_focused(window),
+                "the capture's end hands the keyboard to Settings, no render between"
+            );
+            assert!(
+                !pane_focus.is_focused(window),
+                "and not to the pane beneath"
+            );
         });
         paint_settings(&mut settings);
         assert!(
             holds_the_keyboard(&mut settings, &popup),
-            "the keyboard is on Settings after the capture"
-        );
-        assert!(
-            !holds_the_keyboard(&mut settings, &pane_focus),
-            "and not on the pane"
+            "and the next render leaves it there"
         );
     }
 
@@ -13405,11 +13593,19 @@ mod tests {
     }
 
     /// Opening Settings closes the palette first: one thing over the
-    /// terminal at a time.
+    /// terminal at a time. And once the frames of the open have
+    /// settled the popup's handle holds the keyboard, never the pane:
+    /// the palette's list handle still held it when the open landed,
+    /// and the repair it left behind runs in the first render after.
+    /// Which frame of the open moved it is not readable here (the test
+    /// context paints a dirty window to the end of every update); the
+    /// frame-by-frame claim is the departed-handle repair's pin.
     #[gpui::test]
     fn opening_settings_closes_the_palette(cx: &mut gpui::TestAppContext) {
-        let (shell, _pane, _terminal, mut settings) =
+        let (shell, pane, _terminal, mut settings) =
             settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let popup = settings.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
         settings.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.close_settings(cx);
@@ -13436,6 +13632,15 @@ mod tests {
             );
             assert!(shell.read(cx).settings.open, "and Settings stands");
         });
+        draw_one_frame(&mut settings);
+        assert!(
+            holds_the_keyboard(&mut settings, &popup),
+            "one frame after the open the popup's handle holds the keyboard"
+        );
+        assert!(
+            !holds_the_keyboard(&mut settings, &pane_focus),
+            "and the pane beneath does not"
+        );
     }
 
     /// While Settings shows the images panel does not open (one thing
@@ -13459,8 +13664,11 @@ mod tests {
     /// the band menu's half): the menu hangs on the band's own right
     /// press, with no shell door to guard, so what keeps it shut is
     /// the popup covering the band and occluding it. Pinned on the
-    /// root's source, since no selector reads the Kit's menu, beside
-    /// the overlays that already occlude.
+    /// root's own chain, since no selector reads the Kit's menu,
+    /// beside the overlays that already occlude. The scan is bounded
+    /// by the root's first child and by its length: an anchor that
+    /// stops matching would read on through the file and pass on any
+    /// `occlude()` further down.
     #[test]
     fn the_popup_root_occludes_the_terminal_beneath_it() {
         let source =
@@ -13470,16 +13678,56 @@ mod tests {
             .split(".debug_selector(|| \"settings-popup-root\".to_owned())")
             .nth(1)
             .expect("the popup's root stands")
-            .split(
-                "\n        .child(self.header())
-",
-            )
+            .split(".child(self.header(")
             .next()
             .expect("the root's chain down to its first child");
+        assert!(
+            root.lines().count() <= 60,
+            "the scan lost the root's chain and reads past it ({} lines):\n{root}",
+            root.lines().count()
+        );
         assert!(
             root.contains(".occlude()"),
             "the popup's root must occlude the terminal beneath it:\n{root}"
         );
+    }
+
+    /// The show reset spares the popups (settings-popup spec, R4):
+    /// `reset_show_watch` runs at every open and swap that brings the
+    /// show surface back. The palette and the dialog die with the
+    /// surface by their own specs; the Settings popup's state — its
+    /// open flag, page, query, drafts, and profile draft — rides in
+    /// the shell and is not touched. Only its view is dropped, to be
+    /// built again in the shown window. A tripwire on the source, the
+    /// `the_nav_click_writes_nothing` shape.
+    #[test]
+    fn the_show_reset_spares_the_popups() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell's source beside the crate root");
+        let start = source
+            .find("fn reset_show_watch(")
+            .expect("the show reset beside its doc");
+        let body = &source[start
+            ..source[start..]
+                .find("\n}\n")
+                .map(|at| start + at)
+                .expect("the function's close")];
+        for state in [
+            "settings.open",
+            "settings.page",
+            "settings.search",
+            "settings.buffer",
+            "profile_draft",
+            "keybind_capture",
+            "keybind_search",
+            "pending_reverts",
+        ] {
+            assert!(
+                !body.contains(state),
+                "the show reset must leave the popup's state alone, and names `{state}`:\n{body}"
+            );
+        }
     }
 
     /// A close confirmation stacks above Settings: with a close
@@ -13516,10 +13764,11 @@ mod tests {
 
     /// A hide and a show leave Settings as it was (settings-popup spec,
     /// R4): the hotkey hides the whole terminal, popup and all, and
-    /// the next show returns it on its page with its draft standing,
-    /// The scaffold boots hidden, so the walk is show, hide, show, and
-    /// it ends at the state: the shown window's popup is the first two
-    /// tasks' pins and the owner's SP-w3.
+    /// the next show returns it on its page with its query, a buffered
+    /// draft, and a profile draft standing. The scaffold boots hidden,
+    /// so the walk is show, hide, show, and it ends at the state: the
+    /// shown window's popup is the first two tasks' pins and the
+    /// owner's SP-w3.
     #[gpui::test]
     fn a_hide_and_show_leaves_settings_open_on_its_page(cx: &mut gpui::TestAppContext) {
         let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
@@ -13531,6 +13780,11 @@ mod tests {
         cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
                 shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+                shell.settings.search = "font".to_string();
+                shell.settings.buffer.set_text(
+                    dropterm::core::settings::TextField::Shell,
+                    "/bin/tcsh".to_string(),
+                );
                 cx.notify();
             });
         });
@@ -13550,9 +13804,17 @@ mod tests {
                     dropterm::core::settings::SettingsPage::Profiles,
                     "on its page"
                 );
+                assert_eq!(read.settings.search, "font", "with its query standing");
+                assert_eq!(
+                    read.settings
+                        .buffer
+                        .text(dropterm::core::settings::TextField::Shell, &read.config),
+                    "/bin/tcsh",
+                    "with its buffered draft standing"
+                );
                 assert!(
                     read.settings.profile_draft.is_some(),
-                    "with its draft standing"
+                    "with its profile draft standing"
                 );
             });
         };
@@ -13595,6 +13857,154 @@ mod tests {
             );
         });
         unchanged(cx);
+    }
+
+    /// What a user leaves behind in a popup, typed rather than set:
+    /// the query "shell" in the search box (it keeps the Terminal page
+    /// and its shell row on screen), a draft typed into the shell field
+    /// over its value (the field keeps the keyboard from here on, since
+    /// a blur commits), and a standing profile draft on the Profiles
+    /// page. Returns the field's focus handle, what the field shows,
+    /// and the shell the config stores.
+    fn type_a_query_a_field_draft_and_a_profile_draft(
+        hidden: &mut gpui::VisualTestContext,
+        shell: &Entity<Shell>,
+    ) -> (gpui::FocusHandle, String, String) {
+        use dropterm::core::settings::{ProfileDraft, SettingsBuffer, SettingsPage, TextField};
+        let box_focus = hidden.update(|_, cx| {
+            shell
+                .read(cx)
+                .settings_view
+                .as_ref()
+                .expect("the view stands")
+                .read(cx)
+                .search_box_focus(cx)
+        });
+        hidden.update(|window, cx| box_focus.focus(window, cx));
+        paint_settings(hidden);
+        hidden.simulate_input("shell");
+        paint_settings(hidden);
+        let (field, stored) = hidden.update(|_, cx| {
+            let read = shell.read(cx);
+            (
+                read.settings_view
+                    .as_ref()
+                    .expect("the view stands")
+                    .read(cx)
+                    .field_focus(TextField::Shell, cx),
+                SettingsBuffer::default().text(TextField::Shell, &read.config),
+            )
+        });
+        hidden.update(|window, cx| field.focus(window, cx));
+        paint_settings(hidden);
+        hidden.simulate_keystrokes("ctrl-a");
+        hidden.simulate_input("/bin/sh");
+        paint_settings(hidden);
+        hidden.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.set_settings_page(SettingsPage::Profiles, cx);
+                shell.settings.profile_draft = Some(ProfileDraft::add());
+                cx.notify();
+            });
+        });
+        paint_settings(hidden);
+        let shows = hidden.update(|_, cx| {
+            shell
+                .read(cx)
+                .settings_view
+                .as_ref()
+                .expect("the view stands")
+                .read(cx)
+                .field_text(TextField::Shell, cx)
+                .expect("the shell field stands")
+        });
+        (field, shows, stored)
+    }
+
+    /// A hide and a show give the popup a new view (settings-popup
+    /// spec, R4; criterion 5). The Kit binds a control's focus and
+    /// blur listeners to the window that built it, so a view carried
+    /// into the shown window keeps them on a dead one: its inputs never
+    /// report focus or blur again, so a field's blur commit never
+    /// lands, and an open dropdown no longer closes on blur. The show
+    /// reset drops the view, the rail's inputs' rule, and the shown
+    /// window's first frame builds its own from the shell's ledger.
+    /// What a user left is typed here; the popup comes back with all
+    /// of it in place.
+    #[gpui::test]
+    fn a_hide_and_show_builds_the_shown_window_its_own_view_and_it_comes_back_as_left(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use dropterm::core::settings::{SettingsBuffer, SettingsPage, TextField};
+        let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+        let mut hidden = settings_rig_over(&shell, cx, SettingsPage::Terminal);
+        let (field, typed, stored) =
+            type_a_query_a_field_draft_and_a_profile_draft(&mut hidden, &shell);
+        // As left: the hidden window's view, and what it showed.
+        let (first_view, field_shows) = hidden.update(|window, cx| {
+            assert!(
+                field.is_focused(window),
+                "arranged: the field keeps the keyboard, so its draft is uncommitted"
+            );
+            let read = shell.read(cx);
+            assert_eq!(read.settings.search, "shell", "arranged: the query stands");
+            let view = read.settings_view.as_ref().expect("the view stands");
+            assert_eq!(
+                view.read(cx).search_box_text(cx),
+                "shell",
+                "arranged: the box reads the query"
+            );
+            let field_shows = view.read(cx).field_text(TextField::Shell, cx);
+            assert_eq!(
+                typed, "/bin/sh",
+                "arranged: the field holds the typed draft"
+            );
+            (view.entity_id(), field_shows)
+        });
+        // The hide's destroy is the machine's own and is not modelled
+        // here. The show runs the reset every open runs, and the shown
+        // window's first frame is where the view must be built anew.
+        cx.update(|cx| reset_show_watch(cx, &shell));
+        let mut shown = settings_rig_over(&shell, cx, SettingsPage::Profiles);
+        paint_settings(&mut shown);
+        shown.update(|_, cx| {
+            let read = shell.read(cx);
+            let view = read
+                .settings_view
+                .as_ref()
+                .expect("the shown window built a view");
+            assert_ne!(
+                view.entity_id(),
+                first_view,
+                "a new view stands, built in the shown window"
+            );
+            assert_eq!(read.settings.page, SettingsPage::Profiles, "on its page");
+            assert_eq!(read.settings.search, "shell", "the query stands");
+            assert_eq!(
+                view.read(cx).search_box_text(cx),
+                "shell",
+                "and its box reads it"
+            );
+            assert_eq!(
+                view.read(cx).field_text(TextField::Shell, cx),
+                field_shows,
+                "the field holds its draft as it was left"
+            );
+            assert_eq!(
+                read.settings.buffer.text(TextField::Shell, &read.config),
+                typed,
+                "the draft is still buffered, not committed"
+            );
+            assert_eq!(
+                SettingsBuffer::default().text(TextField::Shell, &read.config),
+                stored,
+                "and the config was not written"
+            );
+            assert!(
+                read.settings.profile_draft.is_some(),
+                "with the profile draft standing"
+            );
+        });
     }
 
     /// A shell hosted in a window of the given size with Settings
@@ -13746,32 +14156,125 @@ mod tests {
     }
 
     /// Under a query the dropdown lists the matching pages only (R2),
-    /// as the column does.
+    /// as the column does: the pure list, and the view's own dropdown
+    /// under a painted frame, with the page the query shows selected.
     #[gpui::test]
-    fn under_a_query_the_dropdown_lists_the_matching_pages(_cx: &mut gpui::TestAppContext) {
+    fn under_a_query_the_dropdown_lists_the_matching_pages(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::settings::SettingsPage;
         let rows = dropterm::core::settings::search_rows(&DropTermConfig::default());
         let filter = dropterm::core::settings::search_filter(
             &rows,
             "scrollback lines",
-            dropterm::core::settings::SettingsPage::Appearance,
+            SettingsPage::Appearance,
         );
         let options = crate::settings::page_options(Some(&filter));
         let title = |page| dropterm::core::settings::page_title(page).to_string();
         assert!(
             options
                 .iter()
-                .any(|option| *option == title(dropterm::core::settings::SettingsPage::Terminal)),
+                .any(|option| *option == title(SettingsPage::Terminal)),
             "the page with a match is listed: {options:?}"
         );
         assert!(
-        !options
-            .iter()
-            .any(|option| *option == title(dropterm::core::settings::SettingsPage::Keybindings)),
-        "a page without one is not: {options:?}"
-    );
+            !options
+                .iter()
+                .any(|option| *option == title(SettingsPage::Keybindings)),
+            "a page without one is not: {options:?}"
+        );
         assert!(
-            options.len() < dropterm::core::settings::SettingsPage::ALL.len(),
+            options.len() < SettingsPage::ALL.len(),
             "the list narrowed: {options:?}"
+        );
+        // The view's dropdown, in the narrow layout, once painted: it
+        // holds that list, and the page the query shows is selected.
+        assert!(
+            filter.pages.contains(&filter.show),
+            "arranged: the shown page is one of the listed: {:?}",
+            filter.pages
+        );
+        let (shell, mut settings) = sized_settings_rig(cx, SettingsPage::Appearance, 600., 720.);
+        settings.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("scrollback lines".to_string(), cx);
+            });
+        });
+        draw_one_frame(&mut settings);
+        settings.update(|_, cx| {
+            let view = shell
+                .read(cx)
+                .settings_view
+                .as_ref()
+                .expect("the view stands");
+            let state = view.read(cx).page_select();
+            assert_eq!(
+                state.read(cx).selected_value().cloned(),
+                Some(title(filter.show).into()),
+                "the dropdown selects the page the query shows"
+            );
+            assert!(
+                state.read(cx).selected_index(cx).is_some(),
+                "and its list holds a selection"
+            );
+        });
+    }
+
+    /// The narrow dropdown under a query no page matches (R2): its
+    /// list is empty and nothing is selected, and that is a settled
+    /// state. The dropdown is rewritten when its items or the open
+    /// page move and not otherwise, so the popup does not redraw
+    /// itself every frame while the user types a prefix nothing
+    /// matches.
+    #[gpui::test]
+    fn a_narrow_dropdown_under_a_query_no_page_matches_is_not_rewritten_every_frame(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use dropterm::core::settings::SettingsPage;
+        let rows = dropterm::core::settings::search_rows(&DropTermConfig::default());
+        let filter =
+            dropterm::core::settings::search_filter(&rows, "zzqq", SettingsPage::Appearance);
+        assert!(
+            crate::settings::page_options(Some(&filter)).is_empty(),
+            "arranged: the query matches no page"
+        );
+        let (shell, mut settings) = sized_settings_rig(cx, SettingsPage::Appearance, 600., 720.);
+        settings.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_search("zzqq".to_string(), cx);
+            });
+        });
+        // The frame that applies the query; the rewrites are counted
+        // from the next one.
+        draw_one_frame(&mut settings);
+        let rewrites = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let _watch = settings.update(|_, cx| {
+            let view = shell
+                .read(cx)
+                .settings_view
+                .clone()
+                .expect("the view stands");
+            let rewrites = rewrites.clone();
+            cx.observe(&view.read(cx).page_select(), move |_, _| {
+                rewrites.set(rewrites.get() + 1);
+            })
+        });
+        draw_one_frame(&mut settings);
+        draw_one_frame(&mut settings);
+        settings.update(|_, cx| {
+            let view = shell
+                .read(cx)
+                .settings_view
+                .as_ref()
+                .expect("the view stands");
+            let state = view.read(cx).page_select();
+            assert!(
+                state.read(cx).selected_value().is_none(),
+                "arranged: nothing is selected under a query no page matches"
+            );
+        });
+        assert_eq!(
+            rewrites.get(),
+            0,
+            "two frames under a query no page matches rewrote the dropdown"
         );
     }
 
@@ -13827,6 +14330,81 @@ mod tests {
             in_short.top() >= bounds.bottom(),
             "the row lays below the short window's edge, so the content scrolls: {in_short:?} under {:?}",
             bounds.bottom()
+        );
+        // The scroll itself: a wheel over the content moves the row up
+        // by exactly the scroll, into view under the header, and the
+        // header's close button does not move by a pixel. A layout
+        // that scrolled its header away, or clipped its content without
+        // scrolling, fails here.
+        let over_content = gpui::point(
+            bounds.right() - gpui::px(80.),
+            (close.bottom() + bounds.bottom()) / 2.,
+        );
+        let scroll = in_short.top() - bounds.top() - gpui::px(200.);
+        short.simulate_event(gpui::ScrollEvent {
+            position: over_content,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), -scroll)),
+            ..Default::default()
+        });
+        paint_settings(&mut short);
+        let scrolled = short
+            .debug_bounds(mid_row)
+            .expect("the row still lays out once scrolled");
+        assert_eq!(
+            in_short.top() - scrolled.top(),
+            scroll,
+            "the row moved up by the scroll: {in_short:?} then {scrolled:?}"
+        );
+        assert!(
+            scrolled.top() >= close.bottom() && scrolled.bottom() <= bounds.bottom(),
+            "and it is in view now, under the header: {scrolled:?} under {:?}, above {:?}",
+            close.bottom(),
+            bounds.bottom()
+        );
+        assert_eq!(
+            short.debug_bounds("settings-popup-close"),
+            Some(close),
+            "the header's close button did not move"
+        );
+    }
+
+    /// The narrow header keeps its close button (R6) at the narrowest
+    /// the terminal gets: 30% of the output's width, the config's
+    /// floor, which is 384 px on a 1280 px screen. The search box and
+    /// the dropdown give way before the button does: all three lay
+    /// inside the window, the button whole at the header's right end.
+    #[gpui::test]
+    fn at_the_terminal_s_narrowest_the_header_keeps_its_close_button(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_shell, mut settings) = sized_settings_rig(
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+            384.,
+            384.,
+        );
+        let bounds = settings.update(|window, _| window.bounds());
+        let header = settings
+            .debug_bounds("settings-popup-header")
+            .expect("the header laid");
+        for part in [
+            "settings-search",
+            "settings-popup-nav",
+            "settings-popup-close",
+        ] {
+            let laid = settings.debug_bounds(part).expect("the header's part laid");
+            assert!(
+                header.contains(&gpui::point(laid.left(), laid.top()))
+                    && header.contains(&gpui::point(laid.right(), laid.bottom())),
+                "{part} lays whole inside the header: {laid:?} in {header:?} (window {bounds:?})"
+            );
+        }
+        let close = settings
+            .debug_bounds("settings-popup-close")
+            .expect("the close button laid");
+        assert!(
+            close.right() <= header.right() && close.size.width >= gpui::px(16.),
+            "the close button lays whole at the header's right end: {close:?} in {header:?}"
         );
     }
 
@@ -13909,95 +14487,126 @@ mod tests {
         }
     }
 
+    /// The per-open state a user leaves behind that no close route
+    /// peels: a buffered text draft, the keybind page's search and its
+    /// conflict, the query's origin and pick, a pending revert, a
+    /// profile selection.
+    fn leave_drafts_behind(shell: &Entity<Shell>, cx: &mut App) {
+        use dropterm::core::settings::{SettingsPage, TextField};
+        shell.update(cx, |shell, cx| {
+            shell
+                .settings
+                .buffer
+                .set_text(TextField::Shell, "/bin/tcsh".to_string());
+            shell.settings.keybind_search = "zoom".to_string();
+            shell.settings.keybind_conflict = Some(("a".to_string(), "b".to_string()));
+            shell.settings.search_origin = SettingsPage::Keybindings;
+            shell.settings.search_picked = Some(SettingsPage::Profiles);
+            shell
+                .settings
+                .pending_reverts
+                .push((TextField::Shell, "/bin/zsh".to_string()));
+            shell.settings.profile_selection = Some(0);
+            cx.notify();
+        });
+    }
+
+    /// A standing profile draft and its armed delete: the layers Escape
+    /// and the chord peel before a close, so only the close button
+    /// closes over them.
+    fn leave_a_profile_draft_standing(shell: &Entity<Shell>, cx: &mut App) {
+        shell.update(cx, |shell, cx| {
+            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            shell.settings.profile_delete_armed = Some(0);
+            cx.notify();
+        });
+    }
+
+    /// Every draft and per-open page state dropped, and no entity
+    /// standing: the reset every close route lands in, the one the old
+    /// window's close ran.
+    fn assert_the_open_state_dropped(shell: &Entity<Shell>, cx: &mut App) {
+        use dropterm::core::settings::{SettingsPage, TextField};
+        let read = shell.read(cx);
+        assert!(!read.settings.open, "the open flag dropped");
+        assert!(read.settings_view.is_none(), "no entity stands");
+        let config = read.config.clone();
+        assert!(
+            read.settings
+                .buffer
+                .text(TextField::Shell, &config)
+                .is_empty(),
+            "the drafts buffer cleared"
+        );
+        assert!(
+            read.settings.keybind_search.is_empty(),
+            "the keybind search cleared"
+        );
+        assert!(
+            read.settings.keybind_capture.is_none(),
+            "the capture dropped"
+        );
+        assert!(
+            read.settings.keybind_conflict.is_none(),
+            "the conflict dropped"
+        );
+        assert!(read.settings.search.is_empty(), "the query cleared");
+        assert_eq!(
+            read.settings.search_origin,
+            SettingsPage::Appearance,
+            "the query's origin reset"
+        );
+        assert!(
+            read.settings.search_picked.is_none(),
+            "the query's pick dropped"
+        );
+        assert!(
+            read.settings.pending_reverts.is_empty(),
+            "the pending reverts dropped"
+        );
+        assert!(
+            read.settings.profile_selection.is_none(),
+            "the profile selection dropped"
+        );
+        assert!(
+            read.settings.profile_draft.is_none(),
+            "the profile draft dropped"
+        );
+        assert!(
+            read.settings.profile_delete_armed.is_none(),
+            "the armed delete dropped"
+        );
+    }
+
     /// The close button closes and resets the open state (settings-
-    /// popup spec, R1): every draft and per-open page state the old
-    /// window's close dropped drops again, no entity stands, and no
-    /// hide or show is sent.
+    /// popup spec, R1, criterion 3): every draft and per-open page
+    /// state the old window's close dropped drops again, the standing
+    /// profile draft among them, no entity stands, no hide goes down
+    /// the pane wire, and the keyboard sits on the active pane.
     #[gpui::test]
     fn the_close_button_closes_and_resets_the_open_state(cx: &mut gpui::TestAppContext) {
-        let (shell, mut settings) =
-            settings_rig(cx, dropterm::core::settings::SettingsPage::Profiles);
-        // The per-open state a user leaves behind.
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Profiles);
+        let pane_focus = settings.update(|_, cx| pane.read(cx).focus_handle().clone());
         settings.update(|_, cx| {
-            shell.update(cx, |shell, cx| {
-                shell.settings.buffer.set_text(
-                    dropterm::core::settings::TextField::Shell,
-                    "/bin/tcsh".to_string(),
-                );
-                shell.settings.keybind_search = "zoom".to_string();
-                shell.settings.keybind_capture = Some("zoom_in".to_string());
-                shell.settings.keybind_conflict = Some(("a".to_string(), "b".to_string()));
-                shell.settings.search = "font".to_string();
-                shell.settings.search_origin = dropterm::core::settings::SettingsPage::Keybindings;
-                shell.settings.search_picked =
-                    Some(dropterm::core::settings::SettingsPage::Profiles);
-                shell.settings.pending_reverts.push((
-                    dropterm::core::settings::TextField::Shell,
-                    "/bin/zsh".to_string(),
-                ));
-                shell.settings.profile_selection = Some(0);
-                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
-                shell.settings.profile_delete_armed = Some(0);
-                cx.notify();
-            });
+            leave_drafts_behind(&shell, cx);
+            leave_a_profile_draft_standing(&shell, cx);
         });
-        settings.run_until_parked();
+        paint_settings(&mut settings);
         click_selector(&mut settings, "settings-popup-close");
         settings.update(|_, cx| {
-            let read = shell.read(cx);
-            assert!(!read.settings.open, "the open flag dropped");
-            assert!(read.settings_view.is_none(), "no entity stands");
-            let config = read.config.clone();
-            assert!(
-                read.settings
-                    .buffer
-                    .text(dropterm::core::settings::TextField::Shell, &config)
-                    .is_empty(),
-                "the drafts buffer cleared"
-            );
-            assert!(
-                read.settings.keybind_search.is_empty(),
-                "the keybind search cleared"
-            );
-            assert!(
-                read.settings.keybind_capture.is_none(),
-                "the capture dropped"
-            );
-            assert!(
-                read.settings.keybind_conflict.is_none(),
-                "the conflict dropped"
-            );
-            assert!(read.settings.search.is_empty(), "the query cleared");
-            assert_eq!(
-                read.settings.search_origin,
-                dropterm::core::settings::SettingsPage::Appearance,
-                "the query's origin reset"
-            );
-            assert!(
-                read.settings.search_picked.is_none(),
-                "the query's pick dropped"
-            );
-            assert!(
-                read.settings.pending_reverts.is_empty(),
-                "the pending reverts dropped"
-            );
-            assert!(
-                read.settings.profile_selection.is_none(),
-                "the profile selection dropped"
-            );
-            assert!(
-                read.settings.profile_draft.is_none(),
-                "the profile draft dropped"
-            );
-            assert!(
-                read.settings.profile_delete_armed.is_none(),
-                "the armed delete dropped"
-            );
-            assert!(
-                read.pane_signals.try_recv().is_err(),
-                "no hide or show went down the wire"
-            );
+            assert_the_open_state_dropped(&shell, cx);
+            while let Ok(signal) = shell.read(cx).pane_signals.try_recv() {
+                assert!(
+                    !matches!(signal, view::PaneSignal::Hide),
+                    "no hide went down the pane wire"
+                );
+            }
         });
+        assert!(
+            holds_the_keyboard(&mut settings, &pane_focus),
+            "the keyboard returned to the pane"
+        );
     }
 
     /// A trigger while Settings is open switches the page and writes
