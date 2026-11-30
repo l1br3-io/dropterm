@@ -14,6 +14,8 @@
 //! extension, or an offer's say-so.
 
 use std::collections::HashSet;
+// The `0o600` mode is a Unix notion (windows-build, W8).
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 
@@ -165,12 +167,27 @@ pub(crate) fn write_paste_image_in(
     loop {
         let name = next_paste_name(&existing, stamp, extension);
         let path = dir.join(&name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
+        let open_new = || {
+            #[cfg(unix)]
+            {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&path)
+            }
+            // Windows has no file mode (windows-build, W8): the file opens
+            // without one and lands under the user's own %LOCALAPPDATA%,
+            // which is the protection there.
+            #[cfg(not(unix))]
+            {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+            }
+        };
+        match open_new() {
             Ok(mut file) => {
                 if let Err(err) = std::io::Write::write_all(&mut file, bytes) {
                     log::warn!("failed to write {}: {err}", path.display());

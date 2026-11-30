@@ -37,6 +37,11 @@ pub mod context_menu;
 pub mod dbus_state;
 pub mod font_list;
 pub mod geometry;
+// The COSMIC custom-shortcuts file is a Linux-session shape, and the
+// crate's keysym path links libxkbcommon, a system library no Windows
+// has (windows-build, the Mac branch's own gate). The module is
+// Linux's until `windows-hotkey` (P47) gives the summon its road.
+#[cfg(target_os = "linux")]
 pub mod global_shortcut;
 pub mod intent;
 pub mod keybinds;
