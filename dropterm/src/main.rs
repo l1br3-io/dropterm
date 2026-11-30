@@ -30,6 +30,9 @@ mod dialog_slot;
 mod executor;
 mod fonts;
 mod images_panel;
+// The walk harnesses are the layer shell's (windows-build, W8): each
+// boots a layer surface, and no layer shell exists on Windows.
+#[cfg(target_os = "linux")]
 mod kit_check;
 mod notify;
 mod onboarding;
@@ -41,6 +44,7 @@ mod settings;
 mod startup;
 mod tab_bar;
 mod terminal;
+#[cfg(target_os = "linux")]
 mod terminal_walk;
 // The carried C4 generator (gpui-theme planning ruling: verbatim-plus-
 // compile — the file stays byte-identical to the spike's apart from
@@ -75,8 +79,11 @@ mod cli;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckMode {
     /// kit-pass C2b: Root + Kit overlays through the reshape cadence.
+    /// The harnesses are Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     KitC2b,
     /// gpui-terminal Task 1: the live pane's render + resize walk.
+    #[cfg(target_os = "linux")]
     TerminalGrid,
 }
 
@@ -86,7 +93,10 @@ enum CheckMode {
 /// walk log, never silently half-armed).
 fn check_mode_from_env(raw: Option<&str>) -> Option<CheckMode> {
     match raw?.trim() {
+        // Windows has no harness to arm: the enum is empty there.
+        #[cfg(target_os = "linux")]
         "kit-c2b" => Some(CheckMode::KitC2b),
+        #[cfg(target_os = "linux")]
         "terminal-grid" => Some(CheckMode::TerminalGrid),
         _ => None,
     }
@@ -269,7 +279,9 @@ fn main() {
             // tofu lands in the log instead of a walk's blind spot).
             std::mem::forget(fonts::wire_missing_glyph_log(cx));
             match check {
+                #[cfg(target_os = "linux")]
                 Some(CheckMode::KitC2b) => kit_check::boot(cx, exit_after),
+                #[cfg(target_os = "linux")]
                 Some(CheckMode::TerminalGrid) => terminal_walk::boot(cx, exit_after),
                 None => app_shell::boot(
                     cx,
@@ -294,7 +306,10 @@ mod tests {
     // grows an edge to the Kit's aggregates — so a careless bump fails
     // `just check` instead of shipping.
 
-    use super::{check_mode_from_env, setup_pane_env};
+    // The one pin it feeds is Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
+    use super::check_mode_from_env;
+    use super::setup_pane_env;
     use std::process::Command;
 
     #[test]
@@ -409,6 +424,8 @@ mod tests {
         );
     }
 
+    // It names the two harness scenarios: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     #[test]
     fn check_mode_arms_only_the_exact_scenario_name() {
         use super::CheckMode;
