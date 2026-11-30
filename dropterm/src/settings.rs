@@ -251,6 +251,11 @@ pub(crate) struct SettingsState {
     pub(crate) search: String,
     pub(crate) search_origin: SettingsPage,
     pub(crate) search_picked: Option<SettingsPage>,
+    /// The page list's shape at the popup's current width
+    /// (settings-popup spec, R2): the shell writes it every frame
+    /// from `nav_mode`, and the view lays the column or the header's
+    /// dropdown by it.
+    pub(crate) nav: dropterm::core::popup::NavMode,
     /// The global-summon snapshot (global-toggle-guidance spec):
     /// loaded at cold startup, read-only here — the writer module's
     /// commits are the one future refresher.
@@ -276,6 +281,7 @@ impl Default for SettingsState {
             search: String::new(),
             search_origin: SettingsPage::Appearance,
             search_picked: None,
+            nav: dropterm::core::popup::NavMode::Column,
             #[cfg(target_os = "linux")]
             summon: SummonSnapshot::default(),
         }
@@ -355,6 +361,15 @@ pub(crate) struct SettingsWindow {
     /// same keying.
     plugin_json_inputs: Vec<((String, String), Entity<TextareaState>)>,
     _default_subscription: gpui::Subscription,
+    /// The narrow layout's page dropdown (settings-popup spec, R2,
+    /// PSP7): one `Select` over the page titles, shown in the header
+    /// below the column's width.
+    page_select: Entity<SelectState<Vec<SharedString>>>,
+    /// The items the page dropdown last carried (the narrow layout):
+    /// the state is rewritten only when they or the open page move, so
+    /// an open popover is not reset every frame.
+    page_options_applied: Vec<SharedString>,
+    _page_subscription: gpui::Subscription,
     _observe: gpui::Subscription,
 }
 
@@ -439,8 +454,10 @@ impl SettingsWindow {
                 }
             },
         );
+        let page_select = Self::build_page_select(&shell, window, cx);
         cx.new(|cx| {
             let observe = cx.observe(&shell, |_, _, cx| cx.notify());
+            let page_subscription = cx.subscribe(&page_select, Self::page_selected);
             Self {
                 shell,
                 inputs,
@@ -458,9 +475,29 @@ impl SettingsWindow {
                 plugin_text_inputs: Vec::new(),
                 plugin_json_inputs: Vec::new(),
                 _default_subscription: default_subscription,
+                page_select,
+                page_options_applied: Vec::new(),
+                _page_subscription: page_subscription,
                 _observe: observe,
             }
         })
+    }
+
+    /// The narrow layout's page dropdown (settings-popup spec, R2,
+    /// PSP7): every page in order, the open page selected. Its confirm
+    /// is wired where the view is built, since the handler is the
+    /// view's.
+    fn build_page_select(
+        shell: &Entity<Shell>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<SelectState<Vec<SharedString>>> {
+        let open_page = shell.read(cx).settings.page;
+        let selected = SettingsPage::ALL
+            .iter()
+            .position(|page| *page == open_page)
+            .map(|row| gpui_component::IndexPath::default().row(row));
+        cx.new(|cx| SelectState::new(page_options(None), selected, window, cx))
     }
 
     /// The sidebar search box's input state (settings-search SS2):
@@ -3231,8 +3268,20 @@ impl Render for SettingsWindow {
         // idiom, hand-composed because the Kit's `Sidebar` family
         // takes its active colors from `sidebar_accent` tokens the
         // scheme generator does not produce. A click swaps the page
-        // and writes nothing: navigation, never a write path.
-        let nav = self.nav_column(shown_page, &search, &search_rows_all, cx);
+        // and writes nothing: navigation, never a write path. Below
+        // the column's width (settings-popup spec, R2) the column is
+        // gone and the header carries the page dropdown: its items
+        // follow the filter under a query, and the open page is its
+        // selection, applied only when either moves.
+        let nav = match self.shell.read(cx).settings.nav {
+            dropterm::core::popup::NavMode::Column => {
+                Some(self.nav_column(shown_page, &search, &search_rows_all, cx))
+            }
+            dropterm::core::popup::NavMode::Dropdown => {
+                self.sync_page_select(filter.as_ref(), shown_page, window, cx);
+                None
+            }
+        };
         let armed = self.shell.read(cx).settings.keybind_capture.is_some();
         let target = self.shell.clone();
         // The window root's rules (style-engine SE4): `settings` —
@@ -3254,10 +3303,11 @@ impl Render for SettingsWindow {
         };
         // The row the window showed: the nav column and the content
         // pane beside it, under the popup's header.
-        let row = h_flex()
-            .flex_1()
-            .min_h_0()
-            .child(nav)
+        let mut row = h_flex().flex_1().min_h_0();
+        if let Some(nav) = nav {
+            row = row.child(nav);
+        }
+        let row = row
             // The content pane: the open page's rows, the full width
             // beside the nav. `h_full` is load-bearing: the Kit's
             // `h_flex` installs `items_center`, so a pane without a
@@ -3325,30 +3375,113 @@ impl Render for SettingsWindow {
             .min_w_0()
             .bg(root_paint(root.background.as_ref()).unwrap_or(cx.theme().background))
             .text_color(root_paint(root.color.as_ref()).unwrap_or(cx.theme().foreground))
-            .child(self.header())
+            .child(self.header(self.shell.read(cx).settings.nav))
             .child(row)
     }
 }
 
+/// The narrow layout's dropdown items (settings-popup spec, R2,
+/// PSP7): every page's title in page order or, under a query, only
+/// the pages with a match, as the column lists them.
+pub(crate) fn page_options(
+    filter: Option<&dropterm::core::settings::SearchFilter>,
+) -> Vec<SharedString> {
+    let pages: &[SettingsPage] = match filter {
+        Some(filter) => filter.pages.as_slice(),
+        None => &SettingsPage::ALL[..],
+    };
+    pages.iter().map(|page| page_title(*page).into()).collect()
+}
+
 impl SettingsWindow {
-    /// The popup's header (settings-popup spec, R6): a bar across the
-    /// top, the title at its left and the close button at its right
-    /// end, in the images panel header's shape. The button closes
-    /// through the shell's one close.
-    fn header(&self) -> impl IntoElement {
+    /// The narrow layout's page dropdown, for a test to drive.
+    #[cfg(test)]
+    pub(crate) fn page_select(&self) -> Entity<SelectState<Vec<SharedString>>> {
+        self.page_select.clone()
+    }
+
+    /// The narrow layout keeps its dropdown true (settings-popup spec,
+    /// R2): the items follow the filter under a query, the open page is
+    /// the selection, and the state is rewritten only when either
+    /// moves, so an open popover is not reset every frame.
+    fn sync_page_select(
+        &mut self,
+        filter: Option<&dropterm::core::settings::SearchFilter>,
+        shown_page: SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let options = page_options(filter);
+        let open: SharedString = page_title(shown_page).into();
+        let stale = self.page_options_applied != options
+            || self.page_select.read(cx).selected_value() != Some(&open);
+        if stale {
+            self.page_options_applied.clone_from(&options);
+            self.page_select.update(cx, |state, cx| {
+                state.set_items(options, window, cx);
+                state.set_selected_value(&open, window, cx);
+            });
+        }
+    }
+
+    /// The dropdown's confirm lands in the page pick.
+    fn page_selected(
+        &mut self,
+        _: Entity<SelectState<Vec<SharedString>>>,
+        event: &SelectEvent<Vec<SharedString>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let SelectEvent::Confirm(Some(title)) = event {
+            self.page_pick(title, cx);
+        }
+    }
+
+    /// The dropdown's confirm (settings-popup spec, R2): the picked
+    /// title names a page, and the page swap is the nav's own door,
+    /// which writes nothing.
+    fn page_pick(&mut self, title: &SharedString, cx: &mut Context<Self>) {
+        let Some(page) = SettingsPage::ALL
+            .iter()
+            .copied()
+            .find(|page| page_title(*page) == title.as_ref())
+        else {
+            return;
+        };
+        self.shell
+            .update(cx, |shell, cx| shell.set_settings_page(page, cx));
+    }
+
+    /// The popup's header (settings-popup spec, R2, R6): a bar across
+    /// the top, the title at its left and the close button at its
+    /// right end, in the images panel header's shape. Below the
+    /// column's width the title gives way to the search box and the
+    /// page dropdown. The button closes through the shell's one close.
+    fn header(&self, nav: dropterm::core::popup::NavMode) -> impl IntoElement {
         let target = self.shell.clone();
+        let lead = match nav {
+            dropterm::core::popup::NavMode::Column => gpui::div()
+                .debug_selector(|| "settings-popup-title".to_owned())
+                .text_size(gpui::px(16.))
+                .child("Settings")
+                .into_any_element(),
+            dropterm::core::popup::NavMode::Dropdown => h_flex()
+                .flex_1()
+                .gap_2()
+                .child(gpui::div().w(gpui::px(220.)).child(self.search_slot()))
+                .child(
+                    gpui::div()
+                        .debug_selector(|| "settings-popup-nav".to_owned())
+                        .child(Select::new(&self.page_select).w_full()),
+                )
+                .into_any_element(),
+        };
         h_flex()
             .h_10()
             .flex_none()
             .justify_between()
             .px_4()
             .debug_selector(|| "settings-popup-header".to_owned())
-            .child(
-                gpui::div()
-                    .debug_selector(|| "settings-popup-title".to_owned())
-                    .text_size(gpui::px(16.))
-                    .child("Settings"),
-            )
+            .child(lead)
             .child(
                 gpui::div()
                     .debug_selector(|| "settings-popup-close".to_owned())
@@ -3407,6 +3540,7 @@ impl SettingsWindow {
         let visible = |page: &SettingsPage| filter.as_ref().is_none_or(|f| f.pages.contains(page));
         let mut column = v_flex()
             .id("settings-nav")
+            .debug_selector(|| "settings-nav".to_owned())
             .w(gpui::px(240.))
             .flex_none()
             .h_full()
