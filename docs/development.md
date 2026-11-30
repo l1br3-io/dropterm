@@ -351,6 +351,7 @@ entry's retirement path:
 | 1 | `vte` 0.15.0 (git fork, branch `dropterm-osc133d`) | the OSC 133;D status-exit passthrough upstream logs away — parsed into a default-no-op `Handler` method | upstream PRs (the root manifest's patch comment names them) |
 | 2 | `alacritty_terminal` 0.25.1 (git fork, branch `dropterm-osc133d`) | `Event::PromptExit(code)` implementing that parse on `Term` | same |
 | 3 | `gpui-component` 0.9.1 (path copy, `carried/gpui-component/`) | one const: the Linux `SHADOW_SIZE` in `src/window_border.rs` zeroed — Root's auto-border inflated every layer surface 2×20 px (a 1280×320 drawer negotiated 1320×360, no opt-out at this pin) | an upstream per-window border opt-out; [kit-root-border](research/kit-root-border.md) is the durable record and the standing reminder |
+| 4 | `accesskit_macos` 0.26.3 (path copy, `carried/accesskit-macos/`) | one file: AccessKit PR #835's `src/subclass.rs` — the adapter `Drop` stopped un-subclassing a content view AppKit's Touch Bar support has KVO-subclassed, which ended the macOS walks in an uncaught `_NSTouchBarFinderObservation` NSRangeException (SIGABRT ~18 s after launch, no app frame in the backtrace) | gpui-pre's mac backend on `accesskit_macos >= 0.27.2` (or off `SubclassingAdapter`); the mechanism, the why-not-0.27.2, and the owner-run Touch Bar simulator walk live in `carried/accesskit-macos/UPSTREAM.md` |
 
 ### The gpui-component upgrade ritual (entry 3)
 
