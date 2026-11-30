@@ -5885,6 +5885,19 @@ impl Shell {
             .then(|| self.settings_capture_focus.clone())
     }
 
+    /// The width picks the page list's shape (settings-popup spec, R2):
+    /// read into the settings state every frame, and the view is told
+    /// when it moves.
+    fn read_the_width_into_settings_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = dropterm::core::popup::nav_mode(window.bounds().size.width.as_f32());
+        if self.settings.nav != nav {
+            self.settings.nav = nav;
+            if let Some(view) = self.settings_view.clone() {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        }
+    }
+
     /// A showing popup keeps the keyboard (settings-popup spec,
     /// keyboard rule 2), claimed in the shell's own render: with a
     /// top popup showing, a window with no focused element, or a pane
@@ -8811,6 +8824,7 @@ impl Shell {
 impl gpui::Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_settings_view(window, cx);
+        self.read_the_width_into_settings_nav(window, cx);
         self.mount_pending_dialog(window, cx);
         // The rail's fields follow the content before any paint reads
         // them: a field this frame's answer gained is built here.
@@ -13455,12 +13469,25 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         page: dropterm::core::settings::SettingsPage,
     ) -> gpui::VisualTestContext {
+        settings_rig_sized(shell, cx, page, 960., 720.)
+    }
+
+    /// [`settings_rig_over`] in a window of the given size, for the
+    /// layout pins: the width picks the page list's shape, and the
+    /// height decides whether the content scrolls.
+    fn settings_rig_sized(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        page: dropterm::core::settings::SettingsPage,
+        width: f32,
+        height: f32,
+    ) -> gpui::VisualTestContext {
         let window = cx.update(|cx| {
             cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
                         origin: gpui::Point::default(),
-                        size: gpui::size(gpui::px(960.), gpui::px(720.)),
+                        size: gpui::size(gpui::px(width), gpui::px(height)),
                     })),
                     ..Default::default()
                 },
@@ -13928,6 +13955,281 @@ mod tests {
         unchanged(cx);
     }
 
+    /// A shell hosted in a window of the given size with Settings
+    /// open on `page`, painted once: the layout pins' rig.
+    fn sized_settings_rig(
+        cx: &mut gpui::TestAppContext,
+        page: dropterm::core::settings::SettingsPage,
+        width: f32,
+        height: f32,
+    ) -> (Entity<Shell>, gpui::VisualTestContext) {
+        let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+        let mut settings = settings_rig_sized(&shell, cx, page, width, height);
+        paint_settings(&mut settings);
+        (shell, settings)
+    }
+
+    /// Below 640 px of width the page list is a dropdown and the
+    /// search box sits in the header (settings-popup spec, R2): the
+    /// column lays nothing.
+    #[gpui::test]
+    fn below_640_the_pages_are_a_dropdown_and_the_search_sits_in_the_header(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, mut settings) = sized_settings_rig(
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+            600.,
+            720.,
+        );
+        assert!(
+            settings.debug_bounds("settings-popup-nav").is_some(),
+            "the dropdown lays in the header"
+        );
+        assert!(
+            settings.debug_bounds("settings-nav").is_none(),
+            "the page column lays nothing"
+        );
+        let header = settings
+            .debug_bounds("settings-popup-header")
+            .expect("the header laid");
+        let search = settings
+            .debug_bounds("settings-search")
+            .expect("the search box laid");
+        assert!(
+            header.contains(&search.center()),
+            "the search box sits in the header: {search:?} in {header:?}"
+        );
+        settings.update(|_, cx| {
+            assert_eq!(
+                shell.read(cx).settings.nav,
+                dropterm::core::popup::NavMode::Dropdown,
+                "the shell read the width into the layout"
+            );
+        });
+    }
+
+    /// At 640 px of width and above the page column shows (R2): the
+    /// column lays at the threshold and far above it, and no dropdown
+    /// does.
+    #[gpui::test]
+    fn at_640_and_above_the_column_shows(cx: &mut gpui::TestAppContext) {
+        for width in [640., 1280.] {
+            let (shell, mut settings) = sized_settings_rig(
+                cx,
+                dropterm::core::settings::SettingsPage::Appearance,
+                width,
+                720.,
+            );
+            assert!(
+                settings.debug_bounds("settings-nav").is_some(),
+                "at {width} px the page column lays"
+            );
+            assert!(
+                settings.debug_bounds("settings-popup-nav").is_none(),
+                "at {width} px no dropdown lays"
+            );
+            settings.update(|_, cx| {
+                assert_eq!(
+                    shell.read(cx).settings.nav,
+                    dropterm::core::popup::NavMode::Column
+                );
+            });
+            close_probe(settings);
+        }
+    }
+
+    /// The dropdown lists every page in order and switches the page
+    /// without writing (R2): its items are the page titles in page
+    /// order, a confirm lands in the page swap, and that swap's door
+    /// is the nav's own, which never writes.
+    #[gpui::test]
+    fn the_dropdown_lists_every_page_in_order_and_switches_the_page_without_writing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, mut settings) = sized_settings_rig(
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+            600.,
+            720.,
+        );
+        let expected: Vec<gpui::SharedString> = dropterm::core::settings::SettingsPage::ALL
+            .iter()
+            .map(|page| dropterm::core::settings::page_title(*page).into())
+            .collect();
+        settings.update(|_, cx| {
+            assert_eq!(
+                crate::settings::page_options(None),
+                expected,
+                "every page, in page order"
+            );
+            let view = shell
+                .read(cx)
+                .settings_view
+                .clone()
+                .expect("the view stands");
+            let select = view.read(cx).page_select();
+            select.update(cx, |_, cx| {
+                cx.emit(gpui_component::select::SelectEvent::Confirm(Some(
+                    dropterm::core::settings::page_title(
+                        dropterm::core::settings::SettingsPage::Keybindings,
+                    )
+                    .into(),
+                )));
+            });
+        });
+        // The confirm reaches the subscriber once the update returns.
+        settings.run_until_parked();
+        settings.update(|_, cx| {
+            assert_eq!(
+                shell.read(cx).settings.page,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                "the confirm switched the page"
+            );
+        });
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+                .expect("the settings source beside the crate root");
+        let handler = source
+            .split("fn page_pick(")
+            .nth(1)
+            .expect("the page pick stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the pick's body");
+        assert!(
+            handler.contains("set_settings_page") && !handler.contains("write_settings"),
+            "the pick is the nav's own door and writes nothing:\n{handler}"
+        );
+    }
+
+    /// Under a query the dropdown lists the matching pages only (R2),
+    /// as the column does.
+    #[gpui::test]
+    fn under_a_query_the_dropdown_lists_the_matching_pages(_cx: &mut gpui::TestAppContext) {
+        let rows = dropterm::core::settings::search_rows(&DropTermConfig::default());
+        let filter = dropterm::core::settings::search_filter(
+            &rows,
+            "scrollback lines",
+            dropterm::core::settings::SettingsPage::Appearance,
+        );
+        let options = crate::settings::page_options(Some(&filter));
+        let title = |page| dropterm::core::settings::page_title(page).to_string();
+        assert!(
+            options
+                .iter()
+                .any(|option| *option == title(dropterm::core::settings::SettingsPage::Terminal)),
+            "the page with a match is listed: {options:?}"
+        );
+        assert!(
+        !options
+            .iter()
+            .any(|option| *option == title(dropterm::core::settings::SettingsPage::Keybindings)),
+        "a page without one is not: {options:?}"
+    );
+        assert!(
+            options.len() < dropterm::core::settings::SettingsPage::ALL.len(),
+            "the list narrowed: {options:?}"
+        );
+    }
+
+    /// At a short height the header stays and the content scrolls
+    /// (R2): the close button sits inside the window, and a row from
+    /// the middle of a long page, inside the window at the full height,
+    /// lays below the window's edge at the short one. The scroll mask
+    /// clips it there; where it lays is what a scrolling pane means.
+    #[gpui::test]
+    fn at_a_short_height_the_header_stays_and_the_content_scrolls(cx: &mut gpui::TestAppContext) {
+        let page = dropterm::core::settings::SettingsPage::Keybindings;
+        // Early rows of the Keybindings page, nearest the top first.
+        let early_rows = [
+            "settings-keybind-row-select_all",
+            "settings-keybind-row-copy",
+            "settings-keybind-row-copy_primary",
+            "settings-keybind-row-paste",
+            "settings-keybind-row-paste_primary",
+            "settings-keybind-row-new_tab",
+            "settings-keybind-row-new_tab_home",
+            "settings-keybind-row-duplicate_tab",
+            "settings-keybind-row-close_tab",
+            "settings-keybind-row-rename_tab",
+        ];
+        let short_height = gpui::px(384.);
+        let (_shell, mut tall) = sized_settings_rig(cx, page, 960., 720.);
+        let tall_bottom = tall.update(|window, _| window.bounds()).bottom();
+        // The lowest early row inside the full window.
+        let (mid_row, in_tall) = early_rows
+            .iter()
+            .filter_map(|hook| tall.debug_bounds(hook).map(|laid| (*hook, laid)))
+            .filter(|(_, laid)| laid.top() < tall_bottom)
+            .max_by(|a, b| a.1.top().as_f32().total_cmp(&b.1.top().as_f32()))
+            .expect("arranged: an early row lays inside the full window");
+        assert!(
+            in_tall.top() >= short_height,
+            "arranged: the row sits below the short window's edge: {in_tall:?}",
+        );
+        close_probe(tall);
+        let (_shell, mut short) = sized_settings_rig(cx, page, 960., 384.);
+        let bounds = short.update(|window, _| window.bounds());
+        let close = short
+            .debug_bounds("settings-popup-close")
+            .expect("the close button laid");
+        assert!(
+            bounds.contains(&close.center()),
+            "the header's close button sits inside the short window"
+        );
+        let in_short = short
+            .debug_bounds(mid_row)
+            .expect("at the short height the row still lays out");
+        assert!(
+            in_short.top() >= bounds.bottom(),
+            "the row lays below the short window's edge, so the content scrolls: {in_short:?} under {:?}",
+            bounds.bottom()
+        );
+    }
+
+    /// The popup paints an opaque background (R6): a quad covers the
+    /// window at alpha 1, whatever the terminal's `opacity` says.
+    #[gpui::test]
+    fn the_popup_paints_an_opaque_background(cx: &mut gpui::TestAppContext) {
+        let (_shell, mut settings) = sized_settings_rig(
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+            960.,
+            720.,
+        );
+        settings.update(|window, _| {
+            let bounds = window.bounds();
+            let quads = window.painted_quads();
+            let scale = window.scale_factor();
+            let logical = |px: gpui::ScaledPixels| px.as_f32() / scale;
+            let to_f32 = |px: gpui::Pixels| px.as_f32();
+            let (left, top, width, height) = (
+                to_f32(bounds.origin.x),
+                to_f32(bounds.origin.y),
+                to_f32(bounds.size.width),
+                to_f32(bounds.size.height),
+            );
+            let covers = quads.iter().any(|quad| {
+                let laid = quad.bounds;
+                let right = logical(laid.origin.x + laid.size.width);
+                let bottom = logical(laid.origin.y + laid.size.height);
+                logical(laid.origin.x) <= left
+                    && logical(laid.origin.y) <= top
+                    && right >= left + width
+                    && bottom >= top + height
+                    && quad
+                        .background
+                        .as_solid()
+                        .is_some_and(|color| color.a == 1.0)
+            });
+            assert!(
+                covers,
+                "no opaque quad covers the window ({} quads)",
+                quads.len()
+            );
+        });
+    }
     /// A trigger opens Settings over the terminal and sends no hide
     /// (settings-popup spec, R1, R4): the flag and the page set, one
     /// view standing, nothing on the pane-signal wire, the popup's
