@@ -37,6 +37,7 @@ use dropterm::core::geometry::{self, Geometry, Margins};
 use dropterm::core::intent::{
     ExclusiveZone, KeyboardHold, ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
 };
+use dropterm::core::surface_lifecycle::DragMode;
 use dropterm::core::transport::Verdict;
 
 /// One window-system action the executor derives from an intent: the
@@ -464,6 +465,15 @@ impl RememberedSize {
 }
 
 impl GpuiExecutor {
+    /// How this backend's surface takes a drag: live. A drag changes
+    /// height alone, which leaves the creation-fixed placement, so
+    /// [`reconcile`] resizes in place under every strategy — the
+    /// window that took the press is the window that takes the
+    /// release, and the cadence may apply freely. The mac twin
+    /// answers otherwise; the shell hands whichever it compiled to
+    /// the machine at construction.
+    pub(crate) const DRAG_MODE: DragMode = DragMode::Live;
+
     /// Today's path, bare: the layer-shell strategy with no live
     /// surfaces. Production threads the dispatched mode through
     /// [`Self::with_mode`]; the layer translation's tests construct
