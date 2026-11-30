@@ -175,16 +175,60 @@ impl HotkeyRegistrar {
     }
 }
 
-/// The delivery hook, installed once at boot: every fired event is
-/// one registered chord pressed (the manager holds only ours), so
-/// the payload carries nothing — the pump's drain maps it onto the
-/// toggle. The closure rides the crate's `Send + Sync` contract; the
-/// std sender needs the mutex for it.
+/// The delivery hook, installed once at boot. The crate reports one
+/// press of the registered chord as two events: `Pressed` at key-down
+/// and `Released` at key-up. Only the press half is a summon, so each
+/// press owes the pump one wake ([`deliver`]). The wake carries no
+/// payload because the manager holds only our chord, and the pump's
+/// drain maps each wake onto the toggle. The closure rides the
+/// crate's `Send + Sync` contract; the std sender needs the mutex
+/// for it.
 pub(crate) fn install_event_handler(wake: std::sync::mpsc::Sender<()>) {
     let wake = std::sync::Mutex::new(wake);
-    global_hotkey::GlobalHotKeyEvent::set_event_handler(Some(move |_event| {
-        let _ = wake.lock().expect("the wake sender never poisons").send(());
+    global_hotkey::GlobalHotKeyEvent::set_event_handler(Some(move |event| {
+        deliver(event, &wake.lock().expect("the wake sender never poisons"));
     }));
+}
+
+/// One fired crate event onto the pump's wake queue: a press wakes
+/// once, and the same press's release never does. Waking on both
+/// turned one press into two toggles, the first undone at key-up
+/// whenever the release outlived the toggle debounce.
+fn deliver(event: global_hotkey::GlobalHotKeyEvent, wake: &std::sync::mpsc::Sender<()>) {
+    if event.state() == global_hotkey::HotKeyState::Pressed {
+        let _ = wake.send(());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod delivery_tests {
+    // The press/release seam's pins: the crate reports one press of
+    // the chord as two events, and only the press half is a summon.
+    use super::deliver;
+    use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+
+    fn event(state: HotKeyState) -> GlobalHotKeyEvent {
+        GlobalHotKeyEvent { id: 0, state }
+    }
+
+    #[test]
+    fn one_press_wakes_the_pump_once_its_release_wakes_nothing() {
+        let (wake, fired) = std::sync::mpsc::channel::<()>();
+        deliver(event(HotKeyState::Pressed), &wake);
+        deliver(event(HotKeyState::Released), &wake);
+        assert_eq!(
+            fired.try_iter().count(),
+            1,
+            "one press is one toggle: the release is the same press's echo"
+        );
+    }
+
+    #[test]
+    fn a_release_alone_wakes_nothing() {
+        let (wake, fired) = std::sync::mpsc::channel::<()>();
+        deliver(event(HotKeyState::Released), &wake);
+        assert_eq!(fired.try_iter().count(), 0);
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
