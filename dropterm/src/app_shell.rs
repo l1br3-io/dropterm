@@ -786,10 +786,6 @@ pub(crate) struct Shell {
     /// handle. Built at the shell's first render after an open
     /// ([`Self::ensure_settings_view`]) and dropped at the close.
     settings_view: Option<Entity<crate::settings::SettingsWindow>>,
-    /// The close watcher's subscription, held so the registration
-    /// never unsubscribes: it serves the wizard's window alone, until
-    /// `onboarding-popup` deletes it with that window's last use.
-    pub(crate) settings_close_watcher_subscription: Option<gpui::Subscription>,
     /// The drawer's capture-focus handle, owned here so an armed
     /// capture's focus hand-off never reads the drawer entity from
     /// inside a shell update (the gc2 walk's reentrancy class).
@@ -1488,7 +1484,6 @@ impl Shell {
                 ..crate::settings::SettingsState::default()
             },
             settings_view: None,
-            settings_close_watcher_subscription: None,
             settings_capture_focus: settings_focus,
             rename_focus_repair: None,
             respawn_focus_repair: None,
@@ -3227,27 +3222,6 @@ fn shell_extension_line(decision: shell_extension::Decision) -> &'static str {
     }
 }
 
-/// The wizard's close watcher (PE2; `onboarding-popup` deletes it with
-/// that window's last use): the App's single-subscriber
-/// `on_window_closed` slot, so any later window-close need must go
-/// through this dispatcher. Registered once at boot; the test scaffold
-/// registers the same watcher. Settings no longer rides it: a popup
-/// has no window to close (settings-popup spec, R1).
-pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell>) {
-    let owned = shell.clone();
-    let watcher = cx.on_window_closed(move |cx, _id| {
-        let is_wizard = owned.read(cx).wizard.is_some();
-        if is_wizard {
-            owned.update(cx, |shell, _| shell.wizard = None);
-        }
-    });
-    // The subscription unsubscribes on drop, so it lives on the shell
-    // for the app's lifetime.
-    shell.update(cx, |shell, _| {
-        shell.settings_close_watcher_subscription = Some(watcher);
-    });
-}
-
 /// The plain strategy's close hook: the window manager's close request
 /// (the frame's X button, alt-F4) queues a hide and is refused, so GPUI
 /// never destroys the window on its own. The hide then rides the one
@@ -3255,10 +3229,11 @@ pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell
 /// and the executor's registry truthful. A destroy-first close would
 /// leave the machine `Shown` over no window, and `--is-visible` would
 /// answer true with nothing on screen. `Window::on_window_should_close`
-/// is the public hook at the pin; the `on_window_closed` observer slot
-/// takes one subscriber, and the Settings dispatcher owns it. A shell
-/// that is already gone cannot queue the hide, and then the window is
-/// allowed to close.
+/// is the public hook at the pin. The App's window-close observer slot
+/// takes one subscriber, and nothing registers it (onboarding-popup
+/// spec, POP8): the wizard was its last user, and it is a popup now. A
+/// shell that is already gone cannot queue the hide, and then the
+/// window is allowed to close.
 fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<Shell>) {
     let shell = shell.downgrade();
     window.on_window_should_close(cx, move |_, cx| {
@@ -10563,9 +10538,6 @@ pub(crate) fn boot(
             pane.update(cx, |pane, _| pane.set_lua_bus(bus));
         }
     }
-    // Every Settings window close route meets in one observer
-    // (settings-window SW3).
-    register_settings_close_watcher(cx, &shell);
     // The onboarding (onboarding-wizard spec): the wizard asks each
     // setup question once, consulted here at cold boot only — a warm
     // forward exits at the single-instance seam before GPUI boots, and
@@ -13493,7 +13465,6 @@ mod tests {
     #[gpui::test]
     fn the_chord_opens_settings_and_the_surface_never_moves(cx: &mut gpui::TestAppContext) {
         let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
-        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
         // The startup show: a real measuring window, adopted into the
         // executor's registry.
         pump_and_apply(&shell, cx);
@@ -15246,7 +15217,6 @@ mod tests {
         // window's own frame — the render proof the headless tests
         // can actually take.
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let mut settings = settings_rig_over(
             &shell,
@@ -15294,7 +15264,6 @@ mod tests {
     #[gpui::test]
     fn the_side_panel_page_paints_the_rail_switch(cx: &mut gpui::TestAppContext) {
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let mut page = settings_rig_over(
             &shell,
@@ -15386,7 +15355,6 @@ mod tests {
         shell: &Entity<Shell>,
         cx: &mut gpui::TestAppContext,
     ) -> gpui::VisualTestContext {
-        cx.update(|cx| register_settings_close_watcher(cx, shell));
         let mut page =
             settings_rig_over(shell, cx, dropterm::core::settings::SettingsPage::SidePanel);
         draw_a_frame(&mut page);
@@ -15861,7 +15829,6 @@ deploy:line('deploy started')";
         // in-flight draft — the buffered state the reopen-fresh rule
         // clears only on close.
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         empty.update(|_, cx| {
             shell.update(cx, |shell, cx| {
@@ -15916,7 +15883,6 @@ deploy:line('deploy started')";
         &mut gpui::VisualTestContext,
     ) {
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let settings = settings_rig_over(&shell, cx, page);
         let cx = cx.add_empty_window();
@@ -16325,7 +16291,6 @@ deploy:line('deploy started')";
         // draft is gone — and only the next Escape closes, queuing
         // the return.
         let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
-        cx.update(|cx| register_settings_close_watcher(cx, &shell));
         cx.update(|cx| shell.update(cx, Shell::pump));
         // An open draft.
         cx.update(|cx| {
@@ -16397,7 +16362,6 @@ deploy:line('deploy started')";
         // armed delete clear — core's apply_profile_draft_transition
         // finally gains its caller — whatever route swaps the page.
         let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
-        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
         cx.update(|_window, cx| shell.update(cx, Shell::pump));
         cx.update(|_, cx| {
             Shell::open_settings(&shell, dropterm::core::settings::SettingsPage::Profiles, cx);
@@ -16451,7 +16415,6 @@ deploy:line('deploy started')";
         // never reaches across, the popup's key context holds the
         // keyboard while the capture stands.
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let mut settings = settings_rig_over(
             &shell,
@@ -22727,7 +22690,6 @@ end)";
                     }),
                 };
             });
-            register_settings_close_watcher(cx, &shell);
         });
         (
             AskRig {
@@ -22744,9 +22706,8 @@ end)";
     }
 
     /// A shell whose settings writes land in a directory of the test's
-    /// own, with the close watcher registered: the wizard's write-path
-    /// pin and the Setup card's own scaffold (the ask rig's shape; the
-    /// close watcher the settings tests register themselves).
+    /// own: the wizard's write-path pin and the Setup card's own
+    /// scaffold (the ask rig's shape).
     struct WizardRig {
         shell: Entity<Shell>,
         store: ScratchDir,
@@ -22776,7 +22737,6 @@ end)";
             shell.update(cx, |shell, _| {
                 shell.settings_dir = Some(store.0.clone());
             });
-            register_settings_close_watcher(cx, &shell);
         });
         (WizardRig { shell, store }, cx)
     }
@@ -23381,9 +23341,7 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_a_replay_look_whose_wizard_is_gone_opens_nothing(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn a_replay_look_whose_wizard_is_gone_opens_nothing(cx: &mut gpui::TestAppContext) {
         // R6, assumption 2: a closed wizard does not reopen by itself.
         // Only the boot's look may open one. Gone is the shell's own
         // read: it holds no wizard.
@@ -23506,7 +23464,7 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_an_offer_reaches_a_standing_wizard_and_opens_no_second_window(
+    fn an_offer_reaches_a_standing_wizard_and_the_page_joins_in_place(
         cx: &mut gpui::TestAppContext,
     ) {
         // R6: the answer that lands while the wizard stands joins the
@@ -23564,8 +23522,58 @@ end)";
         shell.read(cx).wizard_view().map(|view| view.entity_id())
     }
 
+    /// Every Rust source under `dir`, recursively, in a stable order.
+    fn rust_sources_under(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("the source tree reads") {
+            let path = entry.expect("a source entry").path();
+            if path.is_dir() {
+                rust_sources_under(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+        found.sort();
+    }
+
+    /// No window-close watcher remains (onboarding-popup spec, POP8):
+    /// the wizard was the last view the shell tracked that owned a
+    /// window, and it is a popup now, so nothing registers the App's
+    /// single-subscriber close slot. A tripwire on the whole source
+    /// tree, the `the_nav_click_writes_nothing` shape. The two names
+    /// are spelled in two parts here, so the gate never finds itself.
+    #[test]
+    fn the_app_has_no_window_close_watcher() {
+        let names = [
+            ["on_window_", "closed"].concat(),
+            ["register_settings_close_", "watcher"].concat(),
+        ];
+        let mut sources = Vec::new();
+        rust_sources_under(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut sources,
+        );
+        let naming: Vec<String> = sources
+            .iter()
+            .filter_map(|path| {
+                let text = std::fs::read_to_string(path).ok()?;
+                let hits: Vec<&str> = names
+                    .iter()
+                    .filter(|name| text.contains(*name))
+                    .map(String::as_str)
+                    .collect();
+                (!hits.is_empty())
+                    .then(|| format!("{} names {}", path.display(), hits.join(" and ")))
+            })
+            .collect();
+        assert!(
+            naming.is_empty(),
+            "dropterm/src must register no window-close watcher:\n{}",
+            naming.join("\n")
+        );
+    }
+
     #[gpui::test]
-    fn extension_page_one_wizard_stands_a_settings_opener_closes_the_standing_one(
+    fn one_wizard_stands_a_settings_opener_replaces_the_standing_one(
         cx: &mut gpui::TestAppContext,
     ) {
         // PE2: a second opener closes the standing wizard before
@@ -23603,7 +23611,7 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_closing_the_wizard_clears_the_standing_record(cx: &mut gpui::TestAppContext) {
+    fn closing_the_wizard_clears_the_record(cx: &mut gpui::TestAppContext) {
         // PE2: the record clears through the one close, so the drain
         // never offers to a wizard that is gone.
         let (rig, _) = ask_rig(
@@ -27297,7 +27305,6 @@ end)";
         profiles: Vec<dropterm::core::profile::Profile>,
     ) -> (Entity<Shell>, gpui::VisualTestContext) {
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         empty.update(|_window, cx| {
             shell.update(cx, |shell, cx| {
