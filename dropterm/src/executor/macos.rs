@@ -84,6 +84,13 @@ pub(crate) enum Action {
     },
     /// Destroy the handle's window now (hide completions, teardown).
     Remove { handle: SurfaceHandle },
+    /// Close the Settings window ahead of a show (settings-window
+    /// SW4, the exclusive pair's other half): the terminal's own
+    /// re-show supersedes it, so the removal carries the `Superseded`
+    /// cause and the close queues no return. No surface handle — the
+    /// window is not a terminal surface; the shell's stored handle
+    /// names it.
+    CloseSettingsWindow,
     /// Route keyboard into the terminal input — the layer-shell
     /// twin; the input itself is the shell's apply.
     FocusTerminal { handle: SurfaceHandle },

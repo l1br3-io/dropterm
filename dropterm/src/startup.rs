@@ -16,12 +16,13 @@
 //! known-issues link, and exit 1: one that names no display server at
 //! all, and one whose `WAYLAND_DISPLAY` the probe cannot reach.
 //! The mac arm (macos-surface ms-3) boots the cfg-picked `PopUp`
-//! backend — probe-free, refusal-free; every platform without a
-//! backend keeps the honest refusal.
+//! backend — probe-free, refusal-free, never reading the two
+//! variables; every platform without a backend keeps the honest
+//! refusal.
 
-// The module itself is the Linux Err arm's wording source; the
-// `Verdict` type is shared by the arms.
-#[cfg(target_os = "linux")]
+// The session dispatch reads core's tables; the `Verdict` type is
+// shared by the arms. The import skips mac, whose arm reads neither.
+#[cfg(not(target_os = "macos"))]
 use dropterm::core::transport;
 use dropterm::core::transport::Verdict;
 
@@ -93,9 +94,9 @@ pub(crate) fn startup_verdict() -> Result<Verdict, String> {
 
 /// The remaining stub arm (macos-build mb-2): every platform without
 /// a surface backend refuses — never a probe, never a false
-/// `Supported`. The message is the full startup error here (it does
-/// not ride core's layer-shell wording, which would name the wrong
-/// missing piece).
+/// `Supported`. The message rides core's typed refusals through the
+/// dispatch's `Err(String)` contract: the stub's own wording travels
+/// back as the probe's reason.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     Err(unsupported_platform_startup_error())
@@ -116,9 +117,15 @@ fn unsupported_platform_startup_error() -> String {
 /// read of the environment, and the caller reaches it only after the
 /// `--is-visible` query has exited, so the query never reads it. The
 /// decision itself is core's and pure; the probe is this module's.
-/// Either refusal prints its message and exits 1.
+/// Either refusal prints its message and exits 1. Mac reads no
+/// session variables at all (ms-3's cfg-picked backend).
 pub(crate) fn surface_mode_or_exit() -> Verdict {
-    #[cfg(target_os = "linux")]
+    // The mac dispatch never refuses (ms-3): the backend exists and is
+    // cfg-picked, so the session questions below are a Linux desktop's.
+    // The arm's `Ok` is total; the expect names the contract.
+    #[cfg(target_os = "macos")]
+    return startup_verdict().expect("the mac dispatch never refuses (macos-surface ms-3)");
+    #[cfg(not(target_os = "macos"))]
     {
         let session = transport::detect_session(
             std::env::var_os("WAYLAND_DISPLAY").as_deref(),
@@ -128,22 +135,6 @@ pub(crate) fn surface_mode_or_exit() -> Verdict {
             Ok(mode) => mode,
             Err(refusal) => {
                 eprintln!("{}", refusal.message());
-                std::process::exit(1);
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        match startup_verdict() {
-            Ok(mode) => mode,
-            Err(reason) => {
-                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-                eprintln!("{reason}");
-                // Unreachable on mac — the arm never refuses (ms-3) —
-                // but the binding still needs its consumer under
-                // -D warnings.
-                #[cfg(target_os = "macos")]
-                let _ = reason;
                 std::process::exit(1);
             }
         }

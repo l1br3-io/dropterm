@@ -184,7 +184,12 @@ fn setup_pane_env() {
 /// The launch's first log line. It is printed once the startup
 /// dispatch has decided, so that it can name the surface strategy the
 /// launch boots under. A `--is-visible` query exits before that point
-/// and prints nothing but its answer.
+/// and prints nothing but its answer. Compiled for Linux (the verdict
+/// names a Linux session's strategy) and for tests; the popup backend
+/// prints its own platform line instead — mac's verdict is an inert
+/// thread (macos-surface ms-3), so `boot_line` would name the wrong
+/// surface there.
+#[cfg(any(target_os = "linux", test))]
 fn boot_line(verdict: transport::Verdict) -> String {
     format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
 }
@@ -465,6 +470,7 @@ fn popup_boot_frontend(args: cli::Args) {
     };
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
     let verbs = served.verbs;
     let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
     let exit_after =
@@ -479,6 +485,7 @@ fn popup_boot_frontend(args: cli::Args) {
                 exit_after,
                 &phase,
                 &tabs,
+                &placement,
                 verbs,
                 startup,
                 surface_mode,
@@ -593,8 +600,8 @@ mod tests {
             "platform pin rides the same exact version: {platform}"
         );
         assert!(
-            platform.contains("features = [\"wayland\", \"x11\"]"),
-            "both backends are selected — the platform crate's x11 is the switch that compiles it: {platform}"
+            platform.contains("features = [\"wayland\", \"x11\", \"font-kit\"]"),
+            "all three platform switches are selected — wayland + x11 on Linux, font-kit on macOS: {platform}"
         );
     }
 
@@ -946,6 +953,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn extension_contract_pins_the_interface_and_the_terminal_title() {
         let contract = extension_contract();
 

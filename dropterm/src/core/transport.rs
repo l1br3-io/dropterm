@@ -1202,6 +1202,7 @@ mod socket_tests {
                 let state = Arc::new(Mutex::new(dbus_state::State {
                     visible: true,
                     tab_count: 2,
+                    placement: dbus_state::Placement::default(),
                 }));
                 let (tx, mut rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
                 let server = tokio::spawn(async move {
@@ -1373,6 +1374,7 @@ mod socket_tests {
         *state.lock().expect("state lock") = dbus_state::State {
             visible: false,
             tab_count: 1,
+            placement: dbus_state::Placement::default(),
         };
         assert_eq!(query_visibility_socket(&sock.0), Some(false));
         assert_eq!(dbus_state::is_visible_decision(Some(true)), (true, 0));
@@ -1409,6 +1411,7 @@ mod socket_tests {
         Arc::new(Mutex::new(dbus_state::State {
             visible: false,
             tab_count: 0,
+            placement: dbus_state::Placement::default(),
         }))
     }
 
@@ -1416,6 +1419,7 @@ mod socket_tests {
         Arc::new(Mutex::new(dbus_state::State {
             visible: true,
             tab_count: 1,
+            placement: dbus_state::Placement::default(),
         }))
     }
 

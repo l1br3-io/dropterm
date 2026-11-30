@@ -27,6 +27,7 @@ use gpui::{
 
 use dropterm::core::config::DropTermConfig;
 use dropterm::core::config::Edge;
+#[cfg(target_os = "linux")]
 use dropterm::core::config::InputMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
@@ -492,9 +493,12 @@ impl Default for ShellExtensionSeams {
 /// the pane replaced the scaffold's stand-in band — the drawer's
 /// whole content is a terminal), and logs the mapped-bounds evidence
 /// rows (first frame, every change) the walks read.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::struct_excessive_bools,
+        reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+    )
 )]
 pub(crate) struct Shell {
     pub(crate) boot: Instant,
@@ -567,10 +571,12 @@ pub(crate) struct Shell {
     /// Whether the Shell said the extension is askable in this
     /// process (onboarding-extension R2): the drain records a look's
     /// `Offer`. The flag alone never sets it.
+    #[cfg(target_os = "linux")]
     extension_askable: bool,
     /// The wizard standing over this shell, if one does (PE2): its
     /// handle, for the one-wizard rule and the close watcher; its
     /// view, for the offers a Shell answer hands it.
+    #[cfg(target_os = "linux")]
     wizard: Option<(gpui::AnyWindowHandle, Entity<crate::onboarding::WizardView>)>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
@@ -1398,7 +1404,9 @@ impl Shell {
             settings_dir: None,
             extension_page: ShellExtensionSeams::default(),
             extension_page_decisions: std::sync::mpsc::channel().1,
+            #[cfg(target_os = "linux")]
             extension_askable: false,
+            #[cfg(target_os = "linux")]
             wizard: None,
             images_panel,
             left_rail: PanelContainer::left_rail(DEFAULT_RAIL_WIDTH),
@@ -1594,12 +1602,17 @@ impl Shell {
     /// [`Self::publish_placement`] pins on. The Settings window reads
     /// it to disable the two toggles window mode pins (owner ruling,
     /// 2026-11-29).
+    #[cfg_attr(not(target_os = "linux"), allow(clippy::unused_self))]
     pub(crate) fn is_window_mode(&self) -> bool {
-        self.mode.is_window_mode()
+        #[cfg(target_os = "linux")]
+        return self.mode.is_window_mode();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 
     /// The two facts a cold boot already holds about the page, as
     /// `(verdict, asked)`.
+    #[cfg(target_os = "linux")]
     fn shell_extension_facts(&self) -> (Verdict, bool) {
         (self.mode, self.config.gnome_extension_asked)
     }
@@ -1608,6 +1621,7 @@ impl Shell {
     /// the suggestions page's pair from onboarding-autocomplete): what
     /// a COSMIC binding summons, what the Shell said, the global
     /// `input_mode`, and the three settled flags.
+    #[cfg(target_os = "linux")]
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
@@ -1635,6 +1649,7 @@ impl Shell {
     /// answers with the whole body of the look's thread, when this
     /// purpose needs one. A second look replaces the receiver, so an
     /// answer still in flight decides nothing.
+    #[cfg(target_os = "linux")]
     fn shell_extension_look_to_run(
         &mut self,
         purpose: LookPurpose,
@@ -1675,18 +1690,21 @@ impl Shell {
 
     /// The standing wizard's handle, if one does (PE2): what a second
     /// opener closes.
+    #[cfg(target_os = "linux")]
     pub(crate) fn standing_wizard(&self) -> Option<gpui::AnyWindowHandle> {
         self.wizard.as_ref().map(|(handle, _)| *handle)
     }
 
     /// The standing wizard's view, if one does (PE2): the door an
     /// offer knocks on.
+    #[cfg(target_os = "linux")]
     pub(crate) fn wizard_view(&self) -> Option<Entity<crate::onboarding::WizardView>> {
         self.wizard.as_ref().map(|(_, view)| view.clone())
     }
 
     /// Records the wizard now standing (PE2). The close watcher clears
     /// the record; this sets it.
+    #[cfg(target_os = "linux")]
     pub(crate) fn record_wizard(
         &mut self,
         handle: gpui::AnyWindowHandle,
@@ -1741,6 +1759,7 @@ impl Shell {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn drain_extension_page_decisions(&mut self, actions: &mut Vec<Action>) {
         let decisions: Vec<_> = self.extension_page_decisions.try_iter().collect();
         for (purpose, decision) in decisions {
@@ -1792,6 +1811,7 @@ impl Shell {
     /// as [`Self::publish_phase`] does the phase: the mirror emits
     /// each property's `PropertiesChanged` only on a real change.
     fn publish_placement(&self) {
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut placement = Placement::from_config(&self.config);
         // Window mode's served pin (owner ruling, 2026-11-29): the
         // GNOME walk saw no animation, so the slide is not supported
@@ -1800,6 +1820,7 @@ impl Shell {
         // [`Self::plain_mode_inputs`]. The extension answers a false
         // toggle with an instant show or hide, GNOME's own effect
         // skipped with it.
+        #[cfg(target_os = "linux")]
         if self.mode.is_window_mode() {
             placement.slide_animation = false;
         }
@@ -2181,6 +2202,7 @@ impl Shell {
         // (only the tray's — a click on the icon unfocuses the
         // surface, a forwarded verb never does).
         self.drain_tray_actions(cx, &mut actions, &mut tab_verbs);
+        #[cfg(target_os = "linux")]
         self.drain_extension_page_decisions(&mut actions);
         // The window manager's close request (the plain strategy's X
         // button): the window's close hook queues it at whatever moment
@@ -3175,6 +3197,7 @@ pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>)
 /// Otherwise the look at the Shell runs on a thread of its own, in the
 /// `system_mode` watch's shape, and the caller never waits on it: the
 /// thread hands its decision to the tick, which applies it.
+#[cfg(target_os = "linux")]
 pub(crate) fn start_shell_extension_look(
     cx: &mut App,
     shell: &Entity<Shell>,
@@ -3209,6 +3232,7 @@ pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell
             owned.read(cx).settings_window,
             Some(handle) if handle.window_id() == id
         );
+        #[cfg(target_os = "linux")]
         let is_wizard = matches!(
             owned.read(cx).wizard,
             Some((handle, _)) if handle.window_id() == id
@@ -3216,6 +3240,7 @@ pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell
         if is_settings {
             owned.update(cx, Shell::settings_window_closed);
         }
+        #[cfg(target_os = "linux")]
         if is_wizard {
             owned.update(cx, |shell, _| shell.wizard = None);
         }
@@ -3392,6 +3417,7 @@ fn open_shaped_window(
         // A framed toplevel has a close button. Its request has to
         // reach the shell as a hide, or the machine would read `Shown`
         // over no window once the user clicked it.
+        #[cfg(target_os = "linux")]
         if shell.read(cx).mode.hides_on_window_close() {
             register_window_close_hook(window, cx, shell);
         }
@@ -3698,6 +3724,23 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
                 "dropterm: surface destroyed at +{}ms",
                 shell.read(cx).boot.elapsed().as_millis()
             );
+        }
+        Action::CloseSettingsWindow => {
+            // The supersede (settings-window SW4): the cause in one
+            // short shell update, the removal at App level — the
+            // observer's reset runs with no borrow on the stack, and
+            // the `Superseded` cause queues no return.
+            if let Some(handle) = shell.read(cx).settings_window {
+                shell.update(cx, |shell, _| {
+                    shell.settings_close_cause =
+                        Some(dropterm::core::settings::CloseCause::Superseded);
+                });
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                println!(
+                    "dropterm: settings window superseded by the show at +{}ms",
+                    shell.read(cx).boot.elapsed().as_millis()
+                );
+            }
         }
         Action::FocusTerminal { handle } => {
             // The linux twin's row: the pane holds the keyboard by
@@ -10406,6 +10449,7 @@ pub(crate) fn boot(
     // waited for the summon page to settle, which it never did off
     // COSMIC (R3). Boot does not wait on the Shell's answer; the tick
     // applies it when it comes.
+    #[cfg(target_os = "linux")]
     start_shell_extension_look(cx, &shell, LookPurpose::Boot);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
