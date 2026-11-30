@@ -345,6 +345,29 @@ fn close_confirmation_key_on_disk_is_honored() {
 }
 
 #[test]
+fn hide_button_enabled_defaults_on() {
+    // Close-button R3 (2026-11-30): the hide button ships shown, so a
+    // fresh install carries the one door that puts the terminal away
+    // without a chord. The Tabs page's switch turns it off.
+    assert!(DropTermConfig::default().hide_button_enabled);
+}
+
+#[test]
+fn missing_hide_button_enabled_key_loads_as_true() {
+    // A settings section from a version that did not yet write
+    // `hide_button_enabled` loads as `true` through the same
+    // missing-key leniency pinned for `close_confirmation_enabled`;
+    // the key list is additive.
+    let dir = TempDir::new("missing-hidebutton-key");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.hide_button_enabled);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
 fn missing_profile_keys_load_as_empty_and_unset() {
     // A store from a version that did not yet write `profiles` or
     // `default_profile` — a settings section on disk, no profiles
@@ -1688,6 +1711,108 @@ fn the_dock_presence_mechanism_stays_out_of_the_source() {
             assert!(
                 !text.contains(&identifier),
                 "{path} spells `{identifier}` — the dock-presence mechanism is removed whole"
+            );
+        }
+    }
+}
+
+// --- the Settings pairing's retirement (settings-popup spec, R5) ---
+
+/// A file from a version that paired the Settings window with the
+/// drop-down still carries the coexist key. The section has no
+/// `deny_unknown_fields`, so serde ignores the unknown key, the file
+/// loads clean (no quarantine), and every surviving key applies. (The
+/// pin's own name stays clear of the key's spelling, since the source
+/// gate below reads this file too.)
+#[test]
+fn a_stale_coexist_line_still_loads_and_other_keys_apply() {
+    let dir = TempDir::new("stale-pairing-key");
+    let stale = split_key("settings_", "coexist");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        &format!("(height_percent: 70, {stale}: true, opacity: 55)"),
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.height_percent, 70);
+    assert_eq!(loaded.opacity, 55);
+    assert!(
+        dir.join(store::SETTINGS_FILE).exists(),
+        "the stale-key file loads, it is not quarantined"
+    );
+    assert!(!dir.join("config.ron.bak").exists());
+}
+
+/// The pairing's key is gone from the settings section's shape
+/// outright: the key existed only to let the window and the drop-down
+/// stand together, and a popup needs none. The next write of any
+/// setting saves the whole section, so a stale line leaves with it.
+#[test]
+fn the_retired_pairing_keys_never_serialize() {
+    let text = ron::to_string(&DropTermConfig::default()).expect("serialize");
+    assert!(
+        !text.contains(&split_key("settings_", "coexist")),
+        "the pairing's key serializes no more:\n{text}"
+    );
+}
+
+/// No page that describes the build may name the pairing's key
+/// (settings-popup spec, R5): it is gone from the config, and a user
+/// doc naming it would offer a switch that is not there. `releases.md`
+/// and the research records are history and records, not descriptions,
+/// and stay out, as the input's gate keeps them out.
+#[test]
+fn no_user_doc_names_the_pairing_key() {
+    let key = split_key("settings_", "coexist");
+    let mut offenders = Vec::new();
+    for (page, text) in user_doc_pages() {
+        if text.to_lowercase().contains(&key) {
+            offenders.push(page);
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a user doc still names the pairing's key: {offenders:#?}"
+    );
+}
+
+/// None of the removed pairing's identifiers may reappear anywhere
+/// under this crate's source: a partial reintroduction (the key
+/// without its switch, say) fails here rather than half-working. The
+/// key context and the element id keep their hyphen, and are not on
+/// the list.
+#[test]
+fn the_settings_pairing_stays_out_of_the_source() {
+    let sources = crate_sources();
+    for carrier in [
+        "src/app_shell.rs",
+        "src/core/settings.rs",
+        "src/core/config.rs",
+        "src/settings.rs",
+        "src/executor.rs",
+    ] {
+        assert!(
+            sources.iter().any(|(path, _)| path == carrier),
+            "{carrier} missing from the source walk"
+        );
+    }
+    let removed = [
+        split_key("settings_", "coexist"),
+        split_key("Settings", "Coexist"),
+        split_key("Close", "SettingsWindow"),
+        split_key("open_settings_", "window"),
+        split_key("settings_window_", "closed"),
+        split_key("hid_", "terminal"),
+        split_key("terminal_", "effect"),
+        split_key("Terminal", "Effect"),
+        split_key("Close", "Cause"),
+    ];
+    for (path, text) in &sources {
+        for identifier in &removed {
+            assert!(
+                !text.contains(identifier),
+                "{path} spells `{identifier}` — the Settings pairing is removed whole"
             );
         }
     }

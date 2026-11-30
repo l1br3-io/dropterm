@@ -92,16 +92,13 @@ impl Section {
                 ConfigKey::Edge,
             ],
             Section::Tabs => &[
+                ConfigKey::HideButtonEnabled,
                 ConfigKey::NewTabAfterCurrent,
                 ConfigKey::NewTabCwd,
                 ConfigKey::CloseConfirmationEnabled,
                 ConfigKey::SessionPersistenceEnabled,
             ],
-            Section::Dropdown => &[
-                ConfigKey::HideOnFocusLoss,
-                ConfigKey::SettingsCoexist,
-                ConfigKey::SlideAnimationEnabled,
-            ],
+            Section::Dropdown => &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled],
             Section::Terminal => &[
                 ConfigKey::Shell,
                 ConfigKey::Args,
@@ -154,12 +151,6 @@ pub enum ConfigKey {
     FontSize,
     Opacity,
     HideOnFocusLoss,
-    /// The exclusive pair's sever flag (settings-window SW2–SW4, the
-    /// coexist setting): with it on, the Settings window and the
-    /// drop-down ignore each other — no hide at open, no supersede at
-    /// show, no return at close. Default `false` keeps the shipped
-    /// pairing.
-    SettingsCoexist,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
@@ -244,6 +235,10 @@ pub enum ConfigKey {
     NewTabAfterCurrent,
     NewTabCwd,
     CloseConfirmationEnabled,
+    /// The tab strip's hide button (close-button spec, R3, 2026-11-30):
+    /// the Tabs card's "Show the hide button" switch. `true` (the
+    /// default) lays the arrow left of the gear; a flip applies live.
+    HideButtonEnabled,
     Shell,
     Args,
     DefaultCwd,
@@ -588,7 +583,6 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
-            ConfigKey::SettingsCoexist => "settings_coexist",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
             ConfigKey::BellNotificationEnabled => "bell_notification_enabled",
@@ -612,6 +606,7 @@ impl ConfigKey {
             ConfigKey::ShellIntegration => "shell_integration",
             ConfigKey::AutosuggestionsDelayMs => "autosuggestions_delay_ms",
             ConfigKey::NewTabAfterCurrent => "new_tab_after_current",
+            ConfigKey::HideButtonEnabled => "hide_button_enabled",
             ConfigKey::NewTabCwd => "new_tab_cwd",
             ConfigKey::CloseConfirmationEnabled => "close_confirmation_enabled",
             ConfigKey::Shell => "shell",
@@ -651,11 +646,6 @@ pub enum PlannedWrite {
     FontSize(u16),
     Opacity(u8),
     HideOnFocusLoss(bool),
-    /// The coexist flip (settings-window SW2–SW4): severs the
-    /// exclusive pair — see [`ConfigKey::SettingsCoexist`]. The
-    /// open's hide, the show's supersede, and the close's return all
-    /// read the echoed flag, so the flip lands at the next trigger.
-    SettingsCoexist(bool),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
     BellNotificationEnabled(bool),
@@ -677,6 +667,7 @@ pub enum PlannedWrite {
     ShellIntegration(bool),
     AutosuggestionsDelayMs(u16),
     NewTabAfterCurrent(bool),
+    HideButtonEnabled(bool),
     NewTabCwd(NewTabCwd),
     CloseConfirmationEnabled(bool),
     Shell(String),
@@ -738,7 +729,6 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
-            PlannedWrite::SettingsCoexist(_) => ConfigKey::SettingsCoexist,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
             PlannedWrite::BellNotificationEnabled(_) => ConfigKey::BellNotificationEnabled,
@@ -768,6 +758,7 @@ impl PlannedWrite {
             PlannedWrite::ShellIntegration(_) => ConfigKey::ShellIntegration,
             PlannedWrite::AutosuggestionsDelayMs(_) => ConfigKey::AutosuggestionsDelayMs,
             PlannedWrite::NewTabAfterCurrent(_) => ConfigKey::NewTabAfterCurrent,
+            PlannedWrite::HideButtonEnabled(_) => ConfigKey::HideButtonEnabled,
             PlannedWrite::NewTabCwd(_) => ConfigKey::NewTabCwd,
             PlannedWrite::CloseConfirmationEnabled(_) => ConfigKey::CloseConfirmationEnabled,
             PlannedWrite::Shell(_) => ConfigKey::Shell,
@@ -869,7 +860,6 @@ impl PlannedWrite {
             PlannedWrite::FontSize(value) => section.font_size = *value,
             PlannedWrite::Opacity(value) => section.opacity = *value,
             PlannedWrite::HideOnFocusLoss(value) => section.hide_on_focus_loss = *value,
-            PlannedWrite::SettingsCoexist(value) => section.settings_coexist = *value,
             PlannedWrite::SessionPersistenceEnabled(value) => {
                 section.session_persistence_enabled = *value;
             }
@@ -909,6 +899,7 @@ impl PlannedWrite {
                 section.autosuggestions_delay_ms = *value;
             }
             PlannedWrite::NewTabAfterCurrent(value) => section.new_tab_after_current = *value,
+            PlannedWrite::HideButtonEnabled(value) => section.hide_button_enabled = *value,
             PlannedWrite::NewTabCwd(value) => section.new_tab_cwd = *value,
             PlannedWrite::CloseConfirmationEnabled(value) => {
                 section.close_confirmation_enabled = *value;
@@ -1200,6 +1191,9 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::PanelRailSections
         | ConfigKey::LeftRailEnabled
         | ConfigKey::LeftRailSections
+        // The hide button's switch (close-button spec, R3): the
+        // button leaves or returns on the strip's next frame.
+        | ConfigKey::HideButtonEnabled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -1219,13 +1213,6 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::ShellIntegration => ApplyTiming::NewTab,
         ConfigKey::SessionPersistenceEnabled
         | ConfigKey::SlideAnimationEnabled
-        // The coexist flag rides the trigger-timing group too
-        // (settings-window SW2–SW4): the three gates (the open's
-        // hide, the show's supersede, the close's return) read the
-        // echoed flag at their own trigger, so a mid-session flip
-        // governs the next open, show, or close — a pair standing
-        // right now keeps its current arrangement.
-        | ConfigKey::SettingsCoexist
         | ConfigKey::BellNotificationEnabled
         | ConfigKey::CommandFinishNotificationEnabled
         | ConfigKey::CommandFinishNotificationAfterSecs
@@ -1371,43 +1358,12 @@ pub fn slider_release_write(key: ConfigKey, value: f32) -> Option<PlannedWrite> 
     }
 }
 
-/// Why the Settings window closed — the one fact the terminal's
-/// response depends on (settings-window SW2, the exclusive pair).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseCause {
-    /// The user closed it: the title bar's ✕, Escape at the top
-    /// layer, the settings chord inside the window. The terminal
-    /// returns.
-    User,
-    /// The terminal's own re-show closed it: nothing to return.
-    Superseded,
-}
-
-/// What the terminal does after the Settings window closes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalEffect {
-    /// The drop-down's return request rides the pane-signal funnel.
-    Return,
-    /// Nothing: the terminal's own re-show closed the window.
-    None,
-}
-
-/// The close's one decision, headless-testable: a user close brings
-/// the drop-down back, a supersede does not (the show that closed
-/// the window is the show).
-pub const fn terminal_effect(cause: CloseCause) -> TerminalEffect {
-    match cause {
-        CloseCause::User => TerminalEffect::Return,
-        CloseCause::Superseded => TerminalEffect::None,
-    }
-}
-
-/// The settings window's in-flight state: text drafts buffered only
-/// until submit, slider positions buffered for the live value
-/// readout until the next change. Both are display-only — the view
-/// renders from `DropTermConfig` with a draft winning over the
-/// file's value while one exists — and [`SettingsBuffer::clear`] on
-/// window close is what makes reopening fresh.
+/// Settings' in-flight state: text drafts buffered only until
+/// submit, slider positions buffered for the live value readout
+/// until the next change. Both are display-only — the view renders
+/// from `DropTermConfig` with a draft winning over the file's value
+/// while one exists — and [`SettingsBuffer::clear`] on close is what
+/// makes reopening fresh.
 #[derive(Debug, Default)]
 pub struct SettingsBuffer {
     texts: HashMap<TextField, String>,
@@ -2672,7 +2628,6 @@ pub fn font_pick_write(families: &[String], stored: &str, index: usize) -> Optio
 pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite> {
     match key {
         ConfigKey::HideOnFocusLoss => Some(PlannedWrite::HideOnFocusLoss(checked)),
-        ConfigKey::SettingsCoexist => Some(PlannedWrite::SettingsCoexist(checked)),
         ConfigKey::SessionPersistenceEnabled => {
             Some(PlannedWrite::SessionPersistenceEnabled(checked))
         }
@@ -2701,6 +2656,7 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::ImagesEnabled => Some(PlannedWrite::ImagesEnabled(checked)),
         ConfigKey::ShellIntegration => Some(PlannedWrite::ShellIntegration(checked)),
         ConfigKey::NewTabAfterCurrent => Some(PlannedWrite::NewTabAfterCurrent(checked)),
+        ConfigKey::HideButtonEnabled => Some(PlannedWrite::HideButtonEnabled(checked)),
         ConfigKey::CloseConfirmationEnabled => {
             Some(PlannedWrite::CloseConfirmationEnabled(checked))
         }
@@ -2740,7 +2696,6 @@ impl ConfigKey {
             ConfigKey::FontSize => "Font size",
             ConfigKey::Opacity => "Opacity",
             ConfigKey::HideOnFocusLoss => "Hide on focus loss",
-            ConfigKey::SettingsCoexist => "Keep Settings open with the terminal",
             ConfigKey::SessionPersistenceEnabled => "Session persistence",
             ConfigKey::SlideAnimationEnabled => "Slide animation",
             ConfigKey::BellNotificationEnabled => "Bell notifications",
@@ -2762,6 +2717,7 @@ impl ConfigKey {
             ConfigKey::ShellIntegration => "Shell integration",
             ConfigKey::AutosuggestionsDelayMs => "Suggestion delay (milliseconds)",
             ConfigKey::NewTabAfterCurrent => "New tabs after current tab",
+            ConfigKey::HideButtonEnabled => "Show the hide button",
             ConfigKey::NewTabCwd => "New tab directory",
             ConfigKey::CloseConfirmationEnabled => "Confirm closing a tab with a running process",
             ConfigKey::RespectPanel => "Respect panel",

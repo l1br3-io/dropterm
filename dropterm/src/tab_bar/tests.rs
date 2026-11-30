@@ -990,9 +990,11 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
 
 /// The section mounted as a window root: `tabs` rows with row `active`
 /// flagged, `docked` chips standing in for the ones the shell builds,
-/// `decorations` standing in for the answers the shell lands, and an
-/// open rename on `rename`'s tab, if any. The row area's scroll state
-/// is the host's own, as the shell's is the shell's.
+/// `decorations` standing in for the answers the shell lands, an open
+/// rename on `rename`'s tab, if any, and the corner buttons' inputs as
+/// the shell would hand them (close-button R1, R5), their presses
+/// logged. The row area's scroll state is the host's own, as the
+/// shell's is the shell's.
 struct SectionHost {
     tabs: usize,
     active: usize,
@@ -1002,6 +1004,10 @@ struct SectionHost {
     strip: gpui::Hsla,
     fg: gpui::Hsla,
     scroll: std::rc::Rc<StripScroll>,
+    hide_button: Option<HideButton>,
+    settings_tip: Option<gpui::SharedString>,
+    /// Every corner press the section reports, in order.
+    presses: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
 }
 
 impl gpui::Render for SectionHost {
@@ -1035,11 +1041,24 @@ impl gpui::Render for SectionHost {
                     .into_any_element()
             })
             .collect();
-        TabBarView::new(rows, self.strip, self.fg, std::rc::Rc::clone(&self.scroll))
-            .docked(docked)
-            .when_some(self.rename.clone(), |bar, (tab, state)| {
-                bar.renaming(tab, state)
-            })
+        let settings = {
+            let presses = std::rc::Rc::clone(&self.presses);
+            move |_: &mut gpui::Window, _: &mut gpui::App| presses.borrow_mut().push("settings")
+        };
+        let mut section =
+            TabBarView::new(rows, self.strip, self.fg, std::rc::Rc::clone(&self.scroll))
+                .docked(docked)
+                .settings_tip(self.settings_tip.clone())
+                .on_settings(settings)
+                .when_some(self.rename.clone(), |bar, (tab, state)| {
+                    bar.renaming(tab, state)
+                });
+        let hide_button = self.hide_button.clone();
+        let presses = std::rc::Rc::clone(&self.presses);
+        section = section.hide_button(hide_button).on_hide(
+            move |_: &mut gpui::Window, _: &mut gpui::App| presses.borrow_mut().push("hide"),
+        );
+        section
     }
 }
 
@@ -1070,6 +1089,9 @@ fn mount_section(
             strip,
             fg,
             scroll: std::rc::Rc::clone(&scroll),
+            hide_button: None,
+            settings_tip: None,
+            presses: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
         })
     });
     let window = cx.update(|cx| {
@@ -1119,6 +1141,58 @@ fn open_section_with(
     decorations: Vec<(u32, TabDecoration)>,
 ) -> gpui::VisualTestContext {
     mount_section(cx, tabs, 0, docked, decorations, None).1
+}
+
+/// The corner's rig (close-button R1): the section from two tabs, so
+/// the corner lays, with the hide button the shell would hand it
+/// (`None` leaves it out) and the gear's tip. Returns the press log
+/// beside the frame.
+fn open_strip(
+    cx: &mut gpui::TestAppContext,
+    hide_button: Option<HideButton>,
+) -> (
+    gpui::VisualTestContext,
+    std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+) {
+    let (strip, fg) = strip_pair(None);
+    let presses = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let host = cx.update(|cx| {
+        cx.new(|_| SectionHost {
+            tabs: 2,
+            active: 0,
+            docked: 0,
+            decorations: Vec::new(),
+            rename: None,
+            strip,
+            fg,
+            scroll: std::rc::Rc::default(),
+            hide_button,
+            settings_tip: Some("Settings".into()),
+            presses: std::rc::Rc::clone(&presses),
+        })
+    });
+    (open_section_on(cx, &host), presses)
+}
+
+/// One window over `host`, its frame painted.
+fn open_section_on(
+    cx: &mut gpui::TestAppContext,
+    host: &gpui::Entity<SectionHost>,
+) -> gpui::VisualTestContext {
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(gpui::px(800.), gpui::px(80.)),
+                })),
+                ..Default::default()
+            },
+            |_window, _cx| host.clone(),
+        )
+        .expect("the window opens")
+    });
+    gpui::VisualTestContext::from_window(window.into(), cx)
 }
 
 /// A painted selector's right edge.
@@ -1402,6 +1476,146 @@ fn an_open_rename_scrolls_its_row_into_view(cx: &mut gpui::TestAppContext) {
         "the renamed row is whole inside the row area: {renamed:?} in {viewport:?}"
     );
     assert!(scroll.handle.offset().x < gpui::px(0.));
+}
+
+// --- the hide button (close-button R1, R2, R5) ---
+
+/// A `HideButton` as the shell hands it over for `edge`.
+fn hide_button_for(edge: Edge) -> HideButton {
+    HideButton {
+        icon: hide_button_icon(edge),
+        tip: "Hide DropTerm (Ctrl+Shift+Q)".into(),
+    }
+}
+
+/// The icon follows the edge (close-button R2): the arrow points
+/// where the terminal goes, up for a terminal that hangs from the top
+/// edge and down for one that stands on the bottom.
+#[test]
+fn the_hide_buttons_icon_follows_the_edge() {
+    assert_eq!(hide_button_icon(Edge::Top), IconName::ChevronUp);
+    assert_eq!(hide_button_icon(Edge::Bottom), IconName::ChevronDown);
+}
+
+/// The hide button sits between the `+` and the gear (close-button
+/// R1), left to right, from two tabs on like the corner it joins.
+#[gpui::test]
+fn the_hide_button_sits_left_of_the_gear(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, _presses) = open_strip(cx, Some(hide_button_for(Edge::Top)));
+    let plus = left_of(&mut visual, "strip-plus");
+    let hide = left_of(&mut visual, "strip-hide");
+    let gear = left_of(&mut visual, "strip-gear");
+    assert!(
+        plus < hide && hide < gear,
+        "`+`, then the hide button, then the gear: {plus} {hide} {gear}"
+    );
+}
+
+/// With no hide button handed over the section lays none, and the
+/// corner keeps its `+` and gear.
+#[gpui::test]
+fn no_hide_button_renders_when_none_is_passed(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, _presses) = open_strip(cx, None);
+    assert!(
+        !paints(&mut visual, "strip-hide"),
+        "no hide button without one"
+    );
+    assert!(paints(&mut visual, "strip-plus"), "the `+` stays");
+    assert!(paints(&mut visual, "strip-gear"), "the gear stays");
+}
+
+/// One press on the hide button reaches `on_hide` once, and no other
+/// corner callback.
+#[gpui::test]
+fn a_press_on_the_hide_button_calls_on_hide_once(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, presses) = open_strip(cx, Some(hide_button_for(Edge::Top)));
+    let at = center(&mut visual, "strip-hide");
+    visual.simulate_click(at, gpui::Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(*presses.borrow(), ["hide"]);
+}
+
+/// The pointer resting on a button arms the tip's timer.
+fn rest_the_pointer_on(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    let at = center(visual, selector);
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    draw(visual);
+}
+
+/// A passed tip stands over the hide button once the pointer rests
+/// there (close-button R5), and only over the button under the
+/// pointer.
+#[gpui::test]
+fn a_passed_tip_stands_over_the_hide_button_on_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, _presses) = open_strip(cx, Some(hide_button_for(Edge::Top)));
+    rest_the_pointer_on(&mut visual, "strip-hide");
+    assert!(
+        visual.debug_bounds("strip-hide-tip").is_some(),
+        "the hide button's tip stands"
+    );
+    assert!(
+        visual.debug_bounds("strip-gear-tip").is_none(),
+        "and only over the button under the pointer"
+    );
+}
+
+/// A passed tip stands over the gear once the pointer rests there
+/// (close-button R5), and only over the button under the pointer.
+#[gpui::test]
+fn a_passed_tip_stands_over_the_gear_on_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (mut visual, _presses) = open_strip(cx, Some(hide_button_for(Edge::Top)));
+    rest_the_pointer_on(&mut visual, "strip-gear");
+    assert!(
+        visual.debug_bounds("strip-gear-tip").is_some(),
+        "the gear's tip stands"
+    );
+    assert!(
+        visual.debug_bounds("strip-hide-tip").is_none(),
+        "and only over the button under the pointer"
+    );
+}
+
+/// No tip stands over a button that was handed none (close-button
+/// R5): the bare section's gear.
+#[gpui::test]
+fn no_tip_stands_over_a_button_handed_none(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut visual = open_section(cx, 2, 0);
+    rest_the_pointer_on(&mut visual, "strip-gear");
+    assert!(
+        visual.debug_bounds("strip-gear-tip").is_none(),
+        "a tip stands only where one was passed"
+    );
+}
+
+/// The builders keep what the shell passed (close-button R5): the
+/// tips' text is a field read; where each tip stands is the hover
+/// pins above, and how it draws is the owner's walk (CB-w1).
+#[test]
+fn the_corner_buttons_keep_the_tips_the_shell_passed() {
+    let (strip, fg) = strip_pair(None);
+    let section = TabBarView::new(
+        Vec::new(),
+        strip,
+        fg,
+        std::rc::Rc::new(StripScroll::default()),
+    )
+    .hide_button(Some(hide_button_for(Edge::Top)))
+    .settings_tip(Some("Settings".into()));
+    assert_eq!(
+        section.hide_button.as_ref().map(|hide| hide.tip.clone()),
+        Some("Hide DropTerm (Ctrl+Shift+Q)".into())
+    );
+    assert_eq!(section.settings_tip.as_deref(), Some("Settings"));
 }
 
 // --- the strip's decoration (panel-bands decision 13) ---
