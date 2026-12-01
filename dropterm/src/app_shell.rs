@@ -23238,6 +23238,20 @@ end)";
             ..DropTermConfig::default()
         };
         let (rig, _) = wizard_rig(cx, config);
+        // The rig's host carries an empty folder, over which the folder
+        // assertion below would compare two empty strings: the shell
+        // gets a real one, under the real home, so the printed line is
+        // read against a path the shortening shows on.
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let folder = home
+            .clone()
+            .unwrap_or_default()
+            .join(".cache/dropterm-wizard-pin/plugins");
+        cx.update(|cx| {
+            rig.shell.update(cx, |shell, _| {
+                shell.lua_host = dropterm::core::lua_host::LuaHost::new(folder.clone());
+            });
+        });
         let mut terminal = terminal_window(&rig.shell, cx);
         let view = terminal.update(|_, cx| {
             crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
@@ -23247,20 +23261,28 @@ end)";
             nothing_written(&rig.store.0),
             "opening the wizard writes nothing"
         );
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        terminal.update(|_, cx| {
-            let shell = rig.shell.read(cx);
+        let printed = terminal.update(|_, cx| {
             assert_eq!(
                 view.read(cx).current_page(),
                 Some(dropterm::core::onboarding::Page::Plugins),
                 "the walk lands on the plugins page"
             );
-            assert_eq!(
-                view.read(cx).plugins_dir(),
-                dropterm::core::onboarding::shorten_home(shell.plugins_dir(), home.as_deref()),
-                "the page prints the shell's folder, the home folder shortened"
-            );
+            view.read(cx).plugins_dir().to_string()
         });
+        // Under an absolute home the line shortens to `~`; with no
+        // absolute home to shorten against, it prints the folder whole.
+        let expected = if home
+            .as_deref()
+            .is_some_and(|home| std::path::Path::new(home).is_absolute())
+        {
+            "~/.cache/dropterm-wizard-pin/plugins".to_string()
+        } else {
+            folder.display().to_string()
+        };
+        assert_eq!(
+            printed, expected,
+            "the page prints the host's folder, the home folder shortened"
+        );
         assert!(
             terminal.debug_bounds("onboarding-plugins-guide").is_some(),
             "the page renders in the terminal's window"
