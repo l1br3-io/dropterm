@@ -156,8 +156,17 @@ pub fn binding_rows() -> &'static [BindingRow] {
     BINDING_ROWS
 }
 
-const CS: &[ModifierName] = &[ModifierName::Ctrl, ModifierName::Shift];
-const CTRL: &[ModifierName] = &[ModifierName::Ctrl];
+/// The primary shortcut modifier for this platform: Command (`Super`)
+/// on macOS, Control (`Ctrl`) everywhere else.
+#[cfg(target_os = "macos")]
+pub const PRIMARY_MODIFIER: ModifierName = ModifierName::Super;
+/// The primary shortcut modifier for this platform: Command (`Super`)
+/// on macOS, Control (`Ctrl`) everywhere else.
+#[cfg(not(target_os = "macos"))]
+pub const PRIMARY_MODIFIER: ModifierName = ModifierName::Ctrl;
+
+const CS: &[ModifierName] = &[PRIMARY_MODIFIER, ModifierName::Shift];
+const CTRL: &[ModifierName] = &[PRIMARY_MODIFIER];
 const SHIFT: &[ModifierName] = &[ModifierName::Shift];
 
 #[rustfmt::skip]
@@ -268,7 +277,13 @@ pub fn chord_display(modifiers: &[ModifierName], key: &str) -> String {
             ModifierName::Ctrl => "Ctrl".to_string(),
             ModifierName::Shift => "Shift".to_string(),
             ModifierName::Alt => "Alt".to_string(),
-            ModifierName::Super => "Super".to_string(),
+            ModifierName::Super => {
+                if cfg!(target_os = "macos") {
+                    "Cmd".to_string()
+                } else {
+                    "Super".to_string()
+                }
+            }
         })
         .collect();
     parts.push(key.to_string());
@@ -493,6 +508,10 @@ mod registry_tests {
         );
     }
 
+    fn primary_shift(key: &str) -> String {
+        chord_display(CS, key)
+    }
+
     #[test]
     fn the_scroll_to_bottom_row_defaults_to_ctrl_shift_end() {
         let row = binding_rows()
@@ -502,7 +521,7 @@ mod registry_tests {
         assert_eq!(row.group, "Other");
         assert_eq!(
             effective_binding_display("scroll_to_bottom", &std::collections::BTreeMap::default()),
-            "Ctrl + Shift + End"
+            primary_shift("End")
         );
     }
 
@@ -510,10 +529,7 @@ mod registry_tests {
     fn effective_binding_is_the_option_shaped_twin_of_the_display() {
         let empty = std::collections::BTreeMap::default();
         // A bound row carries its joined defaults.
-        assert_eq!(
-            effective_binding("copy", &empty),
-            Some("Ctrl + Shift + C".to_string())
-        );
+        assert_eq!(effective_binding("copy", &empty), Some(primary_shift("C")));
         // The unbound row is None — the display's "None" sentinel,
         // Option-shaped.
         assert_eq!(effective_binding("copy_primary", &empty), None);
@@ -557,7 +573,7 @@ mod registry_tests {
         assert_eq!(row.group, "Other");
         assert_eq!(
             effective_binding_display("command_palette", &std::collections::BTreeMap::default()),
-            "Ctrl + Shift + P"
+            primary_shift("P")
         );
     }
 
@@ -615,10 +631,10 @@ mod registry_tests {
 
     #[test]
     fn effective_display_prefers_the_custom_and_joins_defaults_sorted() {
-        // The default display: Ctrl + Shift + C.
+        // The default display: Primary + Shift + C.
         assert_eq!(
             effective_binding_display("copy", &std::collections::BTreeMap::default()),
-            "Ctrl + Shift + C"
+            primary_shift("C")
         );
         // The zoom cluster's four chords join sorted.
         let zoom = effective_binding_display("zoom_in", &std::collections::BTreeMap::default());
@@ -649,7 +665,7 @@ mod registry_tests {
             capture_verdict(
                 "copy",
                 &Binding {
-                    modifiers: vec![ModifierName::Ctrl, ModifierName::Shift],
+                    modifiers: CS.to_vec(),
                     key: "C".into()
                 },
                 &empty,
@@ -662,7 +678,7 @@ mod registry_tests {
             capture_verdict(
                 "copy",
                 &Binding {
-                    modifiers: vec![ModifierName::Ctrl, ModifierName::Shift],
+                    modifiers: CS.to_vec(),
                     key: "T".into()
                 },
                 &empty,
@@ -677,7 +693,7 @@ mod registry_tests {
             capture_verdict(
                 "copy",
                 &Binding {
-                    modifiers: vec![ModifierName::Ctrl, ModifierName::Shift],
+                    modifiers: CS.to_vec(),
                     key: "T".into()
                 },
                 &map,
@@ -864,7 +880,7 @@ mod registry_tests {
         assert_eq!(row.label, "Toggle the chips band");
         assert_eq!(
             effective_binding("toggle_status_bar", &custom(&[])).as_deref(),
-            Some("Ctrl + Shift + B")
+            Some(primary_shift("B").as_str())
         );
     }
 
@@ -883,7 +899,7 @@ mod registry_tests {
         assert_eq!(row.group, "Other");
         assert_eq!(
             effective_binding("toggle_tab_strip", &custom(&[])).as_deref(),
-            Some("Ctrl + Shift + J")
+            Some(primary_shift("J").as_str())
         );
         assert_eq!(
             band_from_toggle_id("toggle_tab_strip"),
@@ -971,7 +987,7 @@ mod registry_tests {
             capture_verdict(
                 "panel/review",
                 &Binding {
-                    modifiers: vec![ModifierName::Ctrl, ModifierName::Shift],
+                    modifiers: CS.to_vec(),
                     key: "P".into()
                 },
                 &empty,
