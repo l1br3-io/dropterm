@@ -1,32 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The system dark/light mode (theme-defaults td-2): a process-global
-//! cell the theme sites read instead of assuming dark, fed by the
-//! xdg-desktop-portal appearance watch. The value mapping is pure and
-//! pinned below; the watch is this module's one impure shell — its
-//! own thread and current-thread tokio runtime (the `transport.rs`
-//! shape), no coupling to the control bus's server lifecycle. The
-//! fallback is also the pre-read state: dark until a read lands, and
-//! dark again on every error path (no session bus, no portal, unknown
-//! key, wrong type) — byte-identical to the pre-watch behavior on
-//! bare sway.
+//! cell the theme sites read instead of assuming dark, fed per OS —
+//! the xdg-desktop-portal appearance watch on Linux, the window's
+//! own `WindowAppearance` on macOS (macos-parity mpar-3). The value
+//! mappings are pure and pinned below; each watch is the module's
+//! impure shell for its OS. The fallback is also the pre-read state:
+//! dark until a read lands, and dark again on every error path (no
+//! session bus, no portal, unknown key, wrong type) — byte-identical
+//! to the pre-watch behavior on bare sway.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+#[cfg(not(target_os = "macos"))]
 use futures::StreamExt;
+#[cfg(not(target_os = "macos"))]
 use zbus::proxy;
 
 /// The portal's appearance namespace and its color-scheme key
 /// (`org.freedesktop.portal.Settings`, the freedesktop color-scheme
 /// spec: 0 no-preference, 1 prefer-dark, 2 prefer-light).
+#[cfg(not(target_os = "macos"))]
 const APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
+#[cfg(not(target_os = "macos"))]
 const COLOR_SCHEME_KEY: &str = "color-scheme";
 
 /// Bounds the boot `ReadOne` — zbus 5 carries no default method
 /// timeout (the gpui-scaffold finding), and a wedged portal would
 /// leave the watch thread hung before the change stream ever arms.
 /// Silence past the deadline is the same fallback as a failed read.
+#[cfg(not(target_os = "macos"))]
 const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The current system mode. Dark at rest: the spec's fallback
@@ -71,6 +75,18 @@ pub const fn portal_color_scheme_is_dark(value: u32) -> bool {
     !matches!(value, 2)
 }
 
+/// The `WindowAppearance` → mode mapping, pure (SPEC macos-parity
+/// decision 3): Vibrant variants map to their base mode — the same
+/// collapse the snapshot's own default-colors routing applies. The
+/// enum is the snapshot's, defined for every OS, so the pin runs on
+/// both platforms.
+pub const fn window_appearance_is_dark(appearance: gpui::WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    )
+}
+
 /// Restores the seam's saved prior state on scope exit, panic or not.
 struct Restore(bool, u64);
 impl Drop for Restore {
@@ -97,11 +113,12 @@ pub fn with_system_mode<T>(dark: bool, body: impl FnOnce() -> T) -> T {
     body()
 }
 
-// --- the portal watch (the module's impure shell) ---
+// --- the portal watch (Linux's impure shell) ---
 
 /// The xdg-desktop-portal Settings interface, as consumed:
 /// `ReadOne` for the boot read and the `SettingChanged` signal for
 /// runtime flips.
+#[cfg(not(target_os = "macos"))]
 #[proxy(
     interface = "org.freedesktop.portal.Settings",
     default_service = "org.freedesktop.portal.Desktop",
@@ -122,6 +139,7 @@ trait PortalSettings {
 /// the app boots hidden, and a correction lands before any human
 /// sees a frame). Fire-and-forget: every failure logs once and the
 /// cell stays where it was.
+#[cfg(not(target_os = "macos"))]
 pub fn spawn_watch() {
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -140,6 +158,7 @@ pub fn spawn_watch() {
 /// The watch loop: connect, read the current preference, then follow
 /// the change signal. Every error arm returns after one log line —
 /// the mode stays where the last good answer left it.
+#[cfg(not(target_os = "macos"))]
 async fn watch() {
     let conn = match zbus::Connection::session().await {
         Ok(conn) => conn,
@@ -189,6 +208,7 @@ async fn watch() {
 
 /// One portal value applied: a `u32` through the pinned mapping, a
 /// wrong type logged once with the mode left where it was.
+#[cfg(not(target_os = "macos"))]
 fn apply_portal_value(value: &zbus::zvariant::OwnedValue) {
     let code = match &**value {
         zbus::zvariant::Value::U32(code) => *code,
@@ -205,6 +225,42 @@ fn apply_portal_value(value: &zbus::zvariant::OwnedValue) {
             if is_dark() { "dark" } else { "light" }
         );
     }
+}
+
+// --- the WindowAppearance feeder (macOS's impure shell) ---
+
+/// One appearance applied through the pinned mapping — the portal
+/// value's apply twin (the wrong-typed arm has no counterpart here:
+/// the enum's type is the guarantee).
+#[cfg(target_os = "macos")]
+fn apply_window_appearance(appearance: gpui::WindowAppearance) {
+    if set_dark(window_appearance_is_dark(appearance)) {
+        println!(
+            "dropterm: system mode -> {}",
+            if is_dark() { "dark" } else { "light" }
+        );
+    }
+}
+
+/// Arm the macOS feeder against the surface's window (SPEC
+/// macos-parity decision 3): read the window's appearance once —
+/// fallback-then-correct, the portal watch's boot shape, and true
+/// from the first read (the snapshot seeds the value from
+/// `effectiveAppearance` at window construction) — then follow the
+/// OS's flips through the snapshot's own appearance subscription.
+/// Every window (re)creation re-arms: the subscription dies with
+/// its window and the next window's read re-lands the truth, so the
+/// cell cannot hold a mode from a window that no longer exists.
+#[cfg(target_os = "macos")]
+pub fn arm_window_feeder(window: &gpui::Window) {
+    apply_window_appearance(window.appearance());
+    // Detached, not dropped: a dropped Subscription cancels its
+    // observer on the spot, and this arm owns no storage to keep one
+    // in — detached, the callback rides the window's own observer
+    // set and dies with it.
+    window
+        .observe_window_appearance(|window, _| apply_window_appearance(window.appearance()))
+        .detach();
 }
 
 #[cfg(test)]
@@ -224,6 +280,37 @@ mod tests {
         // a panic or a silent light.
         assert!(portal_color_scheme_is_dark(3));
         assert!(portal_color_scheme_is_dark(u32::MAX));
+    }
+
+    #[test]
+    fn window_appearances_map_by_their_base_mode() {
+        // SPEC macos-parity decision 3's pin, both platforms (the
+        // enum is the snapshot's own, defined for every OS): Dark
+        // and VibrantDark resolve dark, Light and VibrantLight
+        // light — the Vibrant collapse to the base mode the
+        // snapshot's own default-colors routing applies.
+        assert!(window_appearance_is_dark(gpui::WindowAppearance::Dark));
+        assert!(window_appearance_is_dark(
+            gpui::WindowAppearance::VibrantDark
+        ));
+        assert!(!window_appearance_is_dark(gpui::WindowAppearance::Light));
+        assert!(!window_appearance_is_dark(
+            gpui::WindowAppearance::VibrantLight
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_window_appearance_applies_through_the_mapping() {
+        // The portal value's apply twin: one appearance lands through
+        // the pinned mapping, the wrong-typed arm having no mac
+        // counterpart (the enum's type is the guarantee).
+        with_system_mode(true, || {
+            apply_window_appearance(gpui::WindowAppearance::Light);
+            assert!(!is_dark());
+            apply_window_appearance(gpui::WindowAppearance::VibrantDark);
+            assert!(is_dark());
+        });
     }
 
     #[test]
@@ -262,6 +349,7 @@ mod tests {
         assert!(is_dark());
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_portal_value_of_the_right_type_applies_the_mapping() {
         let light = zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::U32(2))
@@ -276,6 +364,7 @@ mod tests {
         });
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_wrong_typed_portal_value_leaves_the_mode_alone() {
         let wrong = zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::U16(1))

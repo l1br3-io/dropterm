@@ -14,6 +14,11 @@
     allow(unknown_lints, clippy::assert_is_empty, clippy::const_is_empty)
 )]
 // tests read better asserting is_empty
+// mb-2: on non-Linux the portable view tree below has no caller — the
+// shell that boots it is Linux-gated and macos-surface owns the
+// un-gating — so dead-code stays allowed there instead of a per-module
+// attr on every view file. Removed with the stub.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 //! `dropterm` — `DropTerm`'s GPUI frontend (gpui-scaffold spec).
 //!
@@ -21,17 +26,48 @@
 //! runtime identity ([`dropterm::core::APP_ID`]) and serves the same
 //! contract, on the ruled gpui-pre pin. Ships nothing until cutover —
 //! the release boundary holds.
+//!
+//! The module gates are macos-build mb-2: the layer-shell frontend
+//! (executor, shell, drawer, harnesses, the served loop) compiles on
+//! Linux only, where the backend exists; on every other platform the
+//! bin boots as an honest stub — CLI parse, `--version`,
+//! `--is-visible` truthfully false, and every surface verb refused by
+//! the startup guard's non-Linux arm (the marker macos-surface
+//! replaces). The portable view tree below it stays compiled so the
+//! parity modules inherit it rather than re-growing it.
 
+// The layer-shell frontend, Linux-only (mb-2): the two harnesses
+// boot the shell. The shell and drawer themselves compile everywhere
+// (macos-surface ms-2's un-gating: the shell is toolkit-level, its
+// executor and apply sites cfg-split inside); the executor module
+// dispatches to the layer-shell translation on Linux and the PopUp
+// translation on mac. The served loop rides both OSes
+// (macos-transport mt-2): the D-Bus loop is Linux's, the control
+// socket's p2p arm is the mac's.
 mod app_shell;
 mod band;
 mod context_menu;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod dbus;
 mod dialog_slot;
 mod executor;
 mod fonts;
 mod images_panel;
+// Stays Linux-gated by decision (macos-surface ms-6): a dev harness
+// bound to LayerShell scenarios — no mac port.
+#[cfg(target_os = "linux")]
 mod kit_check;
+// The mac summon-hotkey registration shell (macos-hotkey): the
+// portable parser lives in core; this module converts onto the
+// Carbon-backed binding crate and feeds the toggle. mh-2 seats the
+// hand-run registration probe here; the shell itself lands mh-3.
+#[cfg(target_os = "macos")]
+mod hotkey;
 mod notify;
+// The summon-key onboarding walks the Linux desktops' shortcut
+// pages; its snapshot rides the linux-gated core::global_shortcut
+// (macos-hotkey's baseline fix).
+#[cfg(target_os = "linux")]
 mod onboarding;
 mod palette;
 mod panel_float;
@@ -41,6 +77,9 @@ mod settings;
 mod startup;
 mod tab_bar;
 mod terminal;
+// Stays Linux-gated by decision (macos-surface ms-6): a dev harness
+// bound to LayerShell scenarios — no mac port.
+#[cfg(target_os = "linux")]
 mod terminal_walk;
 // The carried C4 generator (gpui-theme planning ruling: verbatim-plus-
 // compile — the file stays byte-identical to the spike's apart from
@@ -58,12 +97,22 @@ mod terminal_walk;
 mod theme_gen;
 mod tray;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::Arc;
 
 use clap::Parser;
 
 use dropterm::core::dbus_state;
-use dropterm::core::transport::{self, BusName, ForwardOutcome};
+#[cfg(target_os = "macos")]
+use dropterm::core::transport;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use dropterm::core::transport::ForwardOutcome;
+#[cfg(target_os = "macos")]
+use dropterm::core::transport::SocketProbe;
+#[cfg(target_os = "linux")]
+use dropterm::core::transport::Verdict;
+#[cfg(target_os = "linux")]
+use dropterm::core::transport::{self, BusName};
 
 // The CLI surface — surface verbs and tab verbs alike — lives in
 // `cli` (py-5): one clap truth the launch, the forward encoder, and
@@ -72,6 +121,7 @@ mod cli;
 
 /// The env-selected scenario the scaffold can boot besides the shell —
 /// the carried patch's verification harness (`DROPTERM_CHECK`).
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckMode {
     /// kit-pass C2b: Root + Kit overlays through the reshape cadence.
@@ -84,6 +134,7 @@ enum CheckMode {
 /// the exact scenario name arms its harness (a typo falls back to the
 /// shell, whose evidence lines name no scenario — visibly wrong in a
 /// walk log, never silently half-armed).
+#[cfg(target_os = "linux")]
 fn check_mode_from_env(raw: Option<&str>) -> Option<CheckMode> {
     match raw?.trim() {
         "kit-c2b" => Some(CheckMode::KitC2b),
@@ -133,7 +184,12 @@ fn setup_pane_env() {
 /// The launch's first log line. It is printed once the startup
 /// dispatch has decided, so that it can name the surface strategy the
 /// launch boots under. A `--is-visible` query exits before that point
-/// and prints nothing but its answer.
+/// and prints nothing but its answer. Compiled for Linux (the verdict
+/// names a Linux session's strategy) and for tests; the popup backend
+/// prints its own platform line instead — mac's verdict is an inert
+/// thread (macos-surface ms-3), so `boot_line` would name the wrong
+/// surface there.
+#[cfg(any(target_os = "linux", test))]
 fn boot_line(verdict: transport::Verdict) -> String {
     format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
 }
@@ -146,9 +202,23 @@ fn main() {
     // dispatch reads the environment: it creates no surfaces, and its
     // not-running answer is truthful because the dispatch keeps an
     // unbootable session from ever hosting an instance (the
-    // frontend's ordering, kept).
+    // frontend's ordering, kept). On mac the same query rides the
+    // control socket (mt-3); every platform without a transport
+    // answers the not-running `None` without asking anything.
     if args.is_visible {
-        let (visible, code) = dbus_state::is_visible_decision(transport::query_visibility());
+        #[cfg(target_os = "linux")]
+        let answer = transport::query_visibility();
+        #[cfg(target_os = "macos")]
+        let answer = match transport::socket_path_from_env() {
+            Ok(path) => transport::query_visibility_socket(&path),
+            Err(err) => {
+                eprintln!("dropterm: control socket address refused: {err}");
+                None
+            }
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let answer = None;
+        let (visible, code) = dbus_state::is_visible_decision(answer);
         println!("{visible}");
         std::process::exit(i32::from(code));
     }
@@ -157,14 +227,38 @@ fn main() {
     // platform reads it, and a session that names no display server,
     // or names a Wayland display the probe cannot reach, never
     // reaches the toolkit. The verdict it returns is the surface
-    // strategy the executor runs under.
-    let surface_mode = startup::surface_mode_or_exit();
-    println!("{}", boot_line(surface_mode));
-    // The clipboard seam learns its backend here, once, from the same
-    // verdict and before any pane exists, so no copy or paste can run
-    // under the wrong one.
-    terminal::clipboard::set_backend(terminal::clipboard::Backend::for_verdict(surface_mode));
+    // strategy the executor runs under. On mac the dispatch cannot
+    // refuse (macos-surface ms-3: the backend is cfg-picked); every
+    // platform without a backend still exits inside it.
+    #[cfg(target_os = "linux")]
+    {
+        let surface_mode = startup::surface_mode_or_exit();
+        println!("{}", boot_line(surface_mode));
+        // The clipboard seam learns its backend here, once, from the same
+        // verdict and before any pane exists, so no copy or paste can run
+        // under the wrong one.
+        terminal::clipboard::set_backend(terminal::clipboard::Backend::for_verdict(surface_mode));
+        boot_frontend(args, surface_mode);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        println!("dropterm: booting on the gpui-pre 0.3.12 pin (macos — popup backend)");
+        popup_boot_frontend(args);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = startup::surface_mode_or_exit();
+    }
+}
 
+/// The Linux frontend boot (mb-2 extraction): everything past the
+/// dispatch — the control-bus launch half, the served loop, and the
+/// GPUI run — compiled only where the layer-shell backend exists. The
+/// dispatch's verdict rides in as `surface_mode` (the strategy the
+/// executor runs under). On non-Linux the dispatch has already
+/// exited; this function does not exist there at all.
+#[cfg(target_os = "linux")]
+fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
     // The control bus's launch half: on a throwaway connection decide
     // whether this launch is the instance (the ownership itself is
     // taken by the served loop, on its own runtime).
@@ -287,6 +381,120 @@ fn main() {
     println!("dropterm: event loop exited cleanly");
 }
 
+/// The mac frontend boot (macos-surface ms-3, grown by
+/// macos-transport mt-2/mt-3): the Linux boot's own shape with the
+/// control socket standing in for the bus — the probe's bind is the
+/// ownership ask, the served loop rides the probe's bound listener,
+/// a live owner takes the forward (same members, same exit codes),
+/// and a stale socket is unlinked and retaken before serving. The
+/// tray receiver drains empty (SNI is the Linux desktops' tray
+/// protocol). The startup verb's degradations are the Linux boot's
+/// own twins.
+#[cfg(target_os = "macos")]
+fn popup_boot_frontend(args: cli::Args) {
+    let action = args.action.unwrap_or_default();
+    // The launch decision, the Linux boot's own order: own or forward
+    // first, the quit-with-no-instance check after — a quit against a
+    // live owner belongs to the forward path (mt-3).
+    let owned = if transport::single_instance_disabled() {
+        // The debug escape (Linux's own rule): a plain instance owns
+        // no control channel and forwards to nobody.
+        None
+    } else {
+        let path = match transport::socket_path_from_env() {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("dropterm: control socket address refused: {err}");
+                std::process::exit(1);
+            }
+        };
+        match transport::probe_socket(&path) {
+            Ok(SocketProbe::Owner(listener)) => Some((path, listener)),
+            Ok(SocketProbe::Live) => {
+                // The second launch's half, the Linux boot's own
+                // wording with the socket in the bus name's place:
+                // the payload words are owned here, borrowed for the
+                // one forward, then dropped with the launch.
+                let words = cli::forward_words(&action);
+                let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+                match transport::forward_outcome(&transport::forward_to_running_socket(
+                    &path,
+                    &action.to_string(),
+                    word_refs,
+                )) {
+                    ForwardOutcome::Delivered => std::process::exit(0),
+                    ForwardOutcome::Refused => {
+                        eprintln!(
+                            "dropterm: another instance owns the control socket but did \
+                             not answer (stale binary?); refusing to start a second instance"
+                        );
+                        std::process::exit(1);
+                    }
+                }
+            }
+            Ok(SocketProbe::Stale) => {
+                // The crashed owner's row (SPEC decision 3): the file
+                // lingers, nobody answers — take the slot back and
+                // serve on it like a first launch.
+                match transport::recover_stale_socket(&path) {
+                    Ok(listener) => Some((path, listener)),
+                    Err(err) => {
+                        eprintln!("dropterm: stale control socket recovery failed: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!("dropterm: control socket probe failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    };
+    if cli::first_launch_exits_zero(&action) {
+        println!("dropterm: no running instance to quit");
+        // A bound-but-not-served launch leaves the file behind for
+        // the next launch to trip over — take it with us.
+        if let Some((path, _listener)) = owned {
+            let _ = std::fs::remove_file(path);
+        }
+        return;
+    }
+    let startup = cli::startup_action(&action);
+    if startup != action {
+        println!("dropterm: {action} with no running instance: starting plain");
+    }
+    let surface_mode = startup::surface_mode_or_exit();
+    let served = match owned {
+        Some((_path, listener)) => dbus::spawn_socket_service(listener),
+        None => dbus::plain_served(),
+    };
+    let phase = Arc::clone(&served.phase);
+    let tabs = Arc::clone(&served.tabs);
+    let placement = Arc::clone(&served.placement);
+    let verbs = served.verbs;
+    let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
+    let exit_after =
+        app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
+    gpui_platform::application()
+        // The Kit's icon bundle, the Linux boot's own reason.
+        .with_assets(gpui_kit_assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            app_shell::boot(
+                cx,
+                exit_after,
+                &phase,
+                &tabs,
+                &placement,
+                verbs,
+                startup,
+                surface_mode,
+                tray_actions,
+            );
+        });
+    println!("dropterm: event loop exited cleanly");
+}
+
 #[cfg(test)]
 mod tests {
     // The manifest/graph pins (gpui-scaffold Task 1): the ruled pin is
@@ -294,7 +502,10 @@ mod tests {
     // grows an edge to the Kit's aggregates — so a careless bump fails
     // `just check` instead of shipping.
 
-    use super::{check_mode_from_env, setup_pane_env};
+    #[cfg(target_os = "linux")]
+    use super::check_mode_from_env;
+    use super::setup_pane_env;
+    #[cfg(target_os = "linux")]
     use std::process::Command;
 
     #[test]
@@ -347,6 +558,11 @@ mod tests {
             .expect("crate manifest beside the crate root")
     }
 
+    // The pin and graph tests stay Linux-side (mb-2): they pin the
+    // Linux gate's manifest and graph invariants, and `cargo tree`
+    // resolves the host target — the mac graph is the apple backend's
+    // and is not this table's subject.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_ruled_gpui_pins_are_exact_with_both_backends() {
         let text = manifest();
@@ -384,8 +600,8 @@ mod tests {
             "platform pin rides the same exact version: {platform}"
         );
         assert!(
-            platform.contains("features = [\"wayland\", \"x11\"]"),
-            "both backends are selected — the platform crate's x11 is the switch that compiles it: {platform}"
+            platform.contains("features = [\"wayland\", \"x11\", \"font-kit\"]"),
+            "all three platform switches are selected — wayland + x11 on Linux, font-kit on macOS: {platform}"
         );
     }
 
@@ -409,6 +625,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn check_mode_arms_only_the_exact_scenario_name() {
         use super::CheckMode;
@@ -455,6 +672,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_platform_switches_arm_both_backends() {
+        // The mpar-6 lesson (the owner's first mac walk): gpui-pre's
+        // own `font-kit` feature is an empty marker — the
+        // consumer-side switches the backends actually read live on
+        // gpui-pre-platform, whose `wayland` enters the Linux wayland
+        // backend and whose `font-kit` enters the mac crate's
+        // CoreText text system. A platform line missing `font-kit`
+        // compiles cleanly on every OS and boots a mac that holds no
+        // fonts at all: every family "not held", no glyph ever
+        // rasterized, and gpui's construction-time log::warn!
+        // swallowed by the loggerless boot. Pinned here — on both
+        // CI jobs, ungated — so the manifest cannot quietly drop a
+        // switch again.
+        let text = manifest();
+        let platform = text
+            .lines()
+            .find(|l| l.contains("package = \"gpui-pre-platform\""))
+            .expect("a gpui-pre-platform dependency line in the manifest");
+        for switch in ["wayland", "font-kit"] {
+            assert!(
+                platform.contains(&format!("\"{switch}\"")),
+                "the platform line must carry the {switch} switch: {platform}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_carried_copy_is_the_patched_kit() {
         // The ruling (plan item 7): carried/gpui-component is the 0.9.1
@@ -708,6 +953,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn extension_contract_pins_the_interface_and_the_terminal_title() {
         let contract = extension_contract();
 
@@ -791,6 +1037,7 @@ mod tests {
     /// Every `(package, version)` pair in this crate's normal
     /// dependency graph, deduplicated — `cargo tree --prefix none`
     /// emits one `name vX.Y.Z (source)` per node.
+    #[cfg(target_os = "linux")]
     fn graph_packages() -> Vec<(String, String)> {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let out = Command::new(cargo)
@@ -825,6 +1072,7 @@ mod tests {
         pkgs
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_graph_resolves_the_gpui_family_at_the_pin() {
         let pkgs = graph_packages();
@@ -852,6 +1100,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_graph_has_no_kit_aggregate_edges() {
         // C3 (kit-pass): the Kit enters component-only — gpui-component
@@ -867,6 +1116,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_lock_reconciles_unicode_properties_at_the_spike_pin() {
         // Check 14's one reconciliation (gs-8): gpui_web exact-pins

@@ -13,12 +13,18 @@
 //! inside the binary, contracts outside it" — and moves to
 //! `dropterm-platform` with the other seams when that crate lands.
 
+use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
 use gpui::prelude::*;
-use gpui::{App, Styled, Window, px};
+use gpui::{App, Context, FocusHandle, Styled, Window, div, px};
 use gpui_component::ActiveTheme as _;
-use gpui_component::v_flex;
+use gpui_component::IconName;
+use gpui_component::Sizable as _;
+use gpui_component::button::Button;
+use gpui_component::{h_flex, v_flex};
+
+use crate::app_shell::KeepKeyboard;
 
 /// The tray menu's neutral vocabulary — no ksni types cross this
 /// line. The render loop's verb queue is the one sink; the Phase 4/5
@@ -28,7 +34,9 @@ pub(crate) enum TrayAction {
     /// Same path as `dropterm toggle` (the SNI `Activate` signal and
     /// the menu item both land here).
     Toggle,
-    /// Open the About window (plain toplevel, never a layer surface).
+    /// Open the About card inside the terminal (about-popup spec,
+    /// R1): the tray's About is a verb with a show in front of a
+    /// hidden terminal, never a window open.
     About,
     /// The clean quit: session persisted, then the event loop ends.
     Quit,
@@ -278,12 +286,35 @@ impl TrayBackend for RecordingTray {
     }
 }
 
-/// The About window's view (tray Task T4): the app's identity rows —
-/// heading, version, description, the support link, the config path,
-/// the license — the spec's second plain toplevel (after the
-/// icon-activation plain-window path). The fields are the content the
-/// component test asserts; the link row is the one interactive
-/// element.
+// The About card's dismissal action (about-popup spec, R2): Escape
+// closes the card through its own context binding, the desktop's
+// close gesture's seat rule.
+gpui::actions!(dropterm_gpui, [AboutDismiss]);
+
+/// The card's key claims (about-popup spec, R2; the dialog's
+/// `bind_dialog_keys` shape), registered once beside the Kit init:
+/// the Kit window root binds Tab to its focus traversal, so an
+/// unclaimed Tab walks the keyboard off the card, and Escape rides
+/// the dismissal action instead of reaching the pane beneath.
+pub(crate) fn bind_about_keys(cx: &mut App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", KeepKeyboard, Some("about")),
+        gpui::KeyBinding::new("shift-tab", KeepKeyboard, Some("about")),
+        gpui::KeyBinding::new("escape", AboutDismiss, Some("about")),
+    ]);
+}
+
+/// The card's close report (about-popup PAB1): the view asks, the
+/// shell owns the state, so every close door hands this one callback.
+type CloseReport = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The About card's view (about-popup spec, R1, over tray Task T4):
+/// the app's identity rows — heading, version, description, the
+/// support link, the config path, the license — centered over a
+/// dimmed terminal under a header that carries the close. The content
+/// is unchanged (R4); the fields are the content the component test
+/// asserts, and the link row is the one interactive element beside
+/// the close.
 pub(crate) struct AboutView {
     heading: &'static str,
     version: &'static str,
@@ -291,10 +322,22 @@ pub(crate) struct AboutView {
     support_url: &'static str,
     config_path: std::path::PathBuf,
     license: &'static str,
+    on_close: CloseReport,
+    /// The card's keyboard anchor (about-popup R5): the root tracks
+    /// it, the shell's top-popup rules answer it.
+    pub(crate) focus: FocusHandle,
+    /// The first paint's latch (the dialog slot's repair): focus at
+    /// open races the element's first mount, so the first frame that
+    /// carries the card takes the keyboard.
+    painted_once: bool,
+    /// The armed stop (the dialog slot's rule): 0 the header's close,
+    /// 1 the support link; Tab and Shift-Tab cycle, Enter and Space
+    /// press.
+    focused: Option<usize>,
 }
 
 impl AboutView {
-    fn new() -> Self {
+    pub(crate) fn new(on_close: CloseReport, cx: &mut Context<Self>) -> Self {
         Self {
             heading: if cfg!(feature = "dev-identity") {
                 "About DropTerm (Dev)"
@@ -307,36 +350,65 @@ impl AboutView {
             config_path: dropterm::core::config::store::store_dir()
                 .join(dropterm::core::config::store::SETTINGS_FILE),
             license: env!("CARGO_PKG_LICENSE"),
+            on_close,
+            focus: cx.focus_handle(),
+            painted_once: false,
+            focused: None,
         }
     }
-}
 
-impl gpui::Render for AboutView {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    /// The header's close and Escape's dismissal, the one sink (R2):
+    /// the view asks; the shell owns the state.
+    fn report_close(&self, window: &mut Window, cx: &mut App) {
+        (Rc::clone(&self.on_close))(window, cx);
+    }
+
+    /// The armed stop's press (the dialog slot's rule): stop 0 the
+    /// close, stop 1 the support link — whose keyboard press opens
+    /// the browser exactly as its click does, and is never pressed by
+    /// a headless test (the standing rule).
+    fn press_armed_stop(&mut self, window: &mut Window, cx: &mut App) {
+        match self.focused {
+            Some(0) => self.report_close(window, cx),
+            Some(1) => self.open_support_link(),
+            _ => {}
+        }
+    }
+
+    /// The support link's one act (about-popup R4, unchanged): the
+    /// images panel's Open precedent — the system viewer detached,
+    /// never the render loop waiting on a browser.
+    fn open_support_link(&self) {
+        if let Err(err) = open::that_detached(self.support_url) {
+            eprintln!("dropterm: opening the support link failed: {err}");
+        }
+    }
+
+    /// The card's body (about-popup R4, the content unchanged): the
+    /// version, the description, the support link, the config path,
+    /// and the license. The muted rows and the link keep their own
+    /// adaptive colors; the card carries the theme's foreground for
+    /// the rest (the old window's root rule, the black-on-dark report).
+    fn body(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let url = self.support_url;
-        // The root carries the theme's foreground: a row without its
-        // own text color inherits GPUI's default black otherwise — the
-        // heading and the version row read black on the dark theme's
-        // background (the owner's report). The muted rows and the link
-        // keep their own adaptive colors below.
         v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
             .p_4()
             .gap_2()
-            .child(gpui::div().text_xl().child(self.heading))
-            .child(gpui::div().child(format!("Version {}", self.version)))
             .child(
                 gpui::div()
+                    .debug_selector(|| "about-version".to_string())
+                    .child(format!("Version {}", self.version)),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "about-description".to_string())
                     .text_color(cx.theme().muted_foreground)
                     .child(self.description),
             )
             .child(
-                // The images panel's Open precedent: the system viewer
-                // detached, never the render loop waiting on a browser.
                 gpui::div()
                     .id("about-support-link")
+                    .debug_selector(|| "about-support-link".to_string())
                     .text_color(cx.theme().primary)
                     .underline()
                     .cursor_pointer()
@@ -349,46 +421,150 @@ impl gpui::Render for AboutView {
             )
             .child(
                 gpui::div()
+                    .debug_selector(|| "about-config-path".to_string())
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("Config: {}", self.config_path.display())),
             )
             .child(
                 gpui::div()
+                    .debug_selector(|| "about-license".to_string())
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("License: {}", self.license)),
             )
     }
-}
 
-/// Opens the About window (tray Task T4): a small plain toplevel —
-/// [`gpui::WindowKind::Normal`] with the app id set, the
-/// `plain_window_options` precedent's shape at a fixed modest size —
-/// focus the compositor's for a toplevel (the never-steal rule is a
-/// layer-surface rule; a plain window focuses normally). A failed
-/// open logs and returns `None`: the About window is never fatal, and
-/// closing it can never quit the daemon (`QuitMode::Explicit` holds).
-pub(crate) fn open_about(
-    cx: &mut App,
-) -> Option<(gpui::WindowHandle<AboutView>, gpui::Entity<AboutView>)> {
-    let options = gpui::WindowOptions {
-        titlebar: None,
-        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-            origin: gpui::point(px(0.), px(0.)),
-            size: gpui::size(px(440.), px(320.)),
-        })),
-        app_id: Some(dropterm::core::APP_ID.to_string()),
-        kind: gpui::WindowKind::Normal,
-        ..Default::default()
-    };
-    let view = cx.new(|_| AboutView::new());
-    match cx.open_window(options, |_, _| view.clone()) {
-        Ok(window) => Some((window, view)),
-        Err(err) => {
-            eprintln!("dropterm: about window open failed: {err:?}");
-            None
-        }
+    /// The header (about-popup R2): the title at its left, the close
+    /// at its right — the door the window never had.
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let close = cx.listener({
+            move |view: &mut Self,
+                  _: &gpui::ClickEvent,
+                  window: &mut Window,
+                  cx: &mut Context<Self>| {
+                view.report_close(window, cx);
+            }
+        });
+        h_flex()
+            .h_10()
+            .flex_none()
+            .justify_between()
+            .px_4()
+            .pt_2()
+            .debug_selector(|| "about-header".to_string())
+            .child(gpui::div().text_xl().child(self.heading))
+            .child(
+                gpui::div()
+                    .debug_selector(|| "about-close".to_string())
+                    .flex_none()
+                    .child(
+                        Button::new("about-close")
+                            .icon(IconName::Close)
+                            .small()
+                            .on_click(close),
+                    ),
+            )
+    }
+
+    /// The card (about-popup R1): 440 px wide, its presses its own —
+    /// the occlusion keeps them off the scrim's press behind it.
+    fn card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .id("about-card")
+            .debug_selector(|| "about-card".to_string())
+            .occlude()
+            .w(px(440.))
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .flex()
+            .flex_col()
+            .child(self.header(cx))
+            .child(self.body(cx))
     }
 }
+
+impl gpui::Render for AboutView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The keyboard's first-paint repair (the dialog slot's own
+        // pattern): focus applied at open races the element's first
+        // mount, and a lost race strands the card key-dead under an
+        // invisible scrim. The first frame that carries the card
+        // takes the keyboard on the card's handle.
+        if !self.painted_once && !self.focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        self.painted_once = true;
+        let cycle = cx.listener(
+            |view: &mut Self,
+             event: &gpui::KeyDownEvent,
+             window: &mut Window,
+             cx: &mut Context<Self>| {
+                match event.keystroke.key.as_str() {
+                    // The two stops cycle (R5, the dialog slot's rule);
+                    // 0 the close, 1 the support link — the header's
+                    // close first, the DOM order the cycle follows.
+                    "tab" => {
+                        cx.stop_propagation();
+                        view.focused = Some(crate::dialog_slot::next_stop(
+                            view.focused,
+                            ABOUT_STOPS,
+                            event.keystroke.modifiers.shift,
+                        ));
+                        cx.notify();
+                    }
+                    "enter" | "space" => {
+                        view.press_armed_stop(window, cx);
+                    }
+                    _ => {}
+                }
+            },
+        );
+        // The scrim root (the close-confirm's shape): the dimmed
+        // terminal behind the centered card, the card's keyboard
+        // anchored here. The overlay's root is out-of-flow — the
+        // palette's own rule: an in-flow full-size sibling lays out
+        // past the visible area (the invisible open). Absolute
+        // against the shell's positioned overlay host puts the layer
+        // on top.
+        div()
+            .debug_selector(|| "about-root".to_string())
+            .absolute()
+            .inset_0()
+            .bg(gpui::rgba(0x0000_0080))
+            .flex()
+            .items_center()
+            .justify_center()
+            .key_context("about")
+            .track_focus(&self.focus)
+            .on_action({
+                let on_close = Rc::clone(&self.on_close);
+                move |_: &AboutDismiss, window, cx| {
+                    // Escape's dismissal (R2): the view asks, one sink.
+                    (on_close)(window, cx);
+                }
+            })
+            .on_action(|_: &KeepKeyboard, _, cx| {
+                // The Tab claim's pass-through (the dialog slot's
+                // own): the cycle rides the key listener below.
+                cx.propagate();
+            })
+            // The scrim's press (about-popup R2, assumption 2): the
+            // dimmed terminal's click closes — the card's occlusion
+            // keeps its own presses off this listener.
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let on_close = Rc::clone(&self.on_close);
+                move |_, window, cx| (on_close)(window, cx)
+            })
+            .on_key_down(cycle)
+            .child(self.card(cx))
+    }
+}
+
+/// The card's two stops (about-popup spec, R5): the header's close
+/// and the support link.
+const ABOUT_STOPS: usize = 2;
 
 #[cfg(test)]
 mod tests {
@@ -438,20 +614,64 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn the_about_window_carries_the_apps_identity(cx: &mut gpui::TestAppContext) {
-        // T4's component test (the pickers' TestAppContext precedent):
-        // the window opens headless and its view carries exactly the
-        // spec's rows — version, description, support link, config
-        // path, license. The link's browser open stays the owner
-        // walk's row.
+    /// The card's host window (the wizard rig's `WizardHost` shape):
+    /// the view fills the window whole, and the key claims are the
+    /// rig's own registration — the boot's call is the shell's.
+    struct AboutHost {
+        about: gpui::Entity<AboutView>,
+    }
+
+    impl gpui::Render for AboutHost {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            v_flex().size_full().child(self.about.clone())
+        }
+    }
+
+    /// Opens the card in a host window, over a count of its close
+    /// reports: the stub every pin reads instead of a shell.
+    fn opened(
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        gpui::Entity<AboutView>,
+        std::rc::Rc<std::cell::Cell<usize>>,
+        &mut gpui::VisualTestContext,
+    ) {
         cx.update(gpui_component::init);
-        let cx = cx.add_empty_window();
-        let about = cx
-            .update(|_window, cx| open_about(cx))
-            .expect("the About window opens headless");
-        cx.update(|_window, cx| {
-            let view = about.1.read(cx);
+        let closes = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let sink = std::rc::Rc::clone(&closes);
+        let slot: std::rc::Rc<std::cell::RefCell<Option<gpui::Entity<AboutView>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        let fill = std::rc::Rc::clone(&slot);
+        let (_, ctx) = cx.add_window_view(move |_window, cx| {
+            bind_about_keys(cx);
+            let about = cx.new(|cx| {
+                AboutView::new(
+                    Rc::new(move |_window: &mut Window, _app: &mut App| {
+                        sink.set(sink.get() + 1);
+                    }),
+                    cx,
+                )
+            });
+            *fill.borrow_mut() = Some(about.clone());
+            AboutHost { about }
+        });
+        let about = slot.borrow().clone().expect("the rig built the card");
+        (about, closes, ctx)
+    }
+
+    #[gpui::test]
+    fn the_about_card_carries_the_apps_identity(cx: &mut gpui::TestAppContext) {
+        // T4's component test (about-popup R4): the card carries
+        // exactly the spec's rows — version, description, support
+        // link, config path, license. The link's browser open stays
+        // the owner walk's row.
+        let (about, _closes, ctx) = opened(cx);
+        ctx.update(|_window, cx| {
+            let view = about.read(cx);
             assert_eq!(view.version, env!("CARGO_PKG_VERSION"));
             assert_eq!(view.description, env!("CARGO_PKG_DESCRIPTION"));
             assert_eq!(
@@ -465,6 +685,129 @@ mod tests {
             );
             assert_eq!(view.license, "GPL-3.0-only");
         });
+    }
+
+    #[gpui::test]
+    fn the_card_is_centered_and_440_wide(cx: &mut gpui::TestAppContext) {
+        // The card's shape (about-popup R1, assumption 3): 440 px
+        // wide, its height its content's, centered in the window.
+        let (_about, _closes, ctx) = opened(cx);
+        let window_size = ctx.update(|window, _| window.bounds().size);
+        let card = ctx.debug_bounds("about-card").expect("the card renders");
+        assert_eq!(card.size.width, gpui::px(440.), "the card is 440 px wide");
+        assert_eq!(
+            (card.center().x - window_size.width / 2.).abs(),
+            gpui::px(0.),
+            "the card is centered horizontally"
+        );
+        assert_eq!(
+            (card.center().y - window_size.height / 2.).abs(),
+            gpui::px(0.),
+            "the card is centered vertically"
+        );
+    }
+
+    #[gpui::test]
+    fn the_card_shows_the_version_the_link_the_config_path_and_the_license(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The card's content renders inside its bounds (R4): every
+        // field the identity pin reads lays out where a reader sees
+        // it — the version, the description, the support link, the
+        // config path, and the license.
+        let (_about, _closes, ctx) = opened(cx);
+        let card = ctx.debug_bounds("about-card").expect("the card renders");
+        for row in [
+            "about-version",
+            "about-description",
+            "about-support-link",
+            "about-config-path",
+            "about-license",
+        ] {
+            let bounds = ctx
+                .debug_bounds(row)
+                .unwrap_or_else(|| panic!("{row} renders"));
+            assert!(
+                card.contains(&bounds.center()),
+                "{row} lays inside the card"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn the_first_paint_takes_the_keyboard(cx: &mut gpui::TestAppContext) {
+        // R5, keyboard rule 1: the card's own handle holds the
+        // keyboard from its first frame.
+        let (about, _closes, ctx) = opened(cx);
+        ctx.update(|window, cx| {
+            assert!(
+                about.read(cx).focus.is_focused(window),
+                "the card takes the keyboard on its first paint"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn tab_cycles_the_two_stops_and_enter_on_the_close_stop_reports_close(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R5, the dialog slot's rule over two stops: 0 the header's
+        // close, 1 the support link. Enter on the close stop reports
+        // close; the link stop is never pressed (the standing rule —
+        // its press opens a browser).
+        let (about, closes, ctx) = opened(cx);
+        ctx.simulate_keystrokes("tab");
+        ctx.update(|_, cx| {
+            assert_eq!(
+                about.read(cx).focused,
+                Some(0),
+                "the first Tab arms the close stop"
+            );
+        });
+        ctx.simulate_keystrokes("tab");
+        ctx.update(|_, cx| {
+            assert_eq!(
+                about.read(cx).focused,
+                Some(1),
+                "the second Tab arms the support link"
+            );
+        });
+        ctx.simulate_keystrokes("shift-tab");
+        ctx.update(|_, cx| {
+            assert_eq!(
+                about.read(cx).focused,
+                Some(0),
+                "Shift-Tab steps back to the close stop"
+            );
+        });
+        ctx.simulate_keystrokes("enter");
+        ctx.run_until_parked();
+        assert_eq!(closes.get(), 1, "Enter on the close stop reports close");
+    }
+
+    #[gpui::test]
+    fn the_scrims_press_reports_close(cx: &mut gpui::TestAppContext) {
+        // R2: a press on the dimmed terminal closes the card — the
+        // rule of every scrim in the shell.
+        let (_about, closes, ctx) = opened(cx);
+        let card = ctx.debug_bounds("about-card").expect("the card renders");
+        let at = gpui::point(card.origin.x - gpui::px(60.), card.origin.y);
+        ctx.simulate_click(at, gpui::Modifiers::default());
+        ctx.run_until_parked();
+        assert_eq!(closes.get(), 1, "a scrim press reports close");
+    }
+
+    #[gpui::test]
+    fn the_cards_press_stays(cx: &mut gpui::TestAppContext) {
+        // The card's occlusion keeps its presses off the scrim (the
+        // close-confirm's own rule): a press on the card closes
+        // nothing.
+        let (_about, closes, ctx) = opened(cx);
+        let card = ctx.debug_bounds("about-card").expect("the card renders");
+        let at = gpui::point(card.origin.x + gpui::px(30.), card.origin.y + gpui::px(80.));
+        ctx.simulate_click(at, gpui::Modifiers::default());
+        ctx.run_until_parked();
+        assert_eq!(closes.get(), 0, "a card press stays");
     }
 
     #[test]

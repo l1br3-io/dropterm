@@ -135,6 +135,9 @@ pub struct SurfaceMachine {
     /// (see [`Drag`]). Cleared by every hide — a leaving surface's
     /// drag is moot.
     pub drag: Option<Drag>,
+    /// How an armed drag reaches the surface while the button is held
+    /// (see [`DragMode`]); the frontend picks it once, at construction.
+    pub drag_mode: DragMode,
     /// The monotone slide-instance counter, bumped on every slide
     /// start and re-target and stamped into the live [`slide::Playing`]
     /// — the frontend's animation-element id keys on it, so a
@@ -541,7 +544,8 @@ impl SurfaceMachine {
     /// terminal, so a fast drag cannot storm the pipeline; skipped
     /// targets land via the trailing apply, and the release settle
     /// is exact and immediate. The caller guarantees the
-    /// `grab_bar_acts_on` guard held.
+    /// `grab_bar_acts_on` guard held. Under [`DragMode::ReleaseOnly`]
+    /// the same call arms and tracks the drag and applies nothing.
     pub fn drag_move(
         &mut self,
         pointer_y: f32,
@@ -553,8 +557,9 @@ impl SurfaceMachine {
 
     /// The trailing apply of a throttled live drag: recompute from
     /// the latest reported pointer position and apply if the gate
-    /// allows; a fire after the drag ended (or with nothing changed)
-    /// does nothing — and never re-arms itself.
+    /// allows; a fire after the drag ended (or with nothing changed,
+    /// or on a release-only drag) does nothing — and never re-arms
+    /// itself.
     pub fn drag_trailing(&mut self, now: Instant, inputs: SurfaceInputs) -> DragOutcome {
         let Some(drag) = self.drag.as_ref() else {
             return DragOutcome::default();
@@ -562,6 +567,17 @@ impl SurfaceMachine {
         let mut outcome = self.drag_decide(drag.pointer_y, now, inputs);
         outcome.trailing_timer = false;
         outcome
+    }
+
+    /// Pointer tracking without applies — the tracking primitive a
+    /// frontend feeds the moves it must not decide (macos-surface
+    /// ms-5's release-only drag): the release settles at the tracked
+    /// pointer exactly as a live drag's would have. Pure bookkeeping on
+    /// an armed drag: it never arms, never decides, never applies.
+    pub fn drag_pointer(&mut self, pointer_y: f32) {
+        if let Some(drag) = self.drag.as_mut() {
+            drag.pointer_y = pointer_y;
+        }
     }
 
     /// The drag core both entry points share.
@@ -585,6 +601,13 @@ impl SurfaceMachine {
             applied: None,
         });
         drag.pointer_y = pointer_y;
+        // The mode is enforced here, where every apply is born: a
+        // release-only drag arms and tracks on this line and decides
+        // nothing — whichever caller reached it, the trailing fire
+        // included.
+        if self.drag_mode == DragMode::ReleaseOnly {
+            return DragOutcome::default();
+        }
         let target =
             geometry::drag_target_px(inputs.geometry.edge, output.1, drag.anchor, pointer_y);
         if geometry::drag_apply_due(drag.applied, now, target) {
@@ -720,6 +743,25 @@ pub struct Drag {
     pub pointer_y: f32,
     /// The last live apply, for the cadence gate.
     pub applied: Option<(std::time::Instant, u32)>,
+}
+
+/// How an armed grab-bar drag reaches the surface while the button is
+/// held. The frontend picks once, from its executor's capability, and
+/// the machine enforces the choice for every caller — `drag_move`, the
+/// pump's trailing fire, and any entry point yet to come.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum DragMode {
+    /// The live cadence: the arming move and every cadence-eligible
+    /// target apply at once, and the trailing fire lands what the gate
+    /// skipped. The backend resizes in place, so the window that took
+    /// the press is the window that takes the release.
+    #[default]
+    Live,
+    /// Release-only: moves track the pointer and nothing applies until
+    /// the release settles once. For a backend whose height change
+    /// recreates the window — a mid-drag apply would destroy the
+    /// window holding the grab, and the release with it.
+    ReleaseOnly,
 }
 
 /// Whether a `ConfigChanged` may reshape a shown surface in place:

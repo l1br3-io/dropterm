@@ -14,8 +14,11 @@ use serde::{Deserialize, Serialize};
 use crate::core::keybinds::Binding;
 use crate::core::profile::Profile;
 
-/// Default surface height, in percent of the output height.
-pub const DEFAULT_HEIGHT_PERCENT: u8 = 40;
+/// Default surface height, in percent of the output height. `50`
+/// (owner ruling, 2026-11-30): half the output leaves Settings room to
+/// fit on a 1080p screen. The default reaches a config that never
+/// saved only, because every save writes every key.
+pub const DEFAULT_HEIGHT_PERCENT: u8 = 50;
 /// Inclusive lower bound for `height_percent`.
 pub const MIN_HEIGHT_PERCENT: u8 = 10;
 /// Inclusive upper bound for `height_percent`.
@@ -27,6 +30,25 @@ pub const DEFAULT_WIDTH_PERCENT: u8 = 100;
 pub const MIN_WIDTH_PERCENT: u8 = 30;
 /// Inclusive upper bound for `width_percent`.
 pub const MAX_WIDTH_PERCENT: u8 = 100;
+
+/// The default terminal font, per OS (SPEC macos-parity decision
+/// 2): `Menlo` ships with every stock macOS install, `Noto Sans
+/// Mono` with the Linux distributions the plan validates against.
+/// A user-set `font_name` is honored identically everywhere, and a
+/// name the renderer does not hold still falls back through it on
+/// either platform.
+#[cfg(target_os = "macos")]
+pub const DEFAULT_FONT: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_FONT: &str = "Noto Sans Mono";
+
+/// The default summon hotkey, one string on every OS (macos-hotkey
+/// decision 2, iTerm2's familiar default): the same spec everywhere,
+/// because inertness is the registration shell's property, not the
+/// value's — Linux parses the key and registers nothing. The
+/// parser's truth table (`core::hotkey`) always accepts it, and the
+/// docs gates sample this literal.
+pub const DEFAULT_HOTKEY: &str = "Alt+Space";
 
 /// Which screen edge the drop-down is anchored to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,18 +208,24 @@ pub struct DropTermConfig {
     pub opacity: u8,
     /// Number of scrollback lines kept per terminal.
     pub scrollback_lines: u32,
-    /// Hide the terminal automatically when it loses keyboard focus.
-    /// Defaults to `true` — a deliberate choice for a hotkey-driven
-    /// drop-down: focus is the whole interaction model, so losing it
-    /// retracts the overlay. Note this is the *minority* default among
-    /// peers (Yakuake `KeepOpen=true`, Guake `window-losefocus=false`,
-    /// Ghostty `quick-terminal-autohide=false` on Linux — see
-    /// the terminal-de-integration ruling); set `false` to keep
-    /// the overlay open when it loses focus — it then shares keyboard
-    /// focus like a normal window (click away to type elsewhere,
-    /// click the terminal to take focus back) instead of holding an
-    /// exclusive grab.
+    /// Hide the terminal when it loses keyboard focus. Defaults to
+    /// `false` (owner ruling, 2026-11-30): the terminal stays open when
+    /// it loses focus, shares keyboard focus like a normal window
+    /// (click away to type elsewhere, click the terminal to take focus
+    /// back) instead of holding an exclusive grab, and is put away by
+    /// the summon key, the tray, the close button, or `Ctrl+Shift+Q`.
+    /// The default reaches a config that never saved only, because
+    /// every save writes every key.
     pub hide_on_focus_loss: bool,
+    /// The summon hotkey, a `Modifier+…+Key` string parsed by
+    /// [`crate::core::hotkey::parse_hotkey`] — `"Alt+Space"` by
+    /// default. On macOS the registration shell binds it as the
+    /// native global summon key and live re-registers on an edit;
+    /// on Linux the key parses and is documented as inert (the
+    /// compositor's external binding stays the summon path). An
+    /// unparsable value keeps the last registered chord and the
+    /// drawer's field refuses the edit.
+    pub hotkey: String,
     /// Save the session on change and restore it on launch.
     /// Defaults to `true` — always-on persistence. `false` is
     /// symmetric: saves stop and launch restore is skipped, while the
@@ -518,6 +546,13 @@ pub struct DropTermConfig {
     /// `input_mode`'s to say, whose default stays `native`. Defaults
     /// to `false`.
     pub onboarding_autocomplete_settled: bool,
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): the footer's forward
+    /// button, **Skip** or **Next**, sets it, so the page is asked
+    /// once and never again at a cold start. It owns only the
+    /// question: plugins themselves need no switch. Defaults to
+    /// `false`.
+    pub onboarding_plugins_settled: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
     /// injected with `DropTerm`'s own emitters (argv/env only, never an
@@ -543,13 +578,14 @@ impl Default for DropTermConfig {
             output: None,
             shell: None,
             args: Vec::new(),
-            font_name: "Noto Sans Mono".to_string(),
+            font_name: DEFAULT_FONT.to_string(),
             font_size: 14,
             color_scheme_dark: crate::core::theme_source::GITHUB_THEME_DARK.to_string(),
             color_scheme_light: crate::core::theme_source::GITHUB_THEME_LIGHT.to_string(),
             opacity: 100,
             scrollback_lines: 10_000,
-            hide_on_focus_loss: true,
+            hide_on_focus_loss: false,
+            hotkey: DEFAULT_HOTKEY.to_string(),
             session_persistence_enabled: true,
             slide_animation_enabled: false,
             bell_notification_enabled: true,
@@ -588,6 +624,7 @@ impl Default for DropTermConfig {
             onboarding_dismissed: false,
             gnome_extension_asked: false,
             onboarding_autocomplete_settled: false,
+            onboarding_plugins_settled: false,
             shell_integration: true,
         }
     }

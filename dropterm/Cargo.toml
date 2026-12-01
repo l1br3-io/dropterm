@@ -39,12 +39,15 @@ path = "src/lib.rs"
 # the same way). font-kit stays, the Kit's own set. The switch that
 # compiles the X11 backend is the platform crate's `x11`
 # (`gpui_linux/x11`); the `gpui` crate's own `x11` is only
-# `scap?/x11`, empty without screen capture. The macOS and Windows
-# features stay out. gpui-pre-platform rides the same exact version;
-# each of its feature words is the consumer-side switch into the
-# Linux crate's backend of that name.
+# `scap?/x11`, empty without screen capture. gpui-pre-platform rides
+# the same exact version, and ITS features are the consumer-side
+# switches the backends actually read: `wayland` and `x11` enter the
+# Linux crate's backends, `font-kit` enters the mac crate's CoreText
+# text system (macos-parity mpar-6: without it MacPlatform builds
+# NoopTextSystem and no glyph ever rasterizes). Each is a
+# target-gated no-op on the other OS.
 gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["wayland", "x11", "font-kit"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11", "font-kit"] }
 
 # The Kit (plan item 7's adoption, kit-pass C2b/C3): gpui-component
 # exact at 0.9.1, component-only — default features off, never the
@@ -61,14 +64,6 @@ gpui-component = { version = "=0.9.1", default-features = false }
 # a different crate from the forbidden aggregates (main.rs's graph
 # pin), riding the same gpui-pre =0.3.12 pin, default features off.
 gpui-kit-assets = { version = "=0.9.1", default-features = false }
-
-# The layer-shell startup probe (gpui-scaffold Task 3): one registry
-# roundtrip before any surface exists, on this binary's own
-# connection — the same direct-dependency ruling the libcosmic
-# frontend's guard took (no existing dependency exposes a usable
-# connection). Version-matched to the 0.31 line gpui-pre carries in
-# the lock.
-wayland-client = "0.31"
 
 # The CLI surface (gpui-scaffold Task 4): the surface verbs'
 # derive-based parser, the frontend's own line. Version-matched to the
@@ -142,14 +137,6 @@ log = "0.4"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 
-# The COSMIC custom-shortcuts file's keysym names (global-toggle-
-# guidance spec): the Global row reads `com.system76.CosmicSettings.
-# Shortcuts`'s `custom` map and ron — already a direct dependency
-# above — parses the file; xkbcommon parses the binding keys' keysym
-# names, the same parser cosmic-comp applies. Already rides the lock
-# as a transitive; this is its direct declaration.
-xkbcommon = "0.8"
-
 # The font picker's enumeration (gpui-chrome spec): walks the system
 # font dirs once at startup. Version-matched to the 0.23.0 line
 # cosmic-text already pulls into the lock — with every default
@@ -212,6 +199,49 @@ mlua = { version = "0.12", default-features = false, features = ["lua54", "vendo
 # crate's default features.
 nucleo-matcher = "0.3.1"
 fuzzy-matcher = "=0.3.7"
+
+# The Linux-only direct dep (macos-build mb-1): wayland-client rides
+# wayland-sys, whose build script pkg-configs libwayland-client. The
+# gate's reason is honest scope, not a build wall — the crate compiles
+# on macOS as-is (wayland-sys's pkg-config probe only fires without
+# dlopen) — so the table declares the protocol boundary the dep lives
+# behind, keeps it out of the mac graph, and trips the build if a
+# future feature flip ever pulls a system-lib path in. Its use site
+# carries a paired non-Linux arm (mb-2's gates). Rationale correction
+# per the approach research (docs/research/macos-build-approach.md).
+# wl-clipboard-rs stays in the main table: main's key-delivery/
+# clipboard work carries it unconditionally, and a target-table copy
+# would duplicate it (mb-1's original move superseded by main).
+# The summon hotkey's binding crate (macos-hotkey mh-2, decision 1's
+# granted dependency): native in-app global hotkeys over the Carbon
+# RegisterEventHotKey path — the permission-free public macOS API, no
+# Accessibility, ever. Mac-target only: Linux's summon story stays
+# the compositor's external binding (the key parses and registers
+# nothing there), and the crate's Linux arm is X11-only anyway. 0.10
+# is the maintained line the 2026-11-20 research's ~0.8 has since
+# moved to; its manager wants the main thread, which GPUI's boot
+# owns (mh-3's shell creates it there).
+[target.'cfg(target_os = "macos")'.dependencies]
+global-hotkey = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The layer-shell startup probe (gpui-scaffold Task 3): one registry
+# roundtrip before any surface exists, on this binary's own
+# connection — the same direct-dependency ruling the libcosmic
+# frontend's guard took (no existing dependency exposes a usable
+# connection). Version-matched to the 0.31 line gpui-pre carries in
+# the lock.
+wayland-client = "0.31"
+# The COSMIC custom-shortcuts file's keysym names (global-toggle-
+# guidance spec): the Global row reads `com.system76.CosmicSettings.
+# Shortcuts`'s `custom` map; ron — a main-table dependency — parses
+# the file and xkbcommon parses the binding keys' keysym names, the
+# same parser cosmic-comp applies. Linux-gated with its consumer
+# (the summon surface is a Linux-session shape): the crate's keysym
+# path links libxkbcommon, a system library no mac has, so the
+# unconditional declaration failed the binary link there
+# (macos-hotkey's baseline fix).
+xkbcommon = "0.8"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —

@@ -67,10 +67,20 @@ fn select_monospace_family(held: &impl Fn(&str) -> bool) -> String {
 /// bundled family verbatim (held once the boot registration ran; if
 /// registration itself failed, the boot's logged row makes that state
 /// visible and the pick rides the system's fonts as before the
-/// bundle).
+/// bundle). The empty-fonts path stays loud (the mpar-6 lesson): a
+/// text system that lists no fonts at all — a platform built without
+/// its font feature — cannot even hold the bundled family, and must
+/// not read as a healthy boot.
 pub(crate) fn resolve_monospace_family(text_system: &gpui::TextSystem) -> String {
     let names = text_system.all_font_names();
-    select_monospace_family(&|name| names.iter().any(|n| n == name))
+    let picked = select_monospace_family(&|name| names.iter().any(|n| n == name));
+    if names.is_empty() {
+        println!(
+            "dropterm: the text system lists no fonts — using {picked:?} unheld, \
+             no glyphs will render"
+        );
+    }
+    picked
 }
 
 /// The configured `font_name` resolved against GPUI's held fonts: a

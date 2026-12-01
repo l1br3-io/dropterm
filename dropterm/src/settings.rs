@@ -121,6 +121,10 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::ScrollbackLines
         | ConfigKey::CommandFinishNotificationAfterSecs
         | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
+        // The summon hotkey's field (macos-hotkey mh-4, mac only):
+        // the parser-validated text row in the Dropdown section.
+        #[cfg(target_os = "macos")]
+        ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
         // exactly the toggle set.
@@ -198,6 +202,7 @@ struct ShellControl {
 /// startup. The Global row reads it, the wizard's boot decision reads
 /// it, and the writer module's commits refresh it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
 pub(crate) struct SummonSnapshot {
     pub(crate) environment: dropterm::core::global_shortcut::Environment,
     pub(crate) display: Vec<String>,
@@ -254,6 +259,7 @@ pub(crate) struct SettingsState {
     /// The global-summon snapshot (global-toggle-guidance spec):
     /// loaded at cold startup, read-only here — the writer module's
     /// commits are the one future refresher.
+    #[cfg(target_os = "linux")]
     pub(crate) summon: SummonSnapshot,
 }
 
@@ -276,6 +282,7 @@ impl Default for SettingsState {
             search_origin: SettingsPage::Appearance,
             search_picked: None,
             nav: dropterm::core::popup::NavMode::Column,
+            #[cfg(target_os = "linux")]
             summon: SummonSnapshot::default(),
         }
     }
@@ -542,6 +549,11 @@ impl SettingsWindow {
             TextField::CommandFinishNotificationAfterSecs,
             TextField::AutosuggestionsDelayMs,
             TextField::DefaultCwd,
+            // The summon hotkey's draft (macos-hotkey mh-4): the
+            // generic submit/blur machinery handles it — submit_write
+            // runs the parser's gate, the blur revert is the refusal.
+            #[cfg(target_os = "macos")]
+            TextField::Hotkey,
         ] {
             // From the shell's ledger, which holds the config's value
             // until a draft is buffered: a view built for a shown
@@ -800,6 +812,10 @@ impl SettingsWindow {
 impl SettingsWindow {
     /// One row of a section card: the key's label, its description,
     /// and its control.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row builder across the three control kinds plus the macOS hotkey status block, whose source lines count on every target"
+    )]
     fn control_row(
         &self,
         key: ConfigKey,
@@ -872,6 +888,33 @@ impl SettingsWindow {
                 let Some((_, state)) = self.inputs.iter().find(|(f, _)| *f == field) else {
                     return placeholder_row(key).into_any_element();
                 };
+                // The summon hotkey's honest state (macos-hotkey mh-4,
+                // decision 4): the registration verdict rides under
+                // the input — the chord's own display when registered,
+                // the refusal's reason when not. Invalid drafts need
+                // no line: the blur revert is their refusal.
+                #[cfg(target_os = "macos")]
+                if key == ConfigKey::Hotkey {
+                    let state_text = match &self.shell.read(cx).hotkey_state {
+                        dropterm::core::hotkey::RegistrationState::Registered(spec) => {
+                            Some(format!("registered: {spec}"))
+                        }
+                        dropterm::core::hotkey::RegistrationState::Refused(spec, reason) => {
+                            Some(format!("not registered ({spec}): {reason}"))
+                        }
+                        dropterm::core::hotkey::RegistrationState::Inert => None,
+                    };
+                    let mut column = v_flex().w_full().gap_1().child(Input::new(state).w_full());
+                    if let Some(text) = state_text {
+                        column = column.child(
+                            gpui::div()
+                                .text_size(gpui::px(12.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(text),
+                        );
+                    }
+                    return column.into_any_element();
+                }
                 Input::new(state).w_full().into_any_element()
             }
             ControlKind::FontPicker => Select::new(&self.font_picker.state)
@@ -1604,6 +1647,7 @@ impl SettingsWindow {
                     content = content
                         .child(self.section_group(section, &config, window, cx, query, rows));
                 }
+                #[cfg(target_os = "linux")]
                 if page == SettingsPage::Advanced && !searching {
                     content = content.child(self.setup_card(cx));
                 }
@@ -1618,6 +1662,7 @@ impl SettingsWindow {
     /// askable page (R11) — every askable page, settled or not, with
     /// Back, Next, and Close; an answer there settles the page like a
     /// first-run answer.
+    #[cfg(target_os = "linux")]
     fn setup_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let shell = self.shell.clone();
         v_flex()
@@ -2039,6 +2084,9 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         }
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
+        // The summon hotkey's field (macos-hotkey mh-4, mac only).
+        #[cfg(target_os = "macos")]
+        ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
     };
     Some(field)
@@ -2682,6 +2730,7 @@ impl SettingsWindow {
         }
         // The Global group (global-toggle-guidance spec) above the
         // in-app groups, answering the page's search like every row.
+        #[cfg(target_os = "linux")]
         if search.is_empty() || "toggle the overlay".contains(&search.to_lowercase()) {
             page = page.child(self.summon_group(cx));
         }
@@ -2928,6 +2977,7 @@ impl SettingsWindow {
     /// environment's walk beneath, and on COSMIC the keyboard page's
     /// deep link. The writer module's capture replaces the read-only
     /// chip with the arm affordance (global-toggle-cosmic-writer).
+    #[cfg(target_os = "linux")]
     fn summon_group(&self, cx: &App) -> gpui::AnyElement {
         let summon = &self.shell.read(cx).settings.summon;
         let binding_text = if summon.display.is_empty() {
@@ -3003,23 +3053,27 @@ impl SettingsWindow {
         // the settings panel, with a Close button and no forward
         // button. Closing from this origin persists nothing. The
         // dropdown leaves first (the summon-onboarding spec's
-        // assumption 8): the wizard's
-        // window opens over the standing Settings window — nothing is
-        // left to dismiss, and a commit or a "Check again" there
-        // refreshes the Global group's chord through the snapshot
-        // this window already reads.
+        // assumption 8): the wizard opens as a popup over the standing
+        // Settings (onboarding-popup spec, R5) — nothing is left to
+        // dismiss, and a commit or a "Check again" there refreshes the
+        // Global group's chord through the snapshot this popup already
+        // reads.
         let shell = self.shell.clone();
-        group = group.child(small_button(
-            "summon-open-onboarding",
-            "Set up the summon key…",
-            move |_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &shell,
-                    crate::onboarding::Origin::SummonKey,
-                );
-            },
-        ));
+        group = group.child(
+            gpui::div()
+                .debug_selector(|| "summon-open-onboarding".to_string())
+                .child(small_button(
+                    "summon-open-onboarding",
+                    "Set up the summon key…",
+                    move |_, cx| {
+                        crate::onboarding::open_onboarding(
+                            cx,
+                            &shell,
+                            crate::onboarding::Origin::SummonKey,
+                        );
+                    },
+                )),
+        );
         group.into_any_element()
     }
 
@@ -3027,6 +3081,7 @@ impl SettingsWindow {
     /// only while the writer's own marker entry exists; it removes
     /// exactly that entry through the seam and refreshes this row's
     /// read in the same pass.
+    #[cfg(target_os = "linux")]
     fn summon_revert_button(&self) -> gpui::AnyElement {
         let shell = self.shell.clone();
         small_button(

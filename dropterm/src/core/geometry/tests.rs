@@ -485,3 +485,165 @@ fn external_edit_does_not_match_the_own_write_record() {
         );
     }
 }
+
+// --- the PopUp bounds mapper (macos-surface ms-1) ---
+
+/// The spec's fixture display: 1512×982 usable at the origin.
+fn macbook_usable() -> UsableArea {
+    UsableArea {
+        origin: (0, 0),
+        size: (1512, 982),
+    }
+}
+
+#[test]
+fn popup_top_full_width_centers_over_the_usable_area() {
+    // The spec's own fixture row: Top edge, 100% width, Center, 40%
+    // height over 1512×982 — the full usable width at the top, 40% of
+    // the usable height (392.8 rounds to 393).
+    let geom = Geometry {
+        edge: Edge::Top,
+        height_percent: 40,
+        width_percent: 100,
+        h_align: HAlign::Center,
+    };
+    let bounds = popup_bounds(geom, macbook_usable(), 393);
+    assert_eq!(bounds.origin, (0, 0));
+    assert_eq!(bounds.size, (1512, 393));
+}
+
+#[test]
+fn popup_respects_a_nonzero_usable_origin() {
+    // A menu bar (and a side dock) carve the usable area out of the
+    // display frame with a nonzero origin; the drawer anchors inside
+    // the carved area, never the frame. visibleFrame on a 1512×1006
+    // frame with a 24 px menu bar: origin (0, 24), 1512×982 tall.
+    let usable = UsableArea {
+        origin: (0, 24),
+        size: (1512, 982),
+    };
+    let top = Geometry {
+        edge: Edge::Top,
+        height_percent: 40,
+        width_percent: 100,
+        h_align: HAlign::Center,
+    };
+    assert_eq!(
+        popup_bounds(top, usable, 393).origin,
+        (0, 24),
+        "the top edge is the usable top, not the frame top"
+    );
+    let bottom = Geometry {
+        edge: Edge::Bottom,
+        ..top
+    };
+    assert_eq!(
+        popup_bounds(bottom, usable, 393).origin,
+        (0, 24 + (982 - 393)),
+        "the bottom edge is the usable bottom"
+    );
+}
+
+#[test]
+fn popup_bottom_edge_anchors_to_the_bottom() {
+    // Bottom edge over a 1920×1080 usable area at 50% height: same
+    // full width, origin pushed down by the height.
+    let geom = Geometry {
+        edge: Edge::Bottom,
+        height_percent: 50,
+        width_percent: 100,
+        h_align: HAlign::Center,
+    };
+    let bounds = popup_bounds(
+        geom,
+        UsableArea {
+            origin: (0, 0),
+            size: OUTPUT,
+        },
+        540,
+    );
+    assert_eq!(bounds.origin, (0, 540));
+    assert_eq!(bounds.size, (1920, 540));
+}
+
+#[test]
+fn popup_alignment_places_a_narrow_width() {
+    // 60% of 1280 is 768: Left flush left, Right flush right, Center
+    // splitting the 512 slack evenly. All at the top edge.
+    let usable = UsableArea {
+        origin: (0, 0),
+        size: (1280, 720),
+    };
+    let narrow = |align| Geometry {
+        edge: Edge::Top,
+        height_percent: 40,
+        width_percent: 60,
+        h_align: align,
+    };
+    assert_eq!(
+        popup_bounds(narrow(HAlign::Left), usable, 288).origin,
+        (0, 0)
+    );
+    assert_eq!(
+        popup_bounds(narrow(HAlign::Right), usable, 288).origin,
+        (1280 - 768, 0)
+    );
+    assert_eq!(
+        popup_bounds(narrow(HAlign::Center), usable, 288).origin,
+        (256, 0)
+    );
+}
+
+#[test]
+fn popup_centered_odd_slack_goes_right() {
+    // The libcosmic rule verbatim: 61% of 1280 is 781, slack 499, the
+    // odd pixel right — so the left margin is 249, not 250.
+    let geom = Geometry {
+        edge: Edge::Top,
+        height_percent: 40,
+        width_percent: 61,
+        h_align: HAlign::Center,
+    };
+    let bounds = popup_bounds(
+        geom,
+        UsableArea {
+            origin: (0, 0),
+            size: (1280, 720),
+        },
+        288,
+    );
+    assert_eq!(bounds.origin, (249, 0));
+    assert_eq!(bounds.size.0, 781);
+}
+
+#[test]
+fn popup_full_width_makes_the_alignment_moot() {
+    // At 100% every alignment lands the same full-width x — the
+    // moot-at-fill rule the executor's reconcile relies on.
+    let usable = macbook_usable();
+    for align in [HAlign::Left, HAlign::Center, HAlign::Right] {
+        let geom = Geometry {
+            edge: Edge::Top,
+            height_percent: 40,
+            width_percent: 100,
+            h_align: align,
+        };
+        assert_eq!(popup_bounds(geom, usable, 393).origin.0, 0);
+    }
+}
+
+#[test]
+fn popup_height_pixels_land_where_the_percent_would_round() {
+    // The drag language: the caller resolves pixels (741 px from a
+    // drag), the mapper places them — bottom edge, so the origin
+    // moves with the height.
+    let geom = Geometry {
+        edge: Edge::Bottom,
+        height_percent: 75,
+        width_percent: 100,
+        h_align: HAlign::Center,
+    };
+    let bounds = popup_bounds(geom, macbook_usable(), 741);
+    assert_eq!(bounds.origin, (0, 982 - 741));
+    assert_eq!(bounds.size, (1512, 741));
+}
