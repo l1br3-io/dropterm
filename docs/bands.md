@@ -39,7 +39,7 @@ The id is the word a view seats under, and the user's controls address it. The p
 |---|---|
 | `right-rail` | the right rail, the one container v1 had |
 | `left-rail` | the left rail, the right rail's twin behind its own gate |
-| `tab-strip` | the tab strip's band. The view's chips lay after the last tab row, inside the strip's scrolling row area; at one tab the strip's own chrome is not shown, and the view stands alone |
+| `tab-strip` | the tab strip's band. The view's chips lay after the last tab row, inside the strip's scrolling row area |
 | a declared band's id, as `chips` | that band |
 
 Any other word costs one line and takes no seat: `panel_view 'x' rejected: the container 'nowhere' is not 'right-rail', 'left-rail', 'tab-strip', or a band a manifest declares`. A missing or empty `title` is refused the same way.
