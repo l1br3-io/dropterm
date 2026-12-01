@@ -123,7 +123,7 @@ No COSMIC shortcut configured yet? You can still open and dismiss the overlay fr
 
 - `just dev` builds, installs the launcher, and restart-launches the overlay under the dev identity; plain `cargo run` (or `just run`) launches the release identity — it forwards to an installed copy's instance if one is running.
 - `Ctrl+Shift+Q` hides it.
-- Clicking another window hides it too (`hide_on_focus_loss` defaults to `true`).
+- Clicking another window leaves it open (`hide_on_focus_loss` defaults to `false`, so the terminal shares keyboard focus like a normal window); write `true` for the drop-down that hides on a click-away.
 - Running the command a second time still toggles.
 
 
