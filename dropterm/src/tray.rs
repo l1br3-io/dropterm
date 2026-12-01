@@ -14,6 +14,7 @@
 //! `dropterm-platform` with the other seams when that crate lands.
 
 use std::rc::Rc;
+#[cfg(any(target_os = "linux", test))]
 use std::sync::mpsc::Sender;
 
 use gpui::prelude::*;
@@ -33,18 +34,26 @@ use crate::app_shell::KeepKeyboard;
 pub(crate) enum TrayAction {
     /// Same path as `dropterm toggle` (the SNI `Activate` signal and
     /// the menu item both land here).
+    // The tray's backend half: Linux's, with the tests (windows-build, W8).
+    #[cfg(any(target_os = "linux", test))]
     Toggle,
     /// Open the About card inside the terminal (about-popup spec,
     /// R1): the tray's About is a verb with a show in front of a
     /// hidden terminal, never a window open.
+    // The tray's backend half: Linux's, with the tests (windows-build, W8).
+    #[cfg(any(target_os = "linux", test))]
     About,
     /// The clean quit: session persisted, then the event loop ends.
+    // The tray's backend half: Linux's, with the tests (windows-build, W8).
+    #[cfg(any(target_os = "linux", test))]
     Quit,
 }
 
 impl TrayAction {
     /// The action's menu-item label, derived from the action so no
     /// label can drift from what activating it does.
+    // The sidecar's menu alone reads it: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Toggle => "Toggle",
@@ -57,6 +66,8 @@ impl TrayAction {
 /// The menu a backend presents: the item's title, its themed icon
 /// name, and the actions in display order — an item IS its action, so
 /// no label can drift from what activating it does.
+// The tray's backend half: Linux's, with the tests (windows-build, W8).
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrayMenu {
     /// The tray item's title and tooltip (the "(Dev)" suffix under
@@ -69,6 +80,8 @@ pub(crate) struct TrayMenu {
     pub(crate) items: Vec<TrayAction>,
 }
 
+// The tray's backend half: Linux's, with the tests (windows-build, W8).
+#[cfg(any(target_os = "linux", test))]
 impl TrayMenu {
     /// The menu over `actions`, in display order: `title` names the
     /// tray item, `icon` the themed icon it shows.
@@ -85,6 +98,8 @@ impl TrayMenu {
 /// the same return path as registration, never a panic and never a
 /// change to anything else (a desktop without a `StatusNotifierWatcher`
 /// simply has no icon).
+// The tray's backend half: Linux's, with the tests (windows-build, W8).
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayPresence {
     /// A host took the item; activations will flow into the sink.
@@ -99,6 +114,8 @@ pub(crate) enum TrayPresence {
 /// tray call ever rides the render thread — and the caller learns the
 /// degrade outcome as data. Registration is process-lifetime: no
 /// shutdown surface in v1 (the tray dies with the process).
+// The tray's backend half: Linux's, with the tests (windows-build, W8).
+#[cfg(any(target_os = "linux", test))]
 pub(crate) trait TrayBackend {
     /// Presents `menu`, forwarding activations into `sink`.
     fn present(&self, menu: TrayMenu, sink: Sender<TrayAction>) -> TrayPresence;

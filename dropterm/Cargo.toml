@@ -161,12 +161,6 @@ notify-rust = "4.18"
 # thread runs.
 ksni = { version = "0.3.3", features = ["blocking"] }
 
-# The pane's focus-free clipboard half (gpui-terminal Task 3): the
-# data-control protocol serves copies made while unfocused (OSC 52
-# stores) and the primary selection, which GPUI's clipboard does not
-# expose. Same 0.9 line the lock already carries.
-wl-clipboard-rs = "0.9"
-
 # The status band's clock (gpui-status spec): `Zoned::now` for the
 # minute-boundary text — the core module owns the arithmetic, the
 # view reads the wall clock. Same 0.2 line the lock already carries.
@@ -209,9 +203,11 @@ fuzzy-matcher = "=0.3.7"
 # future feature flip ever pulls a system-lib path in. Its use site
 # carries a paired non-Linux arm (mb-2's gates). Rationale correction
 # per the approach research (docs/research/macos-build-approach.md).
-# wl-clipboard-rs stays in the main table: main's key-delivery/
-# clipboard work carries it unconditionally, and a target-table copy
-# would duplicate it (mb-1's original move superseded by main).
+# wl-clipboard-rs's ride in the main table (mb-1's original move
+# superseded by main) is superseded back by windows-build: the crate
+# speaks Wayland's data-control protocol and does not compile on
+# Windows, so its declaration lives in the Linux table below,
+# Linux-gated with its callers.
 # The summon hotkey's binding crate (macos-hotkey mh-2, decision 1's
 # granted dependency): native in-app global hotkeys over the Carbon
 # RegisterEventHotKey path — the permission-free public macOS API, no
@@ -242,6 +238,13 @@ wayland-client = "0.31"
 # unconditional declaration failed the binary link there
 # (macos-hotkey's baseline fix).
 xkbcommon = "0.8"
+# The pane's focus-free clipboard half (gpui-terminal Task 3): the
+# data-control protocol serves copies made while unfocused (OSC 52
+# stores) and the primary selection, which GPUI's clipboard does not
+# expose. Same 0.9 line the lock already carries. Linux-gated with
+# its callers (windows-build): the crate speaks Wayland's
+# data-control protocol, so it does not compile for Windows.
+wl-clipboard-rs = "0.9"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —

@@ -147,3 +147,41 @@ jobs:
         run: |
           rustup target add x86_64-apple-darwin
           cargo check --locked --target x86_64-apple-darwin
+
+  # The Windows build+lint gate (windows-build, P21): the crate builds
+  # and lints both ways on GitHub's x86_64-pc-windows-msvc runner, and
+  # uploads the debug exe the owner's VM walks use. Its first runs may
+  # be red and are fixed on this branch as they come. `just` is not
+  # used here (the justfile is a bash script and `deps` has no Windows
+  # arm), and `cargo test` waits for `windows-tests` (P31). Starts at
+  # the mac job's 1.98.0 pin and records what it finds.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build (x86_64)
+        run: cargo build --locked
+
+      # Clippy on the Windows target itself: every Windows-only arm is
+      # code the ubuntu job never compiles, so both `just clippy`
+      # invocations run here under the same toolchain pin.
+      - name: Clippy (x86_64)
+        run: cargo clippy --all-targets --workspace --locked -- -D warnings
+
+      - name: Clippy (x86_64, dev-identity)
+        run: cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings
+
+      - name: Upload dropterm.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: dropterm-windows-x86_64
+          path: target/debug/dropterm.exe
+          if-no-files-found: error
