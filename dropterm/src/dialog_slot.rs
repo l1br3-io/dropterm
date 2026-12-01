@@ -46,6 +46,19 @@ pub(crate) fn bind_dialog_keys(cx: &mut gpui::App) {
     ]);
 }
 
+/// The armed stop after one Tab step (about-popup PAB4, the dialog
+/// slot's own index rule lifted for the shell's second card): `None`
+/// arms the first stop forward and the last backward, then the index
+/// wraps at `count`. Callers guard `count == 0`.
+pub(crate) fn next_stop(focused: Option<usize>, count: usize, backwards: bool) -> usize {
+    match (focused, backwards) {
+        (None, false) => 0,
+        (None, true) => count - 1,
+        (Some(index), false) => (index + 1) % count,
+        (Some(index), true) => (index + count - 1) % count,
+    }
+}
+
 /// What the user did with the dialog: the one sink every close
 /// reports through. The surface never builds a payload and never
 /// closes itself; the shell turns the outcome into the `slot-event`
@@ -575,12 +588,11 @@ impl DialogSlot {
                 if count == 0 {
                     return;
                 }
-                self.focused = match (self.focused, event.keystroke.modifiers.shift) {
-                    (None, false) => Some(0),
-                    (None, true) => Some(count - 1),
-                    (Some(index), false) => Some((index + 1) % count),
-                    (Some(index), true) => Some((index + count - 1) % count),
-                };
+                self.focused = Some(next_stop(
+                    self.focused,
+                    count,
+                    event.keystroke.modifiers.shift,
+                ));
                 cx.notify();
             }
             "enter" | "space" => {
@@ -815,6 +827,31 @@ mod tests {
     use dropterm::core::slots::{DialogButton, DialogItem};
     use gpui::{Entity, px};
     use std::cell::RefCell;
+
+    #[test]
+    fn next_stop_arms_first_forward_and_last_backward_then_wraps() {
+        // The card and the dialog buttons share one index rule
+        // (about-popup PAB4): None arms the first stop forward and
+        // the last backward, then the index wraps at count.
+        assert_eq!(
+            next_stop(None, 3, false),
+            0,
+            "forward from None arms the first"
+        );
+        assert_eq!(
+            next_stop(None, 3, true),
+            2,
+            "backward from None arms the last"
+        );
+        assert_eq!(next_stop(Some(1), 3, false), 2, "forward steps one");
+        assert_eq!(next_stop(Some(2), 3, false), 0, "forward wraps at count");
+        assert_eq!(next_stop(Some(0), 3, true), 2, "backward wraps at count");
+        assert_eq!(
+            next_stop(Some(0), 1, false),
+            0,
+            "a single stop steps onto itself"
+        );
+    }
 
     /// The host's builtin layer dresses the two core chips that carry
     /// a class (panel-bands decision 14): the failed command's and the
