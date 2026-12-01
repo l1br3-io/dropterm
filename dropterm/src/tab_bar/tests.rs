@@ -596,13 +596,14 @@ fn a_pasted_image_records_its_ledger_row_on_the_pasting_tab() {
     tabs.note_pasted_image(TabId(9999), path, b"x");
     assert_eq!(tabs.records()[1].pasted_images.len(), 1);
     let fresh = tabs.spawn(true);
-    assert!(tabs
-        .records()
-        .iter()
-        .find(|tab| tab.id == fresh)
-        .expect("the fresh tab stands")
-        .pasted_images
-        .is_empty());
+    assert!(
+        tabs.records()
+            .iter()
+            .find(|tab| tab.id == fresh)
+            .expect("the fresh tab stands")
+            .pasted_images
+            .is_empty()
+    );
 }
 
 #[test]
