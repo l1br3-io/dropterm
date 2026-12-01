@@ -22972,6 +22972,238 @@ end)";
         );
     }
 
+    /// While the wizard shows no keystroke reaches the pane beneath it
+    /// (onboarding-popup spec, criterion 6): typed over the wizard, the
+    /// letters never show in the pane's rows; typed once the wizard is
+    /// gone, they do, which is the control that makes the first half
+    /// mean something. The Settings seat's own pin, over the wizard.
+    #[gpui::test]
+    fn a_keystroke_over_the_wizard_never_reaches_the_pane(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _pane, terminal_engine, mut terminal) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-keystrokes");
+        terminal.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_dir = Some(store.0.clone());
+                shell.close_settings(cx);
+            });
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
+        });
+        paint_settings(&mut terminal);
+        let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "arranged: the wizard holds the keyboard over the pane"
+        );
+        for key in ["q", "z"] {
+            terminal.simulate_keystrokes(key);
+        }
+        for _ in 0..20 {
+            paint_settings(&mut terminal);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            !terminal_engine
+                .lock()
+                .expect("engine lock")
+                .visible_rows()
+                .iter()
+                .any(|row| row.contains("qz")),
+            "the keystrokes reached the pane under the wizard:\n{:?}",
+            terminal_engine.lock().expect("engine lock").visible_rows()
+        );
+        // The control: the wizard leaves by its header's close, and the
+        // same keys land.
+        click_selector(&mut terminal, "onboarding-header-close");
+        paint_settings(&mut terminal);
+        for key in ["l", "t"] {
+            terminal.simulate_keystrokes(key);
+        }
+        assert!(
+            pane_shows(&mut terminal, &terminal_engine, "lt"),
+            "the control: with the wizard gone the keystrokes land"
+        );
+    }
+
+    /// A hide and a show return the wizard as it was (onboarding-popup
+    /// spec, criterion 6; the keyboard rules): the hotkey hides the
+    /// whole terminal, wizard and all, and the next show returns it on
+    /// its page with the keyboard. The scaffold boots hidden, so the
+    /// walk is show, hide, show, and it reads the record at each step
+    /// (the Settings seat's own walk). The keyboard is read in the
+    /// terminal's window after the reset every show runs, since the
+    /// walk's shown window is the measuring probe's; the shown
+    /// window's own first frame is the owner's OP-w4.
+    #[gpui::test]
+    fn a_hide_and_show_returns_the_wizard_on_its_page_with_the_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        let store = ScratchDir::new("wizard-show");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
+        });
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the scaffold's surface stands hidden before the walk"
+            );
+        });
+        let standing = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = shell.read(cx).wizard_view().expect("the wizard stands");
+                assert_eq!(
+                    view.read(cx).current_page(),
+                    Some(dropterm::core::onboarding::Page::SummonKey),
+                    "on its page"
+                );
+            });
+        };
+        let debounce = dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+            + std::time::Duration::from_millis(10);
+        // The hotkey: the show, the terminal with the wizard on it.
+        std::thread::sleep(debounce);
+        verbs.send(cli::Action::Toggle).expect("the show queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hotkey showed the terminal"
+            );
+        });
+        standing(cx);
+        // The hotkey again: the hide, the surface gone, the wizard
+        // staying as it is.
+        std::thread::sleep(debounce);
+        verbs.send(cli::Action::Toggle).expect("the hide queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the hotkey hid the terminal"
+            );
+        });
+        standing(cx);
+        // And once more: the show.
+        std::thread::sleep(debounce);
+        verbs
+            .send(cli::Action::Toggle)
+            .expect("the show queues again");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hotkey showed the terminal again"
+            );
+        });
+        standing(cx);
+        // The keyboard: the reset every show runs spares the wizard,
+        // and the frame after it leaves the keyboard on the wizard.
+        let mut terminal = terminal_window(&shell, cx);
+        terminal.update(|_window, cx| reset_show_watch(cx, &shell));
+        paint_settings(&mut terminal);
+        terminal.update(|_, cx| {
+            assert!(
+                shell.read(cx).wizard_view().is_some(),
+                "the show's reset spares the wizard"
+            );
+        });
+        let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "and the frame after the reset leaves the keyboard on the wizard"
+        );
+    }
+
+    /// The show reset spares the wizard (onboarding-popup spec, the
+    /// keyboard rules): `reset_show_watch` runs at every show, and the
+    /// wizard's record rides in the shell untouched, so the shown
+    /// window mounts it again on its page. A tripwire on the source,
+    /// the Settings popup's own.
+    #[test]
+    fn the_show_reset_spares_the_wizard() {
+        let source = include_str!("app_shell.rs");
+        let start = source
+            .find("fn reset_show_watch(")
+            .expect("the show reset beside its doc");
+        let body = &source[start
+            ..source[start..]
+                .find("\n}\n")
+                .map(|at| start + at)
+                .expect("the function's close")];
+        assert!(
+            !body.contains("wizard"),
+            "the show reset must leave the wizard's record alone:\n{body}"
+        );
+    }
+
+    /// "Set up the summon key…" opens the summon page alone over
+    /// Settings (onboarding-popup spec, criterion 5, R5): pressed in
+    /// the Global group with Settings open, it shows the wizard over
+    /// Settings, covering it whole, with **Close** and no forward
+    /// button and no indicator; closing it returns to Settings on the
+    /// page it was left on.
+    #[gpui::test]
+    fn the_summon_key_button_opens_the_summon_page_alone_over_settings(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &rig.shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Keybindings,
+        );
+        click_selector(&mut settings, "summon-open-onboarding");
+        let bounds = settings.update(|window, _| window.bounds());
+        assert_eq!(
+            settings.debug_bounds("onboarding-root"),
+            Some(bounds),
+            "the wizard covers Settings whole"
+        );
+        settings.update(|_, cx| {
+            let read = rig.shell.read(cx);
+            assert!(read.settings.open, "Settings stays open beneath the wizard");
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                "on the page it was left on"
+            );
+            let view = read.wizard_view().expect("the opener recorded the wizard");
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::SummonKey),
+                "on the summon page alone"
+            );
+        });
+        for (part, renders) in [
+            ("onboarding-close", true),
+            ("onboarding-forward", false),
+            ("onboarding-indicator", false),
+        ] {
+            assert_eq!(
+                settings.debug_bounds(part).is_some(),
+                renders,
+                "{part}, on the summon page alone"
+            );
+        }
+        click_selector(&mut settings, "onboarding-close");
+        settings.update(|_, cx| {
+            let read = rig.shell.read(cx);
+            assert!(read.wizard_view().is_none(), "the wizard is gone");
+            assert!(read.settings.open, "and Settings is back");
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                "on the page it was left on"
+            );
+        });
+    }
+
     #[gpui::test]
     fn a_first_run_onboarding_skip_persists_the_flag_through_the_shell(
         cx: &mut gpui::TestAppContext,
