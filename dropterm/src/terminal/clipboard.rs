@@ -390,7 +390,7 @@ pub(crate) fn read_primary_text_capped() -> TextRead {
                 "dropterm: primary text offer refused — over the {}-byte paste cap",
                 dropterm::core::paste_cache::PASTE_PAYLOAD_CAP
             );
-            return TextRead::Refused(refusal);
+            TextRead::Refused(refusal)
         }
     }
 }

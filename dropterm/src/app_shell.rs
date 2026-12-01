@@ -3460,7 +3460,7 @@ fn open_shaped_window(
 /// necessity (see [`Shell::pump`]): opens draw their root view
 /// synchronously, so no shell update may be on the stack. The
 /// layer-shell action list's apply (macos-surface ms-2's split: the
-/// PopUp twin lives below).
+/// `PopUp` twin lives below).
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::too_many_lines,
@@ -10569,7 +10569,7 @@ mod tests {
     fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         for painter in ["fn paint_panel_view(", "fn paint_output_section("] {
@@ -10792,6 +10792,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -10925,6 +10926,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -11131,6 +11133,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -11773,6 +11776,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(mode),
                 )
             })
         });
@@ -11848,6 +11852,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -12820,7 +12825,7 @@ mod tests {
                     &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
                     &store.0,
                 );
-                shell.config_quiet_until = Some(Instant::now() + Duration::from_secs(3600));
+                shell.config_quiet_until = Some(Instant::now() + Duration::from_hours(1));
                 // A reload bumps the window's epoch; the drain must not.
                 let epoch = shell.settings.config_epoch;
                 shell.drain_config_changes(&mut Vec::new());
@@ -13392,6 +13397,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -15531,6 +15537,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -15628,6 +15635,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -15817,6 +15825,7 @@ deploy:line('deploy started')";
                     lua_host,
                     std::sync::mpsc::channel::<()>().1,
                     panels_state,
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         })
@@ -16928,7 +16937,7 @@ deploy:line('deploy started')";
     fn boot_builds_its_host_with_the_embedded_list() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert_eq!(
@@ -16959,7 +16968,7 @@ deploy:line('deploy started')";
     fn the_tick_pumps_the_band_state_file_s_write() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let call = "shell.update(cx, |shell, _| shell.pump_panels_save());";
@@ -17335,7 +17344,7 @@ deploy:line('deploy started')";
     fn the_bands_new_tab_row_takes_the_strip_s_own_door() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -18116,7 +18125,7 @@ deploy:line('deploy started')";
     fn every_band_s_element_reports_its_controls_to_the_shell() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let bands = production
@@ -18150,7 +18159,7 @@ deploy:line('deploy started')";
     fn sliding_band_composes_its_column_through_the_one_composer() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let band = production
@@ -18479,7 +18488,7 @@ deploy:line('deploy started')";
     fn the_palette_opens_over_the_catalog_the_shell_composes() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let open = production
@@ -19710,7 +19719,7 @@ deploy:line('deploy started')";
     fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -19729,7 +19738,7 @@ deploy:line('deploy started')";
     fn the_shell_s_tab_verb_refusals_are_each_said_at_one_line() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -19998,6 +20007,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(plugins_dir),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -26687,7 +26697,7 @@ end)";
     fn the_floating_layer_sits_between_the_band_and_the_dialog() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let render = production
@@ -28310,7 +28320,7 @@ end)";
             "a lost Panel wakes nobody"
         );
         let production = include_str!("app_shell.rs")
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -28892,10 +28902,11 @@ mod drag_tests {
                         rx: specs_rx,
                     },
                     std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
-                    executor,
                     // Dormant: nothing dispatches Lua in this scaffold.
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
+                    &std::path::PathBuf::new(),
+                    executor,
                 )
             })
         });
