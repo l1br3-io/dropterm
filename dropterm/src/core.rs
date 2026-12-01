@@ -52,6 +52,7 @@ pub mod mem;
 pub mod onboarding;
 pub mod palette;
 pub mod paste_cache;
+pub mod plugins_check;
 pub mod plugins_manifest;
 pub mod plugins_vocabulary;
 pub mod popup;
