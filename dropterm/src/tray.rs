@@ -394,9 +394,14 @@ impl AboutView {
         v_flex()
             .p_4()
             .gap_2()
-            .child(gpui::div().child(format!("Version {}", self.version)))
             .child(
                 gpui::div()
+                    .debug_selector(|| "about-version".to_string())
+                    .child(format!("Version {}", self.version)),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "about-description".to_string())
                     .text_color(cx.theme().muted_foreground)
                     .child(self.description),
             )
@@ -416,11 +421,13 @@ impl AboutView {
             )
             .child(
                 gpui::div()
+                    .debug_selector(|| "about-config-path".to_string())
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("Config: {}", self.config_path.display())),
             )
             .child(
                 gpui::div()
+                    .debug_selector(|| "about-license".to_string())
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("License: {}", self.license)),
             )
@@ -704,18 +711,27 @@ mod tests {
     fn the_card_shows_the_version_the_link_the_config_path_and_the_license(
         cx: &mut gpui::TestAppContext,
     ) {
-        // The card's content renders inside its bounds (R4): the
-        // fields the identity pin reads also lay out where a reader
-        // sees them.
+        // The card's content renders inside its bounds (R4): every
+        // field the identity pin reads lays out where a reader sees
+        // it — the version, the description, the support link, the
+        // config path, and the license.
         let (_about, _closes, ctx) = opened(cx);
         let card = ctx.debug_bounds("about-card").expect("the card renders");
-        let link = ctx
-            .debug_bounds("about-support-link")
-            .expect("the support link renders");
-        assert!(
-            card.contains(&link.center()),
-            "the support link lays inside the card"
-        );
+        for row in [
+            "about-version",
+            "about-description",
+            "about-support-link",
+            "about-config-path",
+            "about-license",
+        ] {
+            let bounds = ctx
+                .debug_bounds(row)
+                .unwrap_or_else(|| panic!("{row} renders"));
+            assert!(
+                card.contains(&bounds.center()),
+                "{row} lays inside the card"
+            );
+        }
     }
 
     #[gpui::test]
