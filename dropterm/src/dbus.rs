@@ -124,15 +124,19 @@ pub(crate) fn spawn_service() -> Served {
     served
 }
 
-/// Reads the published machine phase (the shell writes it; a poisoned
-/// lock reads as the last resting state rather than taking the bus
-/// down).
+/// The socket mirror's placement read: a poisoned lock reads as the
+/// last resting state. The mac socket road's own (the bus serve
+/// reads the cell inline), like both of its callers.
+#[cfg(target_os = "macos")]
 fn served_placement(placement: &Mutex<dbus_state::Placement>) -> dbus_state::Placement {
     *placement
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Reads the published machine phase (the shell writes it; a poisoned
+/// lock reads as the last resting state rather than taking the bus
+/// down).
 fn visible_phase(phase: &Mutex<SurfacePhase>) -> SurfacePhase {
     phase.lock().map_or(SurfacePhase::Hidden, |phase| *phase)
 }

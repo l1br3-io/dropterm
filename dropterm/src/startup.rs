@@ -143,10 +143,12 @@ pub(crate) fn surface_mode_or_exit() -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     // Core's wording is platform-independent; the module-level
     // `transport` import is Linux-only (the mac probe arm never
-    // formats it), so the tests carry their own path.
+    // formats it), so the tests carry their own path. The glob is
+    // the mac pin's alone: Linux reads nothing of this module here.
+    #[cfg(target_os = "macos")]
+    use super::*;
     use dropterm::core::transport;
 
     #[test]

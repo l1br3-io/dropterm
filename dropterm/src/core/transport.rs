@@ -355,7 +355,10 @@ pub fn forward_to_running_socket(
 
 /// The deadline-parameterized half the wedged-owner pin drives with
 /// a short bound (mt-4): the shipped forward always runs the
-/// [`FORWARD_DEADLINE_SECS`] bound, pinned beside the test.
+/// [`FORWARD_DEADLINE_SECS`] bound, pinned beside the test. The
+/// socket road's own, like everything it names: ungated, Linux
+/// builds the helper and finds no `connect_socket`.
+#[cfg(target_os = "macos")]
 async fn forward_within(
     path: &std::path::Path,
     action: &str,

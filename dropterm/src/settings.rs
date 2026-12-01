@@ -770,12 +770,9 @@ impl SettingsWindow {
 impl SettingsWindow {
     /// One row of a section card: the key's label, its description,
     /// and its control.
-    #[cfg_attr(
-        target_os = "macos",
-        expect(
-            clippy::too_many_lines,
-            reason = "one row builder across the three control kinds plus the macOS hotkey status line"
-        )
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row builder across the three control kinds plus the macOS hotkey status block, whose source lines count on every target"
     )]
     fn control_row(
         &self,
