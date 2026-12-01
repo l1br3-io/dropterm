@@ -7,19 +7,23 @@
 //! keybind map uses — so the menu routes to existing actions rather
 //! than re-implementing them; each frontend builds its menu
 //! presentation from [`rows`]. Order follows cosmic-term, with
-//! `DropTerm`'s Rename Tab clustering after New Tab, and Settings…
-//! last behind the divider (GNOME HIG). Right-click opens the menu
+//! `DropTerm`'s Rename Tab clustering after New Tab, and the
+//! app-level tail behind the divider: the More folder (the
+//! shell-level verbs — hide, the surface toggles, the palette),
+//! Settings…, and Quit `DropTerm` last (GNOME HIG puts quit at the
+//! end). Right-click opens the menu
 //! only in default mode; in mouse-reporting mode it reaches the
 //! child process. Plugin-declared rows (context-menu-rows) join the
-//! list at each open through [`compose_menu`], above Settings… behind a
+//! list at each open through [`compose_menu`], above that tail behind a
 //! divider of their own; which of them stand is the user's list.
 
 use crate::core::plugins_manifest::{DeclaredMenuRow, MenuWhen, ScannedPlugin};
 use crate::core::profile::Profile;
 
 /// One rendered row of the context menu: an actionable item, the
-/// profiles submenu (only while ≥1 profile exists), or the divider
-/// separating the terminal actions from Settings….
+/// profiles submenu (only while ≥1 profile exists), the More
+/// submenu, or the divider separating the terminal actions from the
+/// app-level tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     /// A clickable item, rendered with its keybind as a hint.
@@ -36,6 +40,12 @@ pub enum Row {
     /// menu) and slots in after `DuplicateTab` — it acts on the active
     /// tab like the tab cluster it joins.
     SwitchProfileFolder,
+    /// The More slot: a submenu of the shell-level verbs the
+    /// terminal actions and tab cluster don't cover — hide, the
+    /// surface toggles, the palette ([`MORE_ROWS`]). The toggles'
+    /// checkmarks read the live state each frontend hands its
+    /// presentation ([`MoreState`]).
+    MoreFolder,
     /// A horizontal separator.
     Divider,
 }
@@ -60,12 +70,15 @@ pub enum Item {
     SelectAll,
     ClearScrollback,
     Settings,
+    /// End the event loop through the quit verb the tray's Quit
+    /// rides — the session persists first, then the loop ends.
+    Quit,
 }
 
 /// Every row in display order. The tab cluster leads — New Tab,
-/// Rename Tab, Duplicate Tab all act on tabs; Settings is last, behind
-/// the divider — cosmic-term's composition, matching the GNOME HIG
-/// "standard items at the end" placement.
+/// Rename Tab, Duplicate Tab all act on tabs; the divider opens the
+/// app-level tail — More, Settings, and Quit `DropTerm` last (GNOME
+/// HIG puts quit at the end).
 pub const ROWS: &[Row] = &[
     Row::Item(Item::NewTab),
     Row::Item(Item::RenameTab),
@@ -75,7 +88,9 @@ pub const ROWS: &[Row] = &[
     Row::Item(Item::SelectAll),
     Row::Item(Item::ClearScrollback),
     Row::Divider,
+    Row::MoreFolder,
     Row::Item(Item::Settings),
+    Row::Item(Item::Quit),
 ];
 
 impl Item {
@@ -92,8 +107,89 @@ impl Item {
             // The ellipsis (U+2026) marks an item that opens a window,
             // matching cosmic-term's "Settings…" label.
             Item::Settings => "Settings\u{2026}",
+            Item::Quit => "Quit DropTerm",
         }
     }
+}
+
+/// One row of the More submenu: the shell-level verbs the terminal
+/// actions and the tab cluster don't cover. Every variant routes to
+/// an existing funnel — the hide button's, the toggles' keybinds',
+/// the palette chord's — the menu introduces no behavior of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoreItem {
+    /// Put the drop-down away — the hide button's own funnel, the
+    /// `Ctrl+Shift+Q` chord's path; the shell keeps running.
+    HideDropTerm,
+    /// Show or hide the tab strip band — the `Ctrl+Shift+J` row.
+    ShowTabBar,
+    /// Show or hide the chips (status bar) band — the
+    /// `Ctrl+Shift+B` row.
+    ShowStatusBar,
+    /// Open the command palette — a plain open, no checkmark: the
+    /// overlay the row summons dismisses the menu that summoned it.
+    ShowCommandPalette,
+    /// Stand or remove the right side panel — the rail toggle.
+    ShowRightSidePanel,
+    /// Stand or remove the left side panel — the left rail toggle.
+    ShowLeftSidePanel,
+}
+
+/// The More folder's rows in display order: the closing verb leads,
+/// the four checkable surface toggles and the palette follow.
+pub const MORE_ROWS: &[MoreItem] = &[
+    MoreItem::HideDropTerm,
+    MoreItem::ShowTabBar,
+    MoreItem::ShowStatusBar,
+    MoreItem::ShowCommandPalette,
+    MoreItem::ShowRightSidePanel,
+    MoreItem::ShowLeftSidePanel,
+];
+
+impl MoreItem {
+    /// The row's display label.
+    pub fn label(self) -> &'static str {
+        match self {
+            MoreItem::HideDropTerm => "Hide DropTerm",
+            MoreItem::ShowTabBar => "Show Tab Bar",
+            MoreItem::ShowStatusBar => "Show Status Bar",
+            MoreItem::ShowCommandPalette => "Show Command Palette",
+            MoreItem::ShowRightSidePanel => "Show Right Side Panel",
+            MoreItem::ShowLeftSidePanel => "Show Left Side Panel",
+        }
+    }
+
+    /// The checkmark: on while the row's surface stands. The four
+    /// toggles read the live state; Hide and the palette are plain
+    /// verbs and never check.
+    pub fn is_on(self, state: MoreState) -> bool {
+        match self {
+            MoreItem::ShowTabBar => state.tab_bar_visible,
+            MoreItem::ShowStatusBar => state.status_bar_visible,
+            MoreItem::ShowRightSidePanel => state.right_panel_visible,
+            MoreItem::ShowLeftSidePanel => state.left_panel_visible,
+            MoreItem::HideDropTerm | MoreItem::ShowCommandPalette => false,
+        }
+    }
+}
+
+/// The live toggle states the More folder's checkmarks read, one
+/// frontend gathers it at each open ([`MoreItem::is_on`]).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent surfaces, not a state machine: each checkmark reads its own flag, exactly the panels.ron/config keys they mirror"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MoreState {
+    /// The tab strip band stands (not hidden in `panels.ron`'s
+    /// memory).
+    pub tab_bar_visible: bool,
+    /// The chips band stands.
+    pub status_bar_visible: bool,
+    /// The right side panel stands (`panel_rail_enabled`).
+    pub right_panel_visible: bool,
+    /// The left side panel stands (`left_rail_enabled`).
+    pub left_panel_visible: bool,
 }
 
 /// The rows for the current profile list: exactly [`ROWS`] when no
@@ -241,7 +337,8 @@ pub fn compose_menu(
         return (host, undeclared);
     }
     // The group goes before the host's last divider, the one before
-    // Settings, behind a divider of its own.
+    // the app-level tail (More, Settings, Quit), behind a divider of
+    // its own.
     let at = host
         .iter()
         .rposition(|entry| *entry == MenuEntry::Host(Row::Divider))
@@ -258,7 +355,7 @@ pub fn compose_menu(
 mod tests {
     use super::*;
 
-    fn all_items() -> [Item; 8] {
+    fn all_items() -> [Item; 9] {
         [
             Item::NewTab,
             Item::RenameTab,
@@ -268,14 +365,16 @@ mod tests {
             Item::SelectAll,
             Item::ClearScrollback,
             Item::Settings,
+            Item::Quit,
         ]
     }
 
     #[test]
-    fn rows_are_new_tab_rename_tab_duplicate_tab_copy_paste_select_all_clear_scrollback_divider_settings()
-     {
+    fn rows_are_tab_cluster_divider_more_settings_quit() {
         // The tab cluster — New Tab, Rename Tab, Duplicate Tab — leads:
         // all three act on tabs, and the clipboard cluster follows.
+        // The divider opens the app-level tail: the More folder and
+        // Settings share it, Quit DropTerm is the very last row.
         assert_eq!(
             ROWS,
             &[
@@ -287,7 +386,9 @@ mod tests {
                 Row::Item(Item::SelectAll),
                 Row::Item(Item::ClearScrollback),
                 Row::Divider,
+                Row::MoreFolder,
                 Row::Item(Item::Settings),
+                Row::Item(Item::Quit),
             ]
         );
     }
@@ -321,6 +422,74 @@ mod tests {
             "the Settings label must end with U+2026, got {:?}",
             Item::Settings.label()
         );
+    }
+
+    // --- the More folder ---
+
+    #[test]
+    fn the_more_rows_run_hide_tab_bar_status_bar_palette_right_left() {
+        // The closing verb leads, the four surface toggles and the
+        // palette follow — the folder's display order.
+        assert_eq!(
+            MORE_ROWS,
+            &[
+                MoreItem::HideDropTerm,
+                MoreItem::ShowTabBar,
+                MoreItem::ShowStatusBar,
+                MoreItem::ShowCommandPalette,
+                MoreItem::ShowRightSidePanel,
+                MoreItem::ShowLeftSidePanel,
+            ]
+        );
+    }
+
+    #[test]
+    fn every_more_label_is_non_empty_and_unique() {
+        for (i, left) in MORE_ROWS.iter().enumerate() {
+            assert!(!left.label().is_empty(), "{left:?} has an empty label");
+            for right in &MORE_ROWS[i + 1..] {
+                assert_ne!(
+                    left.label(),
+                    right.label(),
+                    "{left:?} and {right:?} share the label {:?}",
+                    left.label()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_four_toggles_check_against_their_surface_and_the_two_verbs_never_do() {
+        // All visible: the four toggles read their own surface; Hide
+        // and the palette are plain verbs, never checked.
+        let all_up = MoreState {
+            tab_bar_visible: true,
+            status_bar_visible: true,
+            right_panel_visible: true,
+            left_panel_visible: true,
+        };
+        for item in MORE_ROWS {
+            let expected = !matches!(item, MoreItem::HideDropTerm | MoreItem::ShowCommandPalette);
+            assert_eq!(
+                item.is_on(all_up),
+                expected,
+                "{item:?} checks wrong with every surface up"
+            );
+        }
+        // All hidden: no row checks.
+        let all_down = MoreState::default();
+        for item in MORE_ROWS {
+            assert!(!item.is_on(all_down), "{item:?} checks while all down");
+        }
+        // Each toggle tracks its own surface alone.
+        let only_tab_bar = MoreState {
+            tab_bar_visible: true,
+            ..MoreState::default()
+        };
+        assert!(MoreItem::ShowTabBar.is_on(only_tab_bar));
+        assert!(!MoreItem::ShowStatusBar.is_on(only_tab_bar));
+        assert!(!MoreItem::ShowRightSidePanel.is_on(only_tab_bar));
+        assert!(!MoreItem::ShowLeftSidePanel.is_on(only_tab_bar));
     }
 
     #[test]
@@ -584,9 +753,10 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_group_stands_above_settings_behind_its_own_divider() {
+    fn a_plugin_group_stands_above_the_app_tail_behind_its_own_divider() {
         // One row: the host rows up to Clear Scrollback, the group's
-        // divider, the row, the host's own divider, Settings.
+        // divider, the row, the host's own divider, then the app-level
+        // tail — More, Settings, Quit.
         let ops = menu_plugin("ops", &[("Build", "build", MenuWhen::Always)]);
         let (menu, undeclared) = compose_menu(&[], &[ops], None, &MenuSite::default());
         assert!(undeclared.is_empty(), "{undeclared:?}");
@@ -610,7 +780,9 @@ mod tests {
                     },
                 }),
                 MenuEntry::Host(Row::Divider),
+                MenuEntry::Host(Row::MoreFolder),
                 MenuEntry::Host(Row::Item(Item::Settings)),
+                MenuEntry::Host(Row::Item(Item::Quit)),
             ]
         );
     }
@@ -765,7 +937,9 @@ mod tests {
                     },
                 }),
                 MenuEntry::Host(Row::Divider),
+                MenuEntry::Host(Row::MoreFolder),
                 MenuEntry::Host(Row::Item(Item::Settings)),
+                MenuEntry::Host(Row::Item(Item::Quit)),
             ]
         );
     }
