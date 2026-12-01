@@ -2693,6 +2693,11 @@ fn generator_terminal(dir: &Path) -> Terminal {
             working_directory: Some(dir.to_path_buf()),
             drain_on_exit: true,
             env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
+            // The Windows shell's arguments escape by the C runtime's
+            // rules (windows-boot's Amendment 1, P77); the field is
+            // Windows-only.
+            #[cfg(target_os = "windows")]
+            escape_args: true,
         },
         &TerminalOptions {
             spawned_program: "/bin/sh".to_owned(),
