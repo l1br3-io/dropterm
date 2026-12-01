@@ -537,6 +537,12 @@ impl BandSet {
             .collect()
     }
 
+    /// The band `id`, to read it — the checkmark half of the context
+    /// menu's More folder, the state [`Self::get_mut`] changes.
+    pub fn get(&self, id: &str) -> Option<&BandContainer> {
+        self.bands.iter().find(|band| band.id == id)
+    }
+
     /// The band `id`, to change it.
     pub fn get_mut(&mut self, id: &str) -> Option<&mut BandContainer> {
         self.bands.iter_mut().find(|band| band.id == id)
