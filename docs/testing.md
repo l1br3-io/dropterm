@@ -354,6 +354,12 @@ The two pins' rows (owner ruling, 2026-11-29), on the build that carries them:
 - [ ] The pinned switches: on GNOME, open Settings (`Ctrl+Shift+I`). On the Dropdown page, **Slide animation** is disabled and reads off, its description saying the slide is not supported in window mode; on Advanced, **respect_panel** is disabled and reads on, its description saying the panel is always respected. Neither switch flips. Evidence: a screenshot of each row
 - [ ] The pins hold against a hand-written config: with `slide_animation_enabled: true` and `respect_panel: false` written into the config file, the terminal on GNOME still shows and hides at once and still rests below the top bar, and the two switches still read their forced states. Evidence: the file's lines, and a screencast of a show and a hide
 
+### Windows
+
+Windows is not supported yet; these rows are walked by the owner in the Windows VM, on the build the hand-off names. The agent never runs them and never marks one green.
+
+- [ ] WB-w1 - The refusal (the Windows VM, `dropterm.exe` from the CI job's artifact, or a cross build as evidence only): in PowerShell, `.\dropterm.exe --version` prints the version; `.\dropterm.exe --is-visible` prints `false` and `echo $LASTEXITCODE` reads 1; `.\dropterm.exe toggle` prints one line that says Windows is not supported yet and names the [known issues](known-issues.md) page, and `$LASTEXITCODE` reads 1; no window opens; Task Manager's Details tab shows no `dropterm.exe` left behind. Evidence: the three outputs with their exit codes, and a screenshot of Task Manager
+
 ## The full checklist
 
 After building, check:
