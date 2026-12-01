@@ -1586,9 +1586,10 @@ impl Shell {
     }
 
     /// The wizard's facts, one pair per page (onboarding-wizard spec;
-    /// the suggestions page's pair from onboarding-autocomplete): what
-    /// a COSMIC binding summons, what the Shell said, the global
-    /// `input_mode`, and the three settled flags.
+    /// the suggestions page's pair from onboarding-autocomplete; the
+    /// plugins page's flag from onboarding-plugins): what a COSMIC
+    /// binding summons, what the Shell said, the global `input_mode`,
+    /// and the four settled flags.
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
@@ -1601,6 +1602,9 @@ impl Shell {
             // shell-side; a profile's own pick is the profile's.
             suggestions_on: self.config.input_mode == InputMode::Rich,
             suggestions_settled: self.config.onboarding_autocomplete_settled,
+            // onboarding-plugins R2, R4 (2026-12-01): the flag alone
+            // decides the page, read shell-side so the model stays pure.
+            plugins_settled: self.config.onboarding_plugins_settled,
         }
     }
 
@@ -16406,6 +16410,7 @@ deploy:line('deploy started')";
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = vec!["Ctrl+Shift+Q".to_string()];
                 shell.config.onboarding_autocomplete_settled = true;
+                shell.config.onboarding_plugins_settled = true;
                 cx.notify();
             });
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
@@ -16415,14 +16420,16 @@ deploy:line('deploy started')";
             );
         });
 
-        // Retired: the flag retires the flow too — the arm settles
-        // the walk's third page itself and does not rely on the
-        // bound arm's fixture, so a fresh shell here stays green.
+        // Retired: the flag retires the flow too — the arm settles the
+        // walk's later pages itself (the third and the fourth) and does
+        // not rely on the bound arm's fixture, so a fresh shell here
+        // stays green.
         cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = Vec::new();
                 shell.config.onboarding_dismissed = true;
                 shell.config.onboarding_autocomplete_settled = true;
+                shell.config.onboarding_plugins_settled = true;
                 cx.notify();
             });
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
@@ -16465,7 +16472,9 @@ deploy:line('deploy started')";
             );
         });
 
-        // The same boot in `Rich`: nothing is owed, nothing opens.
+        // The same boot in `Rich`: nothing is owed, nothing opens —
+        // the suggestions page is satisfied and the plugins page's
+        // flag is settled, so no later page is owed either.
         let ((shell2, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
@@ -16474,12 +16483,68 @@ deploy:line('deploy started')";
             shell2.update(cx, |shell, cx| {
                 shell.config.onboarding_dismissed = true;
                 shell.config.input_mode = dropterm::core::config::InputMode::Rich;
+                shell.config.onboarding_plugins_settled = true;
                 cx.notify();
             });
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
             assert!(
                 shell2.read(cx).wizard_view().is_none(),
                 "no wizard stands over a rich boot"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_cold_boot_lands_on_the_plugins_page_and_a_settled_boot_opens_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The boot's two arms for the walk's fourth page
+        // (onboarding-plugins criterion 6): with the summon page
+        // settled, the extension not askable, the suggestions page
+        // settled, and the plugins flag false (its default), the
+        // plugins page is owed and the wizard opens on it — the
+        // upgrading user's path, one more wizard, opening here. The
+        // same boot with the flag true owes nothing and nothing opens.
+        // The record is the read (onboarding-popup R4).
+        let ((shell, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.config.onboarding_dismissed = true;
+                shell.config.onboarding_autocomplete_settled = true;
+                cx.notify();
+            });
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+            let view = shell
+                .read(cx)
+                .wizard_view()
+                .expect("a boot owing only the plugins page records the wizard");
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::Plugins),
+                "the wizard stands on the plugins page"
+            );
+        });
+
+        // The same boot with the flag true: nothing is owed, nothing
+        // opens.
+        let ((shell2, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_window, cx| {
+            shell2.update(cx, |shell, cx| {
+                shell.config.onboarding_dismissed = true;
+                shell.config.onboarding_autocomplete_settled = true;
+                shell.config.onboarding_plugins_settled = true;
+                cx.notify();
+            });
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
+            assert!(
+                shell2.read(cx).wizard_view().is_none(),
+                "no wizard stands over a boot whose plugins page is settled"
             );
         });
     }
@@ -23630,11 +23695,11 @@ end)";
             crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
         });
         terminal.run_until_parked();
-        // Skip through the walk's two question pages, so the wizard
+        // Skip through the walk's three question pages, so the wizard
         // stands on the final page when the answer lands: once a later
         // question page is current the offer inserts nothing (the
         // model's pin), and the page would wait for a later cold start.
-        for _ in 0..2 {
+        for _ in 0..3 {
             click_selector(&mut terminal, "onboarding-forward");
         }
         let before = terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx));
@@ -23789,21 +23854,21 @@ end)";
         });
     }
 
-    /// Opens the wizard on the summon page, skips the summon and
-    /// suggestions pages, and joins the extension page into the
-    /// standing wizard the way a Shell answer lands: the answer lands
-    /// on the final page, which joins the page before it and shows it
-    /// (extension criterion 7's first sentence; once a later question
-    /// page is current the offer inserts nothing — the model's pin —
-    /// so the walk must stand at the tail when it lands). The wizard
-    /// stands on the extension page in `terminal`'s window when this
-    /// answers.
+    /// Opens the wizard on the summon page, skips the summon,
+    /// suggestions, and plugins pages, and joins the extension page
+    /// into the standing wizard the way a Shell answer lands: the
+    /// answer lands on the final page, which joins the page before it
+    /// and shows it (extension criterion 7's first sentence; once a
+    /// later question page is current the offer inserts nothing — the
+    /// model's pin — so the walk must stand at the tail when it
+    /// lands). The wizard stands on the extension page in `terminal`'s
+    /// window when this answers.
     fn wizard_with_the_extension_page(rig: &AskRig, terminal: &mut gpui::VisualTestContext) {
         terminal.update(|_, cx| {
             crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
         });
         terminal.run_until_parked();
-        for _ in 0..2 {
+        for _ in 0..3 {
             click_selector(terminal, "onboarding-forward");
         }
         rig.next_look(terminal, LookPurpose::Boot)

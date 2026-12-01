@@ -14,6 +14,7 @@
 //! module's second half.
 
 use crate::core::settings::PlannedWrite;
+use std::path::Path;
 
 /// A question page of the wizard (R2, R12): one setup question, asked
 /// once. A closed enum whose declaration order is the wizard's order;
@@ -33,11 +34,23 @@ pub enum Page {
     /// mode itself is `input_mode`; the page owns only the question.
     /// Never offered while the mode is already on (R5).
     Suggestions,
+    /// The plugins page (onboarding-plugins R1, R3, R4, 2026-12-01): a
+    /// heads-up that `DropTerm` takes plugins, naming the folder they go
+    /// in and the full access a plugin runs with. It asks nothing and
+    /// has no completing press; the footer's forward button is its only
+    /// answer. Nothing satisfies it early, so it is owed until the flag
+    /// settles it.
+    Plugins,
 }
 
 /// The wizard's pages in their walk order (R12) — the cold boot walks
 /// them front to back, and the declaration order is that order.
-pub const PAGES: &[Page] = &[Page::SummonKey, Page::GnomeExtension, Page::Suggestions];
+pub const PAGES: &[Page] = &[
+    Page::SummonKey,
+    Page::GnomeExtension,
+    Page::Suggestions,
+    Page::Plugins,
+];
 
 /// The step indicator's label for the wizard's tail (PW4): the final
 /// page asks nothing, and "Done" says so.
@@ -66,7 +79,7 @@ pub enum Origin {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the facts are the world's six independent answers, gathered shell-side; a state machine would misstate them"
+    reason = "the facts are the world's seven independent answers, gathered shell-side; a state machine would misstate them"
 )]
 pub struct Facts {
     /// Whether a COSMIC custom shortcut summoning this binary is on
@@ -91,6 +104,11 @@ pub struct Facts {
     /// Whether the suggestions page was answered on an earlier run:
     /// the `onboarding_autocomplete_settled` flag (R6).
     pub suggestions_settled: bool,
+    /// Whether the plugins page was answered on an earlier run: the
+    /// `onboarding_plugins_settled` flag (onboarding-plugins R2, R5,
+    /// 2026-12-01). The page's one fact, since nothing but the flag
+    /// decides it (R4).
+    pub plugins_settled: bool,
 }
 
 /// The page a cold boot opens the wizard on: the first page that is
@@ -129,8 +147,9 @@ impl Page {
     pub fn askable(self, facts: &Facts) -> bool {
         match self {
             // R7 here; R8 (onboarding-autocomplete) for the walk's
-            // third page.
-            Self::SummonKey | Self::Suggestions => true,
+            // third page; onboarding-plugins R4 (2026-12-01) for the
+            // fourth, which nothing hides but its flag.
+            Self::SummonKey | Self::Suggestions | Self::Plugins => true,
             // R2: only what the Shell said in this process.
             Self::GnomeExtension => facts.extension_askable,
         }
@@ -145,8 +164,11 @@ impl Page {
         match self {
             Self::SummonKey => facts.summon_bound,
             // Never by itself: an extension already on is settled by
-            // the boot's Retire arm (onboarding-extension R5).
-            Self::GnomeExtension => false,
+            // the boot's Retire arm (onboarding-extension R5), and the
+            // plugins page is a heads-up that turns nothing on
+            // (onboarding-plugins R4, 2026-12-01), so nothing holds it
+            // early either — it is owed until the flag settles it.
+            Self::GnomeExtension | Self::Plugins => false,
             Self::Suggestions => facts.suggestions_on,
         }
     }
@@ -158,6 +180,7 @@ impl Page {
             Self::SummonKey => facts.summon_settled,
             Self::GnomeExtension => facts.extension_settled,
             Self::Suggestions => facts.suggestions_settled,
+            Self::Plugins => facts.plugins_settled,
         }
     }
 
@@ -175,6 +198,10 @@ impl Page {
             Self::SummonKey => PlannedWrite::OnboardingDismissed(true),
             Self::GnomeExtension => PlannedWrite::GnomeExtensionAsked(true),
             Self::Suggestions => PlannedWrite::OnboardingAutocompleteSettled(true),
+            // The plugins page has no completing press
+            // (onboarding-plugins R3, R5, 2026-12-01): the footer's
+            // forward button is its only answer, and it writes this.
+            Self::Plugins => PlannedWrite::OnboardingPluginsSettled(true),
         }
     }
 
@@ -184,6 +211,8 @@ impl Page {
             Self::SummonKey => "Summon key",
             Self::GnomeExtension => "GNOME extension",
             Self::Suggestions => "Suggestions",
+            // onboarding-plugins assumption 8 (2026-12-01).
+            Self::Plugins => "Plugins",
         }
     }
 }
@@ -485,46 +514,72 @@ impl Session {
     pub fn outcome_lines(&self) -> Vec<String> {
         self.slots
             .iter()
-            .map(|slot| match &slot.state {
-                PageState::Answered(Answer::SummonConfirmed(chord)) => {
-                    format!("{}: {chord}", slot.page.label())
+            .map(|slot| {
+                // The plugins page turns nothing on or off
+                // (onboarding-plugins R9, 2026-12-01), so its line is
+                // the same in every state, open and settled alike.
+                if slot.page == Page::Plugins {
+                    return format!("{}: nothing to set up", slot.page.label());
                 }
-                PageState::Answered(Answer::SummonSetByHand) => {
-                    format!("{}: set by hand", slot.page.label())
-                }
-                PageState::Answered(Answer::ExtensionTurnOn) => {
-                    format!("{}: turn-on requested", slot.page.label())
-                }
-                // The suggestions page's line reads the mode, not the
-                // answer verb (onboarding-autocomplete PA3): the press
-                // turned it on this session.
-                PageState::Answered(Answer::SuggestionsOn) => {
-                    format!("{}: on", slot.page.label())
-                }
-                // An open page cannot stand at the final page — a page
-                // is passed only by an answer — so this arm answers
-                // the skipped line; it is unreachable. The suggestions
-                // page's line reads off (PA3): the mode stayed off.
-                PageState::Answered(Answer::Skipped) | PageState::Open => {
-                    let word = if slot.page == Page::Suggestions {
-                        "off"
-                    } else {
-                        "skipped"
-                    };
-                    format!("{}: {word}", slot.page.label())
-                }
-                PageState::SettledEarlier => {
-                    // PA3: the suggestions line follows the mode at
-                    // open; every other page reads "left as it was".
-                    let word = match slot.page {
-                        Page::Suggestions if self.suggestions_on => "on",
-                        Page::Suggestions => "off",
-                        _ => "left as it was",
-                    };
-                    format!("{}: {word}", slot.page.label())
+                match &slot.state {
+                    PageState::Answered(Answer::SummonConfirmed(chord)) => {
+                        format!("{}: {chord}", slot.page.label())
+                    }
+                    PageState::Answered(Answer::SummonSetByHand) => {
+                        format!("{}: set by hand", slot.page.label())
+                    }
+                    PageState::Answered(Answer::ExtensionTurnOn) => {
+                        format!("{}: turn-on requested", slot.page.label())
+                    }
+                    // The suggestions page's line reads the mode, not the
+                    // answer verb (onboarding-autocomplete PA3): the press
+                    // turned it on this session.
+                    PageState::Answered(Answer::SuggestionsOn) => {
+                        format!("{}: on", slot.page.label())
+                    }
+                    // An open page cannot stand at the final page — a page
+                    // is passed only by an answer — so this arm answers
+                    // the skipped line; it is unreachable. The suggestions
+                    // page's line reads off (PA3): the mode stayed off.
+                    PageState::Answered(Answer::Skipped) | PageState::Open => {
+                        let word = if slot.page == Page::Suggestions {
+                            "off"
+                        } else {
+                            "skipped"
+                        };
+                        format!("{}: {word}", slot.page.label())
+                    }
+                    PageState::SettledEarlier => {
+                        // PA3: the suggestions line follows the mode at
+                        // open; every other page reads "left as it was".
+                        let word = match slot.page {
+                            Page::Suggestions if self.suggestions_on => "on",
+                            Page::Suggestions => "off",
+                            _ => "left as it was",
+                        };
+                        format!("{}: {word}", slot.page.label())
+                    }
                 }
             })
             .collect()
+    }
+}
+
+/// The plugins folder as the plugins page prints it (onboarding-plugins
+/// R7, assumption 1, 2026-12-01): the home folder shortened to `~`, the
+/// way a prompt prints it. Component-exact — a sibling folder such as
+/// `/home/alice2` is not under `/home/alice` — and a path outside
+/// `home`, or no `home` at all, prints whole. Pure: the shell reads the
+/// folder and the home, this only shortens.
+pub fn shorten_home(path: &Path, home: Option<&Path>) -> String {
+    let Some(home) = home else {
+        return path.display().to_string();
+    };
+    match path.strip_prefix(home) {
+        // `~` for the home folder itself; `~/<the rest>` under it.
+        Ok(relative) if relative.components().next().is_none() => "~".to_string(),
+        Ok(relative) => format!("~/{}", relative.display()),
+        Err(_) => path.display().to_string(),
     }
 }
 
@@ -535,10 +590,16 @@ mod tests {
     #[test]
     fn the_pages_stand_in_the_wizards_order() {
         // R3 (onboarding-autocomplete): the walk's third question page
-        // follows the extension page's.
+        // follows the extension page's; onboarding-plugins R1
+        // (2026-12-01): the plugins page is the last.
         assert_eq!(
             PAGES,
-            &[Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
+            &[
+                Page::SummonKey,
+                Page::GnomeExtension,
+                Page::Suggestions,
+                Page::Plugins
+            ]
         );
     }
 
@@ -586,8 +647,8 @@ mod tests {
         // R8: "Run setup again" shows the page whatever the facts —
         // seen once or already on means it may be visited on purpose.
         // The extension page stays absent until the Shell spoke (R2
-        // there): only the summon and suggestions pages are always
-        // askable.
+        // there): only the summon, suggestions, and plugins pages are
+        // always askable.
         for on in [false, true] {
             for settled in [false, true] {
                 let facts = Facts {
@@ -597,7 +658,7 @@ mod tests {
                 };
                 assert_eq!(
                     pages(Origin::Replay, &facts),
-                    vec![Page::SummonKey, Page::Suggestions],
+                    vec![Page::SummonKey, Page::Suggestions, Page::Plugins],
                     "on={on} settled={settled}"
                 );
             }
@@ -615,7 +676,11 @@ mod tests {
         turned_on.complete(Answer::SuggestionsOn);
         assert_eq!(
             turned_on.outcome_lines(),
-            vec!["Summon key: skipped", "Suggestions: on"]
+            vec![
+                "Summon key: skipped",
+                "Suggestions: on",
+                "Plugins: nothing to set up"
+            ]
         );
 
         let mut skipped = Session::new(Origin::FirstRun, &Facts::default());
@@ -623,7 +688,11 @@ mod tests {
         skipped.forward();
         assert_eq!(
             skipped.outcome_lines(),
-            vec!["Summon key: skipped", "Suggestions: off"]
+            vec![
+                "Summon key: skipped",
+                "Suggestions: off",
+                "Plugins: nothing to set up"
+            ]
         );
 
         let on = Facts {
@@ -636,7 +705,11 @@ mod tests {
         earlier_on.forward();
         assert_eq!(
             earlier_on.outcome_lines(),
-            vec!["Summon key: skipped", "Suggestions: on"]
+            vec![
+                "Summon key: skipped",
+                "Suggestions: on",
+                "Plugins: nothing to set up"
+            ]
         );
 
         let off = Facts {
@@ -648,15 +721,203 @@ mod tests {
         earlier_off.forward();
         assert_eq!(
             earlier_off.outcome_lines(),
-            vec!["Summon key: skipped", "Suggestions: off"]
+            vec![
+                "Summon key: skipped",
+                "Suggestions: off",
+                "Plugins: nothing to set up"
+            ]
+        );
+    }
+
+    /// The other six facts from one cell of their product, for the
+    /// pins that walk every cell: bit 0 is `summon_bound` and bit 5 is
+    /// `suggestions_settled`; the plugins flag is the caller's.
+    fn six_facts(cell: u8) -> Facts {
+        Facts {
+            summon_bound: cell & 0b0000_0001 != 0,
+            summon_settled: cell & 0b0000_0010 != 0,
+            extension_askable: cell & 0b0000_0100 != 0,
+            extension_settled: cell & 0b0000_1000 != 0,
+            suggestions_on: cell & 0b0001_0000 != 0,
+            suggestions_settled: cell & 0b0010_0000 != 0,
+            plugins_settled: false,
+        }
+    }
+
+    #[test]
+    fn the_plugins_pages_settled_write_is_the_new_flag() {
+        // onboarding-plugins R5 (2026-12-01): the page settles through
+        // its own flag, as its three siblings do.
+        assert_eq!(
+            Page::Plugins.settled_write(),
+            PlannedWrite::OnboardingPluginsSettled(true)
+        );
+    }
+
+    #[test]
+    fn the_plugins_page_is_owed_exactly_when_not_settled() {
+        // onboarding-plugins R4 (2026-12-01): nothing satisfies the page
+        // early and it is always askable, so the flag alone decides.
+        // Owed in every cell where the flag is false, whatever the
+        // other six facts say; never satisfied in any.
+        for cell in 0..64 {
+            for settled in [false, true] {
+                let facts = Facts {
+                    plugins_settled: settled,
+                    ..six_facts(cell)
+                };
+                assert!(Page::Plugins.askable(&facts), "askable: {facts:?}");
+                assert!(
+                    !Page::Plugins.satisfied(&facts),
+                    "never satisfied: {facts:?}"
+                );
+                assert_eq!(Page::Plugins.settled(&facts), settled, "{facts:?}");
+                assert_eq!(Page::Plugins.owed(&facts), !settled, "{facts:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn first_run_and_replay_show_the_plugins_page_and_summon_only_never_does() {
+        // onboarding-plugins R1, R2, R4 (2026-12-01; the spec's origin
+        // table): first run keeps the page while the flag is false, in
+        // every cell of the other facts, and drops it once the flag is
+        // set; replay shows it whatever the facts; the summon-only
+        // origin never does. Where it shows, it is the walk's last
+        // question page, after the suggestions page.
+        for cell in 0..64 {
+            let open = six_facts(cell);
+            let settled = Facts {
+                plugins_settled: true,
+                ..open
+            };
+            assert_eq!(
+                pages(Origin::FirstRun, &open).last(),
+                Some(&Page::Plugins),
+                "first run ends on the plugins page while the flag is false: cell {cell}"
+            );
+            assert!(
+                !pages(Origin::FirstRun, &settled).contains(&Page::Plugins),
+                "first run drops the page once the flag is set: cell {cell}"
+            );
+            assert_eq!(
+                pages(Origin::Replay, &open).last(),
+                Some(&Page::Plugins),
+                "replay ends on the plugins page, flag false: cell {cell}"
+            );
+            assert_eq!(
+                pages(Origin::Replay, &settled).last(),
+                Some(&Page::Plugins),
+                "replay ends on the plugins page, flag true: cell {cell}"
+            );
+            assert!(
+                !pages(Origin::SummonKey, &open).contains(&Page::Plugins),
+                "the summon-only origin never shows it: cell {cell}"
+            );
+        }
+        // The late-answer rule: `join` never inserts a page the session
+        // already holds, and never into the summon-only origin.
+        let mut first_run = Session::new(Origin::FirstRun, &Facts::default());
+        assert!(
+            !first_run.join(Page::Plugins, &Facts::default()),
+            "the first-run walk already holds the page"
+        );
+        let settled = Facts {
+            plugins_settled: true,
+            ..Facts::default()
+        };
+        let mut replay = Session::new(Origin::Replay, &settled);
+        assert!(
+            !replay.join(Page::Plugins, &settled),
+            "the replay walk holds the page settled or not"
+        );
+        let mut only = Session::new(Origin::SummonKey, &Facts::default());
+        assert!(
+            !only.join(Page::Plugins, &Facts::default()),
+            "the summon-only origin never takes a page"
+        );
+    }
+
+    #[test]
+    fn the_final_page_names_the_plugins_outcome() {
+        // onboarding-plugins R9 (2026-12-01): the page turns nothing on
+        // or off, so its line reads the same in every state — open
+        // under the cursor, skipped this session, or settled on an
+        // earlier run.
+        let mut session = Session::new(Origin::FirstRun, &Facts::default());
+        session.forward();
+        session.forward();
+        assert_eq!(session.current(), Some(Page::Plugins));
+        let line = "Plugins: nothing to set up";
+        assert_eq!(
+            session.outcome_lines().last().map(String::as_str),
+            Some(line),
+            "open under the cursor"
+        );
+        assert_eq!(
+            session.forward(),
+            Some(PlannedWrite::OnboardingPluginsSettled(true)),
+            "the footer's forward press is the page's one answer"
+        );
+        assert!(session.at_tail(), "the press advances to the final page");
+        assert_eq!(
+            session.outcome_lines(),
+            vec!["Summon key: skipped", "Suggestions: off", line],
+            "skipped this session"
+        );
+
+        let settled = Facts {
+            plugins_settled: true,
+            ..Facts::default()
+        };
+        let replay = Session::new(Origin::Replay, &settled);
+        assert_eq!(
+            replay.state_of(Page::Plugins),
+            Some(&PageState::SettledEarlier)
+        );
+        assert_eq!(
+            replay.outcome_lines().last().map(String::as_str),
+            Some(line),
+            "settled on an earlier run"
+        );
+    }
+
+    #[test]
+    fn shorten_home_replaces_the_home_prefix_and_keeps_other_paths_whole() {
+        // onboarding-plugins R7, assumption 1 (2026-12-01): the printed
+        // folder shortens the home folder to `~`, by whole path
+        // components, so a sibling folder keeps its name; a path
+        // outside home, or no home at all, prints whole.
+        let home = Path::new("/home/alice");
+        assert_eq!(
+            shorten_home(
+                Path::new("/home/alice/.local/share/dropterm/plugins"),
+                Some(home)
+            ),
+            "~/.local/share/dropterm/plugins"
+        );
+        assert_eq!(shorten_home(home, Some(home)), "~");
+        assert_eq!(
+            shorten_home(Path::new("/home/alice2/plugins"), Some(home)),
+            "/home/alice2/plugins",
+            "a sibling prefix is not the home folder"
+        );
+        assert_eq!(
+            shorten_home(Path::new("/tmp/plugins"), Some(home)),
+            "/tmp/plugins"
+        );
+        assert_eq!(
+            shorten_home(Path::new("/home/alice/plugins"), None),
+            "/home/alice/plugins",
+            "no home: whole"
         );
     }
 
     #[test]
     fn a_late_page_inserts_nothing_once_a_later_page_is_current() {
         // PA5, closing the extension chunk's deferred arm: in replay
-        // over a Shell-silent boot the walk is summon then
-        // suggestions; Next stands the cursor on the suggestions page,
+        // over a Shell-silent boot the walk is summon, suggestions,
+        // then plugins; Next stands the cursor on the suggestions page,
         // and the extension offer that lands there inserts nothing —
         // the page waits for a later cold start (extension R6's
         // passed rule, now with a later page to be passed by).
@@ -671,7 +932,7 @@ mod tests {
         assert_eq!(session.current(), Some(Page::Suggestions), "unchanged");
         assert_eq!(
             session.pages().collect::<Vec<_>>(),
-            vec![Page::SummonKey, Page::Suggestions],
+            vec![Page::SummonKey, Page::Suggestions, Page::Plugins],
             "unchanged"
         );
     }
@@ -724,9 +985,14 @@ mod tests {
                 ..Facts::default()
             };
             let expected = if askable {
-                vec![Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
+                vec![
+                    Page::SummonKey,
+                    Page::GnomeExtension,
+                    Page::Suggestions,
+                    Page::Plugins,
+                ]
             } else {
-                vec![Page::SummonKey, Page::Suggestions]
+                vec![Page::SummonKey, Page::Suggestions, Page::Plugins]
             };
             assert_eq!(pages(Origin::Replay, &facts), expected, "askable={askable}");
         }
@@ -736,7 +1002,8 @@ mod tests {
     fn a_first_run_session_lands_on_the_extension_page_when_only_it_is_owed() {
         // The summon page settled on an earlier run, the Shell now
         // says askable: the landing is the extension page, and the
-        // first run walks it and the suggestions page after it.
+        // first run walks it, the suggestions page, and the plugins
+        // page after it.
         let facts = Facts {
             summon_settled: true,
             extension_askable: true,
@@ -745,7 +1012,7 @@ mod tests {
         assert_eq!(landing(&facts), Some(Page::GnomeExtension));
         assert_eq!(
             pages(Origin::FirstRun, &facts),
-            vec![Page::GnomeExtension, Page::Suggestions]
+            vec![Page::GnomeExtension, Page::Suggestions, Page::Plugins]
         );
     }
 
@@ -767,7 +1034,12 @@ mod tests {
         );
         assert_eq!(
             session.pages().collect::<Vec<_>>(),
-            vec![Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
+            vec![
+                Page::SummonKey,
+                Page::GnomeExtension,
+                Page::Suggestions,
+                Page::Plugins
+            ]
         );
         assert_eq!(
             session.state_of(Page::GnomeExtension),
@@ -785,7 +1057,7 @@ mod tests {
         let mut replay = Session::new(Origin::Replay, &settled);
         assert_eq!(
             replay.pages().collect::<Vec<_>>(),
-            vec![Page::SummonKey, Page::Suggestions]
+            vec![Page::SummonKey, Page::Suggestions, Page::Plugins]
         );
         assert!(replay.join(Page::GnomeExtension, &settled));
         assert_eq!(
@@ -800,6 +1072,7 @@ mod tests {
         // answer that lands there joins the page before it and shows
         // it (R6).
         let mut session = Session::new(Origin::FirstRun, &Facts::default());
+        session.forward();
         session.forward();
         session.forward();
         assert!(session.at_tail(), "the wizard stands on the final page");
@@ -834,7 +1107,12 @@ mod tests {
         );
         assert_eq!(
             session.pages().collect::<Vec<_>>(),
-            vec![Page::SummonKey, Page::GnomeExtension, Page::Suggestions]
+            vec![
+                Page::SummonKey,
+                Page::GnomeExtension,
+                Page::Suggestions,
+                Page::Plugins
+            ]
         );
     }
 
@@ -854,7 +1132,8 @@ mod tests {
             vec![
                 "Summon key: skipped",
                 "GNOME extension: turn-on requested",
-                "Suggestions: off"
+                "Suggestions: off",
+                "Plugins: nothing to set up"
             ]
         );
 
@@ -868,7 +1147,8 @@ mod tests {
             vec![
                 "Summon key: skipped",
                 "GNOME extension: skipped",
-                "Suggestions: off"
+                "Suggestions: off",
+                "Plugins: nothing to set up"
             ]
         );
 
@@ -886,7 +1166,8 @@ mod tests {
             vec![
                 "Summon key: skipped",
                 "GNOME extension: left as it was",
-                "Suggestions: off"
+                "Suggestions: off",
+                "Plugins: nothing to set up"
             ]
         );
     }
@@ -916,6 +1197,7 @@ mod tests {
             summon_bound: true,
             summon_settled: true,
             suggestions_settled: true,
+            plugins_settled: true,
             ..Facts::default()
         };
         assert_eq!(landing(&all_hold), None, "every page holds: nothing opens");
@@ -926,12 +1208,17 @@ mod tests {
         // The one summon-owed cell shows the landing page first; the
         // suggestions page follows it in every cell — its question is
         // owed until it is answered or already on, and only a settled
-        // flag (or an on mode) takes it out of the walk.
+        // flag (or an on mode) takes it out of the walk — and the
+        // plugins page follows that in every cell, owed until its flag.
         let cells = [
-            (false, false, vec![Page::SummonKey, Page::Suggestions]),
-            (false, true, vec![Page::Suggestions]),
-            (true, false, vec![Page::Suggestions]),
-            (true, true, vec![Page::Suggestions]),
+            (
+                false,
+                false,
+                vec![Page::SummonKey, Page::Suggestions, Page::Plugins],
+            ),
+            (false, true, vec![Page::Suggestions, Page::Plugins]),
+            (true, false, vec![Page::Suggestions, Page::Plugins]),
+            (true, true, vec![Page::Suggestions, Page::Plugins]),
         ];
         for (bound, settled, shown) in cells {
             let facts = Facts {
@@ -948,6 +1235,7 @@ mod tests {
         let settled_page = Facts {
             summon_settled: true,
             suggestions_settled: true,
+            plugins_settled: true,
             ..Facts::default()
         };
         assert_eq!(
@@ -969,7 +1257,7 @@ mod tests {
             };
             assert_eq!(
                 pages(Origin::Replay, &facts),
-                vec![Page::SummonKey, Page::Suggestions],
+                vec![Page::SummonKey, Page::Suggestions, Page::Plugins],
                 "bound={bound} settled={settled}"
             );
         }
@@ -1017,6 +1305,7 @@ mod tests {
             "the cursor advanced to the walk's next page"
         );
         session.forward();
+        session.forward();
         assert!(session.at_tail());
     }
 
@@ -1039,6 +1328,7 @@ mod tests {
         );
         assert_eq!(replay.current(), Some(Page::Suggestions));
         replay.forward();
+        replay.forward();
         assert!(replay.at_tail());
 
         // Answered in this session: the confirmation stays on the
@@ -1057,6 +1347,7 @@ mod tests {
         );
         assert!(!session.at_tail(), "the walk continues on its next page");
         session.forward();
+        session.forward();
         assert!(session.at_tail());
     }
 
@@ -1069,6 +1360,12 @@ mod tests {
             fresh.forward_label(),
             Some("Skip"),
             "the walk's next open page reads Skip on first run too"
+        );
+        fresh.forward();
+        assert_eq!(
+            fresh.forward_label(),
+            Some("Skip"),
+            "and the walk's last open page, the plugins page, reads Skip too"
         );
         fresh.forward();
         assert_eq!(fresh.forward_label(), None, "no forward button at the tail");
@@ -1118,6 +1415,7 @@ mod tests {
             "the press advanced to the walk's next page"
         );
         session.forward();
+        session.forward();
         assert!(session.at_tail());
     }
 
@@ -1140,11 +1438,13 @@ mod tests {
         let mut session = Session::new(Origin::FirstRun, &Facts::default());
         session.forward();
         session.forward();
+        session.forward();
         assert!(session.at_tail());
         assert!(
             session.back(),
             "back moves from the final page to the last question page"
         );
+        assert!(session.back(), "back moves on through the walk");
         assert!(session.back(), "back moves on through the walk");
         assert_eq!(session.current(), Some(Page::SummonKey));
         assert_eq!(
@@ -1175,7 +1475,8 @@ mod tests {
             confirmed.outcome_lines(),
             vec![
                 "Summon key: F12".to_string(),
-                "Suggestions: off".to_string()
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string()
             ],
             "the chord the page confirmed"
         );
@@ -1186,7 +1487,8 @@ mod tests {
             by_hand.outcome_lines(),
             vec![
                 "Summon key: set by hand".to_string(),
-                "Suggestions: off".to_string()
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string()
             ]
         );
 
@@ -1196,7 +1498,8 @@ mod tests {
             skipped.outcome_lines(),
             vec![
                 "Summon key: skipped".to_string(),
-                "Suggestions: off".to_string()
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string()
             ]
         );
 
@@ -1209,7 +1512,8 @@ mod tests {
             replay.outcome_lines(),
             vec![
                 "Summon key: left as it was".to_string(),
-                "Suggestions: off".to_string()
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string()
             ],
             "a page settled on an earlier run and not answered again (PW3)"
         );
@@ -1220,7 +1524,7 @@ mod tests {
         let mut session = Session::new(Origin::FirstRun, &Facts::default());
         assert_eq!(
             session.indicator(),
-            vec!["Summon key", "Suggestions", "Done"]
+            vec!["Summon key", "Suggestions", "Plugins", "Done"]
         );
         assert_eq!(session.indicator_index(), 0, "the summon page selected");
         session.forward();
@@ -1233,6 +1537,12 @@ mod tests {
         assert_eq!(
             session.indicator_index(),
             2,
+            "the plugins page selected after the second Skip"
+        );
+        session.forward();
+        assert_eq!(
+            session.indicator_index(),
+            3,
             "the final page selected after the walk"
         );
     }
