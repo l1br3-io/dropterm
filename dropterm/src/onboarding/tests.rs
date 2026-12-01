@@ -55,11 +55,44 @@ fn snapshot(environment: gs::Environment) -> SummonSnapshot {
     }
 }
 
+/// Opens the wizard over any input, logging the requests it reports
+/// and hosting it in a window of the given height: the one place the
+/// log and the host are built, so every opener below shares them.
+fn opened_input(
+    cx: &mut gpui::TestAppContext,
+    input: WizardInput,
+    height: f32,
+) -> (
+    Entity<WizardView>,
+    Arc<Mutex<Vec<Request>>>,
+    gpui::VisualTestContext,
+) {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let logged = Arc::clone(&log);
+    let view = cx.update(|cx| {
+        open_with(cx, input, move |request, _cx| {
+            logged.lock().expect("requests lock").push(request);
+        })
+    });
+    let wizard = wizard_window(view.clone(), height, cx);
+    (view, log, wizard)
+}
+
+/// The guide's opener for every page but the plugins page's own pins:
+/// it panics if pressed, since only [`opened_with_plugins`] hands the
+/// page a real recorder, and no test may open a browser
+/// (onboarding-plugins POPL7).
+fn unpressed_guide() -> Rc<dyn Fn(&str)> {
+    Rc::new(|_: &str| panic!("only the plugins page's pins press the guide"))
+}
+
 /// Opens the wizard over a log of the requests it reports, hosted in a
 /// window of the given height, with a `reread` the caller chooses. The
 /// store is absent: on COSMIC the seat still renders (`setup_options`
 /// turns it on for `Loaded` and `Absent` alike); off COSMIC nothing
-/// but the walk offers itself.
+/// but the walk offers itself. The plugins page's two injections are
+/// placeholders a walk through that page never presses; the page's own
+/// pins open through [`opened_with_plugins`].
 fn opened_sized(
     cx: &mut gpui::TestAppContext,
     origin: Origin,
@@ -72,29 +105,54 @@ fn opened_sized(
     Arc<Mutex<Vec<Request>>>,
     gpui::VisualTestContext,
 ) {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let logged = Arc::clone(&log);
-    let view = cx.update(|cx| {
-        open_with(
-            cx,
-            WizardInput {
-                origin,
-                facts,
-                snapshot: snapshot(environment),
-                store: gs::ReadCustom::Absent,
-                reread,
-                // The tests never read the family back; the
-                // terminal's default stands in for the shell's
-                // rendered one.
-                font: "Noto Sans Mono".to_string(),
-            },
-            move |request, _cx| {
-                logged.lock().expect("requests lock").push(request);
-            },
-        )
-    });
-    let wizard = wizard_window(view.clone(), height, cx);
-    (view, log, wizard)
+    opened_input(
+        cx,
+        WizardInput {
+            origin,
+            facts,
+            snapshot: snapshot(environment),
+            store: gs::ReadCustom::Absent,
+            reread,
+            // The tests never read the family back; the
+            // terminal's default stands in for the shell's
+            // rendered one.
+            font: "Noto Sans Mono".to_string(),
+            plugins_dir: "~/.local/share/dropterm/plugins".to_string(),
+            open_guide: unpressed_guide(),
+        },
+        height,
+    )
+}
+
+/// [`opened`] for the plugins page (onboarding-plugins R7, R8): the
+/// folder the page prints and the guide's opener, both the caller's,
+/// so a press is observed without a browser. Off COSMIC, over the
+/// no-find re-read.
+fn opened_with_plugins(
+    cx: &mut gpui::TestAppContext,
+    origin: Origin,
+    facts: Facts,
+    plugins_dir: &str,
+    open_guide: Rc<dyn Fn(&str)>,
+) -> (
+    Entity<WizardView>,
+    Arc<Mutex<Vec<Request>>>,
+    gpui::VisualTestContext,
+) {
+    opened_input(
+        cx,
+        WizardInput {
+            origin,
+            facts,
+            snapshot: snapshot(gs::Environment::Other),
+            store: gs::ReadCustom::Absent,
+            reread: Rc::new(SummonSnapshot::default),
+            font: "Noto Sans Mono".to_string(),
+            plugins_dir: plugins_dir.to_string(),
+            open_guide,
+        },
+        560.,
+    )
 }
 
 /// [`opened_sized`] over the no-find re-read, in a window the old
@@ -502,6 +560,7 @@ fn lowest_control(wizard: &mut gpui::VisualTestContext) -> Option<gpui::Bounds<g
         "onboarding-suggestions-turn-on",
         "onboarding-suggestions-on",
         "onboarding-confirmed",
+        "onboarding-plugins-guide",
     ]
     .into_iter()
     .filter_map(|selector| wizard.debug_bounds(selector))
@@ -1166,5 +1225,295 @@ fn ive_set_the_key_in_the_summon_only_origin_writes_once_then_reports_close(
             Request::Close,
         ],
         "the press settles the page, then reports Close"
+    );
+}
+
+/// The facts that make the plugins page a first run's only owed page:
+/// the summon and suggestions pages settled on earlier runs, the
+/// extension not askable, the plugins flag false.
+fn plugins_page_alone() -> Facts {
+    Facts {
+        summon_settled: true,
+        suggestions_settled: true,
+        ..Facts::default()
+    }
+}
+
+#[gpui::test]
+fn the_plugins_page_renders_its_copy_the_folder_and_the_guide_button_with_no_completing_button(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R3, R7, R8 (2026-12-01; POPL8): the page is a
+    // heads-up. It prints the folder it was handed in the terminal's
+    // family, says a plugin runs with full access, and offers the
+    // guide — and no completing button: the footer's forward button is
+    // its only answer. Every row sits in the body.
+    cx.update(gpui_component::init);
+    let (view, _log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/.local/share/dropterm/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).plugins_dir(),
+            "~/.local/share/dropterm/plugins",
+            "the page holds the folder it was handed"
+        );
+    });
+    let body = wizard
+        .debug_bounds("onboarding-body")
+        .expect("the body lays");
+    for row in [
+        "onboarding-plugins-title",
+        "onboarding-plugins-body",
+        "onboarding-plugins-dir",
+        "onboarding-plugins-trust",
+        "onboarding-plugins-guide",
+    ] {
+        let bounds = wizard
+            .debug_bounds(row)
+            .unwrap_or_else(|| panic!("{row} renders"));
+        assert!(
+            body.contains(&bounds.center()),
+            "{row} sits in the body: {bounds:?} in {body:?}"
+        );
+    }
+    for completing in [
+        "onboarding-set-key",
+        "onboarding-extension-turn-on",
+        "onboarding-suggestions-turn-on",
+        "onboarding-use-f12",
+    ] {
+        assert!(
+            wizard.debug_bounds(completing).is_none(),
+            "no completing button on the plugins page: {completing}"
+        );
+    }
+    // The copy (POPL6): the test platform reads bounds, not text, so
+    // the source is where the words are pinned.
+    let source = include_str!("../onboarding.rs");
+    let page = source
+        .split("fn render_plugins(")
+        .nth(1)
+        .expect("the page's builder")
+        .split("\n    fn ")
+        .next()
+        .expect("the builder's own body");
+    for words in [
+        "Plugins: small scripts that extend DropTerm",
+        "A plugin is a small script, written in Lua",
+        "chip in the chips band",
+        "A plugin runs with the same access as you",
+        "Read the plugin guide",
+    ] {
+        assert!(page.contains(words), "the page says {words:?}:\n{page}");
+    }
+}
+
+#[gpui::test]
+fn skip_on_the_plugins_page_writes_the_flag_and_shows_the_final_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R9 (2026-12-01): the footer's Skip is the
+    // page's only answer. It writes the flag and advances to "You're
+    // set", which lists the page.
+    cx.update(gpui_component::init);
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_none(),
+        "the walk stands on the plugins page"
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingPluginsSettled(true))],
+        "Skip writes the flag, and nothing else"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some()
+            && wizard.debug_bounds("onboarding-outcome-0").is_some(),
+        "the final page follows, with its outcome line"
+    );
+}
+
+#[gpui::test]
+fn the_guide_button_calls_the_opener_once_writes_nothing_and_stays_on_the_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R8 (2026-12-01; POPL7): the guide button opens
+    // the online guide through the injected opener — once, with the
+    // guide's URL — and writes nothing, answers nothing, and leaves
+    // the page standing. The opener is a recorder: no test opens a
+    // browser.
+    cx.update(gpui_component::init);
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&opened);
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/plugins",
+        Rc::new(move |url: &str| {
+            recorder.lock().expect("opener lock").push(url.to_string());
+        }),
+    );
+    click(&mut wizard, "onboarding-plugins-guide");
+    cx.run_until_parked();
+    assert_eq!(
+        *opened.lock().expect("opener lock"),
+        vec!["https://l1br3-io.github.io/dropterm/plugins/"],
+        "the opener ran once, with the guide's URL"
+    );
+    assert!(
+        requests(&log).is_empty(),
+        "the press writes nothing and reports nothing"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-dir").is_some()
+            && wizard.debug_bounds("onboarding-forward").is_some(),
+        "the wizard stays on the plugins page"
+    );
+}
+
+#[gpui::test]
+fn leaving_from_the_plugins_page_writes_nothing(cx: &mut gpui::TestAppContext) {
+    // onboarding-plugins criterion 4 (2026-12-01): only the footer's
+    // forward button writes. The header's close and Escape on a first
+    // run, and the footer's Close in replay, each report `Close` alone
+    // — the flag stays unset and the page stays owed.
+    cx.update(gpui_component::init);
+    for door in ["onboarding-header-close", "onboarding-close"] {
+        let origin = if door == "onboarding-close" {
+            // The footer's Close stands in the Settings origins only.
+            Origin::Replay
+        } else {
+            Origin::FirstRun
+        };
+        let (_view, log, mut wizard) = opened_with_plugins(
+            cx,
+            origin,
+            plugins_page_alone(),
+            "~/plugins",
+            Rc::new(|_: &str| {}),
+        );
+        if origin == Origin::Replay {
+            // Next over the two settled pages reaches the plugins page.
+            for _ in 0..2 {
+                click(&mut wizard, "onboarding-forward");
+            }
+            cx.run_until_parked();
+        }
+        assert!(
+            wizard.debug_bounds("onboarding-plugins-dir").is_some(),
+            "{origin:?} stands on the plugins page"
+        );
+        assert!(
+            requests(&log).is_empty(),
+            "nothing was written reaching the page in {origin:?}"
+        );
+        click(&mut wizard, door);
+        cx.run_until_parked();
+        assert_eq!(requests(&log), vec![Request::Close], "{door} in {origin:?}");
+    }
+
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    wizard.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Close],
+        "Escape on a first run"
+    );
+}
+
+#[gpui::test]
+fn the_plugins_page_in_replay_offers_next_and_back_returns_without_writing(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R9 and assumption 7 (2026-12-01): replay shows
+    // the page as first run does, with Next and Back. Back returns to
+    // the suggestions page and writes nothing; Next with the page open
+    // writes the flag and reaches "You're set", and over a page settled
+    // on an earlier run it writes nothing (PW1).
+    cx.update(gpui_component::init);
+    let open = plugins_page_alone();
+    let (view, log, mut wizard) =
+        opened_with_plugins(cx, Origin::Replay, open, "~/plugins", Rc::new(|_: &str| {}));
+    for _ in 0..2 {
+        click(&mut wizard, "onboarding-forward");
+    }
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-guide").is_some()
+            && wizard.debug_bounds("onboarding-forward").is_some()
+            && wizard.debug_bounds("onboarding-back").is_some(),
+        "replay reaches the plugins page with Next and Back"
+    );
+    assert!(
+        requests(&log).is_empty(),
+        "Next over the two settled pages wrote nothing (PW1)"
+    );
+
+    click(&mut wizard, "onboarding-back");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).current_page()),
+        Some(Page::Suggestions),
+        "Back returns to the suggestions page"
+    );
+    assert!(requests(&log).is_empty(), "Back writes nothing");
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-guide").is_some(),
+        "the walk stands on the plugins page again"
+    );
+
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingPluginsSettled(true))],
+        "Next with the page open writes the flag"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "and reaches the final page"
+    );
+
+    let settled = Facts {
+        plugins_settled: true,
+        ..open
+    };
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::Replay,
+        settled,
+        "~/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    for _ in 0..3 {
+        click(&mut wizard, "onboarding-forward");
+    }
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some() && requests(&log).is_empty(),
+        "Next over a page settled earlier reaches the final page and writes nothing (PW1)"
     );
 }
