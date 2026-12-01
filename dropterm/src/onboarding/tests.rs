@@ -1049,8 +1049,9 @@ fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestA
 fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
     // The Never list's letter: no Turn on button while the mode is
     // already on — including the instant after this session's own
-    // press. Back from the final page shows the answered page saying
-    // so, with no button; Next there writes nothing (PW1).
+    // press. Back from the next page (the plugins page) shows the
+    // answered page saying so, with no button; Next there writes
+    // nothing (PW1).
     cx.update(gpui_component::init);
     let facts = Facts {
         summon_settled: true,
