@@ -3771,6 +3771,10 @@ impl Shell {
                     });
             }
             crate::terminal::input::TermAction::CommandPalette => self.toggle_palette(window, cx),
+            // Quit (the palette's row): the tray Quit's own action,
+            // queued for the tick's dispatch — the session persists,
+            // then the loop ends.
+            crate::terminal::input::TermAction::Quit => self.queue_verb(cli::Action::Quit),
             // The pane-owned verbs never reach this handoff; the
             // catch-all is unreachable by dispatch_shell_verb's gate.
             _ => {}
@@ -4599,6 +4603,19 @@ impl Shell {
         )
     }
 
+    /// The More folder's live checkmark state: the two bands read
+    /// `panels.ron`'s memory, the two rails the running config.
+    /// Read at each open, so a stale menu never shows a stale mark.
+    fn more_state(&self) -> dropterm::core::context_menu::MoreState {
+        let band_visible = |id: &str| self.bands.get(id).is_some_and(|band| !band.hidden);
+        dropterm::core::context_menu::MoreState {
+            tab_bar_visible: band_visible(dropterm::core::plugins_manifest::SHELL_BAND_ID),
+            status_bar_visible: band_visible(dropterm::core::plugins_manifest::CHIPS_BAND_ID),
+            right_panel_visible: self.config.panel_rail_enabled,
+            left_panel_visible: self.config.left_rail_enabled,
+        }
+    }
+
     /// The menu rows the user's list names that no plugin declares
     /// (context-menu-rows): one quiet line at each of the two moments
     /// that reveal one, the rescan and the config echo. Nothing missing
@@ -4624,7 +4641,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::context_menu::{PickRoute, ShellPick};
+        use crate::context_menu::{MoreItem, PickRoute, ShellPick};
         println!(
             "dropterm: context menu pick {pick:?} at +{}ms",
             self.boot.elapsed().as_millis()
@@ -4649,6 +4666,7 @@ impl Shell {
                         self.duplicate_tab(id, cx);
                     }
                 }
+                PickRoute::Shell(ShellPick::Quit) => self.queue_verb(cli::Action::Quit),
                 // The Settings row never reaches the in-update arm: the
                 // drawer's build reads the shell (the gc2 finding), so
                 // the pick closure below routes it outside the update
@@ -4665,6 +4683,22 @@ impl Shell {
                     self.switch_tab_profile(id, profile_index, cx);
                 }
             }
+            crate::context_menu::Pick::More(item) => match item {
+                // Hide rides the hide button's own funnel — never
+                // `queue_verb` (the toggle debounce can drop a hide
+                // queued right after a show); the toggles land in the
+                // same funnels their chords and palette rows use.
+                MoreItem::HideDropTerm => self.request_hide(),
+                MoreItem::ShowTabBar => {
+                    self.toggle_band(dropterm::core::plugins_manifest::SHELL_BAND_ID, cx);
+                }
+                MoreItem::ShowStatusBar => {
+                    self.toggle_band(dropterm::core::plugins_manifest::CHIPS_BAND_ID, cx);
+                }
+                MoreItem::ShowCommandPalette => self.toggle_palette(window, cx),
+                MoreItem::ShowRightSidePanel => self.toggle_panel_rail(cx),
+                MoreItem::ShowLeftSidePanel => self.toggle_left_rail_setting(cx),
+            },
             crate::context_menu::Pick::Command(pick) => {
                 // The palette pick's own rule (script-commands): a
                 // paneless session has no tab to hand the handler —
@@ -7931,12 +7965,16 @@ impl Shell {
                     .upgrade()
                     .map(|pane| pane.read(cx).menu_site(window.mouse_position()))
                     .unwrap_or_default();
-                let (entries, _) = menu_shell.read_with(cx, |shell, _| shell.menu_entries(&site));
+                let (entries, more) = menu_shell.read_with(cx, |shell, _| {
+                    let (entries, _) = shell.menu_entries(&site);
+                    (entries, shell.more_state())
+                });
                 crate::context_menu::build_menu(
                     menu,
                     &entries,
                     &site,
                     &menu_profiles,
+                    more,
                     &pick,
                     window,
                     cx,
@@ -23339,11 +23377,13 @@ end)";
             "the host rows lead: {menu:?}"
         );
         assert!(
-            matches!(
-                menu.last(),
-                Some(MenuEntry::Host(Row::Item(Item::Settings)))
-            ),
-            "Settings stays last: {menu:?}"
+            matches!(menu.last(), Some(MenuEntry::Host(Row::Item(Item::Quit)))),
+            "Quit stays last: {menu:?}"
+        );
+        let settings = menu.len() - 2;
+        assert!(
+            matches!(menu[settings], MenuEntry::Host(Row::Item(Item::Settings))),
+            "Settings stays just above Quit: {menu:?}"
         );
         let (menu, undeclared) = compose(cx, &selected_site());
         assert!(undeclared.is_empty(), "{undeclared:?}");

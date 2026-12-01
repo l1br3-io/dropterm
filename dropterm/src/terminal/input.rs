@@ -85,6 +85,11 @@ pub(crate) enum TermAction {
     /// shell-owned toggle (command-palette spec): the verb hands up
     /// like every shell verb, the shell decides open vs. dismiss.
     CommandPalette,
+    /// End the event loop — the palette's Quit row and the context
+    /// menu's Quit `DropTerm` hand up here; the shell queues the tray
+    /// Quit's verb, so the session persists first. Ships with no
+    /// default chord (the registry row is unbound).
+    Quit,
 }
 
 impl TermAction {
@@ -114,6 +119,7 @@ impl TermAction {
                 | TermAction::ToggleLeftRail
                 | TermAction::ScriptCommand(_)
                 | TermAction::CommandPalette
+                | TermAction::Quit
         )
     }
 }
@@ -169,6 +175,7 @@ pub(crate) fn action_id(action: &TermAction) -> Option<String> {
         TermAction::ToggleLeftRail => Some("toggle_left_rail".into()),
         TermAction::ScriptCommand(name) => Some(dropterm::core::keybinds::script_command_id(name)),
         TermAction::CommandPalette => Some("command_palette".into()),
+        TermAction::Quit => Some("quit".into()),
     }
 }
 
@@ -216,6 +223,7 @@ pub(crate) fn action_from_id(id: &str) -> Option<TermAction> {
         "toggle_panel_rail" => Some(TermAction::TogglePanelRail),
         "toggle_left_rail" => Some(TermAction::ToggleLeftRail),
         "command_palette" => Some(TermAction::CommandPalette),
+        "quit" => Some(TermAction::Quit),
         // The numbered seats (`activate_tab_1` … `activate_tab_8`);
         // a seat past 8 is not this table's (9 is activate_last_tab).
         _ => {
@@ -846,6 +854,7 @@ mod tests {
             TermAction::TogglePanelRail,
             TermAction::ToggleLeftRail,
             TermAction::CommandPalette,
+            TermAction::Quit,
         ] {
             let id = action_id(&action).expect("the payload-less verbs carry ids");
             assert_eq!(action_from_id(&id), Some(action));
