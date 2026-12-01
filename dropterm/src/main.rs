@@ -471,7 +471,9 @@ mod tests {
             .expect("a `windows:` job");
         let end = lines[start + 1..]
             .iter()
-            .position(|line| line.starts_with("  ") && !line.starts_with("    "))
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
             .map_or(lines.len(), |offset| start + 1 + offset);
         let job = &lines[start..end];
         for command in [
@@ -488,7 +490,7 @@ mod tests {
         let tests: Vec<&str> = job
             .iter()
             .copied()
-            .filter(|line| line.trim().starts_with("run:") && line.contains("cargo test"))
+            .filter(|line| !line.trim_start().starts_with('#') && line.contains("cargo test"))
             .collect();
         assert!(
             tests.is_empty(),
