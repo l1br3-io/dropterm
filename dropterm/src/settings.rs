@@ -1592,10 +1592,17 @@ impl SettingsWindow {
             Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
             None => None,
         };
+        // The page's air (inner-popup-padding): 24 px sides and top
+        // and 16 px bottom, groups 24 px apart. The surveyed surfaces
+        // (VS Code's row gutter, libadwaita's preference margin,
+        // COSMIC's space_m) all sit at or above 24 px; the uniform
+        // 16 px the page carried before was that survey's floor.
         let mut content = v_flex()
             .id("settings-page")
-            .gap_4()
-            .p_4()
+            .gap_6()
+            .px_6()
+            .pt_6()
+            .pb_4()
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -2105,7 +2112,11 @@ fn dropdown_row_of(key: ConfigKey, label: &SharedString) -> usize {
 /// dropdown, picker, text — sits in one right-hand column this wide,
 /// so the rows share one geometry (aligned left labels, aligned
 /// right controls) whatever the control's own intrinsic width.
-const CONTROL_COLUMN_PX: f32 = 208.;
+/// 320 px: VS Code's select width and the scheme menu's own
+/// (`SCHEME_MENU_WIDTH_PX`), the widest value the surveyed control
+/// columns allow (inner-popup-padding); the dropdown threshold in
+/// `core/popup.rs` is keyed to it.
+const CONTROL_COLUMN_PX: f32 = 320.;
 /// One row of a section card, the settings-item discipline the
 /// libcosmic drawer drew and the Kit's own `setting` module still
 /// draws: the label and its description in a wrapping left column,

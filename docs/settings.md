@@ -20,7 +20,7 @@ Every trigger opens Settings on the requested page (Appearance when none is name
 
 ## The header and the layout
 
-A header runs across the top of the popup: the title "Settings" at its left and a close button at its right end, with the page column and the content under it. The terminal never changes size for Settings. When the terminal is shorter than the content, the content scrolls and the header stays where it is. Below 640 px of width the page column is gone, and the header carries the search box and a dropdown naming the open page. The dropdown lists every page, or under a query only the pages with a match, and the content pane fills the rest.
+A header runs across the top of the popup: the title "Settings" at its left and a close button at its right end, with the page column and the content under it. The terminal never changes size for Settings. When the terminal is shorter than the content, the content scrolls and the header stays where it is. Below 752 px of width the page column is gone, and the header carries the search box and a dropdown naming the open page. The dropdown lists every page, or under a query only the pages with a match, and the content pane fills the rest.
 
 ## The sidebar
 

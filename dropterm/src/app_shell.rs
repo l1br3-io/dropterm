@@ -14759,11 +14759,11 @@ mod tests {
         (shell, settings)
     }
 
-    /// Below 640 px of width the page list is a dropdown and the
-    /// search box sits in the header (settings-popup spec, R2): the
-    /// column lays nothing.
+    /// Below the dropdown threshold the page list is a dropdown and
+    /// the search box sits in the header (settings-popup spec, R2):
+    /// the column lays nothing.
     #[gpui::test]
-    fn below_640_the_pages_are_a_dropdown_and_the_search_sits_in_the_header(
+    fn below_the_threshold_the_pages_are_a_dropdown_and_the_search_sits_in_the_header(
         cx: &mut gpui::TestAppContext,
     ) {
         let (shell, mut settings) = sized_settings_rig(
@@ -14799,12 +14799,12 @@ mod tests {
         });
     }
 
-    /// At 640 px of width and above the page column shows (R2): the
-    /// column lays at the threshold and far above it, and no dropdown
-    /// does.
+    /// At the dropdown threshold and above the page column shows
+    /// (R2): the column lays at the threshold and far above it, and
+    /// no dropdown does.
     #[gpui::test]
-    fn at_640_and_above_the_column_shows(cx: &mut gpui::TestAppContext) {
-        for width in [640., 1280.] {
+    fn at_the_threshold_and_above_the_column_shows(cx: &mut gpui::TestAppContext) {
+        for width in [752., 1280.] {
             let (shell, mut settings) = sized_settings_rig(
                 cx,
                 dropterm::core::settings::SettingsPage::Appearance,

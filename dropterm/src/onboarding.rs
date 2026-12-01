@@ -1096,8 +1096,15 @@ impl Render for WizardView {
                 v_flex()
                     .flex_1()
                     .min_h_0()
+                    // The wizard's column (inner-popup-padding): 24 px
+                    // of air, clamped to libadwaita's 600 px AdwClamp
+                    // default and centered, so on the full-width
+                    // surface the pages read as a wizard column, not
+                    // a stretched form.
+                    .max_w(px(600.))
+                    .mx_auto()
                     .gap_2()
-                    .p_4()
+                    .p_6()
                     .when(self.session.origin() != Origin::SummonKey, |column| {
                         column.child(indicator)
                     })
