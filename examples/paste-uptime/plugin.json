@@ -1,0 +1,7 @@
+{
+  "name": "Paste uptime",
+  "commands": [
+    { "id": "paste-uptime", "description": "Paste the system uptime into the pane" }
+  ],
+  "activation": []
+}
