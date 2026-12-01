@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The setup wizard (onboarding-wizard spec): one window asks each
-//! setup question once, a page at a time, under a step indicator and
-//! a footer, with a final page behind Finish. The summon key's page
-//! is its first; its two changes over the one-step flow it replaces —
-//! **I've set the key** on every desktop (R7) and the chord's
-//! confirmation inline, no landing of its own (R8). The old retire
-//! box is gone (R4): an answer settles a page for good and closing
-//! the window answers nothing (R5).
+//! The setup wizard (onboarding-wizard spec, in the frame the
+//! onboarding-popup spec gives it): a popup over the terminal asks
+//! each setup question once, a page at a time, under a header of its
+//! own, a step indicator, and a footer, with a final page behind
+//! Finish. The summon key's page is its first; its two changes over
+//! the one-step flow it replaces — **I've set the key** on every
+//! desktop (R7) and the chord's confirmation inline, no landing of
+//! its own (R8). The old retire box is gone (R4): an answer settles a
+//! page for good and leaving answers nothing (R5).
 //!
 //! The view owns a [`Session`] and reports every press to its owner
 //! ([`Request`], PW2) — it holds no shell and no flow logic; the
 //! model decides and the owner acts. The summon page's two answers —
-//! **I've set the key** and the inline chord — settle it for good,
-//! and closing the window answers nothing (R5). The kept summon-page
-//! halves are unchanged in behavior: the walk, the deep link, Check
-//! again's re-read, the not-found line, the configure-for-me seat,
-//! the capture, the inline errors.
+//! **I've set the key** and the inline chord — settle it for good.
+//! Leaving is a request too ([`Request::Close`], onboarding-popup
+//! spec, R3): the view has no window of its own, so it asks and the
+//! shell drops it. The kept summon-page halves are unchanged in
+//! behavior: the walk, the deep link, Check again's re-read, the
+//! not-found line, the configure-for-me seat, the capture, the inline
+//! errors.
 //!
 //! A sibling of `tray.rs`, which owns the About window the same way:
 //! the flow is one nameable thing whose contents change together and
@@ -27,17 +30,16 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, Styled, TitlebarOptions,
-    Window, WindowBounds, WindowKind, WindowOptions, point, px, size,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, px,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::stepper::{Stepper, StepperItem};
-use gpui_component::{Sizable, h_flex, v_flex};
+use gpui_component::{IconName, Sizable, h_flex, v_flex};
 
-use dropterm::core::APP_ID;
 use dropterm::core::global_shortcut as gs;
-use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session};
+use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session, shorten_home};
 use dropterm::core::settings::PlannedWrite;
 
 use crate::app_shell::{Shell, load_summon_snapshot};
@@ -59,11 +61,21 @@ pub(crate) enum Request {
     /// The extension page's **Turn on**: switch the Shell extension on,
     /// by uuid, through the shell's seam (onboarding-extension R4).
     SwitchExtensionOn,
+    /// Leaving the wizard (onboarding-popup spec, R3, owner ruling
+    /// 2026-11-30): the page stays owed and nothing is written. The
+    /// view asks; the shell owns the state, so a close is a request
+    /// and never a window call.
+    Close,
 }
 
 /// What the view does with a request: hand it to whoever opened the
 /// wizard.
 type Report = Box<dyn Fn(Request, &mut App)>;
+
+/// The online plugin guide the plugins page's button opens
+/// (onboarding-plugins R8, assumption 9, 2026-12-01): the published
+/// docs site, which follows `main`.
+pub(crate) const PLUGIN_GUIDE_URL: &str = "https://l1br3-io.github.io/dropterm/plugins/";
 
 /// Everything a session needs, read before the window opens: the
 /// shell gathers it at App level (the boot consult's rule), and a
@@ -85,9 +97,19 @@ pub(crate) struct WizardInput {
     /// onboarding-autocomplete): the example line borrows it, so the
     /// sketch reads as it will at a prompt.
     pub(crate) font: String,
+    /// The plugins folder as the plugins page prints it
+    /// (onboarding-plugins R7, 2026-12-01): the running build's folder,
+    /// read shell-side and already shortened to `~`. Injected so the
+    /// view holds no shell and the model stays pure.
+    pub(crate) plugins_dir: String,
+    /// The guide button's opener (onboarding-plugins R8, 2026-12-01;
+    /// POPL7): given a URL, it opens the browser. Injected so a test
+    /// never opens one; the production opener is built only in
+    /// [`open_onboarding`].
+    pub(crate) open_guide: Rc<dyn Fn(&str)>,
 }
 
-/// The wizard window's view: the session's state plus the summon
+/// The wizard popup's view: the session's state plus the summon
 /// page's kept halves. The flow's logic lives in the session, the
 /// shell's actions live behind the report.
 #[expect(
@@ -121,6 +143,11 @@ pub(crate) struct WizardView {
     /// The family the terminal renders with (PA2): the example line
     /// borrows it.
     example_font: String,
+    /// The plugins folder the page prints, as handed in
+    /// (onboarding-plugins R7): already shortened to `~`.
+    plugins_dir: String,
+    /// The guide button's opener (onboarding-plugins R8; POPL7).
+    open_guide: Rc<dyn Fn(&str)>,
 }
 
 impl WizardView {
@@ -142,7 +169,17 @@ impl WizardView {
             seat_error: None,
             focus: cx.focus_handle(),
             example_font: input.font,
+            plugins_dir: input.plugins_dir,
+            open_guide: input.open_guide,
         }
+    }
+
+    /// The plugins folder the page was handed (onboarding-plugins R7,
+    /// criterion 7): the test platform reads bounds, not text, so this
+    /// is where the printed line is pinned.
+    #[cfg(test)]
+    pub(crate) fn plugins_dir(&self) -> &str {
+        &self.plugins_dir
     }
 
     /// Every advance and every confirm disarms the capture and clears
@@ -152,17 +189,23 @@ impl WizardView {
         self.seat_error = None;
     }
 
+    /// Leaving the wizard (onboarding-popup spec, R3, owner ruling
+    /// 2026-11-30): the page stays owed and nothing is written. The
+    /// view asks; the shell owns the state, so a close is a request
+    /// and never a window call.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        (self.report)(Request::Close, cx);
+        cx.notify();
+    }
+
     /// "I've set the key" (R7): the user's word that the key is bound.
     /// Its press settles the page and advances, reading nothing; in
     /// replay over a settled page it answers no write (PW1). Wrapped
     /// for the test platform's selector.
     fn render_set_key(cx: &mut Context<Self>) -> gpui::Div {
         let set_key = cx.listener(
-            move |view: &mut Self,
-                  _: &gpui::ClickEvent,
-                  window: &mut Window,
-                  cx: &mut Context<Self>| {
-                view.set_key_by_word(window, cx);
+            move |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                view.set_key_by_word(cx);
             },
         );
         wrapped(
@@ -179,29 +222,31 @@ impl WizardView {
     /// nothing is read or verified — and the session advances. In
     /// replay over a settled page the same press answers no write
     /// (PW1): seen once means asked once, whatever origin. In the
-    /// summon-only origin no page follows, so the window closes
-    /// (PW5).
-    fn set_key_by_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// summon-only origin no page follows, so the wizard asks to
+    /// leave (PW5).
+    fn set_key_by_word(&mut self, cx: &mut Context<Self>) {
         self.disarm();
         if let Some(write) = self.session.complete(Answer::SummonSetByHand) {
             (self.report)(Request::Write(write), cx);
         }
         if self.session.ended() {
-            window.remove_window();
+            self.leave(cx);
+            return;
         }
         cx.notify();
     }
 
     /// The footer's forward press: one session step, its write
     /// reported, the capture disarmed; the summon-only origin's end
-    /// closes the window (PW5).
-    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// asks to leave (PW5).
+    fn advance(&mut self, cx: &mut Context<Self>) {
         self.disarm();
         if let Some(write) = self.session.forward() {
             (self.report)(Request::Write(write), cx);
         }
         if self.session.ended() {
-            window.remove_window();
+            self.leave(cx);
+            return;
         }
         cx.notify();
     }
@@ -341,6 +386,64 @@ impl WizardView {
             .debug_selector(|| "onboarding-suggestions-on".to_string())
             .text_color(cx.theme().muted_foreground)
             .child("Suggestions are on.")
+            .into_any_element()
+    }
+
+    /// The plugins page (onboarding-plugins R3, R7, R8, 2026-12-01;
+    /// the approved copy, POPL6): a heads-up that `DropTerm` takes Lua
+    /// plugins, the folder they go in on its own line in the terminal's
+    /// family, the full access a plugin runs with, and **Read the
+    /// plugin guide**, which opens the online guide through the
+    /// injected opener and changes nothing here. No completing button:
+    /// the footer's forward button is the page's only answer (R9).
+    fn render_plugins(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open_guide = cx.listener(
+            |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, _: &mut Context<Self>| {
+                (view.open_guide)(PLUGIN_GUIDE_URL);
+            },
+        );
+        let font = self.example_font.clone();
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-title".to_string())
+                    .text_xl()
+                    .child("Plugins: small scripts that extend DropTerm"),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-body".to_string())
+                    .child(
+                        "A plugin is a small script, written in Lua, that adds something to \
+                         DropTerm: a chip in the chips band, a command you can bind to a key, a \
+                         view in the side panel, or a small dialog. Plugins are optional extras, \
+                         and nothing needs switching on. To add one, put its folder here:",
+                    ),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-dir".to_string())
+                    .font_family(font)
+                    .child(self.plugins_dir.clone()),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-trust".to_string())
+                    .child(
+                        "A plugin runs with the same access as you, your files included, so \
+                         add only one you have read and trust, the same as a line you paste \
+                         into your shell's config.",
+                    ),
+            )
+            .child(wrapped(
+                "onboarding-plugins-guide",
+                Button::new("onboarding-plugins-guide")
+                    .label("Read the plugin guide")
+                    .small()
+                    .secondary()
+                    .on_click(open_guide),
+            ))
             .into_any_element()
     }
 
@@ -654,6 +757,14 @@ impl WizardView {
         self.session.current()
     }
 
+    /// The wizard's keyboard handle (onboarding-popup spec, POP4): the
+    /// shell's top-popup rules read it, while the view's own render
+    /// keeps its re-claim on the same handle. The view has no child
+    /// focus handles, so the two never fight.
+    pub(crate) fn focus_handle(&self) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     /// The shell's offer of a page to the standing session
     /// (onboarding-extension R6): the model decides under the cursor
     /// rule; a page that joined re-renders the wizard. Answers whether
@@ -670,7 +781,7 @@ impl WizardView {
     /// previous page exists; at the right, Close beside the forward
     /// button in the Settings origins, and Finish in the forward
     /// button's place on the final page. First run carries neither
-    /// Close nor anything else: the title bar's close and Escape leave.
+    /// Close nor anything else: the header's close and Escape leave.
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut left = h_flex().gap_2();
         if self.session.can_back() {
@@ -697,12 +808,9 @@ impl WizardView {
         let mut right = h_flex().gap_2();
         if matches!(self.session.origin(), Origin::Replay | Origin::SummonKey) {
             let close = cx.listener(
-                |_: &mut Self,
-                 _: &gpui::ClickEvent,
-                 window: &mut Window,
-                 _cx: &mut Context<Self>| {
-                    // Closing answers nothing (R5).
-                    window.remove_window();
+                |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    // Leaving answers nothing (R5).
+                    view.leave(cx);
                 },
             );
             right = right.child(wrapped(
@@ -716,13 +824,10 @@ impl WizardView {
         }
         if self.session.at_tail() {
             let finish = cx.listener(
-                |_: &mut Self,
-                 _: &gpui::ClickEvent,
-                 window: &mut Window,
-                 _cx: &mut Context<Self>| {
-                    // Finish closes and writes nothing (the spec's
+                |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    // Finish leaves and writes nothing (the spec's
                     // "The final page").
-                    window.remove_window();
+                    view.leave(cx);
                 },
             );
             right = right.child(wrapped(
@@ -735,11 +840,8 @@ impl WizardView {
             ));
         } else if let Some(label) = self.session.forward_label() {
             let forward = cx.listener(
-                |view: &mut Self,
-                 _: &gpui::ClickEvent,
-                 window: &mut Window,
-                 cx: &mut Context<Self>| {
-                    view.advance(window, cx);
+                |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    view.advance(cx);
                 },
             );
             right = right.child(wrapped(
@@ -757,6 +859,40 @@ impl WizardView {
             .child(right)
             .into_any_element()
     }
+
+    /// The wizard's header (onboarding-popup spec, R2, owner ruling
+    /// 2026-11-30): a bar across the top, the title "Set up" at its
+    /// left and the close button at its right end, in the Settings
+    /// header's shape (POP5). It shows in every origin: it is the
+    /// leave door the compositor's close was, and its press writes
+    /// nothing (R3).
+    fn render_header(cx: &mut Context<Self>) -> AnyElement {
+        let leave = cx.listener(
+            |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                view.leave(cx);
+            },
+        );
+        h_flex()
+            .debug_selector(|| "onboarding-header".to_string())
+            .h_10()
+            .flex_none()
+            .justify_between()
+            .px_4()
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-title".to_string())
+                    .text_size(px(16.))
+                    .child("Set up"),
+            )
+            .child(wrapped(
+                "onboarding-header-close",
+                Button::new("onboarding-header-close")
+                    .icon(IconName::Close)
+                    .small()
+                    .on_click(leave),
+            ))
+            .into_any_element()
+    }
 }
 
 /// Names a control for the test platform's `debug_bounds`: the Kit's
@@ -767,49 +903,39 @@ fn wrapped(selector: &'static str, button: Button) -> gpui::Div {
         .child(button)
 }
 
-/// The window shape (the spec's "The window"): a plain toplevel
-/// (`WindowKind::Normal`, app id set) with a title bar, whose
-/// compositor close can never quit the daemon (`QuitMode::Explicit`
-/// holds). A failed open logs and drops — the flow is guidance, never
-/// fatal.
-pub(crate) fn window_options() -> WindowOptions {
-    WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some("Set up - DropTerm".into()),
-            ..Default::default()
-        }),
-        window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(540.), px(560.)),
-        })),
-        app_id: Some(APP_ID.to_string()),
-        kind: WindowKind::Normal,
-        ..Default::default()
-    }
-}
-
 /// Opens the wizard over the running shell, in one of the three
-/// origins. The reads happen at App level (the boot consult's rule):
-/// the facts, the Global row's snapshot, and the session's store. A
-/// failed open logs and answers `None`.
+/// origins, as a popup the shell's render mounts (onboarding-popup
+/// spec, R1, R4; POP2). The reads happen at App level (the boot
+/// consult's rule): the facts, the Global row's snapshot, and the
+/// session's store. One wizard stands at a time (PE2): a second opener
+/// closes the standing one first, through the shell's one close. A
+/// cold boot records the wizard here, and the render mounts it with
+/// the terminal's first show, because `boot` opens no window. Answers
+/// the view it opened: an entity cannot fail to open, so there is no
+/// `Option`.
 pub(crate) fn open_onboarding(
     cx: &mut App,
     shell: &Entity<Shell>,
     origin: Origin,
-) -> Option<(gpui::WindowHandle<WizardView>, Entity<WizardView>)> {
-    // One wizard stands at a time (PE2): a second opener closes the
-    // standing one before opening its own. The handle is read alone
-    // and the removal runs at App level with no shell borrow on the
-    // stack — the close watcher fires inside it and clears the record.
-    if let Some(standing) = shell.read(cx).standing_wizard() {
-        let _ = standing.update(cx, |_, window, _| window.remove_window());
+) -> Entity<WizardView> {
+    if shell.read(cx).wizard_view().is_some() {
+        shell.update(cx, Shell::close_wizard);
     }
     let facts = shell.read(cx).onboarding_facts();
     let snapshot = shell.read(cx).settings.summon.clone();
     let font = shell.read(cx).rendered_font_family().to_string();
+    // The plugins page's folder (onboarding-plugins R7, POPL3): the
+    // running host's, with the home folder shortened the way a prompt
+    // prints it. Both reads are the shell's and the environment's; the
+    // view only shows the result.
+    let home = std::env::var_os("HOME");
+    let plugins_dir = shorten_home(
+        shell.read(cx).plugins_dir(),
+        home.as_deref().map(std::path::Path::new),
+    );
     let store = read_session_store();
     let reporting = shell.clone();
-    let opened = open_with(
+    let view = open_with(
         cx,
         WizardInput {
             origin,
@@ -818,6 +944,15 @@ pub(crate) fn open_onboarding(
             store,
             reread: Rc::new(load_summon_snapshot),
             font,
+            plugins_dir,
+            // POPL7: the one production opener, the About card's call
+            // (onboarding-plugins R8). A failed open prints one line
+            // and changes nothing; the press writes nothing.
+            open_guide: Rc::new(|url: &str| {
+                if let Err(err) = open::that_detached(url) {
+                    eprintln!("dropterm: opening the plugin guide failed: {err}");
+                }
+            }),
         },
         move |request, cx| match request {
             Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
@@ -827,12 +962,12 @@ pub(crate) fn open_onboarding(
             Request::SwitchExtensionOn => {
                 reporting.update(cx, |shell, _| shell.switch_extension_on());
             }
+            // The shell applies the close at App level, outside any
+            // shell update (onboarding-popup spec, R3; POP1).
+            Request::Close => reporting.update(cx, Shell::close_wizard),
         },
     );
-    if let Some((window, view)) = &opened {
-        let any: gpui::AnyWindowHandle = (*window).into();
-        shell.update(cx, |shell, _| shell.record_wizard(any, view.clone()));
-    }
+    shell.update(cx, |shell, cx| shell.record_wizard(view.clone(), cx));
     if origin == Origin::Replay {
         // R7: the replay open starts a look of its own, whose offer
         // joins this wizard under the cursor rule. "Set up the summon
@@ -843,7 +978,7 @@ pub(crate) fn open_onboarding(
             crate::app_shell::LookPurpose::Replay,
         );
     }
-    opened
+    view
 }
 
 /// [`open_onboarding`] over any input and any report, so a test can
@@ -852,15 +987,8 @@ fn open_with(
     cx: &mut App,
     input: WizardInput,
     report: impl Fn(Request, &mut App) + 'static,
-) -> Option<(gpui::WindowHandle<WizardView>, Entity<WizardView>)> {
-    let view = cx.new(|cx| WizardView::new(input, report, cx));
-    match cx.open_window(window_options(), |_, _| view.clone()) {
-        Ok(window) => Some((window, view)),
-        Err(err) => {
-            eprintln!("dropterm: onboarding open failed: {err:?}");
-            None
-        }
-    }
+) -> Entity<WizardView> {
+    cx.new(|cx| WizardView::new(input, report, cx))
 }
 
 /// The session's custom-shortcuts store as it stands right now — the
@@ -891,8 +1019,11 @@ impl Render for WizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The keyboard anchor: the window's keys route through the
         // root's handler, which only acts while the seat's capture is
-        // armed. The focus lands once here — the render is the one
-        // place that already reseeds this window's state.
+        // armed. The wizard's own handle takes the keyboard on open
+        // and claims it back whenever focus strays outside it
+        // (onboarding-popup spec, the keyboard rules; POP4 keeps this
+        // re-claim beside the shell's): the render is the one place
+        // that already reseeds the window's state.
         if !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
         }
@@ -913,6 +1044,10 @@ impl Render for WizardView {
                     Self::render_suggestions_on(cx)
                 }
                 Some(Page::Suggestions) => self.render_suggestions(cx),
+                // The plugins page (onboarding-plugins R3): a
+                // heads-up with no completing press, the same in
+                // every origin.
+                Some(Page::Plugins) => self.render_plugins(cx),
                 // The summon page; also the summon-only origin's ended
                 // instant, whose window is already on its way out.
                 _ => self.render_ask(cx),
@@ -937,19 +1072,51 @@ impl Render for WizardView {
                             .map(|label| StepperItem::new().child(label)),
                     ),
             );
+        // The popup's root (onboarding-popup spec, R1): absolute
+        // against the shell's popup layer, so it covers the terminal
+        // whole, the Settings popup's own shape. Top to bottom: the
+        // header, then a column holding the indicator, the page body,
+        // and the footer (R2).
         v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+            .debug_selector(|| "onboarding-root".to_string())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .gap_2()
-            .p_4()
-            .when(self.session.origin() != Origin::SummonKey, |root| {
-                root.child(indicator)
-            })
-            .child(body)
-            .child(self.render_footer(cx))
+            .absolute()
+            .inset_0()
+            // The popup covers the terminal whole and stops the
+            // mouse, so nothing beneath it takes a press, a drag, or
+            // the band's right-click menu, the way every full-cover
+            // overlay does.
+            .occlude()
+            .min_w_0()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(Self::render_header(cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .p_4()
+                    .when(self.session.origin() != Origin::SummonKey, |column| {
+                        column.child(indicator)
+                    })
+                    // The body (R7): fills the space between the
+                    // indicator and the footer, and scrolls only when
+                    // the page is taller than that space. The id makes
+                    // it stateful, which a scroll container is: its
+                    // offset is element state.
+                    .child(
+                        v_flex()
+                            .id("onboarding-body")
+                            .debug_selector(|| "onboarding-body".to_string())
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(body),
+                    )
+                    .child(self.render_footer(cx)),
+            )
     }
 }
 
@@ -958,11 +1125,11 @@ impl WizardView {
     /// modifier keeps the capture armed (the keyboard page's own
     /// listener behavior), a chord that will not resolve errors, and
     /// anything else takes the verdict path. With no capture armed an
-    /// Escape closes the window (R5), and any other key does nothing.
+    /// Escape asks to leave (R3, R5), and any other key does nothing.
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.capture_armed {
             if event.keystroke.key == "escape" {
-                window.remove_window();
+                self.leave(cx);
             }
             return;
         }

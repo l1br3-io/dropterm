@@ -194,8 +194,94 @@ fn defaults_are_sane() {
     assert!(config.output.is_none());
     assert!(config.shell.is_none());
     assert_eq!(config.opacity, 100);
-    assert!(config.hide_on_focus_loss);
     assert!(config.respect_panel);
+}
+
+#[test]
+fn hide_on_focus_loss_defaults_off() {
+    // The owner's ruling (fresh-install-defaults R1, 2026-11-30): a
+    // config that never saved keeps the terminal open when it loses
+    // keyboard focus, so it lives beside other windows instead of
+    // over them.
+    assert!(!DropTermConfig::default().hide_on_focus_loss);
+}
+
+#[test]
+fn height_percent_defaults_to_50() {
+    // The owner's ruling (fresh-install-defaults R2, 2026-11-30): half
+    // the output's height is what lets Settings fit on a 1080p screen.
+    // `defaults_are_sane` compares against the constant; this pin holds
+    // the number itself.
+    assert_eq!(DropTermConfig::default().height_percent, 50);
+}
+
+#[test]
+fn a_config_lacking_both_keys_loads_the_new_defaults() {
+    // A config that never saved is one whose file lacks the key:
+    // `#[serde(default)]` answers with the ruling's value.
+    let dir = TempDir::new("lacking-both-defaults");
+    write_section(&dir, store::SETTINGS_FILE, "(opacity: 80)");
+
+    let loaded = load_config(&dir);
+
+    assert_eq!(loaded.height_percent, 50);
+    assert!(!loaded.hide_on_focus_loss);
+}
+
+#[test]
+fn a_config_carrying_the_old_values_keeps_them() {
+    // The reach rule (fresh-install-defaults R3): the new defaults
+    // reach a config that never saved only. Every save writes every
+    // key, so a file carrying the old values is a saved config, and it
+    // loads what it wrote.
+    let dir = TempDir::new("old-values-kept");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(height_percent: 40, hide_on_focus_loss: true)",
+    );
+
+    let loaded = load_config(&dir);
+
+    assert_eq!(loaded.height_percent, 40);
+    assert!(loaded.hide_on_focus_loss);
+}
+
+#[test]
+fn loading_writes_nothing_back() {
+    // Nothing writes at load (fresh-install-defaults R3: no migration,
+    // no rewrite of an existing file). The file keeps its exact bytes
+    // through a load and the directory gains no sibling: no `.bak`, no
+    // `.tmp`, nothing.
+    let dir = TempDir::new("load-writes-nothing");
+    let text = "(opacity: 80)\n";
+    write_section(&dir, store::SETTINGS_FILE, text);
+    let section = dir.join(store::SETTINGS_FILE);
+    let entries = |dir: &TempDir| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&dir.0)
+            .expect("list the store directory")
+            .map(|entry| {
+                entry
+                    .expect("a directory entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let before = entries(&dir);
+
+    let loaded = load_config(&dir);
+
+    assert_eq!(loaded.opacity, 80, "the load read the file");
+    assert_eq!(
+        std::fs::read(&section).expect("read the section after the load"),
+        text.as_bytes(),
+        "the load left the file's bytes as they were"
+    );
+    assert_eq!(entries(&dir), before, "the load added nothing beside it");
 }
 
 #[test]
@@ -1038,6 +1124,46 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
+fn onboarding_plugins_settled_defaults_to_false() {
+    // The plugins page ships unanswered (onboarding-plugins R2 and
+    // R5, 2026-12-01): the flag starts `false`, so every existing
+    // user is offered the page once, exactly as a fresh identity is.
+    assert!(!DropTermConfig::default().onboarding_plugins_settled);
+}
+
+#[test]
+fn missing_onboarding_plugins_settled_key_loads_as_false() {
+    // A settings section from a version before the plugins page
+    // (onboarding-plugins R5): no `onboarding_plugins_settled` key.
+    // The struct's `#[serde(default)]` backfills `false`, so an
+    // older config is offered the page once, exactly as a fresh one
+    // is.
+    let dir = TempDir::new("missing-onboarding-plugins-settled");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.onboarding_plugins_settled);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn a_file_carrying_onboarding_plugins_settled_true_loads_true() {
+    // The answer persists (onboarding-plugins R5): a config whose
+    // flag reads `true` loads `true`, so a settled page never opens
+    // again at a cold boot.
+    let dir = TempDir::new("carrying-onboarding-plugins-settled");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(onboarding_plugins_settled: true)",
+    );
+
+    let loaded = load_config(&dir);
+    assert!(loaded.onboarding_plugins_settled);
+}
+
+#[test]
 fn shell_integration_defaults_on() {
     // The integration ships injected (shell-integration spec, the
     // map row's ruling): every spawned bash/zsh/fish reports the
@@ -1180,6 +1306,57 @@ fn every_config_key_is_documented() {
             "config key `{key}` is not documented in docs/configuration.md"
         );
     }
+}
+
+#[test]
+fn the_default_font_is_per_os() {
+    // SPEC macos-parity decision 2's pin, both sides: the default
+    // config carries the platform's stock terminal font — Menlo on
+    // macOS (present on every stock install), Noto Sans Mono on
+    // Linux — while a user-set `font_name` is honored identically
+    // everywhere (the load tests' own territory) and an unheld name
+    // still falls back through the renderer either way.
+    #[cfg(target_os = "macos")]
+    let expected = "Menlo";
+    #[cfg(not(target_os = "macos"))]
+    let expected = "Noto Sans Mono";
+    assert_eq!(DropTermConfig::default().font_name, expected);
+}
+
+#[test]
+fn hotkey_defaults_to_the_documented_chord() {
+    // macos-hotkey decision 2's pin: one default string on every
+    // OS (inertness is the registration shell's property, not the
+    // value's), and the default is always a spec the parser
+    // accepts — a broken default would leave the summon keyless.
+    assert_eq!(DropTermConfig::default().hotkey, DEFAULT_HOTKEY);
+    assert_eq!(DEFAULT_HOTKEY, "Alt+Space");
+    crate::core::hotkey::parse_hotkey(DEFAULT_HOTKEY).expect("the shipped default must parse");
+}
+
+#[test]
+fn hotkey_round_trips_through_the_store_serde() {
+    // The key's value is the user's raw string (the parser runs at
+    // use, not at load), so the serde path must carry it verbatim.
+    for spec in ["Alt+Space", "Ctrl+Shift+T", "Super+F3"] {
+        let serialized = ron::to_string(&spec).expect("serialize the string");
+        let deserialized: String = ron::from_str(&serialized).expect("deserialize the string");
+        assert_eq!(deserialized, spec);
+    }
+}
+
+#[test]
+fn missing_hotkey_key_loads_as_the_default() {
+    // A settings section from a version that did not yet write
+    // `hotkey` loads as the default through the same missing-key
+    // leniency pinned for `tab_position` — the key list is additive.
+    let dir = TempDir::new("missing-hotkey-key");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.hotkey, DEFAULT_HOTKEY);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
 }
 
 /// The pristine-config sample in docs/configuration.md is drift-gated

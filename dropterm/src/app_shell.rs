@@ -27,6 +27,7 @@ use gpui::{
 
 use dropterm::core::config::DropTermConfig;
 use dropterm::core::config::Edge;
+#[cfg(target_os = "linux")]
 use dropterm::core::config::InputMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
@@ -51,7 +52,16 @@ use notify::Watcher as _;
 
 use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
 use crate::cli;
-use crate::executor::{Action, GpuiExecutor};
+// The shell's executor and action list, cfg-picked per backend
+// (macos-surface ms-2's seam): the layer-shell translation on
+// Linux, the PopUp translation on mac — one name each
+// (`ShellExecutor`, `Action`) so the field, the pump, and the
+// queues below stay shared; only the executor's construction and
+// the apply split by target.
+#[cfg(target_os = "macos")]
+use crate::executor::macos::{Action, PopUpExecutor as ShellExecutor};
+#[cfg(target_os = "linux")]
+use crate::executor::{Action, GpuiExecutor as ShellExecutor};
 use crate::panels::{
     BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow,
     OutputChannels, OutputSection, OverlayPanel, PanelBounds, PanelContainer, PanelFields,
@@ -397,6 +407,7 @@ pub(crate) fn apply_kit_theme(
 /// degrade, never an error surface. Env-and-filesystem glue around
 /// core's pure model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
+#[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
     let environment = gs::detect_environment(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
@@ -482,9 +493,12 @@ impl Default for ShellExtensionSeams {
 /// the pane replaced the scaffold's stand-in band — the drawer's
 /// whole content is a terminal), and logs the mapped-bounds evidence
 /// rows (first frame, every change) the walks read.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::struct_excessive_bools,
+        reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+    )
 )]
 pub(crate) struct Shell {
     pub(crate) boot: Instant,
@@ -506,9 +520,13 @@ pub(crate) struct Shell {
     /// The startup dispatch's pick, threaded in at boot: the
     /// executor's strategy and the one inputs patch plain mode
     /// carries (no slide — a toplevel cannot slide itself anywhere)
-    /// both key on it, at boot and on every config echo.
+    /// both key on it, at boot and on every config echo. A
+    /// wayland-session question — the field and every branch on it
+    /// live on Linux only (mac's backend is cfg-picked; the slide
+    /// rides along, the executor needs no strategy).
+    #[cfg(target_os = "linux")]
     mode: Verdict,
-    executor: GpuiExecutor,
+    executor: ShellExecutor,
     inputs: SurfaceInputs,
     /// The drag-walk driver's remaining pointer positions (see
     /// [`drag_walk_positions`]); fed one per tick once the surface is
@@ -553,11 +571,24 @@ pub(crate) struct Shell {
     /// Whether the Shell said the extension is askable in this
     /// process (onboarding-extension R2): the drain records a look's
     /// `Offer`. The flag alone never sets it.
+    #[cfg(target_os = "linux")]
     extension_askable: bool,
-    /// The wizard standing over this shell, if one does (PE2): its
-    /// handle, for the one-wizard rule and the close watcher; its
-    /// view, for the offers a Shell answer hands it.
-    wizard: Option<(gpui::AnyWindowHandle, Entity<crate::onboarding::WizardView>)>,
+    /// The wizard standing over this shell, if one does (PE2): the
+    /// popup the render mounts and the door an offer knocks on.
+    wizard: Option<StandingWizard>,
+    /// The About card showing over this shell, if one does
+    /// (about-popup PAB1): the popup the render mounts, the card the
+    /// tray's About asks for.
+    about: Option<Entity<crate::tray::AboutView>>,
+    /// The standing card's keyboard anchor (about-popup PAB1): taken
+    /// at open, never read off the view — a read at close panics
+    /// under the view's own event lease, the wizard's
+    /// `StandingWizard` rule. The close moves it to the repair slot.
+    about_focus: Option<gpui::FocusHandle>,
+    /// A closed card's departed handle (about-popup PAB1, keyboard
+    /// rule 3): the close captures it, the repair hands the keyboard
+    /// to the popup beneath or the pane.
+    about_focus_repair: Option<gpui::FocusHandle>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
     /// by path — the drawer's own state shape.
@@ -675,6 +706,24 @@ pub(crate) struct Shell {
     /// The drawer's tabs (gpui-tabs Task 1): plain records through
     /// core's model — the strip renders from this list.
     tabs: tab_bar::TabList,
+    /// The summon hotkey's shell-side wiring (macos-hotkey mh-3):
+    /// the registrar the echo path re-registers through, the fired
+    /// events the pump drains into the dispatch funnel, the state
+    /// the drawer's field reads, and the spec the standing chord was
+    /// registered under. `None`/`Inert` until boot arms them — the
+    /// test scaffolds run without a registrar, and Linux compiles
+    /// none of it (the compositor's external binding stays the
+    /// summon path).
+    #[cfg(target_os = "macos")]
+    hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
+    #[cfg(target_os = "macos")]
+    hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
+    /// The registration verdict the drawer's field reads (mh-4's
+    /// honest state) — pub(crate) for the settings window's row.
+    #[cfg(target_os = "macos")]
+    pub(crate) hotkey_state: dropterm::core::hotkey::RegistrationState,
+    #[cfg(target_os = "macos")]
+    hotkey_applied: Option<String>,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
     /// (each pane renders into whatever surface the executor maps it
@@ -750,10 +799,6 @@ pub(crate) struct Shell {
     /// handle. Built at the shell's first render after an open
     /// ([`Self::ensure_settings_view`]) and dropped at the close.
     settings_view: Option<Entity<crate::settings::SettingsWindow>>,
-    /// The close watcher's subscription, held so the registration
-    /// never unsubscribes: it serves the wizard's window alone, until
-    /// `onboarding-popup` deletes it with that window's last use.
-    pub(crate) settings_close_watcher_subscription: Option<gpui::Subscription>,
     /// The drawer's capture-focus handle, owned here so an armed
     /// capture's focus hand-off never reads the drawer entity from
     /// inside a shell update (the gc2 walk's reentrancy class).
@@ -816,6 +861,12 @@ pub(crate) struct Shell {
     /// handle, which outlives the popup, still holds it (settings-
     /// popup spec, keyboard rule 3; the palette's repair shape).
     settings_focus_repair: Option<gpui::FocusHandle>,
+    /// A closed wizard's departed handle: the render's repair hands
+    /// the keyboard back to the popup beneath, Settings when it is
+    /// showing, else the active pane, while the handle, which outlives
+    /// the view, still holds it (onboarding-popup spec, keyboard rule
+    /// 3; the Settings repair's shape).
+    wizard_focus_repair: Option<gpui::FocusHandle>,
     /// The open palette's list handle, captured once at open — the
     /// close path's repair source. Captured there because the close
     /// itself cannot read: the blur dismissal runs inside the
@@ -1206,6 +1257,20 @@ fn merge_script_command_rows(
     merged
 }
 
+/// The wizard as the shell holds it while one stands (onboarding-popup
+/// spec, the seat's state rule): the view, and its keyboard handle,
+/// read once at the record. The close runs inside the view's own
+/// update (the view reports `Request::Close` from its press handlers),
+/// where a read of the view would panic, so the close's repair takes
+/// the handle from here and never from the view.
+struct StandingWizard {
+    /// The wizard's view.
+    view: Entity<crate::onboarding::WizardView>,
+    /// The wizard's own keyboard handle (POP4), the one the top-popup
+    /// rules answer while it shows.
+    focus: gpui::FocusHandle,
+}
+
 impl Shell {
     /// The plain strategy's one inputs patch (gnome-window's
     /// plain-mode ceiling): a toplevel cannot slide itself
@@ -1225,6 +1290,10 @@ impl Shell {
         clippy::too_many_lines,
         reason = "one struct literal; the boot facts ride their own helpers (plugins_boot_state)"
     )]
+    // `mode` is the Linux strategy's thread (the two plain-mode
+    // patches below); mac's arm cfgs both away, never reading it or
+    // mutating `inputs`.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables, unused_mut))]
     fn new(
         boot: Instant,
         mode: Verdict,
@@ -1251,6 +1320,7 @@ impl Shell {
         lua_host: dropterm::core::lua_host::LuaHost,
         manifest_wake: Receiver<()>,
         panels_state: &std::path::Path,
+        executor: ShellExecutor,
     ) -> Self {
         // The plain strategy's one inputs patch: no slide. A toplevel
         // cannot slide itself off-screen (xdg-toplevel has no position
@@ -1262,7 +1332,14 @@ impl Shell {
         // destroy-now. The config-echo refresh re-applies it —
         // `from_config` reads the user's toggle, which stays moot in
         // this mode.
+        #[cfg(target_os = "linux")]
         let inputs = Self::plain_mode_inputs(mode, inputs);
+        // The backend's drag mode, decided once here: the mac
+        // executor's height change recreates the window, so its drags
+        // settle at release only, and the machine keeps every path to
+        // that (the layer shell drags live).
+        let mut machine = SurfaceMachine::default();
+        machine.drag_mode = ShellExecutor::DRAG_MODE;
         // The booted fleet baked this opacity into its skins (the
         // live-opacity fix's baseline).
         let rendered_opacity = config.opacity;
@@ -1320,9 +1397,18 @@ impl Shell {
             last_bounds: None,
             deferred_actions: Vec::new(),
             queued_verbs: Vec::new(),
-            machine: SurfaceMachine::default(),
+            machine,
+            #[cfg(target_os = "linux")]
             mode,
-            executor: GpuiExecutor::with_mode(mode),
+            #[cfg(target_os = "macos")]
+            hotkey_registrar: None,
+            #[cfg(target_os = "macos")]
+            hotkey_events: None,
+            #[cfg(target_os = "macos")]
+            hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
+            #[cfg(target_os = "macos")]
+            hotkey_applied: None,
+            executor,
             inputs,
             tabs,
             panes,
@@ -1348,8 +1434,13 @@ impl Shell {
             settings_dir: None,
             extension_page: ShellExtensionSeams::default(),
             extension_page_decisions: std::sync::mpsc::channel().1,
+            #[cfg(target_os = "linux")]
             extension_askable: false,
+            #[cfg(target_os = "linux")]
             wizard: None,
+            about: None,
+            about_focus: None,
+            about_focus_repair: None,
             images_panel,
             left_rail: PanelContainer::left_rail(DEFAULT_RAIL_WIDTH),
             rail,
@@ -1404,17 +1495,18 @@ impl Shell {
             close_confirm_focused: None,
             rename: None,
             settings: crate::settings::SettingsState {
+                #[cfg(target_os = "linux")]
                 summon: load_summon_snapshot(),
                 ..crate::settings::SettingsState::default()
             },
             settings_view: None,
-            settings_close_watcher_subscription: None,
             settings_capture_focus: settings_focus,
             rename_focus_repair: None,
             respawn_focus_repair: None,
             palette: None,
             palette_focus_repair: None,
             settings_focus_repair: None,
+            wizard_focus_repair: None,
             dialog: None,
             dialog_focus: Vec::new(),
             dialog_focus_repair: Vec::new(),
@@ -1544,20 +1636,26 @@ impl Shell {
     /// [`Self::publish_placement`] pins on. The Settings window reads
     /// it to disable the two toggles window mode pins (owner ruling,
     /// 2026-11-29).
+    #[cfg_attr(not(target_os = "linux"), allow(clippy::unused_self))]
     pub(crate) fn is_window_mode(&self) -> bool {
-        self.mode.is_window_mode()
+        #[cfg(target_os = "linux")]
+        return self.mode.is_window_mode();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 
     /// The two facts a cold boot already holds about the page, as
     /// `(verdict, asked)`.
+    #[cfg(target_os = "linux")]
     fn shell_extension_facts(&self) -> (Verdict, bool) {
         (self.mode, self.config.gnome_extension_asked)
     }
 
     /// The wizard's facts, one pair per page (onboarding-wizard spec;
-    /// the suggestions page's pair from onboarding-autocomplete): what
-    /// a COSMIC binding summons, what the Shell said, the global
-    /// `input_mode`, and the three settled flags.
+    /// the suggestions page's pair from onboarding-autocomplete; the
+    /// plugins page's flag from onboarding-plugins): what a COSMIC
+    /// binding summons, what the Shell said, the global `input_mode`,
+    /// and the four settled flags.
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
@@ -1570,6 +1668,9 @@ impl Shell {
             // shell-side; a profile's own pick is the profile's.
             suggestions_on: self.config.input_mode == InputMode::Rich,
             suggestions_settled: self.config.onboarding_autocomplete_settled,
+            // onboarding-plugins R2, R4 (2026-12-01): the flag alone
+            // decides the page, read shell-side so the model stays pure.
+            plugins_settled: self.config.onboarding_plugins_settled,
         }
     }
 
@@ -1581,10 +1682,20 @@ impl Shell {
         &self.rendered_font_family
     }
 
+    /// The running build's plugins folder (onboarding-plugins R7,
+    /// 2026-12-01; POPL3): the wizard's plugins page prints it, read
+    /// from the live host so an installed build, a dev build, and a
+    /// test rig each print their own. The shell reads the folder; the
+    /// page only shortens and shows it.
+    pub(crate) fn plugins_dir(&self) -> &std::path::Path {
+        self.lua_host.plugins_dir()
+    }
+
     /// Arms the wizard's extension page (onboarding-extension) and
     /// answers with the whole body of the look's thread, when this
     /// purpose needs one. A second look replaces the receiver, so an
     /// answer still in flight decides nothing.
+    #[cfg(target_os = "linux")]
     fn shell_extension_look_to_run(
         &mut self,
         purpose: LookPurpose,
@@ -1623,26 +1734,96 @@ impl Shell {
         (self.extension_page.switch_on)(shell_extension::uuid());
     }
 
-    /// The standing wizard's handle, if one does (PE2): what a second
-    /// opener closes.
-    pub(crate) fn standing_wizard(&self) -> Option<gpui::AnyWindowHandle> {
-        self.wizard.as_ref().map(|(handle, _)| *handle)
-    }
-
     /// The standing wizard's view, if one does (PE2): the door an
     /// offer knocks on.
+    #[cfg(target_os = "linux")]
     pub(crate) fn wizard_view(&self) -> Option<Entity<crate::onboarding::WizardView>> {
-        self.wizard.as_ref().map(|(_, view)| view.clone())
+        self.wizard.as_ref().map(|wizard| wizard.view.clone())
     }
 
-    /// Records the wizard now standing (PE2). The close watcher clears
+    /// Records the wizard now standing (PE2) and asks for the frame
+    /// that mounts it: the render lays the popup over the terminal
+    /// (onboarding-popup spec, R1). The keyboard handle is read here,
+    /// at App level, where nothing leases the view. The close clears
     /// the record; this sets it.
+    #[cfg(target_os = "linux")]
     pub(crate) fn record_wizard(
         &mut self,
-        handle: gpui::AnyWindowHandle,
         view: Entity<crate::onboarding::WizardView>,
+        cx: &mut Context<Self>,
     ) {
-        self.wizard = Some((handle, view));
+        let focus = view.read(cx).focus_handle();
+        self.wizard = Some(StandingWizard { view, focus });
+        // A close's repair slot dies with the reopen, the Settings
+        // reopen's rule: the popup's own claim holds the keyboard now.
+        self.wizard_focus_repair = None;
+        cx.notify();
+    }
+
+    /// Every wizard close's landing (onboarding-popup spec, R3): the
+    /// header's close, Escape with no capture armed, the footer's
+    /// Close, Finish, and a second opener's replacement, each through
+    /// the view's one `Request::Close`. The wizard leaves and the
+    /// page stays owed: nothing is written, nothing is hidden, and
+    /// nothing is sent. The repair slot (keyboard rule 3) returns the
+    /// keyboard to the popup beneath, Settings when it is showing,
+    /// else the active pane; the handle outlives the view, so the
+    /// pane's claim would never fire on its own.
+    pub(crate) fn close_wizard(&mut self, cx: &mut Context<Self>) {
+        let Some(wizard) = self.wizard.take() else {
+            return;
+        };
+        self.wizard_focus_repair = Some(wizard.focus);
+        println!(
+            "dropterm: setup wizard closed at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        cx.notify();
+    }
+
+    /// The card's open (about-popup spec, R1, PAB1): the view entity
+    /// built with a close report that lands here. No window exists —
+    /// the render mounts the card, the top popup of the seat.
+    pub(crate) fn open_about(&mut self, cx: &mut Context<Self>) {
+        if self.about.is_some() {
+            return;
+        }
+        let shell = cx.entity();
+        let about = cx.new(|cx| {
+            crate::tray::AboutView::new(
+                std::rc::Rc::new(move |_window: &mut Window, cx: &mut App| {
+                    shell.update(cx, Shell::close_about);
+                }),
+                cx,
+            )
+        });
+        self.about_focus = Some(about.read(cx).focus.clone());
+        self.about = Some(about);
+        // A close's repair slot dies with the reopen, the Settings
+        // reopen's rule: the popup's own claim holds the keyboard now.
+        self.about_focus_repair = None;
+        cx.notify();
+    }
+
+    /// Every card close's landing (about-popup spec, R2): the header's
+    /// close, Escape, and a scrim press, each through the view's one
+    /// report. The card leaves and nothing is written, hidden, or sent.
+    /// The repair slot (keyboard rule 3) returns the keyboard to the
+    /// popup beneath — the wizard's, Settings when it is showing, else
+    /// the active pane — on the close's own frame, the wizard close's
+    /// rule. The close focuses nothing itself: on the scrim route a
+    /// focus applied here did not hold, and the departed handle kept
+    /// the keyboard until the slot moved it.
+    pub(crate) fn close_about(&mut self, cx: &mut Context<Self>) {
+        if self.about.take().is_none() {
+            return;
+        }
+        self.about_focus_repair = self.about_focus.take();
+        println!(
+            "dropterm: about card closed at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        cx.notify();
     }
 
     /// Applies what the look's thread decided about the page
@@ -1651,8 +1832,8 @@ impl Shell {
     /// window open both have the context they need.
     /// The tray's activations, mapped onto the verb queue's own
     /// actions: a tray Toggle rides the debounced funnel, a tray Quit
-    /// the bypassing peel, and Help arrives as the About window's
-    /// open action. A Toggle the click's own focus loss already
+    /// the bypassing peel, and About arrives as the card's open
+    /// action. A Toggle the click's own focus loss already
     /// satisfied is swallowed (only the tray's — a click on the icon
     /// unfocuses the surface, a forwarded verb never does).
     fn drain_tray_actions(
@@ -1679,15 +1860,29 @@ impl Shell {
                 }
                 self.dispatch(cx, verb, actions, tab_verbs);
             } else {
+                // The tray's About (about-popup spec, R3): a hidden or
+                // hiding terminal is shown first — the show half every
+                // tab-facing verb rides — then the card opens over it.
+                // A showing terminal gains the card alone.
+                if matches!(
+                    self.machine.state,
+                    SurfaceState::Hidden | SurfaceState::Hiding(_)
+                ) {
+                    self.show_intent(actions);
+                }
                 println!(
-                    "dropterm: tray help -> the about window at +{}ms",
+                    "dropterm: tray about -> the card at +{}ms",
                     self.boot.elapsed().as_millis()
                 );
+                // The tray is SNI — Linux's; on mac the receiver
+                // drains empty and this arm never runs.
+                #[cfg(target_os = "linux")]
                 actions.push(Action::OpenAbout);
             }
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn drain_extension_page_decisions(&mut self, actions: &mut Vec<Action>) {
         let decisions: Vec<_> = self.extension_page_decisions.try_iter().collect();
         for (purpose, decision) in decisions {
@@ -1739,6 +1934,7 @@ impl Shell {
     /// as [`Self::publish_phase`] does the phase: the mirror emits
     /// each property's `PropertiesChanged` only on a real change.
     fn publish_placement(&self) {
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut placement = Placement::from_config(&self.config);
         // Window mode's served pin (owner ruling, 2026-11-29): the
         // GNOME walk saw no animation, so the slide is not supported
@@ -1747,6 +1943,7 @@ impl Shell {
         // [`Self::plain_mode_inputs`]. The extension answers a false
         // toggle with an instant show or hide, GNOME's own effect
         // skipped with it.
+        #[cfg(target_os = "linux")]
         if self.mode.is_window_mode() {
             placement.slide_animation = false;
         }
@@ -2043,6 +2240,32 @@ impl Shell {
         }
     }
 
+    /// The summon key's fired events (macos-hotkey mh-3), drained
+    /// beside the verbs: every event is one press of the standing
+    /// chord (the manager holds only ours), and each maps onto the
+    /// same dispatch funnel the forwarded verb uses — no parallel
+    /// show/hide path exists to drift. Each press toggles, so a
+    /// fast double-press hides again exactly as the user means it.
+    #[cfg(target_os = "macos")]
+    fn hotkey_fire_tick(
+        &mut self,
+        cx: &mut Context<Self>,
+        actions: &mut Vec<Action>,
+        tab_verbs: &mut Vec<cli::Action>,
+    ) {
+        let Some(events) = &self.hotkey_events else {
+            return;
+        };
+        let mut fired = 0;
+        while events.try_recv().is_ok() {
+            fired += 1;
+        }
+        for _ in 0..fired {
+            println!("dropterm: the summon key fired -> toggle");
+            self.dispatch(cx, cli::Action::Toggle, actions, tab_verbs);
+        }
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
         self.tick_system_mode();
@@ -2087,17 +2310,22 @@ impl Shell {
         while let Ok(action) = self.verbs.try_recv() {
             self.dispatch(cx, action, &mut actions, &mut tab_verbs);
         }
+        // The summon key's fired events (macos-hotkey mh-3), drained
+        // beside the verbs.
+        #[cfg(target_os = "macos")]
+        self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
         // The tray's activations (tray Task T3), drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the
-        // bypassing peel — one dispatch path, two arrival wires. Help
-        // is not a verb: it arrives as the About window's open action,
-        // applied at the tick's App-level point like every window
-        // open (T4, the `apply_action` region's rule). A Toggle the
+        // bypassing peel — one dispatch path, two arrival wires. About
+        // is not a verb: it arrives as the card's open action, applied
+        // at the tick's App-level point (about-popup spec, R1; the
+        // `apply_action` region's rule). A Toggle the
         // click's own focus loss already satisfied is swallowed
         // (only the tray's — a click on the icon unfocuses the
         // surface, a forwarded verb never does).
         self.drain_tray_actions(cx, &mut actions, &mut tab_verbs);
+        #[cfg(target_os = "linux")]
         self.drain_extension_page_decisions(&mut actions);
         // The window manager's close request (the plain strategy's X
         // button): the window's close hook queues it at whatever moment
@@ -2333,21 +2561,64 @@ impl Shell {
     /// The drag edge's live move: only while the machine holds the
     /// drag (a move with no press arming does nothing) — the
     /// cadence-gated applies and the trailing timer ride the same
-    /// machinery the walk drove.
-    pub(crate) fn drag_edge_move(&mut self, pointer_y: f32, actions: &mut Vec<Action>) {
+    /// machinery the walk drove. `button_held` is the move's own
+    /// button state: a move holding none cannot belong to a held
+    /// drag, so it ends the drag — the release settles, whatever
+    /// became of the release's own event.
+    pub(crate) fn drag_edge_move(
+        &mut self,
+        pointer_y: f32,
+        button_held: bool,
+        actions: &mut Vec<Action>,
+    ) {
         if self.machine.drag.is_none() {
             return;
         }
-        let outcome = self
-            .machine
-            .drag_move(pointer_y, Instant::now(), self.inputs);
-        if let Some(target) = outcome.applied {
+        // A drag cannot outlive its button (the 2026-11-30 mac stuck
+        // drag's lesson): the release once had one road, the MouseUp
+        // event, and a drag that lost it stayed armed for good, the
+        // height following the pointer. Every backend reports the
+        // held button on each move — mac's dragged/moved event
+        // split, Wayland's and X11's button state — so a move holding
+        // none settles the drag here, at the last position the
+        // pointer stood with the button down.
+        if !button_held {
             println!(
-                "dropterm: drag edge applied target={target}px at +{}ms",
+                "dropterm: drag release recovered — a move with no button held reached an \
+                 armed drag; settling at the last held position at +{}ms",
                 self.boot.elapsed().as_millis()
             );
+            self.drag_edge_release(actions);
+            return;
         }
-        self.execute_into(outcome.intents, actions);
+        // The mac degraded drag (macos-surface ms-5's ruling, the
+        // open question's documented fallback): `setContentSize:`
+        // keeps the bottom-left corner, so a live height apply at
+        // the top edge walks the drawer off its anchor — and a
+        // top-anchored height change recreates anyway (one swap per
+        // apply is no cadence at all). Moves track the pointer
+        // through the machine's pure tracking; the release settles
+        // once, exactly as a live drag's would have.
+        #[cfg(target_os = "macos")]
+        {
+            self.machine.drag_pointer(pointer_y);
+        }
+        // Linux: the live cadence, unchanged.
+        #[cfg(target_os = "linux")]
+        {
+            let outcome = self
+                .machine
+                .drag_move(pointer_y, Instant::now(), self.inputs);
+            if let Some(target) = outcome.applied {
+                println!(
+                    "dropterm: drag edge applied target={target}px at +{}ms",
+                    self.boot.elapsed().as_millis()
+                );
+            }
+            self.execute_into(outcome.intents, actions);
+        }
+        #[cfg(target_os = "macos")]
+        let _ = actions;
     }
 
     /// The drag edge's release — the settle: the dragged pixels
@@ -2378,6 +2649,32 @@ impl Shell {
     /// reload, recompute the decision inputs, and reshape the live
     /// surface if the geometry actually changed (the machine's own
     /// guards defer while a drag is armed or a slide animates).
+    /// The summon key's registration attempt (macos-hotkey mh-3):
+    /// the registrar applies the spec, the pure mapping lands the
+    /// outcome in the drawer's state, and both sides of the verdict
+    /// log loudly. Boot's first registration and every echo-driven
+    /// re-registration ride this one path.
+    #[cfg(target_os = "macos")]
+    fn reregister_hotkey(&mut self, spec: &str) {
+        let Some(registrar) = &self.hotkey_registrar else {
+            return;
+        };
+        let outcome = registrar
+            .lock()
+            .expect("the hotkey registrar never poisons")
+            .apply(spec);
+        self.hotkey_state = dropterm::core::hotkey::registration_state(spec, &outcome);
+        match outcome {
+            Ok(()) => {
+                self.hotkey_applied = Some(spec.to_string());
+                println!("dropterm: summon hotkey registered: {spec}");
+            }
+            Err(reason) => {
+                println!("dropterm: summon hotkey refused ({spec}): {reason}");
+            }
+        }
+    }
+
     fn drain_config_changes(&mut self, actions: &mut Vec<Action>) {
         let mut signaled = false;
         while self.config_changes.try_recv().is_ok() {
@@ -2402,6 +2699,16 @@ impl Shell {
     /// aim the reload at a scratch store, never the real one.
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
+        // The summon key's live re-registration (macos-hotkey mh-3):
+        // an edited `hotkey` unregisters the standing chord and
+        // registers the new one before the echo's other stages run.
+        // A refusal (the key taken, a parse miss) surfaces in the
+        // drawer's field; the CLI verbs keep working regardless.
+        #[cfg(target_os = "macos")]
+        if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
+            let spec = config.hotkey.clone();
+            self.reregister_hotkey(&spec);
+        }
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -2472,10 +2779,14 @@ impl Shell {
         let zone_changed = old_zone != new_zone;
         let hold_changed = old_hold != new_hold;
         let drag_armed = self.machine.drag.is_some();
+        // The plain-mode patch below is the Linux strategy's — the
+        // only mutation — so mac's arm leaves the rebinding plain.
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut new_inputs = new_inputs;
         // The plain strategy's slide-less patch, re-applied (the
         // constructor's own comment): `from_config` reads the user's
         // toggle back in, and it stays moot in this mode.
+        #[cfg(target_os = "linux")]
         if self.mode.is_window_mode() {
             new_inputs.slide_animation_enabled = false;
         }
@@ -2958,6 +3269,7 @@ struct Pumped {
 /// panicked the launch before the first frame. The model decides
 /// (`core::onboarding::landing`): a page owed opens the wizard on it,
 /// nothing owed opens nothing.
+#[cfg(target_os = "linux")]
 pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>) {
     let facts = shell.read(cx).onboarding_facts();
     if dropterm::core::onboarding::landing(&facts).is_some() {
@@ -2972,6 +3284,7 @@ pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>)
 /// Otherwise the look at the Shell runs on a thread of its own, in the
 /// `system_mode` watch's shape, and the caller never waits on it: the
 /// thread hands its decision to the tick, which applies it.
+#[cfg(target_os = "linux")]
 pub(crate) fn start_shell_extension_look(
     cx: &mut App,
     shell: &Entity<Shell>,
@@ -2992,30 +3305,6 @@ fn shell_extension_line(decision: shell_extension::Decision) -> &'static str {
     }
 }
 
-/// The wizard's close watcher (PE2; `onboarding-popup` deletes it with
-/// that window's last use): the App's single-subscriber
-/// `on_window_closed` slot, so any later window-close need must go
-/// through this dispatcher. Registered once at boot; the test scaffold
-/// registers the same watcher. Settings no longer rides it: a popup
-/// has no window to close (settings-popup spec, R1).
-pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell>) {
-    let owned = shell.clone();
-    let watcher = cx.on_window_closed(move |cx, id| {
-        let is_wizard = matches!(
-            owned.read(cx).wizard,
-            Some((handle, _)) if handle.window_id() == id
-        );
-        if is_wizard {
-            owned.update(cx, |shell, _| shell.wizard = None);
-        }
-    });
-    // The subscription unsubscribes on drop, so it lives on the shell
-    // for the app's lifetime.
-    shell.update(cx, |shell, _| {
-        shell.settings_close_watcher_subscription = Some(watcher);
-    });
-}
-
 /// The plain strategy's close hook: the window manager's close request
 /// (the frame's X button, alt-F4) queues a hide and is refused, so GPUI
 /// never destroys the window on its own. The hide then rides the one
@@ -3023,10 +3312,11 @@ pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell
 /// and the executor's registry truthful. A destroy-first close would
 /// leave the machine `Shown` over no window, and `--is-visible` would
 /// answer true with nothing on screen. `Window::on_window_should_close`
-/// is the public hook at the pin; the `on_window_closed` observer slot
-/// takes one subscriber, and the Settings dispatcher owns it. A shell
-/// that is already gone cannot queue the hide, and then the window is
-/// allowed to close.
+/// is the public hook at the pin. The App's window-close observer slot
+/// takes one subscriber, and nothing registers it (onboarding-popup
+/// spec, POP8): the wizard was its last user, and it is a popup now. A
+/// shell that is already gone cannot queue the hide, and then the
+/// window is allowed to close.
 fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<Shell>) {
     let shell = shell.downgrade();
     window.on_window_should_close(cx, move |_, cx| {
@@ -3043,10 +3333,9 @@ fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<
 }
 
 /// The tray drain's one mapping (tray Task T3): the tray port's
-/// neutral vocabulary onto the verb queue's own actions — Help maps
-/// to nothing yet, because the shipped menu carries no Help item
-/// until its About window lands (T4; no dead menu item, no phantom
-/// verb).
+/// neutral vocabulary onto the verb queue's own actions. About maps to
+/// no verb: it is the card's open action (about-popup spec, R1), queued
+/// by the drain with a show in front of it, never a phantom verb.
 fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
@@ -3189,9 +3478,18 @@ fn open_shaped_window(
         // A framed toplevel has a close button. Its request has to
         // reach the shell as a hide, or the machine would read `Shown`
         // over no window once the user clicked it.
+        #[cfg(target_os = "linux")]
         if shell.read(cx).mode.hides_on_window_close() {
             register_window_close_hook(window, cx, shell);
         }
+        // The system-mode feeder's macOS arm (macos-parity mpar-3):
+        // the window's own appearance is the mac truth source — read
+        // once here (the portal watch's boot-read shape) and followed
+        // through the snapshot's appearance subscription. Every
+        // (re)open re-arms, so a recreated window cannot hold a
+        // stale mode.
+        #[cfg(target_os = "macos")]
+        dropterm::core::system_mode::arm_window_feeder(window);
         // The slide's canvas rule: the Kit styles the window root with
         // the theme background (WindowState's root styling) — a
         // full-window opaque backdrop in the terminal's own background
@@ -3221,7 +3519,10 @@ fn open_shaped_window(
 
 /// Applies one window action against live windows — App-level work by
 /// necessity (see [`Shell::pump`]): opens draw their root view
-/// synchronously, so no shell update may be on the stack.
+/// synchronously, so no shell update may be on the stack. The
+/// layer-shell action list's apply (macos-surface ms-2's split: the
+/// `PopUp` twin lives below).
+#[cfg(target_os = "linux")]
 #[expect(
     clippy::too_many_lines,
     reason = "the tick's whole apply surface — one arm per window action, the walks read them in order"
@@ -3346,54 +3647,126 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             // the standing view decides under the cursor rule, and the
             // join's line reads here, at the App-level apply point.
             let facts = shell.read(cx).onboarding_facts();
-            match shell.read(cx).wizard_view() {
-                Some(view) => {
-                    if view.update(cx, |view, cx| {
-                        view.offer(dropterm::core::onboarding::Page::GnomeExtension, facts, cx)
-                    }) {
-                        println!("dropterm: setup wizard: the extension page joined");
-                    }
+            if let Some(view) = shell.read(cx).wizard_view() {
+                if view.update(cx, |view, cx| {
+                    view.offer(dropterm::core::onboarding::Page::GnomeExtension, facts, cx)
+                }) {
+                    println!("dropterm: setup wizard: the extension page joined");
                 }
+            } else {
                 // The boot's offer, with no wizard standing, opens the
                 // wizard on the page — or on the summon page, when that
                 // one is still owed and comes first in the walk. The
                 // line names the page that actually opened; the walks
                 // grep it.
-                None => {
-                    if let Some((_, view)) = crate::onboarding::open_onboarding(
-                        cx,
-                        shell,
-                        crate::onboarding::Origin::FirstRun,
-                    ) {
-                        if view.read(cx).current_page()
-                            == Some(dropterm::core::onboarding::Page::GnomeExtension)
-                        {
-                            println!("dropterm: setup wizard: opened on the extension page");
-                        } else {
-                            println!("dropterm: setup wizard: opened");
-                        }
-                    }
+                let view = crate::onboarding::open_onboarding(
+                    cx,
+                    shell,
+                    crate::onboarding::Origin::FirstRun,
+                );
+                if view.read(cx).current_page()
+                    == Some(dropterm::core::onboarding::Page::GnomeExtension)
+                {
+                    println!("dropterm: setup wizard: opened on the extension page");
+                } else {
+                    println!("dropterm: setup wizard: opened");
                 }
             }
         }
         Action::OpenAbout => {
-            // The tray's Help (tray Task T4): the About window, opened
-            // here like every window — never inside a shell update. A
-            // failed open logs and the daemon runs on; `QuitMode::
-            // Explicit` means closing the window can never quit it
-            // either.
-            if crate::tray::open_about(cx).is_some() {
-                println!(
-                    "dropterm: about window opened at +{}ms",
-                    shell.read(cx).boot.elapsed().as_millis()
-                );
-            }
+            // The tray's About (about-popup spec, R1): the card is
+            // shell state, built here at the App-level apply point
+            // and mounted by the render — no window anywhere. The
+            // show half rode the drain; this arm only opens.
+            shell.update(cx, Shell::open_about);
+            println!(
+                "dropterm: about opened at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
         }
         Action::FocusTerminal { handle } => {
             // The pane holds the keyboard by construction (its focus
             // handle grabs on first render inside the surface), so the
             // intent applies as the pane already standing; the row is
             // the focus decision landing.
+            println!(
+                "dropterm: terminal focus for {handle:?} (the pane holds the \
+                 keyboard by construction) at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+    }
+}
+
+/// The `PopUp` action list's apply — the mac twin of the layer-shell
+/// apply above (macos-surface ms-2's split): the same
+/// open/swap/remove/focus shapes against `WindowKind::PopUp`
+/// windows, with the mac vocabulary's own simplifications — the
+/// resize carries concrete pixels on both axes (no compositor-fill
+/// convention exists here), and neither a measuring window nor an
+/// activation ask exists (the open-time focus flag is the grant, so
+/// `Action::Activate`/`Action::OpenMeasuring` are not in the
+/// vocabulary at all).
+#[cfg(target_os = "macos")]
+fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
+    match action {
+        Action::OpenShaped { handle, options } => {
+            // The measure-free show's direct open: no probe ever
+            // existed, one surface, one map.
+            reset_show_watch(cx, shell);
+            open_shaped_window(cx, shell, handle, options, "popup show");
+        }
+        Action::SwapWindow {
+            handle,
+            options,
+            reason,
+        } => {
+            let old = shell.read(cx).executor.window_of(handle);
+            let _ = old.update(cx, |_, window, _| window.remove_window());
+            reset_show_watch(cx, shell);
+            open_shaped_window(
+                cx,
+                shell,
+                handle,
+                options,
+                &format!("window swap ({reason})"),
+            );
+        }
+        Action::Resize {
+            handle,
+            width,
+            height,
+        } => {
+            let window = shell.read(cx).executor.window_of(handle);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "px of a <= 2^24 output share: exact in f32"
+            )]
+            let _ = window.update(cx, |_, window, _| {
+                window.resize(gpui::Size::new(
+                    gpui::px(width as f32),
+                    gpui::px(height as f32),
+                ));
+            });
+            println!(
+                "dropterm: resized to {width}x{height} at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+            resize_probe(window, Some(width), height, cx);
+        }
+        Action::Remove { handle } => {
+            let window = shell.read(cx).executor.window_of(handle);
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            shell.update(cx, |shell, _| shell.executor.retire(handle));
+            println!(
+                "dropterm: surface destroyed at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+        Action::FocusTerminal { handle } => {
+            // The linux twin's row: the pane holds the keyboard by
+            // construction, and on mac the open-time makeKey is the
+            // grant — this row is the focus decision landing.
             println!(
                 "dropterm: terminal focus for {handle:?} (the pane holds the \
                  keyboard by construction) at +{}ms",
@@ -5653,12 +6026,23 @@ impl Shell {
     }
 
     /// The top popup's focus handle while one shows (settings-popup
-    /// spec, keyboard rule 2): Settings' while it is open, the only
-    /// popup until `onboarding-popup` adds the stacking rule.
+    /// spec, keyboard rule 2): the card's while it shows, then the
+    /// wizard's while one stands, then Settings' while it is open
+    /// (onboarding-popup spec, POP3; about-popup PAB5). The rules bind
+    /// the top popup alone, so a popup beneath never claims while
+    /// another shows over it.
     fn top_popup_focus(&self) -> Option<gpui::FocusHandle> {
-        self.settings
-            .open
-            .then(|| self.settings_capture_focus.clone())
+        if let Some(focus) = self.about_focus.as_ref() {
+            return Some(focus.clone());
+        }
+        self.wizard
+            .as_ref()
+            .map(|wizard| wizard.focus.clone())
+            .or_else(|| {
+                self.settings
+                    .open
+                    .then(|| self.settings_capture_focus.clone())
+            })
     }
 
     /// The departed handles' repairs, the render's own focus work
@@ -5708,11 +6092,15 @@ impl Shell {
         let Self {
             palette_focus_repair,
             settings_focus_repair,
+            wizard_focus_repair,
+            about_focus_repair,
             dialog_focus_repair,
             ..
         } = self;
         Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
+        Self::repair_modal_focus(wizard_focus_repair, repair_target.as_ref(), window, cx);
+        Self::repair_modal_focus(about_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
     }
 
@@ -7891,7 +8279,11 @@ impl Shell {
                             event.pressed_button
                         );
                         queue_shell_actions(&move_shell, cx, |shell, actions| {
-                            shell.drag_edge_move(event.position.y.as_f32(), actions);
+                            shell.drag_edge_move(
+                                event.position.y.as_f32(),
+                                event.pressed_button.is_some(),
+                                actions,
+                            );
                         });
                     },
                 );
@@ -8742,12 +9134,15 @@ impl gpui::Render for Shell {
         // work: one rule for where their keyboard goes.
         self.repair_departed_handles(window, cx);
         let pending = self.pending_close;
-        // The column, the popup layer over it, then the slide
-        // (settings-popup spec, R7): the layer wraps the band before
-        // the slide applies, so show and hide carry the terminal and
-        // its popup as one.
+        // The column, the popup layer over it, the wizard's layer over
+        // that, then the slide (settings-popup spec, R7;
+        // onboarding-popup spec, R7): each layer wraps the one before
+        // the slide applies, so show and hide carry the terminal,
+        // its Settings, and its wizard as one.
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
+        band = self.wizard_layer(band);
+        band = self.about_layer(band);
         band = self.slide(band);
         if !self.floating.is_empty() {
             band = self.floating_overlay(band, cx);
@@ -8784,6 +9179,42 @@ impl Shell {
             .relative()
             .child(band.into_any_element())
             .child(view.clone())
+            .into_any_element()
+    }
+
+    /// Composes the standing wizard over the band and the Settings
+    /// layer (onboarding-popup spec, R1, R5): the band beneath,
+    /// Settings over it, the wizard above both whole, a sibling of
+    /// the terminal's column and never inside the pane's div, so no
+    /// key bubbles into the pane or into Settings. The render applies
+    /// it before the slide, like the Settings layer.
+    fn wizard_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
+        let Some(wizard) = self.wizard.as_ref() else {
+            return band.into_any_element();
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(band.into_any_element())
+            .child(wizard.view.clone())
+            .into_any_element()
+    }
+
+    /// Composes the About card over the band and every popup beneath
+    /// it (about-popup spec, R1, R5): the seat's second card — the
+    /// band beneath, Settings and the wizard above that, the card
+    /// above them whole, a sibling of the terminal's column and never
+    /// inside the pane's div. The render applies it before the slide,
+    /// like the layers beneath it.
+    fn about_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
+        let Some(about) = self.about.as_ref() else {
+            return band.into_any_element();
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(band.into_any_element())
+            .child(about.clone())
             .into_any_element()
     }
 
@@ -10012,15 +10443,23 @@ pub(crate) fn boot(
     // The dialog slot claims Tab the same way (input-slot): the Root's
     // traversal would otherwise take the key off a dialog's field or list.
     crate::dialog_slot::bind_dialog_keys(cx);
+    // The About card claims Tab and Escape the same way (about-popup
+    // R2): the Root's traversal would walk off the card, and Escape is
+    // the card's own dismissal.
+    crate::tray::bind_about_keys(cx);
     // A rail field claims Tab, Shift-Tab, and Escape the same way
     // (panel-controls): Tab cycles the view's fields and never leaves
     // the rail, Escape hands the keyboard back.
     bind_panel_input_keys(cx);
-    // The system-mode watch (theme-defaults td-2) spawns before the
-    // boot theme apply: fallback-then-correct — the apply below reads
-    // the cell (dark until the portal answers) and never blocks, and
-    // the app boots hidden, so a correction lands through the tick
-    // before any human sees a frame.
+    // The system-mode feeder (theme-defaults td-2, macos-parity
+    // mpar-3) arms before the boot theme apply: fallback-then-correct
+    // — the apply below reads the cell (dark until an answer lands)
+    // and never blocks, and the app boots hidden, so a correction
+    // lands through the tick before any human sees a frame. Linux
+    // spawns the portal watch here; macOS arms against the window at
+    // its open (`open_shaped_window`), reading the appearance once
+    // and following the snapshot's subscription.
+    #[cfg(not(target_os = "macos"))]
     dropterm::core::system_mode::spawn_watch();
     // The user schemes load before the boot theme apply (theme-files
     // F2): a stored user-scheme name resolves from the first frame.
@@ -10135,6 +10574,19 @@ pub(crate) fn boot(
         .into(),
         ..gpui::Font::default()
     };
+    // The executor the shell runs under — the cfg-picked backend
+    // (ms-2's seam). Linux threads the session verdict into the
+    // layer-shell translation's strategy; mac seeds the PopUp
+    // translation with the platform's display list (each display's
+    // `visible_bounds`), the same read that seeds the machine's
+    // retained output below — the measure-free show, no probe
+    // window ever opens.
+    #[cfg(target_os = "linux")]
+    let executor = ShellExecutor::with_mode(surface_mode);
+    #[cfg(target_os = "macos")]
+    let mac_displays = crate::executor::macos::display_areas(cx);
+    #[cfg(target_os = "macos")]
+    let executor = ShellExecutor::new(mac_displays.clone());
     let shell = cx.new(|cx| {
         Shell::new(
             boot,
@@ -10162,6 +10614,7 @@ pub(crate) fn boot(
             lua_host,
             manifest_wake,
             &dropterm::core::session::panels_state_path(),
+            executor,
         )
     });
     // The served placement's cell is handed over here and not through
@@ -10169,12 +10622,49 @@ pub(crate) fn boot(
     // no test scaffold needs the cell. The hand-over publishes the
     // placement the shell booted with.
     shell.update(cx, |shell, _| shell.serve_placement(placement));
+    // The mac backend's retained output: the primary display's usable
+    // size, display metadata standing in for the measuring pass the
+    // spec's measure-free ruling removed — the machine's
+    // retained-output arm makes every show the steady-state direct
+    // open, exactly the plain strategy's shape below.
+    #[cfg(target_os = "macos")]
+    {
+        let Some(primary) = mac_displays.first() else {
+            eprintln!("dropterm: no display available to size the popup under; exiting");
+            cx.quit();
+            return;
+        };
+        println!(
+            "dropterm: popup backend: retained output {:?} from display metadata \
+             (no measuring pass)",
+            primary.usable.size
+        );
+        let output = primary.usable.size;
+        shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
+        // The summon key's boot arm (macos-hotkey mh-3): the registrar
+        // is created here — the run callback's main thread, where the
+        // manager's Carbon handler lands on the application event
+        // target GPUI's NSApp loop services — the fired-key handler
+        // feeds the pump's queue, and the config's chord registers
+        // before the first frame. Refusals surface in the drawer's
+        // field; the verbs keep working regardless.
+        let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
+        crate::hotkey::install_event_handler(hotkey_wake);
+        let registrar = Arc::new(std::sync::Mutex::new(crate::hotkey::HotkeyRegistrar::boot()));
+        shell.update(cx, |shell, _| {
+            shell.hotkey_registrar = Some(Arc::clone(&registrar));
+            shell.hotkey_events = Some(hotkey_events);
+            let spec = shell.config.hotkey.clone();
+            shell.reregister_hotkey(&spec);
+        });
+    }
     // Window mode's retained output: display metadata stands in for
     // the measuring pass (spec open question 3's ruling — no
     // measuring surface exists for a toplevel, and the layer path's
     // fractional-safe stretch has no Normal twin). The layer path
     // never reads display metadata (its probe is the fractional-safe
     // read); this is the one mode-gated exception.
+    #[cfg(target_os = "linux")]
     if seed_window_mode_output(cx, &shell, surface_mode).is_err() {
         eprintln!("dropterm: no display available to size the plain window under; exiting");
         cx.quit();
@@ -10195,15 +10685,13 @@ pub(crate) fn boot(
             pane.update(cx, |pane, _| pane.set_lua_bus(bus));
         }
     }
-    // Every Settings window close route meets in one observer
-    // (settings-window SW3).
-    register_settings_close_watcher(cx, &shell);
     // The onboarding (onboarding-wizard spec): the wizard asks each
     // setup question once, consulted here at cold boot only — a warm
     // forward exits at the single-instance seam before GPUI boots, and
     // Shell::new must stay window-free for the test host. The model
     // decides (`core::onboarding::landing`): the first owed page
     // opens, nothing owed opens nothing.
+    #[cfg(target_os = "linux")]
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The wizard's GNOME Shell extension page (onboarding-extension):
     // the consultation follows the onboarding one, both read the shell
@@ -10211,6 +10699,7 @@ pub(crate) fn boot(
     // waited for the summon page to settle, which it never did off
     // COSMIC (R3). Boot does not wait on the Shell's answer; the tick
     // applies it when it comes.
+    #[cfg(target_os = "linux")]
     start_shell_extension_look(cx, &shell, LookPurpose::Boot);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
@@ -10311,7 +10800,13 @@ pub(crate) fn boot(
     .detach();
 }
 
-#[cfg(test)]
+// Linux-only (macos-surface ms-2): the suite pins the layer-shell
+// strategy's shell behaviors — the measuring show's pre-grant frames,
+// the probe windows, the walks' evidence rows. The mac backend's own
+// translation tests live beside its executor; the shell suite
+// migrates target-by-target as ms-4/ms-5 verify the mac focus and
+// drag paths.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
@@ -10324,7 +10819,7 @@ mod tests {
     fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         for painter in ["fn paint_panel_view(", "fn paint_output_section("] {
@@ -10547,6 +11042,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -10680,6 +11176,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -10886,6 +11383,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -11293,8 +11791,13 @@ mod tests {
         // own Hide through the pane-signal channel: the same funnel
         // the Hide action rides, decided at the tick's window point.
         let (shell, _signals_tx, _tab, cx) = shell_with_standing_panel(cx);
-        // Flag on (the default): the launch hands nothing — the
-        // viewer's grab runs the natural focus-loss hide.
+        // Flag on: the launch hands nothing — the viewer's grab runs
+        // the natural focus-loss hide.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| {
+                shell.inputs.hide_on_focus_loss = true;
+            });
+        });
         cx.update(|_, cx| {
             shell.update(cx, super::Shell::system_open_landed);
         });
@@ -11547,6 +12050,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(mode),
                 )
             })
         });
@@ -11622,6 +12126,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -11738,11 +12243,13 @@ mod tests {
         // release delivers the SNI Activate's Toggle (the pump after
         // that). The end state must be hidden — once — never the
         // hide-then-reshow flicker the two independent signals
-        // produced without coalescing.
+        // produced without coalescing. The report's config carried
+        // `hide_on_focus_loss` on, so the fixture states it.
         let (shell, _verbs, tray, cx) = shell_with_verb_wire(
             cx,
             DropTermConfig {
                 slide_animation_enabled: true,
+                hide_on_focus_loss: true,
                 ..DropTermConfig::default()
             },
         );
@@ -11761,15 +12268,15 @@ mod tests {
             });
         });
         // The click's first half: the press's activation loss runs
-        // the focus-loss hide (the default config arms it) — the
-        // surface enters its slide-out, `Hiding`.
+        // the focus-loss hide (`hide_on_focus_loss` on, as the fixture
+        // states it) — the surface enters its slide-out, `Hiding`.
         let hidden_by_focus_loss = cx.update(|_window, cx| shell.update(cx, Shell::pump));
         assert!(
             matches!(
                 cx.update(|_window, cx| shell.read(cx).machine.state),
                 SurfaceState::Hiding(_) | SurfaceState::Hidden
             ),
-            "the focus-loss half of the click hides (hide_on_focus_loss is on by default)"
+            "the focus-loss half of the click hides (`hide_on_focus_loss` on, as the fixture states it)"
         );
         assert!(
             !hidden_by_focus_loss.quit,
@@ -11794,9 +12301,9 @@ mod tests {
     fn the_tray_actions_map_onto_the_verb_queue() {
         // The tray drain's one mapping (tray Task T3): Toggle rides
         // the same debounced funnel a forwarded toggle rides, Quit the
-        // same debounce-bypassing peel — and Help maps to nothing yet,
-        // because the shipped menu carries no Help item until its
-        // About window lands (T4; no dead menu item, no phantom verb).
+        // same debounce-bypassing peel — and About maps to no verb: it
+        // is the card's open action, queued by the drain itself
+        // (about-popup spec, R1; no phantom verb).
         assert_eq!(
             tray_verb(crate::tray::TrayAction::Toggle),
             Some(cli::Action::Toggle)
@@ -11824,12 +12331,14 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_tray_about_routes_the_about_window_open(cx: &mut gpui::TestAppContext) {
-        // The About wiring (tray Task T4): the menu's third item
-        // reaches the pump as a window action — App-level work like
-        // every open (the `apply_action` region's rule), never a verb
-        // on the funnel.
+    fn a_tray_about_shows_a_hidden_terminal_and_opens_the_card(cx: &mut gpui::TestAppContext) {
+        // The About wiring (about-popup spec, R3): a hidden terminal
+        // is shown first — the show half every tab-facing verb rides —
+        // and the card's open queues behind it, one pump's actions in
+        // that order of business. The scaffold's own startup Toggle is
+        // retired unread, so the pump reads the About's drain alone.
         let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        shell.update(cx, |shell, _| shell.pending_startup = None);
         tray.send(crate::tray::TrayAction::About)
             .expect("the tray activation queues");
         let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
@@ -11838,8 +12347,169 @@ mod tests {
                 .actions
                 .iter()
                 .any(|action| matches!(action, Action::OpenAbout)),
-            "the tray's About must arrive as the About window action"
+            "the tray's About arrives as the card's open action"
         );
+        assert!(
+            pumped.actions.iter().any(|action| matches!(
+                action,
+                Action::OpenMeasuring { .. } | Action::OpenShaped { .. }
+            )),
+            "a hidden terminal is shown first — the show's intents ride the same pump"
+        );
+    }
+
+    #[gpui::test]
+    fn with_the_terminal_showing_the_trays_about_opens_the_card_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R3's other half: a showing terminal only gains the card —
+        // no show intent rides, nothing hides. The scaffold's own
+        // startup Toggle is retired unread, and the show half runs
+        // through its own fixture, so the pump reads the About alone.
+        let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        shell.update(cx, |shell, _| shell.pending_startup = None);
+        show_and_apply(&shell, cx);
+        tray.send(crate::tray::TrayAction::About)
+            .expect("the tray activation queues");
+        let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        assert!(
+            pumped
+                .actions
+                .iter()
+                .any(|action| matches!(action, Action::OpenAbout)),
+            "the tray's About arrives as the card's open action"
+        );
+        assert!(
+            pumped
+                .actions
+                .iter()
+                .all(|action| matches!(action, Action::OpenAbout)),
+            "a showing terminal gains the card alone"
+        );
+    }
+
+    #[gpui::test]
+    fn the_card_closes_by_its_button_escape_and_a_scrim_press_and_returns_the_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R2's three doors over an open Settings (R5): each closes the
+        // card, and the keyboard returns to the popup beneath —
+        // Settings' own handle here (keyboard rule 3).
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+        );
+        settings.update(|_, cx| crate::tray::bind_about_keys(cx));
+        for route in ["about-close", "escape", "scrim"] {
+            settings.update(|_, cx| shell.update(cx, Shell::open_about));
+            settings.run_until_parked();
+            assert!(
+                settings.debug_bounds("about-card").is_some(),
+                "the card renders over Settings"
+            );
+            match route {
+                "about-close" => {
+                    let at = settings
+                        .debug_bounds("about-close")
+                        .expect("the close renders")
+                        .center();
+                    settings.simulate_click(at, gpui::Modifiers::default());
+                }
+                "escape" => settings.simulate_keystrokes("escape"),
+                _ => {
+                    // A point on the scrim, left of the centered card.
+                    let root = settings
+                        .debug_bounds("about-root")
+                        .expect("the card renders");
+                    let at =
+                        gpui::point(root.origin.x + gpui::px(40.), root.origin.y + gpui::px(40.));
+                    settings.simulate_click(at, gpui::Modifiers::default());
+                }
+            }
+            settings.run_until_parked();
+            assert!(
+                settings.debug_bounds("about-card").is_none(),
+                "the card leaves by {route}"
+            );
+            // The repair's follow-up frame: the slot restored at the
+            // close's own frame lands on this one (paint_settings's
+            // shape, the wizard pin's precedent).
+            settings.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            settings.update(|window, cx| {
+                assert!(
+                    shell.read(cx).settings_capture_focus.is_focused(window),
+                    "the keyboard returns to Settings after {route}"
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_hide_and_show_leaves_the_card(cx: &mut gpui::TestAppContext) {
+        // R6: the card rides the terminal's switch like every popup —
+        // a hide and show finds it as it was left, PAB6's untouched
+        // slot.
+        let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        let debounce = dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+            + std::time::Duration::from_millis(10);
+        cx.update(|_, cx| shell.update(cx, Shell::open_about));
+        for step in ["the show", "the hide", "the show again"] {
+            std::thread::sleep(debounce);
+            verbs.send(cli::Action::Toggle).expect("the switch queues");
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                assert!(shell.read(cx).about.is_some(), "the card survives {step}");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn the_card_stacks_over_settings_and_closes_back_onto_it(cx: &mut gpui::TestAppContext) {
+        // R5's stack: the card is the top popup — its scrim spans the
+        // window whole over the showing Settings, and its close lands
+        // the keyboard back on Settings as it was left.
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+        );
+        settings.update(|_, cx| crate::tray::bind_about_keys(cx));
+        settings.update(|_, cx| shell.update(cx, Shell::open_about));
+        settings.run_until_parked();
+        let (size, root) = (
+            settings.update(|window, _| window.bounds().size),
+            settings
+                .debug_bounds("about-root")
+                .expect("the card renders over Settings"),
+        );
+        assert_eq!(root.size, size, "the card's scrim spans the window whole");
+        let at = settings
+            .debug_bounds("about-close")
+            .expect("the close renders")
+            .center();
+        settings.simulate_click(at, gpui::Modifiers::default());
+        settings.run_until_parked();
+        assert!(
+            settings.debug_bounds("about-card").is_none(),
+            "the card leaves"
+        );
+        // The repair's follow-up frame (the wizard pin's precedent).
+        settings.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        settings.update(|window, cx| {
+            assert!(
+                shell.read(cx).settings_capture_focus.is_focused(window),
+                "closing returns the keyboard to Settings"
+            );
+        });
     }
 
     /// The shell's own show path (the `show` verb's body), applied the
@@ -12594,7 +13264,7 @@ mod tests {
                     &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
                     &store.0,
                 );
-                shell.config_quiet_until = Some(Instant::now() + Duration::from_secs(3600));
+                shell.config_quiet_until = Some(Instant::now() + Duration::from_hours(1));
                 // A reload bumps the window's epoch; the drain must not.
                 let epoch = shell.settings.config_epoch;
                 shell.drain_config_changes(&mut Vec::new());
@@ -13112,7 +13782,6 @@ mod tests {
     #[gpui::test]
     fn the_chord_opens_settings_and_the_surface_never_moves(cx: &mut gpui::TestAppContext) {
         let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
-        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
         // The startup show: a real measuring window, adopted into the
         // executor's registry.
         pump_and_apply(&shell, cx);
@@ -14748,7 +15417,7 @@ mod tests {
         });
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let door = production
@@ -14865,7 +15534,6 @@ mod tests {
         // window's own frame — the render proof the headless tests
         // can actually take.
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let mut settings = settings_rig_over(
             &shell,
@@ -14913,7 +15581,6 @@ mod tests {
     #[gpui::test]
     fn the_side_panel_page_paints_the_rail_switch(cx: &mut gpui::TestAppContext) {
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let mut page = settings_rig_over(
             &shell,
@@ -15005,7 +15672,6 @@ mod tests {
         shell: &Entity<Shell>,
         cx: &mut gpui::TestAppContext,
     ) -> gpui::VisualTestContext {
-        cx.update(|cx| register_settings_close_watcher(cx, shell));
         let mut page =
             settings_rig_over(shell, cx, dropterm::core::settings::SettingsPage::SidePanel);
         draw_a_frame(&mut page);
@@ -15480,7 +16146,6 @@ deploy:line('deploy started')";
         // in-flight draft — the buffered state the reopen-fresh rule
         // clears only on close.
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         empty.update(|_, cx| {
             shell.update(cx, |shell, cx| {
@@ -15535,7 +16200,6 @@ deploy:line('deploy started')";
         &mut gpui::VisualTestContext,
     ) {
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let settings = settings_rig_over(&shell, cx, page);
         let cx = cx.add_empty_window();
@@ -15641,6 +16305,10 @@ deploy:line('deploy started')";
         cx.update(|_, cx| {
             shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
         });
+        // The switch starts on, so its press is the flip off.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.config.hide_on_focus_loss = true);
+        });
         cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
                 shell.settings_search("focus".to_string(), cx);
@@ -15658,7 +16326,7 @@ deploy:line('deploy started')";
         .expect("the toggle's press persisted the section");
         assert!(
             !written.hide_on_focus_loss,
-            "the filtered toggle wrote the flip (the default is on)"
+            "the filtered toggle wrote the flip (the switch started on)"
         );
     }
 
@@ -15944,7 +16612,6 @@ deploy:line('deploy started')";
         // draft is gone — and only the next Escape closes, queuing
         // the return.
         let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
-        cx.update(|cx| register_settings_close_watcher(cx, &shell));
         cx.update(|cx| shell.update(cx, Shell::pump));
         // An open draft.
         cx.update(|cx| {
@@ -16016,7 +16683,6 @@ deploy:line('deploy started')";
         // armed delete clear — core's apply_profile_draft_transition
         // finally gains its caller — whatever route swaps the page.
         let ((shell, _verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
-        cx.update(|_, cx| register_settings_close_watcher(cx, &shell));
         cx.update(|_window, cx| shell.update(cx, Shell::pump));
         cx.update(|_, cx| {
             Shell::open_settings(&shell, dropterm::core::settings::SettingsPage::Profiles, cx);
@@ -16070,7 +16736,6 @@ deploy:line('deploy started')";
         // never reaches across, the popup's key context holds the
         // keyboard while the capture stands.
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         let mut settings = settings_rig_over(
             &shell,
@@ -16094,6 +16759,7 @@ deploy:line('deploy started')";
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[gpui::test]
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
         cx: &mut gpui::TestAppContext,
@@ -16107,55 +16773,71 @@ deploy:line('deploy started')";
         // pages are settled in the fixture, so these two arms isolate
         // the summon page's own facts. The check itself must run at
         // App level — the old shape ran `open_onboarding` inside a
-        // shell update and panicked on its own snapshot read.
+        // shell update and panicked on its own snapshot read. The
+        // wizard is a popup (onboarding-popup spec, R4): a cold boot
+        // that owes a page records it on the shell, and the render
+        // mounts it with the terminal's first show, so the arms read
+        // the record, not a window count.
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
 
-        // Fresh: the flow owes, one window opens.
+        // Fresh: the flow owes, the wizard is recorded on the shell,
+        // on the landing page.
         let ((shell, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
-            let before = cx.windows().len();
+        cx.update(|_window, cx| {
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+            let view = shell
+                .read(cx)
+                .wizard_view()
+                .expect("a fresh config records the wizard on the shell");
             assert_eq!(
-                cx.windows().len(),
-                before + 1,
-                "a fresh config opens the onboarding window"
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::SummonKey),
+                "the wizard stands on the landing page"
             );
         });
 
         // Bound: the key retires the summon page; with the walk's
-        // later pages settled too, nothing is owed and nothing opens.
+        // later pages settled too, nothing is owed and nothing is
+        // recorded.
         let ((shell2, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = vec!["Ctrl+Shift+Q".to_string()];
                 shell.config.onboarding_autocomplete_settled = true;
+                shell.config.onboarding_plugins_settled = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
-            assert_eq!(cx.windows().len(), before, "a bound key opens nothing");
+            assert!(
+                shell2.read(cx).wizard_view().is_none(),
+                "a bound key records no wizard"
+            );
         });
 
-        // Retired: the flag retires the flow too — the arm settles
-        // the walk's third page itself and does not rely on the
-        // bound arm's fixture, so a fresh shell here stays green.
-        cx.update(|_, cx| {
+        // Retired: the flag retires the flow too — the arm settles the
+        // walk's later pages itself (the third and the fourth) and does
+        // not rely on the bound arm's fixture, so a fresh shell here
+        // stays green.
+        cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.settings.summon.display = Vec::new();
                 shell.config.onboarding_dismissed = true;
                 shell.config.onboarding_autocomplete_settled = true;
+                shell.config.onboarding_plugins_settled = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
-            assert_eq!(cx.windows().len(), before, "a retired flow opens nothing");
+            assert!(
+                shell2.read(cx).wizard_view().is_none(),
+                "a retired flow records no wizard"
+            );
         });
     }
 
@@ -16169,55 +16851,101 @@ deploy:line('deploy started')";
         // the flag false, the suggestions page is owed and the wizard
         // opens on it; the same boot in `Rich` owes nothing — the page
         // is never offered while the mode is already on (R5) — and
-        // nothing opens.
+        // nothing opens. The record is the read (onboarding-popup R4).
         let ((shell, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.config.onboarding_dismissed = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
-            assert_eq!(
-                cx.windows().len(),
-                before + 1,
-                "a native boot owing only the suggestions page opens the wizard"
-            );
-            assert!(
-                shell.read(cx).standing_wizard().is_some(),
-                "the window that opened is the wizard's"
-            );
             let view = shell
                 .read(cx)
                 .wizard_view()
-                .expect("the standing wizard's view");
+                .expect("a native boot owing only the suggestions page records the wizard");
             assert_eq!(
                 view.read(cx).current_page(),
                 Some(dropterm::core::onboarding::Page::Suggestions),
-                "the wizard opened on the suggestions page"
+                "the wizard stands on the suggestions page"
             );
         });
 
-        // The same boot in `Rich`: nothing is owed, nothing opens.
+        // The same boot in `Rich`: nothing is owed, nothing opens —
+        // the suggestions page is satisfied and the plugins page's
+        // flag is settled, so no later page is owed either.
         let ((shell2, ..), cx) = {
             let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
             ((shell, verbs, signals, phase), cx)
         };
-        cx.update(|_, cx| {
+        cx.update(|_window, cx| {
             shell2.update(cx, |shell, cx| {
                 shell.config.onboarding_dismissed = true;
                 shell.config.input_mode = dropterm::core::config::InputMode::Rich;
+                shell.config.onboarding_plugins_settled = true;
                 cx.notify();
             });
-            let before = cx.windows().len();
             crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
-            assert_eq!(cx.windows().len(), before, "a rich boot opens nothing");
             assert!(
-                shell2.read(cx).standing_wizard().is_none(),
+                shell2.read(cx).wizard_view().is_none(),
                 "no wizard stands over a rich boot"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_cold_boot_lands_on_the_plugins_page_and_a_settled_boot_opens_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The boot's two arms for the walk's fourth page
+        // (onboarding-plugins criterion 6): with the summon page
+        // settled, the extension not askable, the suggestions page
+        // settled, and the plugins flag false (its default), the
+        // plugins page is owed and the wizard opens on it — the
+        // upgrading user's path, one more wizard, opening here. The
+        // same boot with the flag true owes nothing and nothing opens.
+        // The record is the read (onboarding-popup R4).
+        let ((shell, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.config.onboarding_dismissed = true;
+                shell.config.onboarding_autocomplete_settled = true;
+                cx.notify();
+            });
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
+            let view = shell
+                .read(cx)
+                .wizard_view()
+                .expect("a boot owing only the plugins page records the wizard");
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::Plugins),
+                "the wizard stands on the plugins page"
+            );
+        });
+
+        // The same boot with the flag true: nothing is owed, nothing
+        // opens.
+        let ((shell2, ..), cx) = {
+            let ((shell, verbs, signals, phase), cx) = shell_with_signal_wire(cx);
+            ((shell, verbs, signals, phase), cx)
+        };
+        cx.update(|_window, cx| {
+            shell2.update(cx, |shell, cx| {
+                shell.config.onboarding_dismissed = true;
+                shell.config.onboarding_autocomplete_settled = true;
+                shell.config.onboarding_plugins_settled = true;
+                cx.notify();
+            });
+            crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell2);
+            assert!(
+                shell2.read(cx).wizard_view().is_none(),
+                "no wizard stands over a boot whose plugins page is settled"
             );
         });
     }
@@ -16281,6 +17009,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -16378,6 +17107,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -16567,6 +17297,7 @@ deploy:line('deploy started')";
                     lua_host,
                     std::sync::mpsc::channel::<()>().1,
                     panels_state,
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         })
@@ -17678,7 +18409,7 @@ deploy:line('deploy started')";
     fn boot_builds_its_host_with_the_embedded_list() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert_eq!(
@@ -17709,7 +18440,7 @@ deploy:line('deploy started')";
     fn the_tick_pumps_the_band_state_file_s_write() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let call = "shell.update(cx, |shell, _| shell.pump_panels_save());";
@@ -18085,7 +18816,7 @@ deploy:line('deploy started')";
     fn the_bands_new_tab_row_takes_the_strip_s_own_door() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -19075,7 +19806,7 @@ deploy:line('deploy started')";
     fn every_band_s_element_reports_its_controls_to_the_shell() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let bands = production
@@ -19109,7 +19840,7 @@ deploy:line('deploy started')";
     fn band_column_composes_its_rows_through_the_one_composer() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let band = production
@@ -19134,7 +19865,7 @@ deploy:line('deploy started')";
     fn the_popup_layer_wraps_the_column_before_the_slide_applies() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let render = production
@@ -19477,7 +20208,7 @@ deploy:line('deploy started')";
     fn the_palette_opens_over_the_catalog_the_shell_composes() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let open = production
@@ -20708,7 +21439,7 @@ deploy:line('deploy started')";
     fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -20727,7 +21458,7 @@ deploy:line('deploy started')";
     fn the_shell_s_tab_verb_refusals_are_each_said_at_one_line() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -20996,6 +21727,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(plugins_dir),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -22340,7 +23072,6 @@ end)";
                     }),
                 };
             });
-            register_settings_close_watcher(cx, &shell);
         });
         (
             AskRig {
@@ -22357,9 +23088,8 @@ end)";
     }
 
     /// A shell whose settings writes land in a directory of the test's
-    /// own, with the close watcher registered: the wizard's write-path
-    /// pin and the Setup card's own scaffold (the ask rig's shape; the
-    /// close watcher the settings tests register themselves).
+    /// own: the wizard's write-path pin and the Setup card's own
+    /// scaffold (the ask rig's shape).
     struct WizardRig {
         shell: Entity<Shell>,
         store: ScratchDir,
@@ -22369,12 +23099,23 @@ end)";
         /// What the store says about the wizard's flag: `None` while
         /// nothing was written to it.
         fn dismissed_in_the_store(&self) -> Option<bool> {
+            self.flag_in_the_store(|config| config.onboarding_dismissed)
+        }
+
+        /// The same read for the plugins page's flag
+        /// (onboarding-plugins R5).
+        fn plugins_settled_in_the_store(&self) -> Option<bool> {
+            self.flag_in_the_store(|config| config.onboarding_plugins_settled)
+        }
+
+        /// The store's settings file loaded whole, reduced to one flag:
+        /// `None` while nothing was written to it.
+        fn flag_in_the_store(&self, flag: impl Fn(&DropTermConfig) -> bool) -> Option<bool> {
             let path = self
                 .store
                 .0
                 .join(dropterm::core::config::store::SETTINGS_FILE);
-            dropterm::core::config::store::load::<DropTermConfig>(&path)
-                .map(|config| config.onboarding_dismissed)
+            dropterm::core::config::store::load::<DropTermConfig>(&path).map(|config| flag(&config))
         }
     }
 
@@ -22389,9 +23130,471 @@ end)";
             shell.update(cx, |shell, _| {
                 shell.settings_dir = Some(store.0.clone());
             });
-            register_settings_close_watcher(cx, &shell);
         });
         (WizardRig { shell, store }, cx)
+    }
+
+    /// The terminal's window (onboarding-popup spec, POP7): the shell
+    /// hosted under the Kit Root, the app's own hosting, with nothing
+    /// open over it — the settings rig's window before its Settings
+    /// opens. The wizard tests click their `onboarding-*` selectors in
+    /// it and read the shell's state, as the settings tests do.
+    fn terminal_window(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::Point::default(),
+                        size: gpui::size(gpui::px(960.), gpui::px(720.)),
+                    })),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        KitRoot::new(shell.clone(), window, cx).bg(gpui::transparent_black())
+                    })
+                },
+            )
+            .expect("the window opens")
+        });
+        let terminal = gpui::VisualTestContext::from_window(window.into(), cx);
+        terminal.run_until_parked();
+        terminal
+    }
+
+    /// The standing wizard's keyboard handle, read off the shell's
+    /// record: the handle the top-popup rules answer while it shows.
+    fn wizard_focus(shell: &Entity<Shell>, cx: &App) -> gpui::FocusHandle {
+        shell
+            .read(cx)
+            .wizard_view()
+            .expect("the wizard stands")
+            .read(cx)
+            .focus_handle()
+    }
+
+    /// Whether the scratch store at `dir` holds nothing: no settings
+    /// file was written to it.
+    fn nothing_written(dir: &std::path::Path) -> bool {
+        dropterm::core::config::store::load::<DropTermConfig>(
+            &dir.join(dropterm::core::config::store::SETTINGS_FILE),
+        )
+        .is_none()
+    }
+
+    /// The wizard covers the terminal whole, over the terminal and
+    /// over an open Settings (onboarding-popup spec, R1, R5): the top
+    /// layer, whether or not Settings stands beneath it, and it stays
+    /// when Settings closes under it.
+    #[gpui::test]
+    fn the_wizard_renders_over_the_terminal_and_over_settings(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, mut terminal) =
+            settings_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-cover");
+        terminal.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
+        });
+        terminal.run_until_parked();
+        let covers = |terminal: &mut gpui::VisualTestContext, over: &str| {
+            let bounds = terminal.update(|window, _| window.bounds());
+            assert_eq!(
+                terminal.debug_bounds("onboarding-root"),
+                Some(bounds),
+                "the wizard covers the terminal whole over {over}"
+            );
+        };
+        terminal.update(|_, cx| assert!(shell.read(cx).settings.open, "arranged: Settings shows"));
+        covers(&mut terminal, "the open Settings");
+        assert!(
+            terminal.debug_bounds("onboarding-header-close").is_some(),
+            "the wizard's header lays over Settings"
+        );
+        // Settings closes beneath it: the wizard stays, still covering
+        // the terminal.
+        terminal.update(|_, cx| shell.update(cx, Shell::close_settings));
+        terminal.run_until_parked();
+        terminal.update(|_, cx| {
+            assert!(!shell.read(cx).settings.open, "arranged: Settings closed");
+            assert!(
+                shell.read(cx).wizard_view().is_some(),
+                "the wizard stays over the terminal"
+            );
+        });
+        covers(&mut terminal, "the terminal");
+    }
+
+    /// A wizard close route under test: its name, the origin that
+    /// offers it, and the press that closes.
+    type CloseRoute<'a> = (
+        &'a str,
+        crate::onboarding::Origin,
+        fn(&mut gpui::VisualTestContext),
+    );
+
+    /// Closing returns the keyboard (onboarding-popup spec, criterion
+    /// 3, keyboard rule 3): the header's close, Escape, and the
+    /// footer's Close each drop the wizard and write nothing, and the
+    /// keyboard returns to Settings' handle when Settings is showing,
+    /// to the active pane's otherwise.
+    #[gpui::test]
+    fn closing_the_wizard_returns_the_keyboard_to_settings_else_the_pane(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, pane, _terminal_engine, mut terminal) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-close");
+        let settings = terminal.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        let pane_focus = terminal.update(|_, cx| pane.read(cx).focus_handle().clone());
+        let routes: [CloseRoute<'_>; 3] = [
+            (
+                "the header's close",
+                crate::onboarding::Origin::FirstRun,
+                |window| click_selector(window, "onboarding-header-close"),
+            ),
+            ("Escape", crate::onboarding::Origin::FirstRun, |window| {
+                window.simulate_keystrokes("escape");
+            }),
+            (
+                "the footer's Close",
+                crate::onboarding::Origin::Replay,
+                |window| click_selector(window, "onboarding-close"),
+            ),
+        ];
+        for (route, origin, close) in routes {
+            for settings_showing in [true, false] {
+                terminal.update(|_, cx| {
+                    shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+                    if settings_showing {
+                        Shell::open_settings(
+                            &shell,
+                            dropterm::core::settings::SettingsPage::Appearance,
+                            cx,
+                        );
+                    } else {
+                        shell.update(cx, Shell::close_settings);
+                    }
+                    crate::onboarding::open_onboarding(cx, &shell, origin);
+                });
+                paint_settings(&mut terminal);
+                let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+                assert!(
+                    holds_the_keyboard(&mut terminal, &wizard),
+                    "{route}, Settings {settings_showing}: arranged, the wizard holds the keyboard"
+                );
+                close(&mut terminal);
+                terminal.update(|_, cx| {
+                    assert_eq!(
+                        shell.read(cx).settings.open,
+                        settings_showing,
+                        "{route}: the close leaves Settings as it was"
+                    );
+                    assert!(
+                        shell.read(cx).wizard_view().is_none(),
+                        "{route}, Settings {settings_showing}: the shell holds no wizard"
+                    );
+                });
+                assert!(
+                    nothing_written(&store.0),
+                    "{route}: the close writes nothing"
+                );
+                paint_settings(&mut terminal);
+                let (back, not_back) = if settings_showing {
+                    (&settings, &pane_focus)
+                } else {
+                    (&pane_focus, &settings)
+                };
+                assert!(
+                    holds_the_keyboard(&mut terminal, back),
+                    "{route}, Settings {settings_showing}: the keyboard returned to {}",
+                    if settings_showing {
+                        "Settings"
+                    } else {
+                        "the pane"
+                    }
+                );
+                assert!(
+                    !holds_the_keyboard(&mut terminal, not_back),
+                    "{route}, Settings {settings_showing}: the keyboard is nowhere else"
+                );
+            }
+        }
+    }
+
+    /// Settings beneath the wizard never claims the keyboard
+    /// (onboarding-popup spec, the keyboard rules): the top popup's
+    /// claim answers the wizard first (POP3), so Settings' handle,
+    /// focused by hand, loses the keyboard on the next render.
+    #[gpui::test]
+    fn settings_under_the_wizard_never_takes_the_keyboard(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _pane, _terminal_engine, mut terminal) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-top");
+        terminal.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::SummonKey);
+        });
+        paint_settings(&mut terminal);
+        let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+        let settings = terminal.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "the wizard, the top popup, holds the keyboard over Settings"
+        );
+        terminal.update(|window, cx| {
+            settings.focus(window, cx);
+            assert!(
+                settings.is_focused(window),
+                "arranged: Settings' handle holds the keyboard by hand"
+            );
+        });
+        paint_settings(&mut terminal);
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "the next render gives the wizard the keyboard back"
+        );
+        assert!(
+            !holds_the_keyboard(&mut terminal, &settings),
+            "and Settings beneath it never holds it"
+        );
+    }
+
+    /// While the wizard shows no keystroke reaches the pane beneath it
+    /// (onboarding-popup spec, criterion 6): typed over the wizard, the
+    /// letters never show in the pane's rows; typed once the wizard is
+    /// gone, they do, which is the control that makes the first half
+    /// mean something. The Settings seat's own pin, over the wizard.
+    #[gpui::test]
+    fn a_keystroke_over_the_wizard_never_reaches_the_pane(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _pane, terminal_engine, mut terminal) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
+        let store = ScratchDir::new("wizard-keystrokes");
+        terminal.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_dir = Some(store.0.clone());
+                shell.close_settings(cx);
+            });
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
+        });
+        paint_settings(&mut terminal);
+        let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "arranged: the wizard holds the keyboard over the pane"
+        );
+        for key in ["q", "z"] {
+            terminal.simulate_keystrokes(key);
+        }
+        for _ in 0..20 {
+            paint_settings(&mut terminal);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            !terminal_engine
+                .lock()
+                .expect("engine lock")
+                .visible_rows()
+                .iter()
+                .any(|row| row.contains("qz")),
+            "the keystrokes reached the pane under the wizard:\n{:?}",
+            terminal_engine.lock().expect("engine lock").visible_rows()
+        );
+        // The control: the wizard leaves by its header's close, and the
+        // same keys land.
+        click_selector(&mut terminal, "onboarding-header-close");
+        paint_settings(&mut terminal);
+        for key in ["l", "t"] {
+            terminal.simulate_keystrokes(key);
+        }
+        assert!(
+            pane_shows(&mut terminal, &terminal_engine, "lt"),
+            "the control: with the wizard gone the keystrokes land"
+        );
+    }
+
+    /// A hide and a show return the wizard as it was (onboarding-popup
+    /// spec, criterion 6; the keyboard rules): the hotkey hides the
+    /// whole terminal, wizard and all, and the next show returns it on
+    /// its page with the keyboard. The scaffold boots hidden, so the
+    /// walk is show, hide, show, and it reads the record at each step
+    /// (the Settings seat's own walk). The keyboard is read in the
+    /// terminal's window after the reset every show runs, since the
+    /// walk's shown window is the measuring probe's; the shown
+    /// window's own first frame is the owner's OP-w4.
+    #[gpui::test]
+    fn a_hide_and_show_returns_the_wizard_on_its_page_with_the_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        let store = ScratchDir::new("wizard-show");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+            crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
+        });
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the scaffold's surface stands hidden before the walk"
+            );
+        });
+        let standing = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = shell.read(cx).wizard_view().expect("the wizard stands");
+                assert_eq!(
+                    view.read(cx).current_page(),
+                    Some(dropterm::core::onboarding::Page::SummonKey),
+                    "on its page"
+                );
+            });
+        };
+        let debounce = dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+            + std::time::Duration::from_millis(10);
+        // The hotkey: the show, the terminal with the wizard on it.
+        std::thread::sleep(debounce);
+        verbs.send(cli::Action::Toggle).expect("the show queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hotkey showed the terminal"
+            );
+        });
+        standing(cx);
+        // The hotkey again: the hide, the surface gone, the wizard
+        // staying as it is.
+        std::thread::sleep(debounce);
+        verbs.send(cli::Action::Toggle).expect("the hide queues");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
+                "the hotkey hid the terminal"
+            );
+        });
+        standing(cx);
+        // And once more: the show.
+        std::thread::sleep(debounce);
+        verbs
+            .send(cli::Action::Toggle)
+            .expect("the show queues again");
+        pump_and_apply(&shell, cx);
+        cx.update(|_, cx| {
+            assert!(
+                matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
+                "the hotkey showed the terminal again"
+            );
+        });
+        standing(cx);
+        // The keyboard: the reset every show runs spares the wizard,
+        // and the frame after it leaves the keyboard on the wizard.
+        let mut terminal = terminal_window(&shell, cx);
+        terminal.update(|_window, cx| reset_show_watch(cx, &shell));
+        paint_settings(&mut terminal);
+        terminal.update(|_, cx| {
+            assert!(
+                shell.read(cx).wizard_view().is_some(),
+                "the show's reset spares the wizard"
+            );
+        });
+        let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
+        assert!(
+            holds_the_keyboard(&mut terminal, &wizard),
+            "and the frame after the reset leaves the keyboard on the wizard"
+        );
+    }
+
+    /// The show reset spares the wizard (onboarding-popup spec, the
+    /// keyboard rules): `reset_show_watch` runs at every show, and the
+    /// wizard's record rides in the shell untouched, so the shown
+    /// window mounts it again on its page. A tripwire on the source,
+    /// the Settings popup's own.
+    #[test]
+    fn the_show_reset_spares_the_wizard() {
+        let source = include_str!("app_shell.rs");
+        let start = source
+            .find("fn reset_show_watch(")
+            .expect("the show reset beside its doc");
+        let body = &source[start
+            ..source[start..]
+                .find("\n}\n")
+                .map(|at| start + at)
+                .expect("the function's close")];
+        assert!(
+            !body.contains("wizard"),
+            "the show reset must leave the wizard's record alone:\n{body}"
+        );
+    }
+
+    /// "Set up the summon key…" opens the summon page alone over
+    /// Settings (onboarding-popup spec, criterion 5, R5): pressed in
+    /// the Global group with Settings open, it shows the wizard over
+    /// Settings, covering it whole, with **Close** and no forward
+    /// button and no indicator; closing it returns to Settings on the
+    /// page it was left on.
+    #[gpui::test]
+    fn the_summon_key_button_opens_the_summon_page_alone_over_settings(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &rig.shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Keybindings,
+        );
+        click_selector(&mut settings, "summon-open-onboarding");
+        let bounds = settings.update(|window, _| window.bounds());
+        assert_eq!(
+            settings.debug_bounds("onboarding-root"),
+            Some(bounds),
+            "the wizard covers Settings whole"
+        );
+        settings.update(|_, cx| {
+            let read = rig.shell.read(cx);
+            assert!(read.settings.open, "Settings stays open beneath the wizard");
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                "on the page it was left on"
+            );
+            let view = read.wizard_view().expect("the opener recorded the wizard");
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::SummonKey),
+                "on the summon page alone"
+            );
+        });
+        for (part, renders) in [
+            ("onboarding-close", true),
+            ("onboarding-forward", false),
+            ("onboarding-indicator", false),
+        ] {
+            assert_eq!(
+                settings.debug_bounds(part).is_some(),
+                renders,
+                "{part}, on the summon page alone"
+            );
+        }
+        click_selector(&mut settings, "onboarding-close");
+        settings.update(|_, cx| {
+            let read = rig.shell.read(cx);
+            assert!(read.wizard_view().is_none(), "the wizard is gone");
+            assert!(read.settings.open, "and Settings is back");
+            assert_eq!(
+                read.settings.page,
+                dropterm::core::settings::SettingsPage::Keybindings,
+                "on the page it was left on"
+            );
+        });
     }
 
     #[gpui::test]
@@ -22402,21 +23605,89 @@ end)";
         // real wizard, Skip, and the flag in a store of the test's
         // own. The production report maps the press's write through
         // `Shell::write_settings` into `settings_dir`.
-        let (rig, cx) = wizard_rig(cx, DropTermConfig::default());
-        let handle = cx.update(|_, cx| {
-            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
-                .expect("the wizard opens over the shell")
-                .0
-                .into()
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
         });
-        let mut wizard = gpui::VisualTestContext::from_window(handle, cx);
-        let forward = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Skip rendered");
-        wizard.simulate_click(forward.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        terminal.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert_eq!(
             rig.dismissed_in_the_store(),
+            Some(true),
+            "Skip's write landed in the store"
+        );
+    }
+
+    #[gpui::test]
+    fn the_plugins_page_receives_the_shells_plugins_dir_and_skip_persists_the_flag(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // onboarding-plugins R7, criterion 7 (2026-12-01; POPL3): the
+        // production opener's wiring, end to end through
+        // `open_onboarding` — the shell reads the running host's
+        // plugins folder, shortens the home folder, and hands the page
+        // the result. Skip then persists the flag through the one write
+        // path, as the summon page's Skip does. The guide button is
+        // never pressed here: this opener is the real one.
+        let config = DropTermConfig {
+            onboarding_dismissed: true,
+            onboarding_autocomplete_settled: true,
+            ..DropTermConfig::default()
+        };
+        let (rig, _) = wizard_rig(cx, config);
+        // The rig's host carries an empty folder, over which the folder
+        // assertion below would compare two empty strings: the shell
+        // gets a real one, under the real home, so the printed line is
+        // read against a path the shortening shows on.
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let folder = home
+            .clone()
+            .unwrap_or_default()
+            .join(".cache/dropterm-wizard-pin/plugins");
+        cx.update(|cx| {
+            rig.shell.update(cx, |shell, _| {
+                shell.lua_host = dropterm::core::lua_host::LuaHost::new(folder.clone());
+            });
+        });
+        let mut terminal = terminal_window(&rig.shell, cx);
+        let view = terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
+        });
+        terminal.run_until_parked();
+        assert!(
+            nothing_written(&rig.store.0),
+            "opening the wizard writes nothing"
+        );
+        let printed = terminal.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::Plugins),
+                "the walk lands on the plugins page"
+            );
+            view.read(cx).plugins_dir().to_string()
+        });
+        // Under an absolute home the line shortens to `~`; with no
+        // absolute home to shorten against, it prints the folder whole.
+        let expected = if home
+            .as_deref()
+            .is_some_and(|home| std::path::Path::new(home).is_absolute())
+        {
+            "~/.cache/dropterm-wizard-pin/plugins".to_string()
+        } else {
+            folder.display().to_string()
+        };
+        assert_eq!(
+            printed, expected,
+            "the page prints the host's folder, the home folder shortened"
+        );
+        assert!(
+            terminal.debug_bounds("onboarding-plugins-guide").is_some(),
+            "the page renders in the terminal's window"
+        );
+        click_selector(&mut terminal, "onboarding-forward");
+        assert_eq!(
+            rig.plugins_settled_in_the_store(),
             Some(true),
             "Skip's write landed in the store"
         );
@@ -22455,6 +23726,8 @@ end)";
         // R11 over a settled summon page: every askable page, settled
         // or not, with Back, Next, and Close — Back absent on the
         // first page, and the summon page's answer button standing.
+        // The opener stacks the wizard over the Settings it was
+        // pressed in (onboarding-popup spec, R5).
         let config = DropTermConfig {
             onboarding_dismissed: true,
             ..DropTermConfig::default()
@@ -22465,40 +23738,27 @@ end)";
             cx,
             dropterm::core::settings::SettingsPage::Advanced,
         );
-        let before = settings.update(|_, cx| cx.windows().len());
-        let button = settings
-            .debug_bounds("settings-run-setup-again")
-            .expect("the Run setup again button rendered");
-        settings.simulate_click(button.center(), gpui::Modifiers::default());
-        settings.run_until_parked();
-        let wizard_handle = settings.update(|_, cx| {
-            assert_eq!(
-                cx.windows().len(),
-                before + 1,
-                "the click opened one more window"
+        click_selector(&mut settings, "settings-run-setup-again");
+        settings.update(|_, cx| {
+            let read = rig.shell.read(cx);
+            assert!(read.settings.open, "Settings stays open beneath the wizard");
+            assert!(
+                read.wizard_view().is_some(),
+                "the opener recorded the wizard over Settings"
             );
-            cx.windows()
-                .iter()
-                .find_map(gpui::AnyWindowHandle::downcast::<crate::onboarding::WizardView>)
-                .expect("the new window is the wizard")
         });
-        let mut wizard = gpui::VisualTestContext::from_window(wizard_handle.into(), cx);
-        assert!(
-            wizard.debug_bounds("onboarding-close").is_some(),
-            "Close renders in replay"
-        );
-        assert!(
-            wizard.debug_bounds("onboarding-forward").is_some(),
-            "Next renders over the settled page"
-        );
-        assert!(
-            wizard.debug_bounds("onboarding-back").is_none(),
-            "no Back on the first page"
-        );
-        assert!(
-            wizard.debug_bounds("onboarding-set-key").is_some(),
-            "the summon page shows while the flag is true"
-        );
+        for (part, renders) in [
+            ("onboarding-close", true),
+            ("onboarding-forward", true),
+            ("onboarding-back", false),
+            ("onboarding-set-key", true),
+        ] {
+            assert_eq!(
+                settings.debug_bounds(part).is_some(),
+                renders,
+                "{part}, over the settled page"
+            );
+        }
     }
 
     /// The boot's consultation under cheap facts that settle it: no
@@ -22559,9 +23819,9 @@ end)";
     fn extension_page_no_boot_opens_a_standalone_ask(cx: &mut gpui::TestAppContext) {
         // R1: the wizard is the only surface that asks. The boot's
         // offer, with no wizard standing, is the page's offer — the
-        // action opens the wizard on it, never a second window of its
+        // action opens the wizard on it, never a second ask of its
         // own.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22569,25 +23829,26 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let before = cx.update(|_window, cx| cx.windows().len());
-        rig.next_look(cx, LookPurpose::Boot)
+        let mut terminal = terminal_window(&rig.shell, cx);
+        rig.next_look(&mut terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
 
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the boot queues the page's offer");
         assert!(
             matches!(action, Action::OfferExtensionPage),
             "the boot offers the page, never the old ask"
         );
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
-        assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
-            before + 1,
-            "the offer opens one window, the wizard's"
-        );
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the offer opens the wizard, the one surface that asks"
+            );
+        });
         assert_eq!(rig.asked_in_the_store(), None, "the offer writes nothing");
         assert_eq!(rig.switched_on(), Vec::<String>::new());
     }
@@ -22650,7 +23911,7 @@ end)";
         // earlier run, so the extension page is the landing. The flow
         // is the production one — the look runs, the drain records the
         // Shell's word and queues the action, the tick applies it.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22658,31 +23919,24 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let before = cx.update(|_window, cx| cx.windows().len());
-        rig.next_look(cx, LookPurpose::Boot)
+        let mut terminal = terminal_window(&rig.shell, cx);
+        rig.next_look(&mut terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the boot queues the page's offer");
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
 
-        assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
-            before + 1,
-            "the action opens one window, the wizard's"
-        );
-        let wizard_handle = cx
-            .update(|_, cx| {
-                cx.windows()
-                    .iter()
-                    .find_map(gpui::AnyWindowHandle::downcast::<crate::onboarding::WizardView>)
-            })
-            .expect("the opened window is the wizard");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard_handle.into(), cx);
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the action opens the wizard at App level"
+            );
+        });
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the wizard opened on the extension page"
@@ -22710,16 +23964,14 @@ end)";
             Some(true),
         );
         rig.hold_the_next_look();
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard opens over the shell"
+            );
+        });
 
         rig.started_look(LOOK_TEST_TIMEOUT)
             .expect("the replay open started a look");
@@ -22729,7 +23981,7 @@ end)";
         // look's thread. The drain's (replay, wizard standing) →
         // offer mapping pumps for real in the sibling pin
         // (`…_run_setup_again_shows_the_page_after_a_skip`).
-        let (purpose, _decision) = cx.update(|_, cx| {
+        let (purpose, _decision) = terminal.update(|_window, cx| {
             rig.shell.update(cx, |shell, _| {
                 shell
                     .extension_page_decisions
@@ -22739,18 +23991,14 @@ end)";
         });
         assert_eq!(purpose, LookPurpose::Replay);
 
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, Action::OfferExtensionPage));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, Action::OfferExtensionPage));
+        terminal.run_until_parked();
 
         // The page joined behind the cursor; Skip brings the wizard to
         // it.
-        let bounds = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Next rendered");
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the joined page stands after the summon page"
@@ -22763,7 +24011,7 @@ end)";
         // R7's other half: "Set up the summon key…" never consults the
         // Shell. No look is started at the open, so nothing ever
         // signals.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             true,
@@ -22771,11 +24019,19 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        cx.update(|_, cx| {
-            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::SummonKey)
-        })
-        .expect("the summon page alone opens over the shell");
-        cx.run_until_parked();
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(
+                cx,
+                &rig.shell,
+                crate::onboarding::Origin::SummonKey,
+            );
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the summon page alone opens over the shell"
+            );
+        });
+        terminal.run_until_parked();
 
         assert!(
             rig.started_look(Duration::from_secs(1)).is_err(),
@@ -22784,12 +24040,11 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_a_replay_look_whose_wizard_is_gone_opens_nothing(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn a_replay_look_whose_wizard_is_gone_opens_nothing(cx: &mut gpui::TestAppContext) {
         // R6, assumption 2: a closed wizard does not reopen by itself.
-        // Only the boot's look may open one.
-        let (rig, cx) = ask_rig(
+        // Only the boot's look may open one. Gone is the shell's own
+        // read: it holds no wizard.
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             true,
@@ -22797,32 +24052,31 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        cx.update(|_, cx| {
-            let _ = wizard.update(cx, |_, window, _| window.remove_window());
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
         });
-        cx.run_until_parked();
-        let after_close = cx.update(|_window, cx| cx.windows().len());
+        terminal.run_until_parked();
+        click_selector(&mut terminal, "onboarding-close");
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_none(),
+                "arranged: the wizard is gone, the shell holds no wizard"
+            );
+        });
 
-        rig.next_look(cx, LookPurpose::Replay)
+        rig.next_look(&mut terminal, LookPurpose::Replay)
             .expect("the replay look is armed")();
         assert!(
-            rig.queued_extension_action(cx).is_none(),
+            rig.queued_extension_action(&mut terminal).is_none(),
             "the replay look's answer queues nothing for a wizard that is gone"
         );
-        assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
-            after_close,
-            "nothing opens"
-        );
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_none(),
+                "nothing opens: the shell still holds no wizard"
+            );
+        });
     }
 
     #[gpui::test]
@@ -22831,7 +24085,7 @@ end)";
         // the replay look runs (PE1) and its offer joins the page as
         // settled — Skip on the summon page meets it, and Turn on
         // renders there.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             true,
@@ -22839,32 +24093,26 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard opens over the shell"
+            );
+        });
 
-        rig.next_look(cx, LookPurpose::Replay)
+        rig.next_look(&mut terminal, LookPurpose::Replay)
             .expect("the replay look consults the Shell despite the flag")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
 
-        let bounds = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Next rendered");
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the page shows as settled after a Skip"
@@ -22872,11 +24120,7 @@ end)";
         // Settled earlier: skipping it writes nothing — an open page's
         // Skip would write the flag, so an untouched store is the
         // settled join's evidence.
-        let second = wizard
-            .debug_bounds("onboarding-forward")
-            .expect("Next rendered on the settled page");
-        wizard.simulate_click(second.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        click_selector(&mut terminal, "onboarding-forward");
         assert_eq!(
             rig.asked_in_the_store(),
             None,
@@ -22888,7 +24132,7 @@ end)";
     fn extension_page_a_replay_look_retires_as_the_boots_does(cx: &mut gpui::TestAppContext) {
         // The Shell says the extension is already on: the replay look's
         // Retire writes the flag as the boot's does (R5).
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22896,16 +24140,20 @@ end)";
             Seen::State(1),
             Some(true),
         );
-        cx.update(|_, cx| {
-            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay)
-        })
-        .expect("the wizard opens over the shell");
-        cx.run_until_parked();
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard opens over the shell"
+            );
+        });
+        terminal.run_until_parked();
 
-        rig.next_look(cx, LookPurpose::Replay)
+        rig.next_look(&mut terminal, LookPurpose::Replay)
             .expect("the replay look consults the Shell")();
-        cx.update(|_window, cx| rig.shell.update(cx, Shell::pump));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| rig.shell.update(cx, Shell::pump));
+        terminal.run_until_parked();
 
         assert_eq!(
             rig.asked_in_the_store(),
@@ -22915,15 +24163,16 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_an_offer_reaches_a_standing_wizard_and_opens_no_second_window(
+    fn an_offer_reaches_a_standing_wizard_and_the_page_joins_in_place(
         cx: &mut gpui::TestAppContext,
     ) {
         // R6: the answer that lands while the wizard stands joins the
-        // page into that session and opens no second window. The
-        // wizard stands on the final page, so the joined page shows —
-        // from the summon page the same offer joins ahead of the
-        // cursor without moving it (the model's pin).
-        let (rig, cx) = ask_rig(
+        // page into that session and opens no second wizard: the
+        // record still names the same view. The wizard stands on the
+        // final page, so the joined page shows — from the summon page
+        // the same offer joins ahead of the cursor without moving it
+        // (the model's pin).
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22931,57 +24180,104 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut wizard = gpui::VisualTestContext::from_window(wizard.into(), cx);
-        // Skip through the walk's two question pages, so the wizard
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
+        });
+        terminal.run_until_parked();
+        // Skip through the walk's three question pages, so the wizard
         // stands on the final page when the answer lands: once a later
         // question page is current the offer inserts nothing (the
         // model's pin), and the page would wait for a later cold start.
-        for _ in 0..2 {
-            let bounds = wizard
-                .debug_bounds("onboarding-forward")
-                .expect("Skip rendered");
-            wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-            cx.run_until_parked();
+        for _ in 0..3 {
+            click_selector(&mut terminal, "onboarding-forward");
         }
-        let before = cx.update(|_window, cx| cx.windows().len());
+        let before = terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx));
 
-        rig.next_look(cx, LookPurpose::Boot)
+        rig.next_look(&mut terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(&mut terminal)
             .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
 
         assert_eq!(
-            cx.update(|_window, cx| cx.windows().len()),
+            terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx)),
             before,
-            "no second window opens"
+            "no second wizard opens: the same one stands"
         );
         assert!(
-            wizard
+            terminal
                 .debug_bounds("onboarding-extension-turn-on")
                 .is_some(),
             "the extension page shows in the standing wizard"
         );
     }
 
+    /// The standing wizard's entity id, `None` while none stands: the
+    /// one-wizard pins compare ids.
+    fn standing_wizard_id(shell: &Entity<Shell>, cx: &App) -> Option<gpui::EntityId> {
+        shell.read(cx).wizard_view().map(|view| view.entity_id())
+    }
+
+    /// Every Rust source under `dir`, recursively, in a stable order.
+    fn rust_sources_under(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("the source tree reads") {
+            let path = entry.expect("a source entry").path();
+            if path.is_dir() {
+                rust_sources_under(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+        found.sort();
+    }
+
+    /// No window-close watcher remains (onboarding-popup spec, POP8):
+    /// the wizard was the last view the shell tracked that owned a
+    /// window, and it is a popup now, so nothing registers the App's
+    /// single-subscriber close slot. A tripwire on the whole source
+    /// tree, the `the_nav_click_writes_nothing` shape. The two names
+    /// are spelled in two parts here, so the gate never finds itself.
+    #[test]
+    fn the_app_has_no_window_close_watcher() {
+        let names = [
+            ["on_window_", "closed"].concat(),
+            ["register_settings_close_", "watcher"].concat(),
+        ];
+        let mut sources = Vec::new();
+        rust_sources_under(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut sources,
+        );
+        let naming: Vec<String> = sources
+            .iter()
+            .filter_map(|path| {
+                let text = std::fs::read_to_string(path).ok()?;
+                let hits: Vec<&str> = names
+                    .iter()
+                    .filter(|name| text.contains(*name))
+                    .map(String::as_str)
+                    .collect();
+                (!hits.is_empty())
+                    .then(|| format!("{} names {}", path.display(), hits.join(" and ")))
+            })
+            .collect();
+        assert!(
+            naming.is_empty(),
+            "dropterm/src must register no window-close watcher:\n{}",
+            naming.join("\n")
+        );
+    }
+
     #[gpui::test]
-    fn extension_page_one_wizard_stands_a_settings_opener_closes_the_standing_one(
+    fn one_wizard_stands_a_settings_opener_replaces_the_standing_one(
         cx: &mut gpui::TestAppContext,
     ) {
         // PE2: a second opener closes the standing wizard before
         // opening its own; one wizard stands, and the record names it.
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -22989,46 +24285,35 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (first, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the first wizard opens");
-        cx.run_until_parked();
-        let (second, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::Replay,
-                )
-            })
-            .expect("the second opener opens its own");
-        cx.run_until_parked();
+        let mut terminal = terminal_window(&rig.shell, cx);
+        let first = terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
+        });
+        terminal.run_until_parked();
+        let second = terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay)
+        });
+        terminal.run_until_parked();
 
-        assert!(
-            cx.update(|_, cx| first.update(cx, |_, _, _| ()).is_err()),
-            "the standing wizard closed"
+        assert_ne!(
+            first.entity_id(),
+            second.entity_id(),
+            "the second opener opens its own"
         );
-        assert!(
-            cx.update(|_, cx| second.update(cx, |_, _, _| ()).is_ok()),
-            "one wizard stands"
-        );
-        assert!(
-            cx.update(|_, cx| rig.shell.read(cx).wizard.is_some()),
-            "the record names the standing one"
-        );
+        terminal.update(|_, cx| {
+            assert_eq!(
+                standing_wizard_id(&rig.shell, cx),
+                Some(second.entity_id()),
+                "one wizard stands, and the record names the standing one"
+            );
+        });
     }
 
     #[gpui::test]
-    fn extension_page_closing_the_wizard_clears_the_standing_record(cx: &mut gpui::TestAppContext) {
-        // PE2: the record clears through the one close dispatcher, so
-        // the drain never offers to a window that is gone.
-        let (rig, cx) = ask_rig(
+    fn closing_the_wizard_clears_the_record(cx: &mut gpui::TestAppContext) {
+        // PE2: the record clears through the one close, so the drain
+        // never offers to a wizard that is gone.
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23036,95 +24321,68 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        cx.run_until_parked();
-        assert!(
-            cx.update(|_, cx| rig.shell.read(cx).wizard.is_some()),
-            "the wizard stands"
-        );
-
-        cx.update(|_, cx| {
-            let _ = wizard.update(cx, |_, window, _| window.remove_window());
+        let mut terminal = terminal_window(&rig.shell, cx);
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
         });
-        cx.run_until_parked();
+        terminal.run_until_parked();
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_some(),
+                "the wizard stands"
+            );
+        });
 
-        assert!(
-            cx.update(|_, cx| rig.shell.read(cx).wizard.is_none()),
-            "the record cleared"
-        );
+        click_selector(&mut terminal, "onboarding-header-close");
+        terminal.run_until_parked();
+
+        terminal.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).wizard_view().is_none(),
+                "the record cleared"
+            );
+        });
     }
 
-    /// Opens the wizard on the summon page, skips the summon and
-    /// suggestions pages, and joins the extension page into the
-    /// standing wizard the way a Shell answer lands: the answer lands
-    /// on the final page, which joins the page before it and shows it
-    /// (extension criterion 7's first sentence; once a later question
-    /// page is current the offer inserts nothing — the model's pin —
-    /// so the walk must stand at the tail when it lands). The wizard
-    /// stands on the extension page when this answers.
-    fn wizard_with_the_extension_page(
-        rig: &AskRig,
-        cx: &mut gpui::VisualTestContext,
-    ) -> gpui::WindowHandle<crate::onboarding::WizardView> {
-        let (wizard, _view) = cx
-            .update(|_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &rig.shell,
-                    crate::onboarding::Origin::FirstRun,
-                )
-            })
-            .expect("the wizard opens over the shell");
-        let mut view = gpui::VisualTestContext::from_window(wizard.into(), cx);
-        for _ in 0..2 {
-            let bounds = view
-                .debug_bounds("onboarding-forward")
-                .expect("Skip rendered");
-            view.simulate_click(bounds.center(), gpui::Modifiers::default());
-            cx.run_until_parked();
+    /// Opens the wizard on the summon page, skips the summon,
+    /// suggestions, and plugins pages, and joins the extension page
+    /// into the standing wizard the way a Shell answer lands: the
+    /// answer lands on the final page, which joins the page before it
+    /// and shows it (extension criterion 7's first sentence; once a
+    /// later question page is current the offer inserts nothing — the
+    /// model's pin — so the walk must stand at the tail when it
+    /// lands). The wizard stands on the extension page in `terminal`'s
+    /// window when this answers.
+    fn wizard_with_the_extension_page(rig: &AskRig, terminal: &mut gpui::VisualTestContext) {
+        terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
+        });
+        terminal.run_until_parked();
+        for _ in 0..3 {
+            click_selector(terminal, "onboarding-forward");
         }
-        rig.next_look(cx, LookPurpose::Boot)
+        rig.next_look(terminal, LookPurpose::Boot)
             .expect("the boot needs the Shell's answer")();
         let action = rig
-            .queued_extension_action(cx)
+            .queued_extension_action(terminal)
             .expect("the offer is queued for the standing wizard");
-        cx.update(|_window, cx| apply_action(cx, &rig.shell, action));
-        cx.run_until_parked();
+        terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
+        terminal.run_until_parked();
         // The wizard stands on the final page, so the joined page
         // shows.
         assert!(
-            view.debug_bounds("onboarding-extension-turn-on").is_some(),
+            terminal
+                .debug_bounds("onboarding-extension-turn-on")
+                .is_some(),
             "the extension page stands"
         );
-        wizard
-    }
-
-    fn click_in(
-        window: gpui::WindowHandle<crate::onboarding::WizardView>,
-        button: &'static str,
-        cx: &mut gpui::VisualTestContext,
-    ) {
-        let mut wizard = gpui::VisualTestContext::from_window(window.into(), cx);
-        let bounds = wizard
-            .debug_bounds(button)
-            .unwrap_or_else(|| panic!("{button} rendered no button"));
-        wizard.simulate_click(bounds.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
     }
 
     #[gpui::test]
     fn extension_page_turn_on_writes_the_key_and_switches_the_extension_on(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23132,9 +24390,10 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let wizard = wizard_with_the_extension_page(&rig, cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        wizard_with_the_extension_page(&rig, &mut terminal);
 
-        click_in(wizard, "onboarding-extension-turn-on", cx);
+        click_selector(&mut terminal, "onboarding-extension-turn-on");
 
         assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
         assert_eq!(
@@ -23146,7 +24405,7 @@ end)";
 
     #[gpui::test]
     fn extension_page_skip_writes_the_key_and_switches_nothing_on(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23154,11 +24413,12 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let wizard = wizard_with_the_extension_page(&rig, cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        wizard_with_the_extension_page(&rig, &mut terminal);
 
         // Skip on the extension page: the footer's forward press
         // settles it and calls nothing.
-        click_in(wizard, "onboarding-forward", cx);
+        click_selector(&mut terminal, "onboarding-forward");
 
         assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
         assert_eq!(
@@ -23169,8 +24429,13 @@ end)";
     }
 
     #[gpui::test]
-    fn extension_page_the_compositors_close_gesture_sets_nothing(cx: &mut gpui::TestAppContext) {
-        let (rig, cx) = ask_rig(
+    fn extension_page_the_headers_close_sets_nothing(cx: &mut gpui::TestAppContext) {
+        // The header's close is the leave door the compositor's close
+        // gesture was for the wizard's window (onboarding-popup spec,
+        // R2, R3): the page stays owed, so the close writes no key and
+        // switches nothing on — the store's false, if any, is the
+        // summon Skip's whole-config write.
+        let (rig, _) = ask_rig(
             cx,
             Verdict::PlainWindow,
             false,
@@ -23178,15 +24443,11 @@ end)";
             Seen::State(2),
             Some(true),
         );
-        let wizard = wizard_with_the_extension_page(&rig, cx);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        wizard_with_the_extension_page(&rig, &mut terminal);
 
-        // The test platform's `simulate_close` runs a window's
-        // should-close hook and nothing else: `false` means the view
-        // arms none, so nothing in it answers the close, and the
-        // compositor's own close simply removes the window.
-        let hooked = gpui::VisualTestContext::from_window(wizard.into(), cx).simulate_close();
+        click_selector(&mut terminal, "onboarding-header-close");
 
-        assert!(!hooked, "the wizard arms no close hook");
         assert_ne!(
             rig.asked_in_the_store(),
             Some(true),
@@ -26745,7 +28006,6 @@ end)";
         profiles: Vec<dropterm::core::profile::Profile>,
     ) -> (Entity<Shell>, gpui::VisualTestContext) {
         let ((shell, _verbs, _signals, _phase), empty) = shell_with_signal_wire(cx);
-        empty.update(|_, cx| register_settings_close_watcher(cx, &shell));
         empty.update(|_window, cx| shell.update(cx, Shell::pump));
         empty.update(|_window, cx| {
             shell.update(cx, |shell, cx| {
@@ -27668,7 +28928,7 @@ end)";
     fn the_floating_layer_sits_between_the_band_and_the_dialog() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let render = production
@@ -29291,7 +30551,7 @@ end)";
             "a lost Panel wakes nobody"
         );
         let production = include_str!("app_shell.rs")
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -29770,5 +31030,294 @@ end)";
             cx.update(|cx| shell.read(cx).bands_due.is_some()),
             "and the entry is due to write"
         );
+    }
+}
+
+// The drag edge's tests, on every target. The shell suite above is
+// Linux-gated (macos-surface ms-2), so the mac drag path had no
+// headless coverage — and the stuck drag of 2026-11-30 lived exactly
+// there: a release-only drag that still applied live, each apply
+// recreating the window and losing the release. These need no live
+// session: a paneless shell, the show derived through the real
+// executor, and the production capture canvas.
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+
+    /// A per-test scratch dir standing in for the settings store,
+    /// removed best-effort on drop: a drag's release persists its
+    /// percent, and no test may reach the real store.
+    struct ScratchDir(std::path::PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "dropterm-drag-edge-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ));
+            std::fs::create_dir_all(&path).expect("create the scratch settings dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// A paneless Shell whose surface is shown and at rest, the way a
+    /// real show leaves it: the retained output seeded (mac's boot read
+    /// of the display list, the layer shell's measuring pass), then the
+    /// show derived through the real executor so it holds the handle's
+    /// creation. The open's window action is dropped — no window opens,
+    /// and every later drag verb finds a surface it may shape. Slides
+    /// are off, so nothing animates on a real clock.
+    fn shown_shell(cx: &mut gpui::TestAppContext) -> (Entity<Shell>, ScratchDir) {
+        cx.update(gpui_component::init);
+        let config = DropTermConfig {
+            slide_animation_enabled: false,
+            session_persistence_enabled: false,
+            ..DropTermConfig::default()
+        };
+        let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        // The backend's own executor, built the way boot builds it: mac
+        // seeds the PopUp translation with one 1512×982 display, Linux
+        // threads the layer-shell verdict.
+        #[cfg(target_os = "macos")]
+        let executor = ShellExecutor::new(vec![crate::executor::macos::DisplayArea {
+            id: gpui::DisplayId::new(1),
+            usable: dropterm::core::geometry::UsableArea {
+                origin: (0, 0),
+                size: (1512, 982),
+            },
+        }]);
+        #[cfg(target_os = "linux")]
+        let executor = ShellExecutor::with_mode(Verdict::LayerShell);
+        let shell = cx.update(|cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&config),
+                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    Arc::new(Mutex::new(0u32)),
+                    verbs_rx,
+                    cli::Action::default(),
+                    tab_bar::TabList::default(),
+                    HashMap::new(),
+                    config,
+                    signals_tx,
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // Dormant: nothing dispatches Lua in this scaffold.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
+                    &std::path::PathBuf::new(),
+                    executor,
+                )
+            })
+        });
+        let store = ScratchDir::new();
+        // The retained output matches the display the executor holds.
+        let output = if cfg!(target_os = "macos") {
+            (1512, 982)
+        } else {
+            (1920, 1080)
+        };
+        let store_dir = store.0.clone();
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_dir = Some(store_dir);
+                shell.machine.output_size = Some(output);
+                let mut actions = Vec::new();
+                shell.show_intent(&mut actions);
+            });
+        });
+        (shell, store)
+    }
+
+    /// The drag capture's probe: the shell's own raw listeners — the
+    /// production canvas and nothing beside it — mounted bare in a
+    /// window, so a dispatched move reaches exactly what a real one
+    /// would.
+    struct DragCaptureProbe(Entity<Shell>);
+
+    impl gpui::Render for DragCaptureProbe {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let shell = self.0.clone();
+            let capture = shell.update(cx, |_, cx| Shell::drag_capture(cx));
+            gpui::div().size_full().child(capture)
+        }
+    }
+
+    /// Arms the drag on `shell` through the edge's own press verb, at
+    /// window y 300.
+    fn press_edge(shell: &Entity<Shell>, cx: &mut App) {
+        shell.update(cx, |shell, _| {
+            let mut actions = Vec::new();
+            shell.drag_edge_press(300.0, &mut actions);
+        });
+    }
+
+    fn drag_armed(shell: &Entity<Shell>, cx: &App) -> bool {
+        shell.read(cx).machine.drag.is_some()
+    }
+
+    #[gpui::test]
+    fn a_held_move_keeps_the_drag_armed_and_an_unheld_move_ends_it(cx: &mut gpui::TestAppContext) {
+        // The release once had one road — the MouseUp event — and a
+        // drag that lost it stayed armed for good, the height
+        // following the pointer. A move that reports no button held
+        // cannot belong to a held drag: it ends the drag, settling
+        // where the pointer last stood with the button down. A move
+        // with the button held is an ordinary drag move.
+        let (shell, _store) = shown_shell(cx);
+        cx.update(|cx| press_edge(&shell, cx));
+        // The held move at the machine: the pointer tracked, and
+        // whether anything has applied. Linux drags live — the press
+        // already applied the anchored height; mac drags release-only
+        // — nothing has.
+        let tracked = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_move(330.0, true, &mut actions);
+                assert!(
+                    shell.machine.drag.is_some(),
+                    "a held move keeps the drag armed"
+                );
+                shell
+                    .machine
+                    .drag
+                    .as_ref()
+                    .map(|drag| (drag.pointer_y, drag.applied.is_none()))
+            })
+        });
+        assert_eq!(
+            tracked,
+            Some((330.0, !cfg!(target_os = "linux"))),
+            "the held move tracks"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_move(360.0, false, &mut actions);
+                assert!(shell.machine.drag.is_none(), "an unheld move ends the drag");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn the_capture_listener_ends_the_drag_on_a_move_with_no_button(cx: &mut gpui::TestAppContext) {
+        // The same guard through the real wiring: the capture canvas's
+        // listener hands the shell the move's own button state, so a
+        // lost release recovers on the first move that follows it —
+        // and a dragged move, button held, still only tracks.
+        let (shell, _store) = shown_shell(cx);
+        let handle = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(600.), px(400.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| DragCaptureProbe(shell.clone())),
+                )
+            })
+            .expect("open the capture probe window");
+        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+        // One draw registers the canvas's listeners into the frame.
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|_window, cx| press_edge(&shell, cx));
+
+        cx.simulate_mouse_move(
+            gpui::point(px(10.), px(330.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        assert!(
+            cx.update(|_window, cx| drag_armed(&shell, cx)),
+            "a dragged move keeps the drag armed"
+        );
+
+        cx.simulate_mouse_move(
+            gpui::point(px(10.), px(340.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        assert!(
+            !cx.update(|_window, cx| drag_armed(&shell, cx)),
+            "a move with no button held ends the drag"
+        );
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "macos")]
+    fn a_drag_applies_nothing_until_its_release_swaps_once(cx: &mut gpui::TestAppContext) {
+        // The mac drag's whole contract (ms-5's ruling) through the
+        // real executor: between the press and the release nothing
+        // reaches the window — the pump's walk step, the trailing
+        // fire's home, included — and the release is one recreate at
+        // the anchored bounds. Anything earlier recreates the window
+        // holding the press and takes the release with it.
+        let (shell, _store) = shown_shell(cx);
+        let actions = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_press(300.0, &mut actions);
+                shell.drag_edge_move(480.0, true, &mut actions);
+                for _ in 0..3 {
+                    shell.drag_walk_step(&mut actions);
+                }
+                assert!(
+                    actions.is_empty(),
+                    "nothing applies before the release: {actions:?}"
+                );
+                shell.drag_edge_release(&mut actions);
+                actions
+            })
+        });
+        let [
+            Action::SwapWindow {
+                reason: crate::executor::macos::SwapReason::AnchorEdit,
+                ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("the release is one recreate at the anchored bounds: {actions:?}");
+        };
     }
 }

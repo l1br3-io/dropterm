@@ -98,7 +98,15 @@ impl Section {
                 ConfigKey::CloseConfirmationEnabled,
                 ConfigKey::SessionPersistenceEnabled,
             ],
-            Section::Dropdown => &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled],
+            Section::Dropdown => &[
+                ConfigKey::HideOnFocusLoss,
+                ConfigKey::SlideAnimationEnabled,
+                // The summon hotkey's row (macos-hotkey mh-4): the
+                // Dropdown section hosts it — the drop-down's own
+                // behavior card, the summon being its front door.
+                #[cfg(target_os = "macos")]
+                ConfigKey::Hotkey,
+            ],
             Section::Terminal => &[
                 ConfigKey::Shell,
                 ConfigKey::Args,
@@ -151,6 +159,13 @@ pub enum ConfigKey {
     FontSize,
     Opacity,
     HideOnFocusLoss,
+    /// The summon hotkey's field (macos-hotkey mh-4) — the mac-only
+    /// row: the parser-validated `Modifier+…+Key` string, committed
+    /// on submit, live-re-registering through the shell's echo path.
+    /// The key itself serializes on both OSes (mh-1); this variant is
+    /// the UI surface, absent on linux where the row never shows.
+    #[cfg(target_os = "macos")]
+    Hotkey,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
@@ -262,6 +277,11 @@ pub enum ConfigKey {
     /// programmatically from the page's two answers — **Turn on
     /// suggestions** or **Skip** — never a Settings row.
     OnboardingAutocompleteSettled,
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): written programmatically
+    /// by the footer's forward button, **Skip** or **Next**; never a
+    /// Settings row.
+    OnboardingPluginsSettled,
     /// The side panel's gate (rail-settings spec): the Side panel
     /// page's switch writes it, and the rail stands or leaves on the
     /// config echo's next view pass.
@@ -583,6 +603,8 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
+            #[cfg(target_os = "macos")]
+            ConfigKey::Hotkey => "hotkey",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
             ConfigKey::BellNotificationEnabled => "bell_notification_enabled",
@@ -622,6 +644,7 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
+            ConfigKey::OnboardingPluginsSettled => "onboarding_plugins_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
             ConfigKey::LeftRailEnabled => "left_rail_enabled",
@@ -646,6 +669,11 @@ pub enum PlannedWrite {
     FontSize(u16),
     Opacity(u8),
     HideOnFocusLoss(bool),
+    /// The summon hotkey's string write (macos-hotkey mh-4, mac
+    /// only): the parser-validated spec, live-re-registering through
+    /// the shell's echo path.
+    #[cfg(target_os = "macos")]
+    Hotkey(String),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
     BellNotificationEnabled(bool),
@@ -703,6 +731,12 @@ pub enum PlannedWrite {
     /// Not a Settings row (it is written programmatically), so it
     /// sits outside the section map like the flags before it.
     OnboardingAutocompleteSettled(bool),
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): the footer's forward
+    /// button, **Skip** or **Next**, sets it. Not a Settings row (it
+    /// is written programmatically), so it sits outside the section
+    /// map like the flags before it.
+    OnboardingPluginsSettled(bool),
     /// The side panel's gate write (rail-settings spec): the rail
     /// stands or leaves on the config echo's next view pass.
     PanelRailEnabled(bool),
@@ -729,6 +763,8 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
+            #[cfg(target_os = "macos")]
+            PlannedWrite::Hotkey(_) => ConfigKey::Hotkey,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
             PlannedWrite::BellNotificationEnabled(_) => ConfigKey::BellNotificationEnabled,
@@ -776,6 +812,7 @@ impl PlannedWrite {
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
                 ConfigKey::OnboardingAutocompleteSettled
             }
+            PlannedWrite::OnboardingPluginsSettled(_) => ConfigKey::OnboardingPluginsSettled,
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
             PlannedWrite::PanelRailSections(_) => ConfigKey::PanelRailSections,
             PlannedWrite::LeftRailEnabled(_) => ConfigKey::LeftRailEnabled,
@@ -910,6 +947,8 @@ impl PlannedWrite {
             // reader rejected: the drawer's shell commit never
             // applied. `Some` is what always round-tripped.)
             PlannedWrite::Shell(value) => section.shell = Some(value.clone()),
+            #[cfg(target_os = "macos")]
+            PlannedWrite::Hotkey(value) => section.hotkey.clone_from(value),
             PlannedWrite::Args(value) => section.args.clone_from(value),
             // `Option<PathBuf>` serializes like `default_profile`'s
             // `Option<String>` — absent/None merges cleanly with a
@@ -930,6 +969,9 @@ impl PlannedWrite {
             }
             PlannedWrite::OnboardingAutocompleteSettled(value) => {
                 section.onboarding_autocomplete_settled = *value;
+            }
+            PlannedWrite::OnboardingPluginsSettled(value) => {
+                section.onboarding_plugins_settled = *value;
             }
             PlannedWrite::PanelRailEnabled(value) => section.panel_rail_enabled = *value,
             PlannedWrite::PanelRailSections(value) => {
@@ -976,6 +1018,9 @@ pub enum TextField {
     CommandFinishNotificationAfterSecs,
     AutosuggestionsDelayMs,
     DefaultCwd,
+    /// The summon hotkey's draft (macos-hotkey mh-4, mac only).
+    #[cfg(target_os = "macos")]
+    Hotkey,
 }
 
 /// Split an `args` draft into config tokens: whitespace-separated, no
@@ -1060,6 +1105,17 @@ pub fn submit_write(field: TextField, raw: &str) -> Option<PlannedWrite> {
         // (the pty default), any other path lands verbatim — a cwd can
         // never reject.
         TextField::DefaultCwd => Some(PlannedWrite::DefaultCwd(parse_cwd(raw))),
+        // The hotkey's parse gate (macos-hotkey mh-4): the parser's
+        // own verdict — an invalid spec returns None, no write is
+        // planned, and the blur-revert machinery snaps the display
+        // back to the stored value (the field's visible refusal).
+        #[cfg(target_os = "macos")]
+        TextField::Hotkey => {
+            let trimmed = raw.trim();
+            crate::core::hotkey::parse_hotkey(trimmed)
+                .ok()
+                .map(|_| PlannedWrite::Hotkey(trimmed.to_string()))
+        }
     }
 }
 
@@ -1172,6 +1228,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // 2026-11-29): the page's answer persists at once, and the
         // next cold boot reads it.
         | ConfigKey::OnboardingAutocompleteSettled
+        // The plugins page's settled flag rides the same live pass
+        // (the onboarding-plugins spec, "The config key"): the
+        // footer's answer persists at once, and the next cold boot
+        // reads it.
+        | ConfigKey::OnboardingPluginsSettled
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
         // withheld suggestion at the next update, a raised one
@@ -1200,6 +1261,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // next focus loss, not at it; a hidden surface resolves at
         // its next show — live either way.
         | ConfigKey::HideOnFocusLoss => ApplyTiming::Live,
+        // The summon hotkey's edit re-registers through the echo
+        // path before the next trigger could matter (macos-hotkey
+        // mh-4).
+        #[cfg(target_os = "macos")]
+        ConfigKey::Hotkey => ApplyTiming::Live,
         ConfigKey::Layer | ConfigKey::KeyboardMode => ApplyTiming::NextShow,
         ConfigKey::Shell
         | ConfigKey::Args
@@ -1391,7 +1457,11 @@ impl SettingsBuffer {
             TextField::DefaultCwd => config
                 .default_cwd
                 .as_ref()
-                .map_or_else(String::new, |path| path.display().to_string()),
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            // The summon hotkey's stored spec (macos-hotkey mh-4).
+            #[cfg(target_os = "macos")]
+            TextField::Hotkey => config.hotkey.clone(),
         }
     }
 
@@ -2666,6 +2736,9 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::OnboardingAutocompleteSettled => {
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
+        ConfigKey::OnboardingPluginsSettled => {
+            Some(PlannedWrite::OnboardingPluginsSettled(checked))
+        }
         ConfigKey::PanelRailEnabled => Some(PlannedWrite::PanelRailEnabled(checked)),
         ConfigKey::LeftRailEnabled => Some(PlannedWrite::LeftRailEnabled(checked)),
         _ => None,
@@ -2686,9 +2759,12 @@ impl ConfigKey {
     pub const fn label(self) -> &'static str {
         match self {
             ConfigKey::HeightPercent => "Height",
+            #[cfg(target_os = "macos")]
+            ConfigKey::Hotkey => "Summon hotkey",
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
             ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
+            ConfigKey::OnboardingPluginsSettled => "Plugins page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",

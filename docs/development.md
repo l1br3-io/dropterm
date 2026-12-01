@@ -111,7 +111,7 @@ Which recipe targets what, in one table:
 | `just dev`, `dev-reload`, `dev-install`, `dev-watch` | Development — the debug build under the `.Dev` identity, launched as `dropterm-dev`, plus its (app-grid-hidden) desktop file |
 | `just act …`, `toggle`, `show`, `hide`, `new-tab …` | The dev instance — the verbs ride the `-dev` launcher and the dev instance executes them |
 | `just dev-uninstall` | Development — removes the `-dev` launcher and the dev desktop file |
-| `just deps` | Prerequisites — checks the C toolchain, `pkg-config`, the system libraries, and cargo, installing what is missing via the distro's package manager (apt/dnf/pacman/zypper) or rustup; the build and install recipes run it first, and it is a silent no-op when everything is present |
+| `just deps` | Prerequisites — checks the C toolchain, `pkg-config`, the system libraries, and cargo, installing what is missing via the distro's package manager (apt/dnf/pacman/zypper) or rustup; on macOS it verifies Xcode's tools, the Metal Toolchain component, and the rustc 1.98 floor instead (verifies and instructs, never installs). The build and install recipes run it first, and it is a silent no-op when everything is present |
 | `just build-all` + `sudo just install` | Installed — the release build into `/usr`; a release tarball's `usr/` tree lands in the same places, and `sudo just uninstall` removes it |
 | `just check` | The gate — fmt + clippy + test across the workspace, each package also once under `dev-identity`, then the docs link check and the extension gate below |
 | `just ext-check` | The GNOME Shell extension's gate: Biome's lint and format check and the extension's `node --test` tests over `gnome-extension/`. It runs inside `just check`, and it alone needs Node 22 or later on `PATH` |
@@ -123,7 +123,7 @@ No COSMIC shortcut configured yet? You can still open and dismiss the overlay fr
 
 - `just dev` builds, installs the launcher, and restart-launches the overlay under the dev identity; plain `cargo run` (or `just run`) launches the release identity — it forwards to an installed copy's instance if one is running.
 - `Ctrl+Shift+Q` hides it.
-- Clicking another window hides it too (`hide_on_focus_loss` defaults to `true`).
+- Clicking another window leaves it open (`hide_on_focus_loss` defaults to `false`, so the terminal shares keyboard focus like a normal window); write `true` for the drop-down that hides on a click-away.
 - Running the command a second time still toggles.
 
 
@@ -134,6 +134,51 @@ checklist every change answers to lives in [testing.md](testing.md). Headless
 concerns stay in `#[cfg(test)]` module tests - `just test` runs them, and
 `just check` (format, clippy, test, the docs link check, and the GNOME Shell
 extension's gate) is the change Definition of Done.
+
+## Building on macOS
+
+The crate builds from source on macOS (aarch64 primary, x86_64
+cross-checked) and its toolkit-neutral core tests run there — the
+[macOS initiative](research/portability-plan.md) pulled the platform ahead
+of the X11/GNOME phase. What exists today is the build gate, not a usable
+app: the terminal's drop-down surface is Wayland layer-shell, so on the Mac
+every surface verb refuses honestly (see
+[known issues](known-issues.md)) until the `macos-surface` module lands.
+No `.app`, no DMG, no signing — build from source, that is the ruling.
+
+Prerequisites (nothing from Homebrew):
+
+- **Xcode Command Line Tools** — `xcode-select --install` if `xcodebuild`
+  is missing.
+- **The Metal Toolchain component** — Xcode 26+ ships it as a separate
+  download (`xcodebuild -downloadComponent MetalToolchain`), and the
+  GPUI pin's macOS backend compiles Metal shaders in its build script.
+- **Rust 1.98 or newer** — the macOS floor (the linux gate's 1.97 does
+  not compile the apple backend; `rustup update stable` if `just deps`
+  says so).
+
+`just deps` verifies all three (and downloads the Metal component if
+missing); then:
+
+```sh
+cargo build --locked          # the arm64 binary
+cargo test --locked           # core tests green on the Mac
+rustup target add x86_64-apple-darwin
+cargo check --locked --target x86_64-apple-darwin   # the second arch
+```
+
+CI runs the same shape on a `macos-latest` runner beside the ubuntu jobs.
+
+`just dev` works here too: the launcher at `~/.local/bin/dropterm-dev`
+is a plain exec wrapper (the memory fence has no macOS counterpart),
+the dev desktop file and the un-suffixed completions seat are
+Linux-only (there is no release install on macOS for the completions
+walk to fall back to — the dev identity seats only its own `.Dev`
+file, under `~/Library/Application Support`), and `dev-reload`
+captures the instance's output under `target/dropterm-dev.log`
+instead of the journal. `run`, `mem-churn`, `stop-stale-release`,
+and the vm-* recipes stay Linux's own (systemd fences, `/proc`,
+libvirt).
 
 ## The COSMIC validation VM
 
@@ -306,6 +351,7 @@ entry's retirement path:
 | 1 | `vte` 0.15.0 (git fork, branch `dropterm-osc133d`) | the OSC 133;D status-exit passthrough upstream logs away — parsed into a default-no-op `Handler` method | upstream PRs (the root manifest's patch comment names them) |
 | 2 | `alacritty_terminal` 0.25.1 (git fork, branch `dropterm-osc133d`) | `Event::PromptExit(code)` implementing that parse on `Term` | same |
 | 3 | `gpui-component` 0.9.1 (path copy, `carried/gpui-component/`) | one const: the Linux `SHADOW_SIZE` in `src/window_border.rs` zeroed — Root's auto-border inflated every layer surface 2×20 px (a 1280×320 drawer negotiated 1320×360, no opt-out at this pin) | an upstream per-window border opt-out; [kit-root-border](research/kit-root-border.md) is the durable record and the standing reminder |
+| 4 | `accesskit_macos` 0.26.3 (path copy, `carried/accesskit-macos/`) | one file: AccessKit PR #835's `src/subclass.rs` — the adapter `Drop` stopped un-subclassing a content view AppKit's Touch Bar support has KVO-subclassed, which ended the macOS walks in an uncaught `_NSTouchBarFinderObservation` NSRangeException (SIGABRT ~18 s after launch, no app frame in the backtrace) | gpui-pre's mac backend on `accesskit_macos >= 0.27.2` (or off `SubclassingAdapter`); the mechanism, the why-not-0.27.2, and the owner-run Touch Bar simulator walk live in `carried/accesskit-macos/UPSTREAM.md` |
 
 ### The gpui-component upgrade ritual (entry 3)
 

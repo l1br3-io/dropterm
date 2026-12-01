@@ -7,20 +7,42 @@
 //! link — their rows are the owner's (OW-w1, OW-w6). The capture's
 //! arming button is pressed (it writes nothing); the captured chord
 //! is not.
+//!
+//! The view is a popup (onboarding-popup spec): the rig hosts it in a
+//! test window the way the shell's popup layer does (POP6), and "the
+//! wizard is gone" is a `Request::Close` in the log.
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use super::*;
 
-/// A context for the wizard's own window, after its first frame:
-/// `debug_bounds` and `simulate_click` read and act on the window of
-/// the context they are called on.
+/// The wizard's host in a test window (POP6): a full-size relative box
+/// with the view over it, the shell's popup layer's shape, so the
+/// view's root covers the window the way it covers the terminal.
+struct WizardHost {
+    wizard: Entity<WizardView>,
+}
+
+impl Render for WizardHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex().size_full().relative().child(self.wizard.clone())
+    }
+}
+
+/// Hosts `wizard` in a test window of the given height and the old
+/// window's width, and answers the window's context: `debug_bounds`
+/// and `simulate_click` read and act on the window of the context they
+/// are called on.
 fn wizard_window(
-    window: gpui::WindowHandle<WizardView>,
+    wizard: Entity<WizardView>,
+    height: f32,
     cx: &mut gpui::TestAppContext,
 ) -> gpui::VisualTestContext {
-    cx.run_until_parked();
+    let window = cx.open_window(
+        gpui::size(gpui::px(540.), gpui::px(height)),
+        move |_, _cx| WizardHost { wizard },
+    );
     gpui::VisualTestContext::from_window(window.into(), cx)
 }
 
@@ -33,67 +55,127 @@ fn snapshot(environment: gs::Environment) -> SummonSnapshot {
     }
 }
 
-/// Opens the wizard over a log of the requests it reports, with a
-/// `reread` the caller chooses. The store is absent: on COSMIC the
-/// seat still renders (`setup_options` turns it on for `Loaded` and
-/// `Absent` alike); off COSMIC nothing but the walk offers itself.
-fn opened_with_reread(
+/// Opens the wizard over any input, logging the requests it reports
+/// and hosting it in a window of the given height: the one place the
+/// log and the host are built, so every opener below shares them.
+fn opened_input(
     cx: &mut gpui::TestAppContext,
-    origin: Origin,
-    facts: Facts,
-    environment: gs::Environment,
-    reread: Rc<dyn Fn() -> SummonSnapshot>,
+    input: WizardInput,
+    height: f32,
 ) -> (
-    gpui::WindowHandle<WizardView>,
+    Entity<WizardView>,
     Arc<Mutex<Vec<Request>>>,
     gpui::VisualTestContext,
 ) {
     let log = Arc::new(Mutex::new(Vec::new()));
     let logged = Arc::clone(&log);
-    let window = cx
-        .update(|cx| {
-            open_with(
-                cx,
-                WizardInput {
-                    origin,
-                    facts,
-                    snapshot: snapshot(environment),
-                    store: gs::ReadCustom::Absent,
-                    reread,
-                    // The tests never read the family back; the
-                    // terminal's default stands in for the shell's
-                    // rendered one.
-                    font: "Noto Sans Mono".to_string(),
-                },
-                move |request, _cx| {
-                    logged.lock().expect("requests lock").push(request);
-                },
-            )
+    let view = cx.update(|cx| {
+        open_with(cx, input, move |request, _cx| {
+            logged.lock().expect("requests lock").push(request);
         })
-        .expect("the wizard opens headless")
-        .0;
-    let wizard = wizard_window(window, cx);
-    (window, log, wizard)
+    });
+    let wizard = wizard_window(view.clone(), height, cx);
+    (view, log, wizard)
 }
 
-/// [`opened_with_reread`] over the no-find re-read: Check again keeps
-/// the ask standing. Tests that need a bound re-read build their own.
+/// The guide's opener for every page but the plugins page's own pins:
+/// it panics if pressed, since only [`opened_with_plugins`] hands the
+/// page a real recorder, and no test may open a browser
+/// (onboarding-plugins POPL7).
+fn unpressed_guide() -> Rc<dyn Fn(&str)> {
+    Rc::new(|_: &str| panic!("only the plugins page's pins press the guide"))
+}
+
+/// Opens the wizard over a log of the requests it reports, hosted in a
+/// window of the given height, with a `reread` the caller chooses. The
+/// store is absent: on COSMIC the seat still renders (`setup_options`
+/// turns it on for `Loaded` and `Absent` alike); off COSMIC nothing
+/// but the walk offers itself. The plugins page's two injections are
+/// placeholders a walk through that page never presses; the page's own
+/// pins open through [`opened_with_plugins`].
+fn opened_sized(
+    cx: &mut gpui::TestAppContext,
+    origin: Origin,
+    facts: Facts,
+    environment: gs::Environment,
+    reread: Rc<dyn Fn() -> SummonSnapshot>,
+    height: f32,
+) -> (
+    Entity<WizardView>,
+    Arc<Mutex<Vec<Request>>>,
+    gpui::VisualTestContext,
+) {
+    opened_input(
+        cx,
+        WizardInput {
+            origin,
+            facts,
+            snapshot: snapshot(environment),
+            store: gs::ReadCustom::Absent,
+            reread,
+            // The tests never read the family back; the
+            // terminal's default stands in for the shell's
+            // rendered one.
+            font: "Noto Sans Mono".to_string(),
+            plugins_dir: "~/.local/share/dropterm/plugins".to_string(),
+            open_guide: unpressed_guide(),
+        },
+        height,
+    )
+}
+
+/// [`opened`] for the plugins page (onboarding-plugins R7, R8): the
+/// folder the page prints and the guide's opener, both the caller's,
+/// so a press is observed without a browser. Off COSMIC, over the
+/// no-find re-read.
+fn opened_with_plugins(
+    cx: &mut gpui::TestAppContext,
+    origin: Origin,
+    facts: Facts,
+    plugins_dir: &str,
+    open_guide: Rc<dyn Fn(&str)>,
+) -> (
+    Entity<WizardView>,
+    Arc<Mutex<Vec<Request>>>,
+    gpui::VisualTestContext,
+) {
+    opened_input(
+        cx,
+        WizardInput {
+            origin,
+            facts,
+            snapshot: snapshot(gs::Environment::Other),
+            store: gs::ReadCustom::Absent,
+            reread: Rc::new(SummonSnapshot::default),
+            font: "Noto Sans Mono".to_string(),
+            plugins_dir: plugins_dir.to_string(),
+            open_guide,
+        },
+        560.,
+    )
+}
+
+/// [`opened_sized`] over the no-find re-read, in a window the old
+/// window's height: Check again keeps the ask standing, and every page
+/// fits as it did there. Tests that need a bound re-read build their
+/// own.
 fn opened(
     cx: &mut gpui::TestAppContext,
     origin: Origin,
     facts: Facts,
     environment: gs::Environment,
 ) -> (
-    gpui::WindowHandle<WizardView>,
+    Entity<WizardView>,
     Arc<Mutex<Vec<Request>>>,
     gpui::VisualTestContext,
 ) {
-    opened_with_reread(
+    opened_sized(
         cx,
         origin,
         facts,
         environment,
         Rc::new(SummonSnapshot::default),
+        560.,
     )
 }
 
@@ -110,15 +192,15 @@ fn requests(log: &Arc<Mutex<Vec<Request>>>) -> Vec<Request> {
     log.lock().expect("requests lock").clone()
 }
 
-/// The window is gone: its handle no longer updates.
-fn gone(window: &gpui::WindowHandle<WizardView>, cx: &mut gpui::TestAppContext) -> bool {
-    cx.update(|cx| window.update(cx, |_, _, _| ()).is_err())
+/// The wizard asked to leave: the log holds a `Close`.
+fn closed(log: &Arc<Mutex<Vec<Request>>>) -> bool {
+    requests(log).contains(&Request::Close)
 }
 
 #[gpui::test]
 fn the_first_run_footer_offers_skip_with_neither_back_nor_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_window, _log, mut wizard) = opened(
+    let (_view, _log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -134,7 +216,7 @@ fn the_first_run_footer_offers_skip_with_neither_back_nor_close(cx: &mut gpui::T
     );
     assert!(
         wizard.debug_bounds("onboarding-close").is_none(),
-        "no Close button on first run: the title bar's close and Escape leave"
+        "no Close button on first run: the header's close and Escape leave"
     );
     assert!(
         wizard.debug_bounds("onboarding-finish").is_none(),
@@ -145,7 +227,7 @@ fn the_first_run_footer_offers_skip_with_neither_back_nor_close(cx: &mut gpui::T
 #[gpui::test]
 fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -158,8 +240,10 @@ fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext)
         vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
         "Skip settles the page with its one write"
     );
-    // The walk's second question page: Skip settles it too, and the
-    // final page follows the walk.
+    // The walk's second and third question pages: Skip settles them
+    // too, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -179,12 +263,14 @@ fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn the_final_page_offers_back_and_finish(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_window, _log, mut wizard) = opened(
+    let (_view, _log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -203,7 +289,7 @@ fn the_final_page_offers_back_and_finish(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn back_returns_to_the_page_and_reports_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -228,7 +314,7 @@ fn back_returns_to_the_page_and_reports_nothing(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_replay_footer_offers_next_and_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_window, _log, mut wizard) =
+    let (_view, _log, mut wizard) =
         opened(cx, Origin::Replay, Facts::default(), gs::Environment::Other);
     assert!(
         wizard.debug_bounds("onboarding-forward").is_some(),
@@ -247,7 +333,7 @@ fn the_replay_footer_offers_next_and_close(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_summon_only_footer_offers_close_alone(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_window, _log, mut wizard) = opened(
+    let (_view, _log, mut wizard) = opened(
         cx,
         Origin::SummonKey,
         Facts::default(),
@@ -272,27 +358,32 @@ fn the_summon_only_footer_offers_close_alone(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_compositors_close_gesture_closes_and_reports_nothing(cx: &mut gpui::TestAppContext) {
-    // The test platform's `simulate_close` runs a window's
-    // should-close hook and nothing else: `false` means the view arms
-    // none, so nothing in it answers the close, and the compositor's
-    // own close simply removes the window (R5, R6).
+fn the_headers_close_reports_close_and_nothing_else(cx: &mut gpui::TestAppContext) {
+    // The header's close is the leave door the title bar's was
+    // (onboarding-popup spec, R2, R3): one request, `Close`, and no
+    // write before it, so the page stays owed.
     cx.update(gpui_component::init);
-    let (_window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Other,
     );
-    let hooked = wizard.simulate_close();
-    assert!(!hooked, "the view arms no close hook");
-    assert_eq!(requests(&log), vec![], "no request is reported");
+    click(&mut wizard, "onboarding-header-close");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Close],
+        "the header's close reports Close and nothing else"
+    );
 }
 
 #[gpui::test]
-fn escape_closes_the_window_and_reports_nothing(cx: &mut gpui::TestAppContext) {
+fn escape_reports_close_and_nothing_else(cx: &mut gpui::TestAppContext) {
+    // R3: Escape with no capture armed leaves the wizard and writes
+    // nothing.
     cx.update(gpui_component::init);
-    let (window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -300,19 +391,24 @@ fn escape_closes_the_window_and_reports_nothing(cx: &mut gpui::TestAppContext) {
     );
     wizard.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(requests(&log), vec![], "no request is reported");
-    assert!(gone(&window, cx), "Escape closed the window");
+    assert_eq!(
+        requests(&log),
+        vec![Request::Close],
+        "Escape reports Close and nothing else"
+    );
 }
 
 #[gpui::test]
-fn finish_closes_the_window_and_reports_nothing(cx: &mut gpui::TestAppContext) {
+fn finish_reports_the_walks_writes_then_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -324,10 +420,11 @@ fn finish_closes_the_window_and_reports_nothing(cx: &mut gpui::TestAppContext) {
         vec![
             Request::Write(PlannedWrite::OnboardingDismissed(true)),
             Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+            Request::Write(PlannedWrite::OnboardingPluginsSettled(true)),
+            Request::Close,
         ],
-        "only the walk's two Skips' writes stand"
+        "the walk's three Skips' writes stand, then Close: Finish writes nothing of its own"
     );
-    assert!(gone(&window, cx), "Finish closed the window");
 }
 
 #[gpui::test]
@@ -345,12 +442,13 @@ fn check_again_finding_a_chord_shows_the_inline_line_and_no_second_page(
         ..Default::default()
     };
     let expected = found.clone();
-    let (_window, log, mut wizard) = opened_with_reread(
+    let (_view, log, mut wizard) = opened_sized(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Cosmic,
         Rc::new(move || expected.clone()),
+        560.,
     );
     click(&mut wizard, "onboarding-check-again");
     cx.run_until_parked();
@@ -377,12 +475,13 @@ fn check_again_finding_nothing_keeps_the_ask_with_the_not_found_line(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(gpui_component::init);
-    let (_window, log, mut wizard) = opened_with_reread(
+    let (_view, log, mut wizard) = opened_sized(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Cosmic,
         Rc::new(SummonSnapshot::default),
+        560.,
     );
     click(&mut wizard, "onboarding-check-again");
     cx.run_until_parked();
@@ -405,15 +504,18 @@ fn check_again_finding_nothing_keeps_the_ask_with_the_not_found_line(
 }
 
 #[gpui::test]
-fn escape_with_the_capture_armed_cancels_the_capture_and_the_window_stays(
+fn escape_with_the_capture_armed_reports_nothing_and_the_wizard_stays(
     cx: &mut gpui::TestAppContext,
 ) {
     // COSMIC with an absent store: the seat renders (`setup_options`
     // turns the arm on for `Loaded` and `Absent` alike). The arming
     // button writes nothing, so the press is allowed; the commit
-    // buttons never are (the standing rule).
+    // buttons never are (the standing rule). The first Escape cancels
+    // the capture alone (the keyboard page's own behavior), and the
+    // view stays usable: Skip still settles the page. The second
+    // Escape, with nothing armed, asks to leave (R3).
     cx.update(gpui_component::init);
-    let (window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -424,22 +526,173 @@ fn escape_with_the_capture_armed_cancels_the_capture_and_the_window_stays(
     wizard.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(requests(&log), vec![], "the cancel reports nothing");
+    assert!(!closed(&log), "the capture cancels and the wizard stays");
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     assert!(
-        !gone(&window, cx),
-        "the capture cancels and the window stays"
+        wizard
+            .debug_bounds("onboarding-suggestions-turn-on")
+            .is_some(),
+        "the view stays usable: Skip still settles the page and the walk stands on the suggestions page"
     );
     wizard.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(gone(&window, cx), "the second Escape closes the window");
+    assert_eq!(
+        requests(&log),
+        vec![
+            Request::Write(PlannedWrite::OnboardingDismissed(true)),
+            Request::Close,
+        ],
+        "Skip's one write, then the second Escape's Close"
+    );
+}
+
+/// The lowest control the page shows, by the selectors every page's
+/// controls carry: the body's content reaches down to it.
+fn lowest_control(wizard: &mut gpui::VisualTestContext) -> Option<gpui::Bounds<gpui::Pixels>> {
+    [
+        "onboarding-open-keyboard",
+        "onboarding-check-again",
+        "onboarding-set-key",
+        "onboarding-choose-key",
+        "onboarding-extension-turn-on",
+        "onboarding-example",
+        "onboarding-suggestions-turn-on",
+        "onboarding-suggestions-on",
+        "onboarding-confirmed",
+        "onboarding-plugins-guide",
+    ]
+    .into_iter()
+    .filter_map(|selector| wizard.debug_bounds(selector))
+    .max_by(|a, b| a.bottom().as_f32().total_cmp(&b.bottom().as_f32()))
+}
+
+#[gpui::test]
+fn the_body_scrolls_at_a_short_height_and_not_at_a_tall_one(cx: &mut gpui::TestAppContext) {
+    // R7 (onboarding-popup spec, owner ruling 2026-11-30): on a
+    // terminal shorter than a page needs, the page body scrolls
+    // between the indicator and the footer, and the header, the
+    // indicator, and the footer stay where they are; where the page
+    // fits, nothing scrolls. The first-run walk on COSMIC is the
+    // tallest: its summon page carries the walk, the deep link, the
+    // check, and the seat. Measured, not guessed (POP9): every
+    // question page's lowest control against the body's bottom edge.
+    cx.update(gpui_component::init);
+    for height in [384., 540.] {
+        let (_view, _log, mut wizard) = opened_sized(
+            cx,
+            Origin::FirstRun,
+            Facts::default(),
+            gs::Environment::Cosmic,
+            Rc::new(SummonSnapshot::default),
+            height,
+        );
+        cx.run_until_parked();
+        let window = wizard.update(|window, _| window.bounds());
+        assert_eq!(window.size.height, gpui::px(height), "the host's height");
+        let header = wizard
+            .debug_bounds("onboarding-header")
+            .expect("the header lays");
+        let indicator = wizard
+            .debug_bounds("onboarding-indicator")
+            .expect("the indicator lays");
+        let footer = wizard
+            .debug_bounds("onboarding-forward")
+            .expect("the footer lays");
+        let body = wizard
+            .debug_bounds("onboarding-body")
+            .expect("the body lays");
+        assert_eq!(
+            header.origin.y,
+            gpui::px(0.),
+            "the header stays at the top edge at {height} px"
+        );
+        assert!(
+            indicator.origin.y >= header.bottom() && body.origin.y >= indicator.bottom(),
+            "the indicator stays between the header and the body at {height} px"
+        );
+        assert!(
+            footer.bottom() <= window.bottom() && body.bottom() <= footer.origin.y,
+            "the footer stays at the bottom edge, under the body, at {height} px"
+        );
+        let scrolls =
+            lowest_control(&mut wizard).is_some_and(|control| control.bottom() > body.bottom());
+        if height < 540. {
+            assert!(
+                scrolls,
+                "the tallest page overflows the body at {height} px, so the body scrolls:\n\
+                 body {body:?}, lowest control {:?}",
+                lowest_control(&mut wizard)
+            );
+        } else {
+            assert!(
+                !scrolls,
+                "the tallest page fits the body at {height} px, so nothing scrolls:\n\
+                 body {body:?}, lowest control {:?}",
+                lowest_control(&mut wizard)
+            );
+        }
+    }
 }
 
 #[test]
-fn the_window_carries_a_title_bar_named_set_up() {
-    let title = window_options()
-        .titlebar
-        .and_then(|bar| bar.title)
-        .expect("the window carries a title bar");
-    assert_eq!(&*title, "Set up - DropTerm", "the title names the window");
+fn the_view_opens_no_window_and_declares_no_window_options() {
+    // Criterion 1 (onboarding-popup spec): no wizard window exists.
+    // The view is a popup the shell mounts, so its source names no
+    // window of its own, in either direction.
+    let source = include_str!("../onboarding.rs");
+    for token in [
+        "open_window(",
+        "remove_window(",
+        "WindowOptions",
+        "TitlebarOptions",
+    ] {
+        assert!(
+            !source.contains(token),
+            "the wizard view must never open, hold, or close a window of its own; the source names `{token}`"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_header_reads_set_up_and_offers_a_close_in_every_origin(cx: &mut gpui::TestAppContext) {
+    // The header (onboarding-popup spec, R2; assumptions 1 and 2): the
+    // title reads "Set up" at the left and the close button stands at
+    // the right, in every origin, first run included.
+    cx.update(gpui_component::init);
+    for origin in [Origin::FirstRun, Origin::Replay, Origin::SummonKey] {
+        let (_view, _log, mut wizard) =
+            opened(cx, origin, Facts::default(), gs::Environment::Other);
+        let header = wizard
+            .debug_bounds("onboarding-header")
+            .unwrap_or_else(|| panic!("the header renders in {origin:?}"));
+        let title = wizard
+            .debug_bounds("onboarding-title")
+            .unwrap_or_else(|| panic!("the title renders in {origin:?}"));
+        let close = wizard
+            .debug_bounds("onboarding-header-close")
+            .unwrap_or_else(|| panic!("the close button renders in {origin:?}"));
+        assert!(
+            header.contains(&title.center()) && header.contains(&close.center()),
+            "the title and the close sit in the header in {origin:?}"
+        );
+        assert!(
+            title.origin.x < close.origin.x,
+            "the title at the header's left, the close at its right, in {origin:?}"
+        );
+    }
+    let source = include_str!("../onboarding.rs");
+    let header = source
+        .split("fn render_header(")
+        .nth(1)
+        .expect("the header's builder")
+        .split("\n    fn ")
+        .next()
+        .expect("the builder's own body");
+    assert!(
+        header.contains(".child(\"Set up\")"),
+        "the header's title reads \"Set up\":\n{header}"
+    );
 }
 
 #[gpui::test]
@@ -449,7 +702,7 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
     // carries a working click handler (the chunk's mechanism facts:
     // the Stepper installs on_click on every item otherwise).
     cx.update(gpui_component::init);
-    let (_window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -459,6 +712,8 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
         wizard.debug_bounds("onboarding-indicator").is_some(),
         "the indicator renders on the summon page"
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -478,6 +733,7 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
         vec![
             Request::Write(PlannedWrite::OnboardingDismissed(true)),
             Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+            Request::Write(PlannedWrite::OnboardingPluginsSettled(true)),
         ],
         "the click writes nothing"
     );
@@ -488,12 +744,14 @@ fn the_final_page_renders_each_outcome_line(cx: &mut gpui::TestAppContext) {
     // Criterion 10's view half: the lines the model computes actually
     // render — the loop cannot silently render zero of them.
     cx.update(gpui_component::init);
-    let (_window, _log, mut wizard) = opened(
+    let (_view, _log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -509,7 +767,7 @@ fn no_indicator_renders_in_the_summon_only_origin(cx: &mut gpui::TestAppContext)
     // PW4: one item reports nothing, so the summon-only origin
     // renders no indicator at all.
     cx.update(gpui_component::init);
-    let (_window, _log, mut wizard) = opened(
+    let (_view, _log, mut wizard) = opened(
         cx,
         Origin::SummonKey,
         Facts::default(),
@@ -528,8 +786,7 @@ fn ive_set_the_key_renders_on_every_desktop(cx: &mut gpui::TestAppContext) {
     // alone under the walk everywhere else.
     cx.update(gpui_component::init);
     for environment in [gs::Environment::Cosmic, gs::Environment::Other] {
-        let (_window, _log, mut wizard) =
-            opened(cx, Origin::FirstRun, Facts::default(), environment);
+        let (_view, _log, mut wizard) = opened(cx, Origin::FirstRun, Facts::default(), environment);
         assert!(
             wizard.debug_bounds("onboarding-set-key").is_some(),
             "I've set the key renders on {environment:?}"
@@ -546,12 +803,13 @@ fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) 
     let reread =
         Rc::new(|| -> SummonSnapshot { panic!("the press must not read the shortcut store") })
             as Rc<dyn Fn() -> SummonSnapshot>;
-    let (_window, log, mut wizard) = opened_with_reread(
+    let (_view, log, mut wizard) = opened_sized(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Other,
         reread,
+        560.,
     );
     click(&mut wizard, "onboarding-set-key");
     cx.run_until_parked();
@@ -560,51 +818,16 @@ fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) 
         vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
         "the press settles the page with its one write"
     );
-    // The walk continues on the suggestions page; Skip settles it and
-    // the final page follows the walk.
+    // The walk continues on the suggestions page and then the plugins
+    // page; Skip settles each, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
         wizard.debug_bounds("onboarding-final").is_some(),
         "the final page follows the walk"
     );
-}
-
-/// [`opened`] plus the view's entity, for pins that offer a page to
-/// the standing session (the shell's action path). The window handle
-/// is not returned: the pins drive the wizard through the context.
-fn opened_with_view(
-    cx: &mut gpui::TestAppContext,
-    origin: Origin,
-    facts: Facts,
-    environment: gs::Environment,
-) -> (
-    Entity<WizardView>,
-    Arc<Mutex<Vec<Request>>>,
-    gpui::VisualTestContext,
-) {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let logged = Arc::clone(&log);
-    let (window, view) = cx
-        .update(|cx| {
-            open_with(
-                cx,
-                WizardInput {
-                    origin,
-                    facts,
-                    snapshot: snapshot(environment),
-                    store: gs::ReadCustom::Absent,
-                    reread: Rc::new(SummonSnapshot::default),
-                    font: "Noto Sans Mono".to_string(),
-                },
-                move |request, _cx| {
-                    logged.lock().expect("requests lock").push(request);
-                },
-            )
-        })
-        .expect("the wizard opens headless");
-    let wizard = wizard_window(window, cx);
-    (view, log, wizard)
 }
 
 #[gpui::test]
@@ -616,7 +839,7 @@ fn the_extension_page_renders_turn_on(cx: &mut gpui::TestAppContext) {
         extension_askable: true,
         ..Facts::default()
     };
-    let (_window, _log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, _log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -639,7 +862,7 @@ fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
         extension_askable: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-extension-turn-on");
     cx.run_until_parked();
     assert_eq!(
@@ -650,8 +873,10 @@ fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
         ],
         "the flag's write, then the switch-on"
     );
-    // The walk continues on the suggestions page; Skip settles it and
-    // the final page follows the walk.
+    // The walk continues on the suggestions page and then the plugins
+    // page; Skip settles each, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -670,7 +895,7 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
         extension_askable: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert_eq!(
@@ -678,8 +903,10 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
         vec![Request::Write(PlannedWrite::GnomeExtensionAsked(true))],
         "Skip writes the flag and switches nothing on"
     );
-    // The walk continues on the suggestions page; Skip settles it and
-    // the final page follows the walk.
+    // The walk continues on the suggestions page and then the plugins
+    // page; Skip settles each, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -698,7 +925,7 @@ fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpu
         summon_settled: true,
         ..Facts::default()
     };
-    let (_window, _log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, _log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     assert!(
         wizard.debug_bounds("onboarding-example").is_some(),
         "the example line renders"
@@ -715,13 +942,16 @@ fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpu
 fn turn_on_suggestions_writes_the_mode_then_the_flag_and_advances(cx: &mut gpui::TestAppContext) {
     // R4: the completing press's contract — the page's own write (the
     // global mode), then the flag its answer settles, then the
-    // advance to the final page.
+    // advance to the final page. The plugins page is settled in the
+    // fixture, so the walk holds the suggestions page alone and the
+    // two writes stay the whole log.
     cx.update(gpui_component::init);
     let facts = Facts {
         summon_settled: true,
+        plugins_settled: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-suggestions-turn-on");
     cx.run_until_parked();
     assert_eq!(
@@ -750,7 +980,7 @@ fn skip_on_the_suggestions_page_writes_the_flag_and_not_the_mode(cx: &mut gpui::
         summon_settled: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert_eq!(
@@ -773,7 +1003,7 @@ fn the_replay_page_says_suggestions_are_on_and_renders_no_button(cx: &mut gpui::
         suggestions_settled: true,
         ..Facts::default()
     };
-    let (_window, _log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    let (_view, _log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -799,7 +1029,7 @@ fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestA
         suggestions_on: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
     // Next over the settled-earlier summon page answers no write
     // (PW1); Next on the suggestions page settles its question.
     click(&mut wizard, "onboarding-forward");
@@ -819,14 +1049,15 @@ fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestA
 fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
     // The Never list's letter: no Turn on button while the mode is
     // already on — including the instant after this session's own
-    // press. Back from the final page shows the answered page saying
-    // so, with no button; Next there writes nothing (PW1).
+    // press. Back from the next page (the plugins page) shows the
+    // answered page saying so, with no button; Next there writes
+    // nothing (PW1).
     cx.update(gpui_component::init);
     let facts = Facts {
         summon_settled: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-suggestions-turn-on");
     cx.run_until_parked();
     assert_eq!(requests(&log).len(), 2, "the press's two writes stand");
@@ -855,15 +1086,17 @@ fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
 fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext) {
     // R6: the answer that lands on the final page joins the page
     // before it and shows it — the page is current and its forward
-    // button renders. (The indicator's three items are the model's
+    // button renders. (The indicator's four items are the model's
     // pin.)
     cx.update(gpui_component::init);
-    let (view, _log, mut wizard) = opened_with_view(
+    let (view, _log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -897,7 +1130,7 @@ fn an_offer_landing_on_an_earlier_page_joins_without_moving_the_cursor(
 ) {
     // R6: the page joins after the summon page, which stays current.
     cx.update(gpui_component::init);
-    let (view, _log, mut wizard) = opened_with_view(
+    let (view, _log, mut wizard) = opened(
         cx,
         Origin::FirstRun,
         Facts::default(),
@@ -934,7 +1167,7 @@ fn turn_on_over_a_settled_page_calls_the_seam_and_writes_no_flag(cx: &mut gpui::
         extension_settled: true,
         ..Facts::default()
     };
-    let (_window, log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    let (_view, log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-extension-turn-on");
@@ -960,7 +1193,7 @@ fn the_extension_page_offers_turn_on_in_replay_while_the_flag_is_set(
         extension_settled: true,
         ..Facts::default()
     };
-    let (_window, _log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
+    let (_view, _log, mut wizard) = opened(cx, Origin::Replay, facts, gs::Environment::Other);
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -972,11 +1205,13 @@ fn the_extension_page_offers_turn_on_in_replay_while_the_flag_is_set(
 }
 
 #[gpui::test]
-fn ive_set_the_key_in_the_summon_only_origin_closes_the_window(cx: &mut gpui::TestAppContext) {
+fn ive_set_the_key_in_the_summon_only_origin_writes_once_then_reports_close(
+    cx: &mut gpui::TestAppContext,
+) {
     // PW5: no page follows and that origin has no final page, so the
-    // press closes the window.
+    // press settles the page with its one write and asks to leave.
     cx.update(gpui_component::init);
-    let (window, log, mut wizard) = opened(
+    let (_view, log, mut wizard) = opened(
         cx,
         Origin::SummonKey,
         Facts::default(),
@@ -986,8 +1221,300 @@ fn ive_set_the_key_in_the_summon_only_origin_closes_the_window(cx: &mut gpui::Te
     cx.run_until_parked();
     assert_eq!(
         requests(&log),
-        vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
-        "the press settles the page"
+        vec![
+            Request::Write(PlannedWrite::OnboardingDismissed(true)),
+            Request::Close,
+        ],
+        "the press settles the page, then reports Close"
     );
-    assert!(gone(&window, cx), "the window closes");
+}
+
+/// The facts that make the plugins page a first run's only owed page:
+/// the summon and suggestions pages settled on earlier runs, the
+/// extension not askable, the plugins flag false.
+fn plugins_page_alone() -> Facts {
+    Facts {
+        summon_settled: true,
+        suggestions_settled: true,
+        ..Facts::default()
+    }
+}
+
+#[gpui::test]
+fn the_plugins_page_renders_its_copy_the_folder_and_the_guide_button_with_no_completing_button(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R3, R7, R8 (2026-12-01; POPL8): the page is a
+    // heads-up. It prints the folder it was handed in the terminal's
+    // family, says a plugin runs with full access, and offers the
+    // guide — and no completing button: the footer's forward button is
+    // its only answer. Every row sits in the body.
+    cx.update(gpui_component::init);
+    let (view, _log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/.local/share/dropterm/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).plugins_dir(),
+            "~/.local/share/dropterm/plugins",
+            "the page holds the folder it was handed"
+        );
+    });
+    let body = wizard
+        .debug_bounds("onboarding-body")
+        .expect("the body lays");
+    for row in [
+        "onboarding-plugins-title",
+        "onboarding-plugins-body",
+        "onboarding-plugins-dir",
+        "onboarding-plugins-trust",
+        "onboarding-plugins-guide",
+    ] {
+        let bounds = wizard
+            .debug_bounds(row)
+            .unwrap_or_else(|| panic!("{row} renders"));
+        assert!(
+            body.contains(&bounds.center()),
+            "{row} sits in the body: {bounds:?} in {body:?}"
+        );
+    }
+    for completing in [
+        "onboarding-set-key",
+        "onboarding-extension-turn-on",
+        "onboarding-suggestions-turn-on",
+        "onboarding-use-f12",
+    ] {
+        assert!(
+            wizard.debug_bounds(completing).is_none(),
+            "no completing button on the plugins page: {completing}"
+        );
+    }
+    // The copy (POPL6): the test platform reads bounds, not text, so
+    // the source is where the words are pinned.
+    let source = include_str!("../onboarding.rs");
+    let page = source
+        .split("fn render_plugins(")
+        .nth(1)
+        .expect("the page's builder")
+        .split("\n    fn ")
+        .next()
+        .expect("the builder's own body");
+    for words in [
+        "Plugins: small scripts that extend DropTerm",
+        "A plugin is a small script, written in Lua",
+        "chip in the chips band",
+        "A plugin runs with the same access as you",
+        "Read the plugin guide",
+    ] {
+        assert!(page.contains(words), "the page says {words:?}:\n{page}");
+    }
+}
+
+#[gpui::test]
+fn skip_on_the_plugins_page_writes_the_flag_and_shows_the_final_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R9 (2026-12-01): the footer's Skip is the
+    // page's only answer. It writes the flag and advances to "You're
+    // set", which lists the page.
+    cx.update(gpui_component::init);
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_none(),
+        "the walk stands on the plugins page"
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingPluginsSettled(true))],
+        "Skip writes the flag, and nothing else"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some()
+            && wizard.debug_bounds("onboarding-outcome-0").is_some(),
+        "the final page follows, with its outcome line"
+    );
+}
+
+#[gpui::test]
+fn the_guide_button_calls_the_opener_once_writes_nothing_and_stays_on_the_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R8 (2026-12-01; POPL7): the guide button opens
+    // the online guide through the injected opener — once, with the
+    // guide's URL — and writes nothing, answers nothing, and leaves
+    // the page standing. The opener is a recorder: no test opens a
+    // browser.
+    cx.update(gpui_component::init);
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&opened);
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/plugins",
+        Rc::new(move |url: &str| {
+            recorder.lock().expect("opener lock").push(url.to_string());
+        }),
+    );
+    click(&mut wizard, "onboarding-plugins-guide");
+    cx.run_until_parked();
+    assert_eq!(
+        *opened.lock().expect("opener lock"),
+        vec!["https://l1br3-io.github.io/dropterm/plugins/"],
+        "the opener ran once, with the guide's URL"
+    );
+    assert!(
+        requests(&log).is_empty(),
+        "the press writes nothing and reports nothing"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-dir").is_some()
+            && wizard.debug_bounds("onboarding-forward").is_some(),
+        "the wizard stays on the plugins page"
+    );
+}
+
+#[gpui::test]
+fn leaving_from_the_plugins_page_writes_nothing(cx: &mut gpui::TestAppContext) {
+    // onboarding-plugins criterion 4 (2026-12-01): only the footer's
+    // forward button writes. The header's close and Escape on a first
+    // run, and the footer's Close in replay, each report `Close` alone
+    // — the flag stays unset and the page stays owed.
+    cx.update(gpui_component::init);
+    for door in ["onboarding-header-close", "onboarding-close"] {
+        let origin = if door == "onboarding-close" {
+            // The footer's Close stands in the Settings origins only.
+            Origin::Replay
+        } else {
+            Origin::FirstRun
+        };
+        let (_view, log, mut wizard) = opened_with_plugins(
+            cx,
+            origin,
+            plugins_page_alone(),
+            "~/plugins",
+            Rc::new(|_: &str| {}),
+        );
+        if origin == Origin::Replay {
+            // Next over the two settled pages reaches the plugins page.
+            for _ in 0..2 {
+                click(&mut wizard, "onboarding-forward");
+            }
+            cx.run_until_parked();
+        }
+        assert!(
+            wizard.debug_bounds("onboarding-plugins-dir").is_some(),
+            "{origin:?} stands on the plugins page"
+        );
+        assert!(
+            requests(&log).is_empty(),
+            "nothing was written reaching the page in {origin:?}"
+        );
+        click(&mut wizard, door);
+        cx.run_until_parked();
+        assert_eq!(requests(&log), vec![Request::Close], "{door} in {origin:?}");
+    }
+
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::FirstRun,
+        plugins_page_alone(),
+        "~/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    wizard.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Close],
+        "Escape on a first run"
+    );
+}
+
+#[gpui::test]
+fn the_plugins_page_in_replay_offers_next_and_back_returns_without_writing(
+    cx: &mut gpui::TestAppContext,
+) {
+    // onboarding-plugins R9 and assumption 7 (2026-12-01): replay shows
+    // the page as first run does, with Next and Back. Back returns to
+    // the suggestions page and writes nothing; Next with the page open
+    // writes the flag and reaches "You're set", and over a page settled
+    // on an earlier run it writes nothing (PW1).
+    cx.update(gpui_component::init);
+    let open = plugins_page_alone();
+    let (view, log, mut wizard) =
+        opened_with_plugins(cx, Origin::Replay, open, "~/plugins", Rc::new(|_: &str| {}));
+    for _ in 0..2 {
+        click(&mut wizard, "onboarding-forward");
+    }
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-guide").is_some()
+            && wizard.debug_bounds("onboarding-forward").is_some()
+            && wizard.debug_bounds("onboarding-back").is_some(),
+        "replay reaches the plugins page with Next and Back"
+    );
+    assert!(
+        requests(&log).is_empty(),
+        "Next over the two settled pages wrote nothing (PW1)"
+    );
+
+    click(&mut wizard, "onboarding-back");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).current_page()),
+        Some(Page::Suggestions),
+        "Back returns to the suggestions page"
+    );
+    assert!(requests(&log).is_empty(), "Back writes nothing");
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-guide").is_some(),
+        "the walk stands on the plugins page again"
+    );
+
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingPluginsSettled(true))],
+        "Next with the page open writes the flag"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "and reaches the final page"
+    );
+
+    let settled = Facts {
+        plugins_settled: true,
+        ..open
+    };
+    let (_view, log, mut wizard) = opened_with_plugins(
+        cx,
+        Origin::Replay,
+        settled,
+        "~/plugins",
+        Rc::new(|_: &str| {}),
+    );
+    for _ in 0..3 {
+        click(&mut wizard, "onboarding-forward");
+    }
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some() && requests(&log).is_empty(),
+        "Next over a page settled earlier reaches the final page and writes nothing (PW1)"
+    );
 }
