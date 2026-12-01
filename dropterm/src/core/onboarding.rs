@@ -440,7 +440,13 @@ impl Session {
     /// comes from the facts at join time (`SettledEarlier` when the
     /// flag is set). Answers whether the page joined.
     pub fn join(&mut self, page: Page, facts: &Facts) -> bool {
-        if self.origin == Origin::SummonKey || self.slots.iter().any(|slot| slot.page == page) {
+        // The plugins page never joins (onboarding-plugins R4,
+        // 2026-12-01): nothing offers it late, its flag alone decides,
+        // and a first run whose flag is set must not take it back.
+        if self.origin == Origin::SummonKey
+            || page == Page::Plugins
+            || self.slots.iter().any(|slot| slot.page == page)
+        {
             return false;
         }
         let Some(join_at) = PAGES.iter().position(|known| *known == page) else {
@@ -839,6 +845,34 @@ mod tests {
         assert!(
             !only.join(Page::Plugins, &Facts::default()),
             "the summon-only origin never takes a page"
+        );
+    }
+
+    #[test]
+    fn join_never_inserts_the_plugins_page_into_a_first_run_whose_flag_is_set() {
+        // onboarding-plugins R4 and the Never list: the page is offered
+        // once its flag is set, never. A first run builds its pages
+        // from what is owed, so with the flag set the page is absent —
+        // and a late offer of it must not put it back, whatever the
+        // cursor rule would do for a page that can arrive late.
+        let settled = Facts {
+            plugins_settled: true,
+            ..Facts::default()
+        };
+        let mut session = Session::new(Origin::FirstRun, &settled);
+        assert_eq!(
+            session.pages().collect::<Vec<_>>(),
+            vec![Page::SummonKey, Page::Suggestions],
+            "the flag takes the page out of the first-run walk"
+        );
+        assert!(
+            !session.join(Page::Plugins, &settled),
+            "nothing late-offers the plugins page"
+        );
+        assert_eq!(
+            session.pages().collect::<Vec<_>>(),
+            vec![Page::SummonKey, Page::Suggestions],
+            "unchanged"
         );
     }
 
