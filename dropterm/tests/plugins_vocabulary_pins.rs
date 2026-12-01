@@ -141,7 +141,7 @@ fn assert_group_set(group: VocabGroup, extracted: &[String], what: &str) {
     source.sort();
     assert_eq!(
         table, source,
-        "the table's {what} and plugins_manifest's disagree — \
+        "the table's {what} and the source's disagree — \
          table-only or source-only names exist"
     );
 }
@@ -444,4 +444,175 @@ fn vocabulary_scan_pin() {
     );
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The (region fn, receiver, prefix) map for the runtime pin: the
+/// script-facing method tables `lua_host` builds, keyed by the
+/// `install_*` function whose region sets them and the local the
+/// table is bound to.
+const NESTED_RECEIVERS: &[(&str, &str, &str)] = &[
+    ("install_port", "state_table", "state"),
+    ("install_port", "handle", "output"),
+    ("install_progress", "progress", "progress"),
+    ("install_tabs", "table", "tabs"),
+    ("install_panels", "table", "panels"),
+    ("install_clipboard", "clipboard", "clipboard"),
+];
+
+/// The literal-set receivers inside the walked regions that carry no
+/// vocabulary: registry rows and bookkeeping (`entry`, `loaded`).
+/// An expression receiver (nothing identifier-shaped before
+/// `.set(`) — today only `install_print`'s global `print` — is
+/// allowed separately and named here.
+const BOOKKEEPING_RECEIVERS: &[&str] = &["entry", "loaded"];
+
+/// The body of one top-level `fn`, from its signature line to the
+/// next top-level `fn`. The install functions are consecutive, so
+/// this spans each region whole; interior `///` lines are body text
+/// here and never end a region.
+fn fn_region(source: &str, fn_name: &str) -> String {
+    let starts = [format!("fn {fn_name}("), format!("pub fn {fn_name}(")];
+    let mut lines = source.lines().peekable();
+    for line in lines.by_ref() {
+        if starts.iter().any(|start| line.starts_with(start)) {
+            break;
+        }
+    }
+    let mut region = String::new();
+    for line in lines {
+        if line.starts_with("fn ") || line.starts_with("pub fn ") {
+            break;
+        }
+        region.push_str(line);
+        region.push('\n');
+    }
+    assert!(
+        !region.is_empty(),
+        "the region of {fn_name} came out empty — the walker is broken"
+    );
+    region
+}
+
+/// One literal `.set("…")` in a line: `(receiver, literal)`, the
+/// receiver being the identifier immediately before `.set(` — `None`
+/// when the set rides an expression chain (e.g. `lua.globals().set`).
+fn literal_set(line: &str) -> Option<(Option<String>, String)> {
+    let set_pos = line.find(".set(\"")?;
+    let bytes = line.as_bytes();
+    let mut start = set_pos;
+    while start > 0 && bytes[start - 1].is_ascii_alphanumeric() | (bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    let receiver = if start == set_pos {
+        None
+    } else {
+        Some(line[start..set_pos].to_owned())
+    };
+    let rest = &line[set_pos + ".set(\"".len()..];
+    let literal = rest.split('"').next()?.to_owned();
+    Some((receiver, literal))
+}
+
+/// The runtime pin (plugin-vocabulary vocab-3): `lua_host`'s exports
+/// and the table's runtime rows are held equal, both directions.
+///
+/// **What was walked for completeness:** every `fn install_*` in
+/// `lua_host.rs` — `install_bounds`, `install_port`,
+/// `install_progress`, `install_tabs`, `install_panels`,
+/// `install_clipboard`, `install_print`. The script-facing method
+/// tables are pinned through the NESTED_RECEIVERS map (state_table →
+/// `state`, handle → `output`, progress → `progress`, table → `tabs`
+/// in install_tabs and `panels` in install_panels, clipboard →
+/// `clipboard`); every literal set inside the walked regions must
+/// ride the module table itself, a mapped receiver, a bookkeeping
+/// receiver (entry, loaded — registry rows), or an expression chain
+/// (install_print's global `print`). A module name added to or
+/// dropped from `lua_host.rs` fails the module-name side; a method
+/// added to, dropped from, or renamed on any mapped table fails the
+/// nested-call side; a method-bearing table under a new receiver
+/// fails the whitelist. The stated limit: a method table set through
+/// an expression chain other than install_print's would escape the
+/// whitelist until it is named here — that is this pin's review
+/// point, and the module-name side still catches it if it joins the
+/// `dropterm` module.
+#[test]
+fn vocabulary_runtime_pin() {
+    let source = crate_source("src/core/lua_host.rs");
+
+    // The module names: every literal module.set in lua_host.rs is a
+    // table row, and every ModuleName row is a literal module.set.
+    let module_names: Vec<String> = source
+        .lines()
+        .filter_map(literal_set)
+        .filter(|(receiver, _)| receiver.as_deref() == Some("module"))
+        .map(|(_, literal)| literal)
+        .collect();
+    assert!(
+        module_names.len() >= 16,
+        "the module.set extraction came out short: {module_names:?}"
+    );
+    assert_group_set(VocabGroup::ModuleName, &module_names, "module.set names");
+
+    // The nested calls: per mapped (region, receiver), the literal
+    // method sets, prefixed; the union set-equals the table's
+    // NestedCall rows.
+    let mut nested: Vec<String> = Vec::new();
+    for (fn_name, receiver, prefix) in NESTED_RECEIVERS {
+        let region = fn_region(&source, fn_name);
+        let mut found = Vec::new();
+        for line in region.lines() {
+            if let Some((Some(set_on), literal)) = literal_set(line)
+                && set_on == *receiver
+            {
+                found.push(format!("{prefix}.{literal}"));
+            }
+        }
+        assert!(
+            !found.is_empty(),
+            "no method sets found on `{receiver}` in {fn_name} — the walker or the table is broken"
+        );
+        nested.append(&mut found);
+    }
+    assert_group_set(VocabGroup::NestedCall, &nested, "nested calls");
+
+    // The whitelist: every literal set inside the seven walked
+    // regions rides a known receiver. A new method-bearing table
+    // under a fresh receiver local fails here.
+    let known = [
+        "module".to_owned(),
+        "state_table".to_owned(),
+        "handle".to_owned(),
+        "progress".to_owned(),
+        "table".to_owned(),
+        "clipboard".to_owned(),
+    ];
+    let install_fns = [
+        "install_bounds",
+        "install_port",
+        "install_progress",
+        "install_tabs",
+        "install_panels",
+        "install_clipboard",
+        "install_print",
+    ];
+    for fn_name in install_fns {
+        let region = fn_region(&source, fn_name);
+        for line in region.lines() {
+            if let Some((receiver, _literal)) = literal_set(line) {
+                let ok = match &receiver {
+                    None => true, // an expression chain — see the header
+                    Some(name) => {
+                        known.contains(name) || BOOKKEEPING_RECEIVERS.contains(&name.as_str())
+                    }
+                };
+                assert!(
+                    ok,
+                    "{fn_name} sets a literal on `{:?}`, which is neither the module \
+                     table, a mapped method table, nor bookkeeping — name it in the runtime \
+                     pin's map or its bookkeeping list",
+                    receiver
+                );
+            }
+        }
+    }
 }
