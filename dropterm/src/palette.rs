@@ -179,7 +179,7 @@ fn chord_keystroke(chord: &str) -> Option<Keystroke> {
             "Ctrl" => modifiers.control = true,
             "Shift" => modifiers.shift = true,
             "Alt" => modifiers.alt = true,
-            "Super" => modifiers.platform = true,
+            "Super" | "Cmd" => modifiers.platform = true,
             name => key = Some(gpui_key_name(name)),
         }
     }
@@ -1235,18 +1235,29 @@ mod tests {
 
     // --- the toggle chord ---
 
+    const PRIMARY_SHIFT_P: &str = if cfg!(target_os = "macos") {
+        "cmd-shift-p"
+    } else {
+        "ctrl-shift-p"
+    };
+    const PRIMARY_SHIFT_O: &str = if cfg!(target_os = "macos") {
+        "cmd-shift-o"
+    } else {
+        "ctrl-shift-o"
+    };
+
     #[test]
     fn the_toggle_chord_is_the_keybind_map_s_own_entry() {
-        // The default: the registry's Ctrl+Shift+P, matched the way
+        // The default: the registry's Primary+Shift+P, matched the way
         // the pane matches it.
         let chord = toggle_chord(&no_binds()).expect("the registry carries command_palette");
         assert!(chord_matches(
             &chord,
-            &Keystroke::parse("ctrl-shift-p").expect("a keystroke")
+            &Keystroke::parse(PRIMARY_SHIFT_P).expect("a keystroke")
         ));
         assert!(!chord_matches(
             &chord,
-            &Keystroke::parse("ctrl-shift-o").expect("a keystroke")
+            &Keystroke::parse(PRIMARY_SHIFT_O).expect("a keystroke")
         ));
 
         // A custom bind moves the toggle with it.
@@ -1257,14 +1268,14 @@ mod tests {
         ));
         assert!(!chord_matches(
             &chord,
-            &Keystroke::parse("ctrl-shift-p").expect("a keystroke")
+            &Keystroke::parse(PRIMARY_SHIFT_P).expect("a keystroke")
         ));
     }
 
     #[gpui::test]
     fn the_toggle_chord_dismisses_from_the_held_keyboard(cx: &mut gpui::TestAppContext) {
         let (mut cx, _palette, log) = mount(cx, &no_binds());
-        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_keystrokes(PRIMARY_SHIFT_P);
         assert_eq!(
             *log.borrow(),
             ["dismiss"],
@@ -1275,7 +1286,7 @@ mod tests {
     #[gpui::test]
     fn another_owned_chord_stays_in_the_palette(cx: &mut gpui::TestAppContext) {
         let (mut cx, _palette, log) = mount(cx, &no_binds());
-        cx.simulate_keystrokes("ctrl-shift-o");
+        cx.simulate_keystrokes(PRIMARY_SHIFT_O);
         assert!(
             log.borrow().is_empty(),
             "the images panel's chord is not the palette's to act on"
@@ -1285,7 +1296,7 @@ mod tests {
     #[gpui::test]
     fn a_custom_bind_moves_the_toggle(cx: &mut gpui::TestAppContext) {
         let (mut cx, _palette, log) = mount(cx, &alt_p_palette());
-        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_keystrokes(PRIMARY_SHIFT_P);
         assert!(
             log.borrow().is_empty(),
             "the released default no longer toggles"

@@ -286,7 +286,9 @@ pub(crate) fn chord(modifiers: &[ModifierName], key: &str) -> Chord {
 /// unimplemented action stays absent, falling through to the shell).
 pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     let mut map = HashMap::new();
-    let cs = &[ModifierName::Ctrl, ModifierName::Shift];
+    let primary = dropterm::core::keybinds::PRIMARY_MODIFIER;
+    let cs = &[primary, ModifierName::Shift];
+    let p = &[primary];
     map.insert(chord(cs, "c"), TermAction::Copy);
     map.insert(chord(cs, "v"), TermAction::Paste);
     map.insert(
@@ -295,26 +297,26 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     );
     map.insert(chord(cs, "a"), TermAction::SelectAll);
     map.insert(chord(cs, "k"), TermAction::ClearScrollback);
-    // The zoom cluster: the physical keys with Ctrl, their
+    // The zoom cluster: the physical keys with primary modifier, their
     // Shift-held forms (kitty's bind, the layouts where `=` and `-`
     // survive Shift), and the literal plus chord.
-    map.insert(chord(&[ModifierName::Ctrl], "="), TermAction::ZoomIn);
-    map.insert(chord(&[ModifierName::Ctrl], "+"), TermAction::ZoomIn);
+    map.insert(chord(p, "="), TermAction::ZoomIn);
+    map.insert(chord(p, "+"), TermAction::ZoomIn);
     map.insert(chord(cs, "+"), TermAction::ZoomIn);
     map.insert(chord(cs, "="), TermAction::ZoomIn);
-    map.insert(chord(&[ModifierName::Ctrl], "-"), TermAction::ZoomOut);
+    map.insert(chord(p, "-"), TermAction::ZoomOut);
     map.insert(chord(cs, "-"), TermAction::ZoomOut);
-    map.insert(chord(&[ModifierName::Ctrl], "0"), TermAction::ZoomReset);
+    map.insert(chord(p, "0"), TermAction::ZoomReset);
     map.insert(chord(cs, "q"), TermAction::Hide);
     map.insert(chord(cs, "end"), TermAction::ScrollToBottom);
     // The shell-owned family — the reference table's own defaults
     // (core `keybinds::BINDING_ROWS`), one chord for one verb, the
     // pane matching and the shell executing. The pair audit against
     // the pane's own fifteen above: every letter seat (t h d w r i
-    // p b o j) is fresh, the numbered seats ride Ctrl+Shift+1..9 where
-    // only the Ctrl-held 0/-/=/+ cluster lives, and the PageUp/Down
+    // p b o j) is fresh, the numbered seats ride Primary+Shift+1..9 where
+    // only the Primary-held 0/-/=/+ cluster lives, and the PageUp/Down
     // seats split by modifier exactly as the reference does —
-    // Ctrl+PageUp/Down cycles, Ctrl+Shift+PageUp/Down moves, the
+    // Primary+PageUp/Down cycles, Primary+Shift+PageUp/Down moves, the
     // bare Shift+PageUp/Down scroll staying the translation's own.
     map.insert(chord(cs, "t"), TermAction::NewTab);
     map.insert(chord(cs, "h"), TermAction::NewTabHome);
@@ -322,12 +324,9 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     map.insert(chord(cs, "w"), TermAction::CloseTab);
     map.insert(chord(cs, "r"), TermAction::RenameTab);
     map.insert(chord(cs, "p"), TermAction::CommandPalette);
-    map.insert(
-        chord(&[ModifierName::Ctrl], "pagedown"),
-        TermAction::NextTab,
-    );
-    map.insert(chord(&[ModifierName::Ctrl], "tab"), TermAction::NextTab);
-    map.insert(chord(&[ModifierName::Ctrl], "pageup"), TermAction::PrevTab);
+    map.insert(chord(p, "pagedown"), TermAction::NextTab);
+    map.insert(chord(p, "tab"), TermAction::NextTab);
+    map.insert(chord(p, "pageup"), TermAction::PrevTab);
     map.insert(chord(cs, "tab"), TermAction::PrevTab);
     map.insert(chord(cs, "pageup"), TermAction::MoveTabLeft);
     map.insert(chord(cs, "pagedown"), TermAction::MoveTabRight);
@@ -1043,6 +1042,17 @@ mod tests {
     /// id `toggle_tab_strip` round-trips to the strip band's verb, its
     /// default chord `Ctrl+Shift+J` fires it, and a binding stored
     /// under the band's structural id reaches the same verb.
+    fn primary_shift() -> Modifiers {
+        chord(
+            &[
+                dropterm::core::keybinds::PRIMARY_MODIFIER,
+                ModifierName::Shift,
+            ],
+            "",
+        )
+        .modifiers
+    }
+
     #[test]
     fn the_tab_bar_s_toggle_round_trips_and_fires_its_default_chord() {
         let action =
@@ -1057,7 +1067,7 @@ mod tests {
             "the band namespace's id still reaches the same verb"
         );
         assert!(action.is_shell_verb());
-        let pressed = key(ctrl_shift(), "j", None);
+        let pressed = key(primary_shift(), "j", None);
         assert_eq!(
             translate(&pressed, &default_key_binds(), plain_modes()),
             KeyInput::Action(action),
@@ -1136,7 +1146,7 @@ mod tests {
         // match makes the press ours (and the key handler stops
         // propagation), so the chord fires Settings, never the
         // inspector.
-        let cs_i = key(ctrl_shift(), "i", None);
+        let cs_i = key(primary_shift(), "i", None);
         assert_eq!(
             translate(&cs_i, &default_key_binds(), plain_modes()),
             KeyInput::Action(TermAction::Settings)
@@ -1145,7 +1155,7 @@ mod tests {
         // nothing here — what falls through to the keymap (the
         // inspector's dev reachability) is the handler's propagation
         // boundary, not the table's.
-        let cs_y = key(ctrl_shift(), "y", None);
+        let cs_y = key(primary_shift(), "y", None);
         assert_eq!(
             translate(&cs_y, &default_key_binds(), plain_modes()),
             KeyInput::Swallowed
@@ -1228,7 +1238,7 @@ mod tests {
         );
         assert_eq!(
             translate(
-                &key(ctrl_shift(), "t", None),
+                &key(primary_shift(), "t", None),
                 &default_key_binds(),
                 plain_modes()
             ),
@@ -1280,7 +1290,10 @@ mod tests {
         custom.insert(
             "new_tab".to_string(),
             Binding {
-                modifiers: vec![ModifierName::Ctrl, ModifierName::Shift],
+                modifiers: vec![
+                    dropterm::core::keybinds::PRIMARY_MODIFIER,
+                    ModifierName::Shift,
+                ],
                 key: "T".to_string(),
             },
         );
