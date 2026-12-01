@@ -61,6 +61,13 @@ use dropterm::core::transport::Verdict;
 /// applies these against live windows; deriving them is pure, so the
 /// tests pin the translation headlessly.
 #[derive(Debug)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        clippy::large_enum_variant,
+        reason = "layer-shell variants holding WindowOptions are Linux-only; OpenShaped stays unboxed to keep Linux unchanged"
+    )
+)]
 pub(crate) enum Action {
     /// Open the full-output measuring window (the two-surface show's
     /// first pass): anchored to all four edges with no size, so the
