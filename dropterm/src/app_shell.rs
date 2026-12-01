@@ -1656,6 +1656,7 @@ impl Shell {
     /// plugins page's flag from onboarding-plugins): what a COSMIC
     /// binding summons, what the Shell said, the global `input_mode`,
     /// and the four settled flags.
+    #[cfg(target_os = "linux")]
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
