@@ -21,7 +21,10 @@ button, it asks each setup question once, a page at a time, with a step
 indicator, Back, Skip, and a final page. On GNOME the wizard carries the Shell
 extension's question as its second page (**Turn on** or **Skip**),
 replacing the separate ask window. A suggestions page turns on rich
-input in one press; the default stays `native`. The summon page gains
+input in one press; the default stays `native`. A plugins page
+introduces Lua plugins once, prints the build's plugins folder, notes
+that plugins run with full access, and links to the online guide. The
+summon page gains
 **I've set the key** on every desktop and shows its confirmation
 inline; "Don't ask again" is gone, because any answer, Skip included,
 settles a page for good, and leaving the wizard answers nothing.
