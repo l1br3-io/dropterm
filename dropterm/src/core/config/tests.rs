@@ -1124,6 +1124,46 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
+fn onboarding_plugins_settled_defaults_to_false() {
+    // The plugins page ships unanswered (onboarding-plugins R2 and
+    // R5, 2026-12-01): the flag starts `false`, so every existing
+    // user is offered the page once, exactly as a fresh identity is.
+    assert!(!DropTermConfig::default().onboarding_plugins_settled);
+}
+
+#[test]
+fn missing_onboarding_plugins_settled_key_loads_as_false() {
+    // A settings section from a version before the plugins page
+    // (onboarding-plugins R5): no `onboarding_plugins_settled` key.
+    // The struct's `#[serde(default)]` backfills `false`, so an
+    // older config is offered the page once, exactly as a fresh one
+    // is.
+    let dir = TempDir::new("missing-onboarding-plugins-settled");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.onboarding_plugins_settled);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn a_file_carrying_onboarding_plugins_settled_true_loads_true() {
+    // The answer persists (onboarding-plugins R5): a config whose
+    // flag reads `true` loads `true`, so a settled page never opens
+    // again at a cold boot.
+    let dir = TempDir::new("carrying-onboarding-plugins-settled");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(onboarding_plugins_settled: true)",
+    );
+
+    let loaded = load_config(&dir);
+    assert!(loaded.onboarding_plugins_settled);
+}
+
+#[test]
 fn shell_integration_defaults_on() {
     // The integration ships injected (shell-integration spec, the
     // map row's ruling): every spawned bash/zsh/fish reports the
