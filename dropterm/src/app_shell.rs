@@ -22712,6 +22712,8 @@ end)";
             self.flag_in_the_store(|config| config.onboarding_plugins_settled)
         }
 
+        /// The store's settings file loaded whole, reduced to one flag:
+        /// `None` while nothing was written to it.
         fn flag_in_the_store(&self, flag: impl Fn(&DropTermConfig) -> bool) -> Option<bool> {
             let path = self
                 .store
