@@ -151,7 +151,10 @@ fn opened_with_plugins(
             plugins_dir: plugins_dir.to_string(),
             open_guide,
         },
-        560.,
+        // 576: the old 560 plus the 16 px the wizard's 24 px air
+        // added, so the plugins page keeps every row above the body's
+        // fold (inner-popup-padding).
+        576.,
     )
 }
 

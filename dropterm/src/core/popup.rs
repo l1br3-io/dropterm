@@ -18,10 +18,12 @@ pub enum NavMode {
 }
 
 /// The narrowest popup, in px, that keeps the page column
-/// (settings-popup spec, R2): the old Settings window's floor, the
-/// width at which the 240 px page column leaves the content its 208 px
-/// control column. Below it the header carries a dropdown.
-pub const NAV_COLUMN_MIN_PX: f32 = 640.0;
+/// (settings-popup spec, R2): the width at which the 240 px page
+/// column leaves the content its 320 px control column and the rows
+/// their 192 px of label, the label width the 208 px column set at
+/// the old 640 px floor (inner-popup-padding). Below it the header
+/// carries a dropdown.
+pub const NAV_COLUMN_MIN_PX: f32 = 752.0;
 
 /// How Settings lays out its pages at a popup's width (settings-popup
 /// spec, R2). Pure by design: the view measures, this only decides, so
@@ -42,22 +44,23 @@ mod tests {
     /// carries a dropdown (R2).
     #[test]
     fn below_the_threshold_the_pages_are_a_dropdown() {
-        assert_eq!(nav_mode(639.9), NavMode::Dropdown);
+        assert_eq!(nav_mode(751.9), NavMode::Dropdown);
     }
 
     /// At the threshold, and at any width above it, the column shows
     /// (R2).
     #[test]
     fn at_the_threshold_the_column_shows() {
-        assert_eq!(nav_mode(640.0), NavMode::Column);
+        assert_eq!(nav_mode(752.0), NavMode::Column);
         assert_eq!(nav_mode(1280.0), NavMode::Column);
     }
 
-    /// The threshold is the old Settings window's floor (R2): the
-    /// width at which the 240 px page column leaves the content its
-    /// 208 px control column.
+    /// The threshold keeps the rows their label width (R2, keyed to
+    /// the 320 px control column; inner-popup-padding): 240 px page
+    /// column, 320 px control column, 192 px of label left — the
+    /// geometry the 640 px floor set with the old 208 px column.
     #[test]
-    fn the_threshold_is_the_old_windows_floor() {
-        assert_eq!(NAV_COLUMN_MIN_PX, 640.0);
+    fn the_threshold_keeps_the_rows_their_label_width() {
+        assert_eq!(NAV_COLUMN_MIN_PX, 752.0);
     }
 }

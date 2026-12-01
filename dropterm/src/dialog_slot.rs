@@ -531,10 +531,16 @@ impl Render for DialogSlot {
                     .bg(card)
                     .text_color(fg)
                     .text_size(gpui::px(14.))
-                    .p(gpui::px(16.))
+                    // The dialog's air (inner-popup-padding): Fluent's
+                    // ContentDialogPadding verbatim — 24 px sides,
+                    // 18 px top, 24 px bottom — with 8 px between the
+                    // title and body clusters.
+                    .pt(gpui::px(18.))
+                    .pb(gpui::px(24.))
+                    .px(gpui::px(24.))
                     .flex()
                     .flex_col()
-                    .gap(gpui::px(10.))
+                    .gap(gpui::px(8.))
                     .overflow_hidden()
                     // The title bar.
                     .child(
@@ -553,7 +559,14 @@ impl Render for DialogSlot {
                     )
                     // What the dialog asks: the button row, the text
                     // field over its verb pair, or the pick list.
-                    .child(self.kind_row(cx, fg, quiet)),
+                    // The verb row sits 24 px under the body
+                    // (inner-popup-padding, Fluent's dialog command
+                    // space): the panel's 8 px gap plus this 16 px.
+                    .child(
+                        gpui::div()
+                            .mt(gpui::px(16.))
+                            .child(self.kind_row(cx, fg, quiet)),
+                    ),
             )
     }
 }
