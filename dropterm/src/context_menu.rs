@@ -10,12 +10,15 @@
 //! tab menu's rows already use. The profile folders (py-5) ride the
 //! Kit's submenu item: the New Tab slot becomes a submenu — plain New
 //! Tab first, then one row per profile in config order — exactly
-//! while ≥1 profile exists, core's own flat-otherwise ruling. Plugin
+//! while ≥1 profile exists, core's own flat-otherwise ruling. The
+//! More folder presents the shell-level verbs the same way, its four
+//! toggles carrying a checkmark from the live state the shell reads
+//! at each open. Plugin
 //! rows (context-menu-rows) join the composed list at each open: always
 //! enabled, each carrying the site it was composed over into its pick.
 
-pub(crate) use dropterm::core::context_menu::Item;
-use dropterm::core::context_menu::{MenuEntry, MenuSite, PluginMenuRow, Row};
+pub(crate) use dropterm::core::context_menu::{Item, MoreItem};
+use dropterm::core::context_menu::{MORE_ROWS, MenuEntry, MenuSite, MoreState, PluginMenuRow, Row};
 use dropterm::core::profile::Profile;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
@@ -29,6 +32,9 @@ pub(crate) enum ShellPick {
     RenameTab,
     DuplicateTab,
     Settings,
+    /// End the event loop — the tray Quit's verb, queued for the
+    /// tick's dispatch (the session persists first).
+    Quit,
 }
 
 /// Where a menu item's pick lands: the pane's action path (the same
@@ -54,6 +60,7 @@ pub(crate) fn route(item: Item) -> PickRoute {
         Item::SelectAll => PickRoute::Pane(TermAction::SelectAll),
         Item::ClearScrollback => PickRoute::Pane(TermAction::ClearScrollback),
         Item::Settings => PickRoute::Shell(ShellPick::Settings),
+        Item::Quit => PickRoute::Shell(ShellPick::Quit),
     }
 }
 
@@ -79,7 +86,8 @@ impl std::fmt::Debug for CommandPick {
 /// one of the two profile-folder picks — the New Tab submenu's
 /// profile row (launch the preset) and the Switch Profile submenu's
 /// row (respawn the active tab under it) — or a plugin's menu row
-/// (context-menu-rows).
+/// (context-menu-rows) — or a More folder row (the shell-level
+/// verbs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pick {
     Item(Item),
@@ -91,6 +99,8 @@ pub(crate) enum Pick {
     /// A plugin's menu row: its command runs as a palette pick does,
     /// with the site beside the tab.
     Command(CommandPick),
+    /// A More folder row: hide, a surface toggle, the palette.
+    More(MoreItem),
 }
 
 /// The pick callback's shape: the row's pick, with the window and app
@@ -149,13 +159,32 @@ fn switch_profile_folder(profiles: &[Profile], pick: &PickFn, menu: PopupMenu) -
     menu
 }
 
-/// One host row (py-5): an item, the divider, or one of the two
-/// profile folders — the match the composition walked before plugin
+/// The More folder's submenu: the shell-level verbs in core's
+/// display order. The four surface toggles carry a checkmark from
+/// the live state — on while the surface stands; Hide and the
+/// palette are plain verbs and never check.
+fn more_folder(state: MoreState, pick: &PickFn, menu: PopupMenu) -> PopupMenu {
+    let mut menu = menu;
+    for item in MORE_ROWS {
+        let pick = std::rc::Rc::clone(pick);
+        let checked = item.is_on(state);
+        menu = menu.item(PopupMenuItem::new(item.label()).checked(checked).on_click(
+            move |_event, window, cx| {
+                pick(Pick::More(*item), window, cx);
+            },
+        ));
+    }
+    menu
+}
+
+/// One host row (py-5): an item, the divider, or one of the three
+/// folders — the match the composition walked before plugin
 /// rows joined the list, its arms unchanged.
 fn host_row(
     menu: PopupMenu,
     row: Row,
     profiles: &[Profile],
+    more: MoreState,
     pick: &PickFn,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -174,6 +203,12 @@ fn host_row(
                 switch_profile_folder(profiles, pick, menu)
             });
             menu.item(PopupMenuItem::submenu("Switch Profile", folder))
+        }
+        Row::MoreFolder => {
+            let folder = PopupMenu::build(window, cx, |menu, _window, _cx| {
+                more_folder(more, pick, menu)
+            });
+            menu.item(PopupMenuItem::submenu("More", folder))
         }
     }
 }
@@ -199,12 +234,19 @@ fn command_row(menu: PopupMenu, row: PluginMenuRow, site: &MenuSite, pick: &Pick
 /// context-menu-rows: the plugin rows): every entry in order — the host
 /// rows through their own match, each plugin row with the site frozen
 /// into its pick — and every click routed through `pick`. Core composed
-/// the list; this only renders and routes it.
+/// the list; this only renders and routes it. `more` is the live
+/// toggle state the More folder's checkmarks read, gathered at the
+/// same open.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the open's whole context: each argument is one row family's own data, the match renders them one-for-one"
+)]
 pub(crate) fn build_menu(
     menu: PopupMenu,
     entries: &[MenuEntry],
     site: &MenuSite,
     profiles: &[Profile],
+    more: MoreState,
     pick: &PickFn,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -212,7 +254,7 @@ pub(crate) fn build_menu(
     let mut menu = menu;
     for entry in entries {
         menu = match entry {
-            MenuEntry::Host(row) => host_row(menu, *row, profiles, pick, window, cx),
+            MenuEntry::Host(row) => host_row(menu, *row, profiles, more, pick, window, cx),
             MenuEntry::Plugin(row) => command_row(menu, row.clone(), site, pick),
         };
     }
@@ -243,6 +285,8 @@ mod tests {
                 PickRoute::Pane(TermAction::ClearScrollback),
             ),
             (Item::Settings, PickRoute::Shell(ShellPick::Settings)),
+            // Quit rides the shell verb the tray's Quit queues.
+            (Item::Quit, PickRoute::Shell(ShellPick::Quit)),
         ];
         for (item, route) in expected {
             assert_eq!(super::route(item), route, "{item:?} routes wrong");
