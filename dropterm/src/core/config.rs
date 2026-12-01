@@ -14,8 +14,11 @@ use serde::{Deserialize, Serialize};
 use crate::core::keybinds::Binding;
 use crate::core::profile::Profile;
 
-/// Default surface height, in percent of the output height.
-pub const DEFAULT_HEIGHT_PERCENT: u8 = 40;
+/// Default surface height, in percent of the output height. `50`
+/// (owner ruling, 2026-11-30): half the output leaves Settings room to
+/// fit on a 1080p screen. The default reaches a config that never
+/// saved only, because every save writes every key.
+pub const DEFAULT_HEIGHT_PERCENT: u8 = 50;
 /// Inclusive lower bound for `height_percent`.
 pub const MIN_HEIGHT_PERCENT: u8 = 10;
 /// Inclusive upper bound for `height_percent`.
@@ -205,17 +208,14 @@ pub struct DropTermConfig {
     pub opacity: u8,
     /// Number of scrollback lines kept per terminal.
     pub scrollback_lines: u32,
-    /// Hide the terminal automatically when it loses keyboard focus.
-    /// Defaults to `true` — a deliberate choice for a hotkey-driven
-    /// drop-down: focus is the whole interaction model, so losing it
-    /// retracts the overlay. Note this is the *minority* default among
-    /// peers (Yakuake `KeepOpen=true`, Guake `window-losefocus=false`,
-    /// Ghostty `quick-terminal-autohide=false` on Linux — see
-    /// the terminal-de-integration ruling); set `false` to keep
-    /// the overlay open when it loses focus — it then shares keyboard
-    /// focus like a normal window (click away to type elsewhere,
-    /// click the terminal to take focus back) instead of holding an
-    /// exclusive grab.
+    /// Hide the terminal when it loses keyboard focus. Defaults to
+    /// `false` (owner ruling, 2026-11-30): the terminal stays open when
+    /// it loses focus, shares keyboard focus like a normal window
+    /// (click away to type elsewhere, click the terminal to take focus
+    /// back) instead of holding an exclusive grab, and is put away by
+    /// the summon key, the tray, the close button, or `Ctrl+Shift+Q`.
+    /// The default reaches a config that never saved only, because
+    /// every save writes every key.
     pub hide_on_focus_loss: bool,
     /// The summon hotkey, a `Modifier+…+Key` string parsed by
     /// [`crate::core::hotkey::parse_hotkey`] — `"Alt+Space"` by
@@ -546,6 +546,13 @@ pub struct DropTermConfig {
     /// `input_mode`'s to say, whose default stays `native`. Defaults
     /// to `false`.
     pub onboarding_autocomplete_settled: bool,
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): the footer's forward
+    /// button, **Skip** or **Next**, sets it, so the page is asked
+    /// once and never again at a cold start. It owns only the
+    /// question: plugins themselves need no switch. Defaults to
+    /// `false`.
+    pub onboarding_plugins_settled: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
     /// injected with `DropTerm`'s own emitters (argv/env only, never an
@@ -577,7 +584,7 @@ impl Default for DropTermConfig {
             color_scheme_light: crate::core::theme_source::GITHUB_THEME_LIGHT.to_string(),
             opacity: 100,
             scrollback_lines: 10_000,
-            hide_on_focus_loss: true,
+            hide_on_focus_loss: false,
             hotkey: DEFAULT_HOTKEY.to_string(),
             session_persistence_enabled: true,
             slide_animation_enabled: false,
@@ -617,6 +624,7 @@ impl Default for DropTermConfig {
             onboarding_dismissed: false,
             gnome_extension_asked: false,
             onboarding_autocomplete_settled: false,
+            onboarding_plugins_settled: false,
             shell_integration: true,
         }
     }

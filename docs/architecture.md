@@ -4,7 +4,7 @@ How the DropTerm codebase is laid out: one package with two halves, one module i
 
 ## One package, two halves
 
-- **The bin** (`dropterm/src/main.rs` + the bin's modules) - the terminal itself, a GPUI program: the surface, the terminal pane, the chrome (tab strip, the chips band, the Settings popup, menus), and the CLI. Built on the ruled `gpui-pre` pin through the [Kit](research/kit-root-border.md).
+- **The bin** (`dropterm/src/main.rs` + the bin's modules) - the terminal itself, a GPUI program: the surface, the terminal pane, the chrome (tab strip, the chips band, the Settings popup, the setup wizard, the About card, menus), and the CLI. Built on the ruled `gpui-pre` pin through the [Kit](research/kit-root-border.md).
 - **The lib** (`dropterm/src/lib.rs` + the `core` module) - the toolkit-neutral core: the config store, session, profiles, the engine, the pure models (spawn resolution, tabs, geometry, keybinds, the status mirror and the chip rows behind the bands, context-menu rows), and `dbus_state`. No toolkit dependency, pinned by test; the bin consumes it by name.
 
 ## How it connects
@@ -24,7 +24,7 @@ flowchart LR
         EXEC["GpuiExecutor"]
         CONFIG["config store: RON sections + watcher"]
         TABS["tab fleet: core's model + the pane entities"]
-        CHROME["chrome: tab strip, chips band, settings popup, menus, images panel"]
+        CHROME["chrome: tab strip, chips band, settings popup, setup wizard, about card, menus, images panel"]
         THEME["theme_gen over theme_source: scheme registry"]
     end
     subgraph desktop["Desktop"]
@@ -62,7 +62,7 @@ The recurring split is *pure model* vs *wiring*, and the shared-core split made 
 | bin | `app_shell.rs` | The shell entity: the tick (verb drain, session save, title/attention/status syncs), the spawn funnel, the tab-verb application, the close gate, the window composition — the composition root |
 | bin | `dbus.rs` | The control bus beside the render loop: V1 + activation on a held zbus connection, the action decode, the served-state mirror (`Visible`, `TabCount`, `Edge`, `HAlign`, `SlideAnimationEnabled`) |
 | bin | `executor.rs` | The GPUI surface executor: translates each intent into the layer-shell window sequence (measure, two-surface show, the 80 ms cadence reshape), or, where the session has no layer-shell to offer (a Wayland compositor without the protocol, or an X11 session), into the window-mode sequence (one normal window, opened per show and destroyed per hide, its size remembered for the run; experimental) |
-| bin | `onboarding.rs` | The setup wizard: one plain toplevel that asks each setup question once, a page at a time (the summon key; the GNOME Shell extension, when the Shell reports it switched off). The model is core's `onboarding.rs` (`Page`, `Facts`, `Session`); the view reports each press and the shell writes and calls |
+| bin | `onboarding.rs` | The setup wizard: a popup over the terminal, on the seat the Settings popup builds and stacked over Settings when both are open, with its own header, that asks each setup question once, a page at a time (the summon key; the GNOME Shell extension, when the Shell reports it switched off; suggestions as you type; plugins). The model is core's `onboarding.rs` (`Page`, `Facts`, `Session`); the view reports each press and each close, and the shell writes, calls, and drops it |
 | bin | `terminal/view.rs` | The terminal pane: the render entity over the engine's grid (per-row shaping, damage discipline, the two-pass image paint), `boot_pane` and `PaneRequest` (the one spawn construction path) |
 | bin | `terminal/` | The pane's halves: `input.rs` (key/mouse translation), `grid.rs` (the projection), `selection.rs`, `images.rs` (the render-image cache), `clipboard.rs` (the clipboard seam, by backend: on Wayland GPUI's clipboard + the data-control focus-free half; on X11 GPUI's clipboard for every text road, read on the UI thread), `host.rs` (the `TextHost` impl), `suggest.rs` (the view-model over core's completions model) |
 | bin | `tab_bar.rs` | The tab strip: view-only records over core's model, drag reorder, inline rename, the per-tab menu (the Switch Profile section included), the `+` and its dropdown, and the row area that scrolls once rows would squeeze below a readable width, bringing the active tab into view |

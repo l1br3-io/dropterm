@@ -277,6 +277,11 @@ pub enum ConfigKey {
     /// programmatically from the page's two answers — **Turn on
     /// suggestions** or **Skip** — never a Settings row.
     OnboardingAutocompleteSettled,
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): written programmatically
+    /// by the footer's forward button, **Skip** or **Next**; never a
+    /// Settings row.
+    OnboardingPluginsSettled,
     /// The side panel's gate (rail-settings spec): the Side panel
     /// page's switch writes it, and the rail stands or leaves on the
     /// config echo's next view pass.
@@ -639,6 +644,7 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
+            ConfigKey::OnboardingPluginsSettled => "onboarding_plugins_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
             ConfigKey::LeftRailEnabled => "left_rail_enabled",
@@ -725,6 +731,12 @@ pub enum PlannedWrite {
     /// Not a Settings row (it is written programmatically), so it
     /// sits outside the section map like the flags before it.
     OnboardingAutocompleteSettled(bool),
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): the footer's forward
+    /// button, **Skip** or **Next**, sets it. Not a Settings row (it
+    /// is written programmatically), so it sits outside the section
+    /// map like the flags before it.
+    OnboardingPluginsSettled(bool),
     /// The side panel's gate write (rail-settings spec): the rail
     /// stands or leaves on the config echo's next view pass.
     PanelRailEnabled(bool),
@@ -800,6 +812,7 @@ impl PlannedWrite {
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
                 ConfigKey::OnboardingAutocompleteSettled
             }
+            PlannedWrite::OnboardingPluginsSettled(_) => ConfigKey::OnboardingPluginsSettled,
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
             PlannedWrite::PanelRailSections(_) => ConfigKey::PanelRailSections,
             PlannedWrite::LeftRailEnabled(_) => ConfigKey::LeftRailEnabled,
@@ -956,6 +969,9 @@ impl PlannedWrite {
             }
             PlannedWrite::OnboardingAutocompleteSettled(value) => {
                 section.onboarding_autocomplete_settled = *value;
+            }
+            PlannedWrite::OnboardingPluginsSettled(value) => {
+                section.onboarding_plugins_settled = *value;
             }
             PlannedWrite::PanelRailEnabled(value) => section.panel_rail_enabled = *value,
             PlannedWrite::PanelRailSections(value) => {
@@ -1212,6 +1228,11 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // 2026-11-29): the page's answer persists at once, and the
         // next cold boot reads it.
         | ConfigKey::OnboardingAutocompleteSettled
+        // The plugins page's settled flag rides the same live pass
+        // (the onboarding-plugins spec, "The config key"): the
+        // footer's answer persists at once, and the next cold boot
+        // reads it.
+        | ConfigKey::OnboardingPluginsSettled
         // The delay resolves per update like the toggles
         // (suggest-delay spec): a lowered value can reveal a
         // withheld suggestion at the next update, a raised one
@@ -2715,6 +2736,9 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::OnboardingAutocompleteSettled => {
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
+        ConfigKey::OnboardingPluginsSettled => {
+            Some(PlannedWrite::OnboardingPluginsSettled(checked))
+        }
         ConfigKey::PanelRailEnabled => Some(PlannedWrite::PanelRailEnabled(checked)),
         ConfigKey::LeftRailEnabled => Some(PlannedWrite::LeftRailEnabled(checked)),
         _ => None,
@@ -2740,6 +2764,7 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
             ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
+            ConfigKey::OnboardingPluginsSettled => "Plugins page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",
             ConfigKey::Edge => "Edge",
