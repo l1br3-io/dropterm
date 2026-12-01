@@ -266,6 +266,11 @@ const BINDING_ROWS: &[BindingRow] = &[
     // shape: no chord was ruled for it, so it ships unbound too.
     BindingRow { id: "toggle_left_rail", label: "Toggle the left side panel", group: "Other",
         defaults: &[] },
+    // Quit: the palette row and the context menu's Quit DropTerm hand
+    // up here; no chord was ruled (the tray's Quit and the quit verb
+    // own the same path), so it ships unbound like the rail toggles.
+    BindingRow { id: "quit", label: "Quit DropTerm", group: "Other",
+        defaults: &[] },
 ];
 
 /// The human form of one chord — `Ctrl + Shift + C` — over the
