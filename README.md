@@ -67,6 +67,17 @@ sudo just install
 
 `sudo just uninstall` removes the installed files again.
 
+### On macOS
+
+DropTerm builds and runs on an Apple-Silicon Mac from source — that is the supported distribution shape there (no `.app`, DMG, signing, or notarization; [the portability plan](docs/research/portability-plan.md) records the ruling). You need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
+
+```sh
+cargo build --locked        # target/release/dropterm
+./target/release/dropterm
+```
+
+`just check` runs the same gates it does on Linux (fmt, clippy, tests, docs). The settings, session, and completions files seat under `~/Library/Application Support/dropterm/` there ([configuration](docs/configuration.md)). A native global summon key (`Alt+Space` by default, no Accessibility permission) registers at launch — see [keybindings](docs/keybindings.md); the CLI verbs (`dropterm toggle` and friends) drive a running instance over its local socket.
+
 ## Setting up the shortcut
 
 COSMIC has no XDG `GlobalShortcuts` portal, so DropTerm cannot register its own hotkey. Bind it to a COSMIC custom shortcut instead:
@@ -103,7 +114,7 @@ The details live in the `docs/` directory:
 - [Common tasks](docs/howto.md) - the task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail
 - [CLI reference](docs/cli.md) - every verb and flag, with full semantics
 - [The D-Bus contract](docs/dbus.md) - the V1 surface for integrators: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise
-- [Configuration](docs/configuration.md) - all 53 config keys, profiles, and direct editing
+- [Configuration](docs/configuration.md) - all 54 config keys, profiles, and direct editing
 - [Keybindings](docs/keybindings.md) - every default chord and how to rebind
 - [Command palette](docs/command-palette.md) - `Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away
 - [Rich input](docs/rich-input.md) - the suggestions over your shell's own line behind `input_mode`: a ghost for the rest of the command and a completion menu, with the shell's editing, history, and key bindings intact; `native` (the bare shell) the default

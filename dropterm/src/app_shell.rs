@@ -27,6 +27,7 @@ use gpui::{
 
 use dropterm::core::config::DropTermConfig;
 use dropterm::core::config::Edge;
+#[cfg(target_os = "linux")]
 use dropterm::core::config::InputMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
@@ -51,7 +52,16 @@ use notify::Watcher as _;
 
 use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
 use crate::cli;
-use crate::executor::{Action, GpuiExecutor};
+// The shell's executor and action list, cfg-picked per backend
+// (macos-surface ms-2's seam): the layer-shell translation on
+// Linux, the PopUp translation on mac — one name each
+// (`ShellExecutor`, `Action`) so the field, the pump, and the
+// queues below stay shared; only the executor's construction and
+// the apply split by target.
+#[cfg(target_os = "macos")]
+use crate::executor::macos::{Action, PopUpExecutor as ShellExecutor};
+#[cfg(target_os = "linux")]
+use crate::executor::{Action, GpuiExecutor as ShellExecutor};
 use crate::panels::{
     BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow,
     OutputChannels, OutputSection, OverlayPanel, PanelBounds, PanelContainer, PanelFields,
@@ -397,6 +407,7 @@ pub(crate) fn apply_kit_theme(
 /// degrade, never an error surface. Env-and-filesystem glue around
 /// core's pure model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
+#[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
     let environment = gs::detect_environment(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
@@ -482,9 +493,12 @@ impl Default for ShellExtensionSeams {
 /// the pane replaced the scaffold's stand-in band — the drawer's
 /// whole content is a terminal), and logs the mapped-bounds evidence
 /// rows (first frame, every change) the walks read.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::struct_excessive_bools,
+        reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
+    )
 )]
 pub(crate) struct Shell {
     pub(crate) boot: Instant,
@@ -506,9 +520,13 @@ pub(crate) struct Shell {
     /// The startup dispatch's pick, threaded in at boot: the
     /// executor's strategy and the one inputs patch plain mode
     /// carries (no slide — a toplevel cannot slide itself anywhere)
-    /// both key on it, at boot and on every config echo.
+    /// both key on it, at boot and on every config echo. A
+    /// wayland-session question — the field and every branch on it
+    /// live on Linux only (mac's backend is cfg-picked; the slide
+    /// rides along, the executor needs no strategy).
+    #[cfg(target_os = "linux")]
     mode: Verdict,
-    executor: GpuiExecutor,
+    executor: ShellExecutor,
     inputs: SurfaceInputs,
     /// The drag-walk driver's remaining pointer positions (see
     /// [`drag_walk_positions`]); fed one per tick once the surface is
@@ -553,10 +571,12 @@ pub(crate) struct Shell {
     /// Whether the Shell said the extension is askable in this
     /// process (onboarding-extension R2): the drain records a look's
     /// `Offer`. The flag alone never sets it.
+    #[cfg(target_os = "linux")]
     extension_askable: bool,
     /// The wizard standing over this shell, if one does (PE2): its
     /// handle, for the one-wizard rule and the close watcher; its
     /// view, for the offers a Shell answer hands it.
+    #[cfg(target_os = "linux")]
     wizard: Option<(gpui::AnyWindowHandle, Entity<crate::onboarding::WizardView>)>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
@@ -675,6 +695,24 @@ pub(crate) struct Shell {
     /// The drawer's tabs (gpui-tabs Task 1): plain records through
     /// core's model — the strip renders from this list.
     tabs: tab_bar::TabList,
+    /// The summon hotkey's shell-side wiring (macos-hotkey mh-3):
+    /// the registrar the echo path re-registers through, the fired
+    /// events the pump drains into the dispatch funnel, the state
+    /// the drawer's field reads, and the spec the standing chord was
+    /// registered under. `None`/`Inert` until boot arms them — the
+    /// test scaffolds run without a registrar, and Linux compiles
+    /// none of it (the compositor's external binding stays the
+    /// summon path).
+    #[cfg(target_os = "macos")]
+    hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
+    #[cfg(target_os = "macos")]
+    hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
+    /// The registration verdict the drawer's field reads (mh-4's
+    /// honest state) — pub(crate) for the settings window's row.
+    #[cfg(target_os = "macos")]
+    pub(crate) hotkey_state: dropterm::core::hotkey::RegistrationState,
+    #[cfg(target_os = "macos")]
+    hotkey_applied: Option<String>,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
     /// (each pane renders into whatever surface the executor maps it
@@ -1225,6 +1263,10 @@ impl Shell {
         clippy::too_many_lines,
         reason = "one struct literal; the boot facts ride their own helpers (plugins_boot_state)"
     )]
+    // `mode` is the Linux strategy's thread (the two plain-mode
+    // patches below); mac's arm cfgs both away, never reading it or
+    // mutating `inputs`.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables, unused_mut))]
     fn new(
         boot: Instant,
         mode: Verdict,
@@ -1251,6 +1293,7 @@ impl Shell {
         lua_host: dropterm::core::lua_host::LuaHost,
         manifest_wake: Receiver<()>,
         panels_state: &std::path::Path,
+        executor: ShellExecutor,
     ) -> Self {
         // The plain strategy's one inputs patch: no slide. A toplevel
         // cannot slide itself off-screen (xdg-toplevel has no position
@@ -1262,7 +1305,14 @@ impl Shell {
         // destroy-now. The config-echo refresh re-applies it —
         // `from_config` reads the user's toggle, which stays moot in
         // this mode.
+        #[cfg(target_os = "linux")]
         let inputs = Self::plain_mode_inputs(mode, inputs);
+        // The backend's drag mode, decided once here: the mac
+        // executor's height change recreates the window, so its drags
+        // settle at release only, and the machine keeps every path to
+        // that (the layer shell drags live).
+        let mut machine = SurfaceMachine::default();
+        machine.drag_mode = ShellExecutor::DRAG_MODE;
         // The booted fleet baked this opacity into its skins (the
         // live-opacity fix's baseline).
         let rendered_opacity = config.opacity;
@@ -1320,9 +1370,18 @@ impl Shell {
             last_bounds: None,
             deferred_actions: Vec::new(),
             queued_verbs: Vec::new(),
-            machine: SurfaceMachine::default(),
+            machine,
+            #[cfg(target_os = "linux")]
             mode,
-            executor: GpuiExecutor::with_mode(mode),
+            #[cfg(target_os = "macos")]
+            hotkey_registrar: None,
+            #[cfg(target_os = "macos")]
+            hotkey_events: None,
+            #[cfg(target_os = "macos")]
+            hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
+            #[cfg(target_os = "macos")]
+            hotkey_applied: None,
+            executor,
             inputs,
             tabs,
             panes,
@@ -1348,7 +1407,9 @@ impl Shell {
             settings_dir: None,
             extension_page: ShellExtensionSeams::default(),
             extension_page_decisions: std::sync::mpsc::channel().1,
+            #[cfg(target_os = "linux")]
             extension_askable: false,
+            #[cfg(target_os = "linux")]
             wizard: None,
             images_panel,
             left_rail: PanelContainer::left_rail(DEFAULT_RAIL_WIDTH),
@@ -1404,6 +1465,7 @@ impl Shell {
             close_confirm_focused: None,
             rename: None,
             settings: crate::settings::SettingsState {
+                #[cfg(target_os = "linux")]
                 summon: load_summon_snapshot(),
                 ..crate::settings::SettingsState::default()
             },
@@ -1544,12 +1606,17 @@ impl Shell {
     /// [`Self::publish_placement`] pins on. The Settings window reads
     /// it to disable the two toggles window mode pins (owner ruling,
     /// 2026-11-29).
+    #[cfg_attr(not(target_os = "linux"), allow(clippy::unused_self))]
     pub(crate) fn is_window_mode(&self) -> bool {
-        self.mode.is_window_mode()
+        #[cfg(target_os = "linux")]
+        return self.mode.is_window_mode();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 
     /// The two facts a cold boot already holds about the page, as
     /// `(verdict, asked)`.
+    #[cfg(target_os = "linux")]
     fn shell_extension_facts(&self) -> (Verdict, bool) {
         (self.mode, self.config.gnome_extension_asked)
     }
@@ -1558,6 +1625,7 @@ impl Shell {
     /// the suggestions page's pair from onboarding-autocomplete): what
     /// a COSMIC binding summons, what the Shell said, the global
     /// `input_mode`, and the three settled flags.
+    #[cfg(target_os = "linux")]
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
             summon_bound: !self.settings.summon.display.is_empty(),
@@ -1585,6 +1653,7 @@ impl Shell {
     /// answers with the whole body of the look's thread, when this
     /// purpose needs one. A second look replaces the receiver, so an
     /// answer still in flight decides nothing.
+    #[cfg(target_os = "linux")]
     fn shell_extension_look_to_run(
         &mut self,
         purpose: LookPurpose,
@@ -1625,18 +1694,21 @@ impl Shell {
 
     /// The standing wizard's handle, if one does (PE2): what a second
     /// opener closes.
+    #[cfg(target_os = "linux")]
     pub(crate) fn standing_wizard(&self) -> Option<gpui::AnyWindowHandle> {
         self.wizard.as_ref().map(|(handle, _)| *handle)
     }
 
     /// The standing wizard's view, if one does (PE2): the door an
     /// offer knocks on.
+    #[cfg(target_os = "linux")]
     pub(crate) fn wizard_view(&self) -> Option<Entity<crate::onboarding::WizardView>> {
         self.wizard.as_ref().map(|(_, view)| view.clone())
     }
 
     /// Records the wizard now standing (PE2). The close watcher clears
     /// the record; this sets it.
+    #[cfg(target_os = "linux")]
     pub(crate) fn record_wizard(
         &mut self,
         handle: gpui::AnyWindowHandle,
@@ -1683,11 +1755,15 @@ impl Shell {
                     "dropterm: tray help -> the about window at +{}ms",
                     self.boot.elapsed().as_millis()
                 );
+                // The tray is SNI — Linux's; on mac the receiver
+                // drains empty and this arm never runs.
+                #[cfg(target_os = "linux")]
                 actions.push(Action::OpenAbout);
             }
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn drain_extension_page_decisions(&mut self, actions: &mut Vec<Action>) {
         let decisions: Vec<_> = self.extension_page_decisions.try_iter().collect();
         for (purpose, decision) in decisions {
@@ -1739,6 +1815,7 @@ impl Shell {
     /// as [`Self::publish_phase`] does the phase: the mirror emits
     /// each property's `PropertiesChanged` only on a real change.
     fn publish_placement(&self) {
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut placement = Placement::from_config(&self.config);
         // Window mode's served pin (owner ruling, 2026-11-29): the
         // GNOME walk saw no animation, so the slide is not supported
@@ -1747,6 +1824,7 @@ impl Shell {
         // [`Self::plain_mode_inputs`]. The extension answers a false
         // toggle with an instant show or hide, GNOME's own effect
         // skipped with it.
+        #[cfg(target_os = "linux")]
         if self.mode.is_window_mode() {
             placement.slide_animation = false;
         }
@@ -2043,6 +2121,32 @@ impl Shell {
         }
     }
 
+    /// The summon key's fired events (macos-hotkey mh-3), drained
+    /// beside the verbs: every event is one press of the standing
+    /// chord (the manager holds only ours), and each maps onto the
+    /// same dispatch funnel the forwarded verb uses — no parallel
+    /// show/hide path exists to drift. Each press toggles, so a
+    /// fast double-press hides again exactly as the user means it.
+    #[cfg(target_os = "macos")]
+    fn hotkey_fire_tick(
+        &mut self,
+        cx: &mut Context<Self>,
+        actions: &mut Vec<Action>,
+        tab_verbs: &mut Vec<cli::Action>,
+    ) {
+        let Some(events) = &self.hotkey_events else {
+            return;
+        };
+        let mut fired = 0;
+        while events.try_recv().is_ok() {
+            fired += 1;
+        }
+        for _ in 0..fired {
+            println!("dropterm: the summon key fired -> toggle");
+            self.dispatch(cx, cli::Action::Toggle, actions, tab_verbs);
+        }
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
         self.tick_system_mode();
@@ -2087,6 +2191,10 @@ impl Shell {
         while let Ok(action) = self.verbs.try_recv() {
             self.dispatch(cx, action, &mut actions, &mut tab_verbs);
         }
+        // The summon key's fired events (macos-hotkey mh-3), drained
+        // beside the verbs.
+        #[cfg(target_os = "macos")]
+        self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
         // The tray's activations (tray Task T3), drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the
@@ -2098,6 +2206,7 @@ impl Shell {
         // (only the tray's — a click on the icon unfocuses the
         // surface, a forwarded verb never does).
         self.drain_tray_actions(cx, &mut actions, &mut tab_verbs);
+        #[cfg(target_os = "linux")]
         self.drain_extension_page_decisions(&mut actions);
         // The window manager's close request (the plain strategy's X
         // button): the window's close hook queues it at whatever moment
@@ -2333,21 +2442,64 @@ impl Shell {
     /// The drag edge's live move: only while the machine holds the
     /// drag (a move with no press arming does nothing) — the
     /// cadence-gated applies and the trailing timer ride the same
-    /// machinery the walk drove.
-    pub(crate) fn drag_edge_move(&mut self, pointer_y: f32, actions: &mut Vec<Action>) {
+    /// machinery the walk drove. `button_held` is the move's own
+    /// button state: a move holding none cannot belong to a held
+    /// drag, so it ends the drag — the release settles, whatever
+    /// became of the release's own event.
+    pub(crate) fn drag_edge_move(
+        &mut self,
+        pointer_y: f32,
+        button_held: bool,
+        actions: &mut Vec<Action>,
+    ) {
         if self.machine.drag.is_none() {
             return;
         }
-        let outcome = self
-            .machine
-            .drag_move(pointer_y, Instant::now(), self.inputs);
-        if let Some(target) = outcome.applied {
+        // A drag cannot outlive its button (the 2026-11-30 mac stuck
+        // drag's lesson): the release once had one road, the MouseUp
+        // event, and a drag that lost it stayed armed for good, the
+        // height following the pointer. Every backend reports the
+        // held button on each move — mac's dragged/moved event
+        // split, Wayland's and X11's button state — so a move holding
+        // none settles the drag here, at the last position the
+        // pointer stood with the button down.
+        if !button_held {
             println!(
-                "dropterm: drag edge applied target={target}px at +{}ms",
+                "dropterm: drag release recovered — a move with no button held reached an \
+                 armed drag; settling at the last held position at +{}ms",
                 self.boot.elapsed().as_millis()
             );
+            self.drag_edge_release(actions);
+            return;
         }
-        self.execute_into(outcome.intents, actions);
+        // The mac degraded drag (macos-surface ms-5's ruling, the
+        // open question's documented fallback): `setContentSize:`
+        // keeps the bottom-left corner, so a live height apply at
+        // the top edge walks the drawer off its anchor — and a
+        // top-anchored height change recreates anyway (one swap per
+        // apply is no cadence at all). Moves track the pointer
+        // through the machine's pure tracking; the release settles
+        // once, exactly as a live drag's would have.
+        #[cfg(target_os = "macos")]
+        {
+            self.machine.drag_pointer(pointer_y);
+        }
+        // Linux: the live cadence, unchanged.
+        #[cfg(target_os = "linux")]
+        {
+            let outcome = self
+                .machine
+                .drag_move(pointer_y, Instant::now(), self.inputs);
+            if let Some(target) = outcome.applied {
+                println!(
+                    "dropterm: drag edge applied target={target}px at +{}ms",
+                    self.boot.elapsed().as_millis()
+                );
+            }
+            self.execute_into(outcome.intents, actions);
+        }
+        #[cfg(target_os = "macos")]
+        let _ = actions;
     }
 
     /// The drag edge's release — the settle: the dragged pixels
@@ -2378,6 +2530,32 @@ impl Shell {
     /// reload, recompute the decision inputs, and reshape the live
     /// surface if the geometry actually changed (the machine's own
     /// guards defer while a drag is armed or a slide animates).
+    /// The summon key's registration attempt (macos-hotkey mh-3):
+    /// the registrar applies the spec, the pure mapping lands the
+    /// outcome in the drawer's state, and both sides of the verdict
+    /// log loudly. Boot's first registration and every echo-driven
+    /// re-registration ride this one path.
+    #[cfg(target_os = "macos")]
+    fn reregister_hotkey(&mut self, spec: &str) {
+        let Some(registrar) = &self.hotkey_registrar else {
+            return;
+        };
+        let outcome = registrar
+            .lock()
+            .expect("the hotkey registrar never poisons")
+            .apply(spec);
+        self.hotkey_state = dropterm::core::hotkey::registration_state(spec, &outcome);
+        match outcome {
+            Ok(()) => {
+                self.hotkey_applied = Some(spec.to_string());
+                println!("dropterm: summon hotkey registered: {spec}");
+            }
+            Err(reason) => {
+                println!("dropterm: summon hotkey refused ({spec}): {reason}");
+            }
+        }
+    }
+
     fn drain_config_changes(&mut self, actions: &mut Vec<Action>) {
         let mut signaled = false;
         while self.config_changes.try_recv().is_ok() {
@@ -2402,6 +2580,16 @@ impl Shell {
     /// aim the reload at a scratch store, never the real one.
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
+        // The summon key's live re-registration (macos-hotkey mh-3):
+        // an edited `hotkey` unregisters the standing chord and
+        // registers the new one before the echo's other stages run.
+        // A refusal (the key taken, a parse miss) surfaces in the
+        // drawer's field; the CLI verbs keep working regardless.
+        #[cfg(target_os = "macos")]
+        if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
+            let spec = config.hotkey.clone();
+            self.reregister_hotkey(&spec);
+        }
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -2472,10 +2660,14 @@ impl Shell {
         let zone_changed = old_zone != new_zone;
         let hold_changed = old_hold != new_hold;
         let drag_armed = self.machine.drag.is_some();
+        // The plain-mode patch below is the Linux strategy's — the
+        // only mutation — so mac's arm leaves the rebinding plain.
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut new_inputs = new_inputs;
         // The plain strategy's slide-less patch, re-applied (the
         // constructor's own comment): `from_config` reads the user's
         // toggle back in, and it stays moot in this mode.
+        #[cfg(target_os = "linux")]
         if self.mode.is_window_mode() {
             new_inputs.slide_animation_enabled = false;
         }
@@ -2958,6 +3150,7 @@ struct Pumped {
 /// panicked the launch before the first frame. The model decides
 /// (`core::onboarding::landing`): a page owed opens the wizard on it,
 /// nothing owed opens nothing.
+#[cfg(target_os = "linux")]
 pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>) {
     let facts = shell.read(cx).onboarding_facts();
     if dropterm::core::onboarding::landing(&facts).is_some() {
@@ -2972,6 +3165,7 @@ pub(crate) fn maybe_open_onboarding_at_boot(cx: &mut App, shell: &Entity<Shell>)
 /// Otherwise the look at the Shell runs on a thread of its own, in the
 /// `system_mode` watch's shape, and the caller never waits on it: the
 /// thread hands its decision to the tick, which applies it.
+#[cfg(target_os = "linux")]
 pub(crate) fn start_shell_extension_look(
     cx: &mut App,
     shell: &Entity<Shell>,
@@ -3001,10 +3195,12 @@ fn shell_extension_line(decision: shell_extension::Decision) -> &'static str {
 pub(crate) fn register_settings_close_watcher(cx: &mut App, shell: &Entity<Shell>) {
     let owned = shell.clone();
     let watcher = cx.on_window_closed(move |cx, id| {
+        #[cfg(target_os = "linux")]
         let is_wizard = matches!(
             owned.read(cx).wizard,
             Some((handle, _)) if handle.window_id() == id
         );
+        #[cfg(target_os = "linux")]
         if is_wizard {
             owned.update(cx, |shell, _| shell.wizard = None);
         }
@@ -3189,9 +3385,18 @@ fn open_shaped_window(
         // A framed toplevel has a close button. Its request has to
         // reach the shell as a hide, or the machine would read `Shown`
         // over no window once the user clicked it.
+        #[cfg(target_os = "linux")]
         if shell.read(cx).mode.hides_on_window_close() {
             register_window_close_hook(window, cx, shell);
         }
+        // The system-mode feeder's macOS arm (macos-parity mpar-3):
+        // the window's own appearance is the mac truth source — read
+        // once here (the portal watch's boot-read shape) and followed
+        // through the snapshot's appearance subscription. Every
+        // (re)open re-arms, so a recreated window cannot hold a
+        // stale mode.
+        #[cfg(target_os = "macos")]
+        dropterm::core::system_mode::arm_window_feeder(window);
         // The slide's canvas rule: the Kit styles the window root with
         // the theme background (WindowState's root styling) — a
         // full-window opaque backdrop in the terminal's own background
@@ -3221,7 +3426,10 @@ fn open_shaped_window(
 
 /// Applies one window action against live windows — App-level work by
 /// necessity (see [`Shell::pump`]): opens draw their root view
-/// synchronously, so no shell update may be on the stack.
+/// synchronously, so no shell update may be on the stack. The
+/// layer-shell action list's apply (macos-surface ms-2's split: the
+/// `PopUp` twin lives below).
+#[cfg(target_os = "linux")]
 #[expect(
     clippy::too_many_lines,
     reason = "the tick's whole apply surface — one arm per window action, the walks read them in order"
@@ -3394,6 +3602,84 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             // handle grabs on first render inside the surface), so the
             // intent applies as the pane already standing; the row is
             // the focus decision landing.
+            println!(
+                "dropterm: terminal focus for {handle:?} (the pane holds the \
+                 keyboard by construction) at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+    }
+}
+
+/// The `PopUp` action list's apply — the mac twin of the layer-shell
+/// apply above (macos-surface ms-2's split): the same
+/// open/swap/remove/focus shapes against `WindowKind::PopUp`
+/// windows, with the mac vocabulary's own simplifications — the
+/// resize carries concrete pixels on both axes (no compositor-fill
+/// convention exists here), and neither a measuring window nor an
+/// activation ask exists (the open-time focus flag is the grant, so
+/// `Action::Activate`/`Action::OpenMeasuring` are not in the
+/// vocabulary at all).
+#[cfg(target_os = "macos")]
+fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
+    match action {
+        Action::OpenShaped { handle, options } => {
+            // The measure-free show's direct open: no probe ever
+            // existed, one surface, one map.
+            reset_show_watch(cx, shell);
+            open_shaped_window(cx, shell, handle, options, "popup show");
+        }
+        Action::SwapWindow {
+            handle,
+            options,
+            reason,
+        } => {
+            let old = shell.read(cx).executor.window_of(handle);
+            let _ = old.update(cx, |_, window, _| window.remove_window());
+            reset_show_watch(cx, shell);
+            open_shaped_window(
+                cx,
+                shell,
+                handle,
+                options,
+                &format!("window swap ({reason})"),
+            );
+        }
+        Action::Resize {
+            handle,
+            width,
+            height,
+        } => {
+            let window = shell.read(cx).executor.window_of(handle);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "px of a <= 2^24 output share: exact in f32"
+            )]
+            let _ = window.update(cx, |_, window, _| {
+                window.resize(gpui::Size::new(
+                    gpui::px(width as f32),
+                    gpui::px(height as f32),
+                ));
+            });
+            println!(
+                "dropterm: resized to {width}x{height} at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+            resize_probe(window, Some(width), height, cx);
+        }
+        Action::Remove { handle } => {
+            let window = shell.read(cx).executor.window_of(handle);
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            shell.update(cx, |shell, _| shell.executor.retire(handle));
+            println!(
+                "dropterm: surface destroyed at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+        Action::FocusTerminal { handle } => {
+            // The linux twin's row: the pane holds the keyboard by
+            // construction, and on mac the open-time makeKey is the
+            // grant — this row is the focus decision landing.
             println!(
                 "dropterm: terminal focus for {handle:?} (the pane holds the \
                  keyboard by construction) at +{}ms",
@@ -7857,7 +8143,11 @@ impl Shell {
                             event.pressed_button
                         );
                         queue_shell_actions(&move_shell, cx, |shell, actions| {
-                            shell.drag_edge_move(event.position.y.as_f32(), actions);
+                            shell.drag_edge_move(
+                                event.position.y.as_f32(),
+                                event.pressed_button.is_some(),
+                                actions,
+                            );
                         });
                     },
                 );
@@ -9978,11 +10268,15 @@ pub(crate) fn boot(
     // (panel-controls): Tab cycles the view's fields and never leaves
     // the rail, Escape hands the keyboard back.
     bind_panel_input_keys(cx);
-    // The system-mode watch (theme-defaults td-2) spawns before the
-    // boot theme apply: fallback-then-correct — the apply below reads
-    // the cell (dark until the portal answers) and never blocks, and
-    // the app boots hidden, so a correction lands through the tick
-    // before any human sees a frame.
+    // The system-mode feeder (theme-defaults td-2, macos-parity
+    // mpar-3) arms before the boot theme apply: fallback-then-correct
+    // — the apply below reads the cell (dark until an answer lands)
+    // and never blocks, and the app boots hidden, so a correction
+    // lands through the tick before any human sees a frame. Linux
+    // spawns the portal watch here; macOS arms against the window at
+    // its open (`open_shaped_window`), reading the appearance once
+    // and following the snapshot's subscription.
+    #[cfg(not(target_os = "macos"))]
     dropterm::core::system_mode::spawn_watch();
     // The user schemes load before the boot theme apply (theme-files
     // F2): a stored user-scheme name resolves from the first frame.
@@ -10097,6 +10391,19 @@ pub(crate) fn boot(
         .into(),
         ..gpui::Font::default()
     };
+    // The executor the shell runs under — the cfg-picked backend
+    // (ms-2's seam). Linux threads the session verdict into the
+    // layer-shell translation's strategy; mac seeds the PopUp
+    // translation with the platform's display list (each display's
+    // `visible_bounds`), the same read that seeds the machine's
+    // retained output below — the measure-free show, no probe
+    // window ever opens.
+    #[cfg(target_os = "linux")]
+    let executor = ShellExecutor::with_mode(surface_mode);
+    #[cfg(target_os = "macos")]
+    let mac_displays = crate::executor::macos::display_areas(cx);
+    #[cfg(target_os = "macos")]
+    let executor = ShellExecutor::new(mac_displays.clone());
     let shell = cx.new(|cx| {
         Shell::new(
             boot,
@@ -10124,6 +10431,7 @@ pub(crate) fn boot(
             lua_host,
             manifest_wake,
             &dropterm::core::session::panels_state_path(),
+            executor,
         )
     });
     // The served placement's cell is handed over here and not through
@@ -10131,12 +10439,49 @@ pub(crate) fn boot(
     // no test scaffold needs the cell. The hand-over publishes the
     // placement the shell booted with.
     shell.update(cx, |shell, _| shell.serve_placement(placement));
+    // The mac backend's retained output: the primary display's usable
+    // size, display metadata standing in for the measuring pass the
+    // spec's measure-free ruling removed — the machine's
+    // retained-output arm makes every show the steady-state direct
+    // open, exactly the plain strategy's shape below.
+    #[cfg(target_os = "macos")]
+    {
+        let Some(primary) = mac_displays.first() else {
+            eprintln!("dropterm: no display available to size the popup under; exiting");
+            cx.quit();
+            return;
+        };
+        println!(
+            "dropterm: popup backend: retained output {:?} from display metadata \
+             (no measuring pass)",
+            primary.usable.size
+        );
+        let output = primary.usable.size;
+        shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
+        // The summon key's boot arm (macos-hotkey mh-3): the registrar
+        // is created here — the run callback's main thread, where the
+        // manager's Carbon handler lands on the application event
+        // target GPUI's NSApp loop services — the fired-key handler
+        // feeds the pump's queue, and the config's chord registers
+        // before the first frame. Refusals surface in the drawer's
+        // field; the verbs keep working regardless.
+        let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
+        crate::hotkey::install_event_handler(hotkey_wake);
+        let registrar = Arc::new(std::sync::Mutex::new(crate::hotkey::HotkeyRegistrar::boot()));
+        shell.update(cx, |shell, _| {
+            shell.hotkey_registrar = Some(Arc::clone(&registrar));
+            shell.hotkey_events = Some(hotkey_events);
+            let spec = shell.config.hotkey.clone();
+            shell.reregister_hotkey(&spec);
+        });
+    }
     // Window mode's retained output: display metadata stands in for
     // the measuring pass (spec open question 3's ruling — no
     // measuring surface exists for a toplevel, and the layer path's
     // fractional-safe stretch has no Normal twin). The layer path
     // never reads display metadata (its probe is the fractional-safe
     // read); this is the one mode-gated exception.
+    #[cfg(target_os = "linux")]
     if seed_window_mode_output(cx, &shell, surface_mode).is_err() {
         eprintln!("dropterm: no display available to size the plain window under; exiting");
         cx.quit();
@@ -10166,6 +10511,7 @@ pub(crate) fn boot(
     // Shell::new must stay window-free for the test host. The model
     // decides (`core::onboarding::landing`): the first owed page
     // opens, nothing owed opens nothing.
+    #[cfg(target_os = "linux")]
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The wizard's GNOME Shell extension page (onboarding-extension):
     // the consultation follows the onboarding one, both read the shell
@@ -10173,6 +10519,7 @@ pub(crate) fn boot(
     // waited for the summon page to settle, which it never did off
     // COSMIC (R3). Boot does not wait on the Shell's answer; the tick
     // applies it when it comes.
+    #[cfg(target_os = "linux")]
     start_shell_extension_look(cx, &shell, LookPurpose::Boot);
     // The tick: 100 ms of verb drain + frame pump, holding the shell
     // entity strongly for the app's lifetime (the surface's windows
@@ -10273,7 +10620,13 @@ pub(crate) fn boot(
     .detach();
 }
 
-#[cfg(test)]
+// Linux-only (macos-surface ms-2): the suite pins the layer-shell
+// strategy's shell behaviors — the measuring show's pre-grant frames,
+// the probe windows, the walks' evidence rows. The mac backend's own
+// translation tests live beside its executor; the shell suite
+// migrates target-by-target as ms-4/ms-5 verify the mac focus and
+// drag paths.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
@@ -10286,7 +10639,7 @@ mod tests {
     fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         for painter in ["fn paint_panel_view(", "fn paint_output_section("] {
@@ -10509,6 +10862,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -10642,6 +10996,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -10848,6 +11203,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -11509,6 +11865,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(mode),
                 )
             })
         });
@@ -11584,6 +11941,7 @@ mod tests {
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -12556,7 +12914,7 @@ mod tests {
                     &dropterm::core::settings::PlannedWrite::PanelRailEnabled(true),
                     &store.0,
                 );
-                shell.config_quiet_until = Some(Instant::now() + Duration::from_secs(3600));
+                shell.config_quiet_until = Some(Instant::now() + Duration::from_hours(1));
                 // A reload bumps the window's epoch; the drain must not.
                 let epoch = shell.settings.config_epoch;
                 shell.drain_config_changes(&mut Vec::new());
@@ -16056,6 +16414,7 @@ deploy:line('deploy started')";
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[gpui::test]
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
         cx: &mut gpui::TestAppContext,
@@ -16243,6 +16602,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -16340,6 +16700,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -16529,6 +16890,7 @@ deploy:line('deploy started')";
                     lua_host,
                     std::sync::mpsc::channel::<()>().1,
                     panels_state,
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         })
@@ -17640,7 +18002,7 @@ deploy:line('deploy started')";
     fn boot_builds_its_host_with_the_embedded_list() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert_eq!(
@@ -17671,7 +18033,7 @@ deploy:line('deploy started')";
     fn the_tick_pumps_the_band_state_file_s_write() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let call = "shell.update(cx, |shell, _| shell.pump_panels_save());";
@@ -18047,7 +18409,7 @@ deploy:line('deploy started')";
     fn the_bands_new_tab_row_takes_the_strip_s_own_door() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -19037,7 +19399,7 @@ deploy:line('deploy started')";
     fn every_band_s_element_reports_its_controls_to_the_shell() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let bands = production
@@ -19071,7 +19433,7 @@ deploy:line('deploy started')";
     fn band_column_composes_its_rows_through_the_one_composer() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let band = production
@@ -19439,7 +19801,7 @@ deploy:line('deploy started')";
     fn the_palette_opens_over_the_catalog_the_shell_composes() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let open = production
@@ -20670,7 +21032,7 @@ deploy:line('deploy started')";
     fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -20689,7 +21051,7 @@ deploy:line('deploy started')";
     fn the_shell_s_tab_verb_refusals_are_each_said_at_one_line() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -20958,6 +21320,7 @@ deploy:line('deploy started')";
                     dropterm::core::lua_host::LuaHost::new(plugins_dir),
                     std::sync::mpsc::channel::<()>().1,
                     &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
                 )
             })
         });
@@ -27628,7 +27991,7 @@ end)";
     fn the_floating_layer_sits_between_the_band_and_the_dialog() {
         let source = include_str!("app_shell.rs");
         let production = source
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         let render = production
@@ -29251,7 +29614,7 @@ end)";
             "a lost Panel wakes nobody"
         );
         let production = include_str!("app_shell.rs")
-            .split("\n#[cfg(test)]\nmod tests {")
+            .split("\nmod tests {")
             .next()
             .expect("the production half");
         assert!(
@@ -29730,5 +30093,294 @@ end)";
             cx.update(|cx| shell.read(cx).bands_due.is_some()),
             "and the entry is due to write"
         );
+    }
+}
+
+// The drag edge's tests, on every target. The shell suite above is
+// Linux-gated (macos-surface ms-2), so the mac drag path had no
+// headless coverage — and the stuck drag of 2026-11-30 lived exactly
+// there: a release-only drag that still applied live, each apply
+// recreating the window and losing the release. These need no live
+// session: a paneless shell, the show derived through the real
+// executor, and the production capture canvas.
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+
+    /// A per-test scratch dir standing in for the settings store,
+    /// removed best-effort on drop: a drag's release persists its
+    /// percent, and no test may reach the real store.
+    struct ScratchDir(std::path::PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "dropterm-drag-edge-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ));
+            std::fs::create_dir_all(&path).expect("create the scratch settings dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// A paneless Shell whose surface is shown and at rest, the way a
+    /// real show leaves it: the retained output seeded (mac's boot read
+    /// of the display list, the layer shell's measuring pass), then the
+    /// show derived through the real executor so it holds the handle's
+    /// creation. The open's window action is dropped — no window opens,
+    /// and every later drag verb finds a surface it may shape. Slides
+    /// are off, so nothing animates on a real clock.
+    fn shown_shell(cx: &mut gpui::TestAppContext) -> (Entity<Shell>, ScratchDir) {
+        cx.update(gpui_component::init);
+        let config = DropTermConfig {
+            slide_animation_enabled: false,
+            session_persistence_enabled: false,
+            ..DropTermConfig::default()
+        };
+        let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        // The backend's own executor, built the way boot builds it: mac
+        // seeds the PopUp translation with one 1512×982 display, Linux
+        // threads the layer-shell verdict.
+        #[cfg(target_os = "macos")]
+        let executor = ShellExecutor::new(vec![crate::executor::macos::DisplayArea {
+            id: gpui::DisplayId::new(1),
+            usable: dropterm::core::geometry::UsableArea {
+                origin: (0, 0),
+                size: (1512, 982),
+            },
+        }]);
+        #[cfg(target_os = "linux")]
+        let executor = ShellExecutor::with_mode(Verdict::LayerShell);
+        let shell = cx.update(|cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&config),
+                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    Arc::new(Mutex::new(0u32)),
+                    verbs_rx,
+                    cli::Action::default(),
+                    tab_bar::TabList::default(),
+                    HashMap::new(),
+                    config,
+                    signals_tx,
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // Dormant: nothing dispatches Lua in this scaffold.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
+                    &std::path::PathBuf::new(),
+                    executor,
+                )
+            })
+        });
+        let store = ScratchDir::new();
+        // The retained output matches the display the executor holds.
+        let output = if cfg!(target_os = "macos") {
+            (1512, 982)
+        } else {
+            (1920, 1080)
+        };
+        let store_dir = store.0.clone();
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_dir = Some(store_dir);
+                shell.machine.output_size = Some(output);
+                let mut actions = Vec::new();
+                shell.show_intent(&mut actions);
+            });
+        });
+        (shell, store)
+    }
+
+    /// The drag capture's probe: the shell's own raw listeners — the
+    /// production canvas and nothing beside it — mounted bare in a
+    /// window, so a dispatched move reaches exactly what a real one
+    /// would.
+    struct DragCaptureProbe(Entity<Shell>);
+
+    impl gpui::Render for DragCaptureProbe {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let shell = self.0.clone();
+            let capture = shell.update(cx, |_, cx| Shell::drag_capture(cx));
+            gpui::div().size_full().child(capture)
+        }
+    }
+
+    /// Arms the drag on `shell` through the edge's own press verb, at
+    /// window y 300.
+    fn press_edge(shell: &Entity<Shell>, cx: &mut App) {
+        shell.update(cx, |shell, _| {
+            let mut actions = Vec::new();
+            shell.drag_edge_press(300.0, &mut actions);
+        });
+    }
+
+    fn drag_armed(shell: &Entity<Shell>, cx: &App) -> bool {
+        shell.read(cx).machine.drag.is_some()
+    }
+
+    #[gpui::test]
+    fn a_held_move_keeps_the_drag_armed_and_an_unheld_move_ends_it(cx: &mut gpui::TestAppContext) {
+        // The release once had one road — the MouseUp event — and a
+        // drag that lost it stayed armed for good, the height
+        // following the pointer. A move that reports no button held
+        // cannot belong to a held drag: it ends the drag, settling
+        // where the pointer last stood with the button down. A move
+        // with the button held is an ordinary drag move.
+        let (shell, _store) = shown_shell(cx);
+        cx.update(|cx| press_edge(&shell, cx));
+        // The held move at the machine: the pointer tracked, and
+        // whether anything has applied. Linux drags live — the press
+        // already applied the anchored height; mac drags release-only
+        // — nothing has.
+        let tracked = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_move(330.0, true, &mut actions);
+                assert!(
+                    shell.machine.drag.is_some(),
+                    "a held move keeps the drag armed"
+                );
+                shell
+                    .machine
+                    .drag
+                    .as_ref()
+                    .map(|drag| (drag.pointer_y, drag.applied.is_none()))
+            })
+        });
+        assert_eq!(
+            tracked,
+            Some((330.0, !cfg!(target_os = "linux"))),
+            "the held move tracks"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_move(360.0, false, &mut actions);
+                assert!(shell.machine.drag.is_none(), "an unheld move ends the drag");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn the_capture_listener_ends_the_drag_on_a_move_with_no_button(cx: &mut gpui::TestAppContext) {
+        // The same guard through the real wiring: the capture canvas's
+        // listener hands the shell the move's own button state, so a
+        // lost release recovers on the first move that follows it —
+        // and a dragged move, button held, still only tracks.
+        let (shell, _store) = shown_shell(cx);
+        let handle = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(600.), px(400.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| DragCaptureProbe(shell.clone())),
+                )
+            })
+            .expect("open the capture probe window");
+        let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+        // One draw registers the canvas's listeners into the frame.
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|_window, cx| press_edge(&shell, cx));
+
+        cx.simulate_mouse_move(
+            gpui::point(px(10.), px(330.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        assert!(
+            cx.update(|_window, cx| drag_armed(&shell, cx)),
+            "a dragged move keeps the drag armed"
+        );
+
+        cx.simulate_mouse_move(
+            gpui::point(px(10.), px(340.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        assert!(
+            !cx.update(|_window, cx| drag_armed(&shell, cx)),
+            "a move with no button held ends the drag"
+        );
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "macos")]
+    fn a_drag_applies_nothing_until_its_release_swaps_once(cx: &mut gpui::TestAppContext) {
+        // The mac drag's whole contract (ms-5's ruling) through the
+        // real executor: between the press and the release nothing
+        // reaches the window — the pump's walk step, the trailing
+        // fire's home, included — and the release is one recreate at
+        // the anchored bounds. Anything earlier recreates the window
+        // holding the press and takes the release with it.
+        let (shell, _store) = shown_shell(cx);
+        let actions = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.drag_edge_press(300.0, &mut actions);
+                shell.drag_edge_move(480.0, true, &mut actions);
+                for _ in 0..3 {
+                    shell.drag_walk_step(&mut actions);
+                }
+                assert!(
+                    actions.is_empty(),
+                    "nothing applies before the release: {actions:?}"
+                );
+                shell.drag_edge_release(&mut actions);
+                actions
+            })
+        });
+        let [
+            Action::SwapWindow {
+                reason: crate::executor::macos::SwapReason::AnchorEdit,
+                ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("the release is one recreate at the anchored bounds: {actions:?}");
+        };
     }
 }

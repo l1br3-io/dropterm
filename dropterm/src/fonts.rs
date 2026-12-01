@@ -149,6 +149,17 @@ mod tests {
         // The pin that makes the task cohere: config default,
         // resolver fallback, and registered family are one name, so
         // "default font" cannot drift away from "bundled font".
+        // (macOS rides mpar-2's per-OS default instead: Menlo is the
+        // configured default — pinned in config's
+        // the_default_font_is_per_os — and the bundled family is the
+        // resolver's guaranteed terminal fallback, never the
+        // configured default; this arm pins the bundle's identity.)
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(BUNDLED_FAMILY, "Noto Sans Mono");
+            assert_ne!(DropTermConfig::default().font_name, BUNDLED_FAMILY);
+        }
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(DropTermConfig::default().font_name, BUNDLED_FAMILY);
     }
 

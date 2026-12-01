@@ -990,11 +990,11 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
 
 /// The section mounted as a window root: `tabs` rows with row `active`
 /// flagged, `docked` chips standing in for the ones the shell builds,
-/// `decorations` standing in for the answers the shell lands, an open
-/// rename on `rename`'s tab, if any, and the corner buttons' inputs as
-/// the shell would hand them (close-button R1, R5), their presses
-/// logged. The row area's scroll state is the host's own, as the
-/// shell's is the shell's.
+/// `decorations` standing in for the answers the shell lands, an
+/// open rename on `rename`'s tab, if any, and the corner buttons'
+/// inputs as the shell would hand them (close-button R1, R5), their
+/// presses logged. The row area's scroll state is the host's own, as
+/// the shell's is the shell's.
 struct SectionHost {
     tabs: usize,
     active: usize,
@@ -1045,20 +1045,18 @@ impl gpui::Render for SectionHost {
             let presses = std::rc::Rc::clone(&self.presses);
             move |_: &mut gpui::Window, _: &mut gpui::App| presses.borrow_mut().push("settings")
         };
-        let mut section =
-            TabBarView::new(rows, self.strip, self.fg, std::rc::Rc::clone(&self.scroll))
-                .docked(docked)
-                .settings_tip(self.settings_tip.clone())
-                .on_settings(settings)
-                .when_some(self.rename.clone(), |bar, (tab, state)| {
-                    bar.renaming(tab, state)
-                });
-        let hide_button = self.hide_button.clone();
-        let presses = std::rc::Rc::clone(&self.presses);
-        section = section.hide_button(hide_button).on_hide(
-            move |_: &mut gpui::Window, _: &mut gpui::App| presses.borrow_mut().push("hide"),
-        );
-        section
+        TabBarView::new(rows, self.strip, self.fg, std::rc::Rc::clone(&self.scroll))
+            .docked(docked)
+            .when_some(self.rename.clone(), |bar, (tab, state)| {
+                bar.renaming(tab, state)
+            })
+            .settings_tip(self.settings_tip.clone())
+            .on_settings(settings)
+            .hide_button(self.hide_button.clone())
+            .on_hide({
+                let presses = std::rc::Rc::clone(&self.presses);
+                move |_: &mut gpui::Window, _: &mut gpui::App| presses.borrow_mut().push("hide")
+            })
     }
 }
 
@@ -1165,20 +1163,12 @@ fn open_strip(
             rename: None,
             strip,
             fg,
-            scroll: std::rc::Rc::default(),
+            scroll: std::rc::Rc::new(StripScroll::default()),
             hide_button,
             settings_tip: Some("Settings".into()),
             presses: std::rc::Rc::clone(&presses),
         })
     });
-    (open_section_on(cx, &host), presses)
-}
-
-/// One window over `host`, its frame painted.
-fn open_section_on(
-    cx: &mut gpui::TestAppContext,
-    host: &gpui::Entity<SectionHost>,
-) -> gpui::VisualTestContext {
     let window = cx.update(|cx| {
         cx.open_window(
             gpui::WindowOptions {
@@ -1192,7 +1182,10 @@ fn open_section_on(
         )
         .expect("the window opens")
     });
-    gpui::VisualTestContext::from_window(window.into(), cx)
+    (
+        gpui::VisualTestContext::from_window(window.into(), cx),
+        presses,
+    )
 }
 
 /// A painted selector's right edge.

@@ -411,14 +411,16 @@ fn convert_color(colors: &Colors, color: Color) -> cosmic_text::Color {
 /// `tcgetpgrp` on a dup of the PTY master against the shell's own
 /// process group. `None` inputs and any syscall failure read as
 /// `false` — the check fails open, never trapping a tab behind its
-/// own confirmation (criterion 7). Non-Linux reads `false` too: the
-/// master handle is only captured there.
+/// own confirmation (criterion 7). Non-unix reads `false` too: the
+/// master handle is only captured on unix. The pgrp gate itself is
+/// POSIX, not Linux (macos-process decision 1), so it runs on every
+/// unix target.
 pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Option<u32>) -> bool {
     let (Some(master), Some(shell_pid)) = (master, shell_pid) else {
         return false;
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
 
@@ -429,18 +431,19 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
         fg > 0 && shell_pgrp > 0 && fg != shell_pgrp
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (master, shell_pid);
         false
     }
 }
 
-/// The foreground process group's name — `/proc/<fg-pgid>/comm`,
-/// trimmed — for the status band's process segment (status-bar
+/// The foreground process group's name — the per-OS comm read
+/// (`/proc/<fg-pgid>/comm` on Linux, `proc_pidpath`'s basename on
+/// macOS) — for the status band's process segment (status-bar
 /// spec). `None` whenever the shell itself owns the foreground
 /// (idle), the inputs are missing, or the read fails (a group
-/// leader that already exited, a non-Linux target): the band's
+/// leader that already exited, a non-unix target): the band's
 /// honest fallback is the recorded shell's basename, never a blank
 /// or stale name.
 pub fn foreground_process_name(
@@ -451,7 +454,7 @@ pub fn foreground_process_name(
         return None;
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
 
@@ -464,7 +467,7 @@ pub fn foreground_process_name(
             .flatten()
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (master, shell_pid);
         None
@@ -481,11 +484,38 @@ fn read_comm(pid: i32) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// The ssh stand-in's destination token (status-remote spec):
-/// `/proc/<fg-pid>/cmdline` — NUL-split argv through
-/// [`ssh_destination`] — read only when the
-/// foreground group's own comm is `ssh` (any other comm never
-/// reaches the cmdline read). `None` whenever the shell owns the
+/// The macOS arm of the comm read: the executable path's basename
+/// via `proc_pidpath` — the kernel's own name for the process, the
+/// `/proc/<pid>/comm` twin. An unreadable or empty entry reads
+/// `None`: the band's fallback, never a guess.
+#[cfg(target_os = "macos")]
+fn read_comm(pid: i32) -> Option<String> {
+    let mut buffer = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: proc_pidpath reads kernel process state and writes at
+    // most the passed buffer size into our buffer.
+    let len = unsafe {
+        libc::proc_pidpath(
+            pid,
+            buffer.as_mut_ptr().cast(),
+            u32::try_from(buffer.len()).expect("the path buffer is the 4096-byte ceiling"),
+        )
+    };
+    if len <= 0 {
+        return None;
+    }
+    // The returned length may or may not carry the trailing NUL —
+    // the first NUL inside it bounds the path either way.
+    let bytes = &buffer[..usize::try_from(len).ok()?];
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let path = std::str::from_utf8(&bytes[..end]).ok()?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The ssh stand-in's destination token (status-remote spec): the
+/// foreground group's NUL-split argv through [`ssh_destination`],
+/// read only when the group's own comm is `ssh` (any other comm
+/// never reaches the argv read). `None` whenever the shell owns the
 /// foreground, the inputs are missing, or the argv is unreadable,
 /// non-UTF-8, or unparseable: the band keeps today's local path,
 /// never a wrong host.
@@ -497,7 +527,7 @@ pub fn foreground_ssh_destination(
         return None;
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
 
@@ -510,7 +540,7 @@ pub fn foreground_ssh_destination(
             .flatten()
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (master, shell_pid);
         None
@@ -545,6 +575,115 @@ fn read_ssh_destination(pid: i32) -> Option<String> {
     let text = String::from_utf8(raw).ok()?;
     let argv: Vec<&str> = text.split('\0').filter(|token| !token.is_empty()).collect();
     ssh_destination(&argv)
+}
+
+/// The macOS arm of the ssh destination read: the comm gate
+/// (basename of `proc_pidpath`) before and after the argv read —
+/// the same pid-recycling guard as the Linux arm — around
+/// `KERN_PROCARGS2`'s argv through the pure parser
+/// ([`ssh_destination`]). Anything unreadable or unparseable reads
+/// `None`: the local path stands, never a wrong host.
+#[cfg(target_os = "macos")]
+fn read_ssh_destination(pid: i32) -> Option<String> {
+    if read_comm(pid).as_deref() != Some("ssh") {
+        return None;
+    }
+    let argv = read_cmdline_argv(pid)?;
+    // The comm gate and this read are not atomic: a process that
+    // exited in between can hand a recycled pid's argv to the
+    // parser — the re-check certifies the read before anything
+    // parses it, so the worst case stays the ruled degrade (the
+    // local path), never a wrong host.
+    if read_comm(pid).as_deref() != Some("ssh") {
+        return None;
+    }
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    ssh_destination(&argv)
+}
+
+/// `KERN_PROCARGS2`'s NUL-split argv — the macOS twin of
+/// `/proc/<pid>/cmdline`. The buffer (ps's own documented layout):
+/// a native-int `argc`, the saved `exec_path` string, a run of NUL
+/// padding, then that many NUL-terminated argv strings with the
+/// environment packed after — the parse skips the `exec_path` and
+/// padding exactly as ps does, so `argc` bounds it before the env.
+/// Strict UTF-8 per token; `None` on any failure or malformed
+/// layout.
+#[cfg(target_os = "macos")]
+#[expect(
+    clippy::similar_names,
+    reason = "argc/argv are the kernel layout's own names"
+)]
+fn read_cmdline_argv(pid: i32) -> Option<Vec<String>> {
+    // macOS's ARG_MAX — the ceiling on one process's argv+env, so
+    // the size probe can never make an unbounded allocation.
+    const MAX_ARG_BYTES: usize = 1024 * 1024;
+
+    let mut mib: [libc::c_int; 3] = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: the size probe reads kernel process state only and
+    // writes one size_t into ours; both pointers are valid for
+    // their lengths.
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            libc::c_uint::try_from(mib.len()).expect("the mib holds three ints"),
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(size),
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    if size == 0 || size > MAX_ARG_BYTES {
+        return None;
+    }
+    let mut buffer = vec![0u8; size];
+    // SAFETY: the read writes at most the probed size into our
+    // buffer and updates the size to the bytes actually written.
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            libc::c_uint::try_from(mib.len()).expect("the mib holds three ints"),
+            buffer.as_mut_ptr().cast(),
+            std::ptr::addr_of_mut!(size),
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    buffer.truncate(size);
+    let argc = usize::try_from(libc::c_int::from_ne_bytes(*buffer.first_chunk()?)).ok()?;
+    if argc == 0 {
+        return None;
+    }
+
+    // Skip the saved exec_path (the first string), then the NUL
+    // padding run before argv[0] — ps's own two skip loops.
+    let mut offset = std::mem::size_of::<libc::c_int>();
+    let exec_end = buffer.get(offset..)?.iter().position(|&b| b == 0)?;
+    offset += exec_end + 1;
+    while buffer.get(offset).is_some_and(|&b| b == 0) {
+        offset += 1;
+    }
+
+    let mut argv = Vec::with_capacity(argc);
+    while argv.len() < argc {
+        let rest = buffer.get(offset..)?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        if end == 0 {
+            // An empty slot inside argv — a malformed layout, not a
+            // token any parse should stand on.
+            return None;
+        }
+        argv.push(String::from_utf8(rest[..end].to_vec()).ok()?);
+        offset += end + 1;
+    }
+    Some(argv)
 }
 
 /// Per-cell rendering metadata (background, underline color, cell
@@ -1339,6 +1478,23 @@ struct GeneratorRunner {
     shared: Arc<Mutex<GenShared>>,
 }
 
+/// Whether the generator worker may nudge the app on a landed
+/// fetch. The gpui view-test suite turns this off: the nudge wakes
+/// the event channel's receiver waker from a worker thread, and the
+/// test scheduler treats any foreign-thread wake as nondeterminism,
+/// aborting whichever test is mid-flight. The assertions poll the
+/// cache directly, no pin reads the nudge, and the app never
+/// touches the switch.
+static GENERATOR_WAKEUPS_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Silence the generator worker's landed-fetch wakeup — the gpui
+/// view-test suite's accommodation (the owner's ruling,
+/// 2026-11-28). See [`GENERATOR_WAKEUPS_ENABLED`].
+pub fn suppress_generator_wakeups() {
+    GENERATOR_WAKEUPS_ENABLED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl GeneratorRunner {
     /// The runner for a fresh terminal: spawn truth only — the
     /// shell gate, the resolved binary, the spawn HOME, and the
@@ -1448,8 +1604,17 @@ impl GeneratorRunner {
             drop(state);
             // The landed-fetch wakeup: one nudge so the app drives
             // the update that serves the fresh cache (a dying tab's
-            // closed channel drops it silently).
-            if let Some((tab_id, tx)) = wake {
+            // closed channel drops it silently). The view-test
+            // suite's suppression switch sits below — the send wakes
+            // the channel's receiver waker from this worker thread,
+            // and a gpui test scheduler treats any foreign-thread
+            // wake as nondeterminism, aborting whichever test is
+            // mid-flight (three distinct view tests hit across four
+            // full-suite runs after the suggest-parity fold; the
+            // owner's ruling, 2026-11-28).
+            if GENERATOR_WAKEUPS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+                && let Some((tab_id, tx)) = wake
+            {
                 let _ = tx.send((tab_id, Event::Wakeup));
             }
         });
@@ -1711,12 +1876,12 @@ impl Terminal {
         // The dup'd master handle foreground-process detection reads
         // (close-confirm criterion 2): cloned before `pty` moves into
         // the EventLoop, the same construction-time window that
-        // captures `shell_pid`. Non-Linux keeps `None` — the check
+        // captures `shell_pid`. Non-unix keeps `None` — the check
         // fails open there. A clone failure also reads as "no
         // process".
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let master_fd = pty.file().try_clone().ok();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         let master_fd = None;
 
         let pty_event_loop = EventLoop::new(
@@ -1838,10 +2003,16 @@ impl Terminal {
         // spec): an eligible tab's first revalidation pre-warms the
         // cache at the spawn cwd, so the first Ctrl+Space serves
         // real rows — background workers under the deadline, never
-        // blocking construction, never per keystroke.
-        terminal
-            .generator
-            .revalidate(terminal.working_directory().as_deref());
+        // blocking construction, never per keystroke. The master
+        // suggest flag gates the onset: a suggest-off tab never
+        // spawns the workers (a later menu open revalidates lazily
+        // if one ever comes), which also keeps the machinery's
+        // threads out of determinism-gated gpui pane pins.
+        if options.autosuggestions_enabled {
+            terminal
+                .generator
+                .revalidate(terminal.working_directory().as_deref());
+        }
         Ok(terminal)
     }
 
@@ -2092,7 +2263,43 @@ impl Terminal {
             fs::read_link(format!("/proc/{shell_pid}/cwd")).ok()
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let pid = i32::try_from(self.shell_pid?).ok()?;
+            let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+            // SAFETY: proc_pidinfo reads kernel process state and
+            // writes at most sizeof(proc_vnodepathinfo) bytes into
+            // our zeroed struct.
+            let written = unsafe {
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDVNODEPATHINFO,
+                    0,
+                    std::ptr::addr_of_mut!(info).cast(),
+                    libc::c_int::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>())
+                        .expect("the vnodepathinfo struct fits c_int bytes"),
+                )
+            };
+            if usize::try_from(written).ok()? != std::mem::size_of::<libc::proc_vnodepathinfo>() {
+                return None;
+            }
+            // pvi_cdir carries the current directory's own path, a
+            // NUL-terminated MAXPATHLEN buffer (libc models it as
+            // nested c_char arrays); an empty first byte reads as no
+            // cwd — a deleted directory — same as read_link failing.
+            let chars = info.pvi_cdir.vip_path.iter().flatten();
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "a path byte above 127 is negative as c_char; the cast is the bit-faithful u8"
+            )]
+            let bytes: Vec<u8> = chars.map_while(|&c| (c != 0).then_some(c as u8)).collect();
+            (!bytes.is_empty())
+                .then(|| String::from_utf8(bytes).ok())
+                .flatten()
+                .map(PathBuf::from)
+        }
+
+        #[cfg(not(unix))]
         {
             None
         }
