@@ -22,7 +22,8 @@ enters the log.
     $XDG_STATE_HOME/io.github.l1br3_io.dropterm/memory.log      # active file
     $XDG_STATE_HOME/io.github.l1br3_io.dropterm/memory.log.1    # the other slot
 
-`XDG_STATE_HOME` defaults to `~/.local/state`; only an absolute
+`XDG_STATE_HOME` defaults to `~/.local/state` on Linux and to
+`~/Library/Application Support` on macOS; only an absolute
 override counts. A dev build (the `dev-identity` feature) carries
 its own id — `…dropterm.Dev/memory.log` — and never shares the
 release's files.
@@ -58,6 +59,13 @@ fixed whitespace-separated columns — one row per second:
 | 9 | `pss_swap_kb` | the rollup's `Swap` (not `SwapPss`), same cadence |
 | 10 | `children_n` | live tracked PTY child shells (dead pids don't count) |
 | 11 | `children_rss_kb` | summed child `VmRSS`, kB |
+
+On macOS the resident columns read `PROC_PIDTASKINFO`'s
+`resident_size` instead - the own-process total and each tracked
+child's alike. The `rss_anon_kb`, `rss_file_kb`, and `vm_swap_kb`
+breakdowns have no macOS equivalent and read `0` (not measured,
+not a measured zero), and the `pss_*` rollup columns carry `-` on
+every row - the same dash an unreadable rollup draws on Linux.
 
 The four `pss_*` columns ride every 30th sample (~30 s): the
 rollup read is the kernel's cheap aggregate, and RSS overcounts

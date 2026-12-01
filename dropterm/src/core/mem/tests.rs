@@ -354,7 +354,6 @@ fn relative_xdg_override_is_ignored() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn children_stats_counts_live_pids_and_sums_rss() {
     let own = std::process::id();
@@ -363,7 +362,6 @@ fn children_stats_counts_live_pids_and_sums_rss() {
     assert!(stats.rss_kb > 0, "own RSS must read as a live number");
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn sample_takes_a_real_own_process_reading() {
     let dir = TempDir::new("sample-live");
@@ -410,11 +408,31 @@ fn rollup_rides_every_thirtieth_sample() {
     assert_eq!(rollups, vec![29], "exactly the 30th sample carries rollup");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn the_rollup_columns_stay_dashed_where_no_smaps_exists() {
+    // The macOS degrade (SPEC-macos-process decision 2): no smaps
+    // equivalent exists, so the rollup read is always None and every
+    // row — the 30th included — carries the dashed columns the
+    // format's own Option plumbing draws.
+    let dir = TempDir::new("mac-rollup");
+    let mut sampler = Sampler::new(dir.path());
+    for _ in 0..31 {
+        assert!(sampler.sample(&[]));
+    }
+    let rows = data_rows(&log(dir.path()));
+    assert_eq!(rows.len(), 31);
+    assert!(
+        rows.iter()
+            .all(|row| row.split_whitespace().nth(5) == Some("-")),
+        "no macOS read ever fills the rollup columns"
+    );
+}
+
 /// The rt-2 agent-run capped smoke (headless, the sanctioned
 /// pattern): the shell's 100 ms loop faked by its counter — real
 /// own-process `/proc` reads, real log files, no sleeps — driven
 /// past the rotation cap, asserting the on-disk log whole.
-#[cfg(target_os = "linux")]
 #[test]
 fn smoke_the_tick_loop_produces_the_bounded_log() {
     let dir = TempDir::new("rt2-smoke");
@@ -439,7 +457,18 @@ fn smoke_the_tick_loop_produces_the_bounded_log() {
     let is_rollup = |row: &String| row.split_whitespace().nth(5) != Some("-");
     let rollups = a_rows.iter().filter(|row| is_rollup(row)).count()
         + b_rows.iter().filter(|row| is_rollup(row)).count();
-    assert_eq!(rollups, 68, "every 30th of 2 060 samples carries rollup");
+    // The rollup cadence's own per-OS pins live beside this smoke;
+    // here only the count agrees with the platform's read — every
+    // 30th where smaps exists, never where it degrades to dashes
+    // (macOS, SPEC-macos-process decision 2).
+    #[cfg(target_os = "linux")]
+    let expected_rollups = 68;
+    #[cfg(target_os = "macos")]
+    let expected_rollups = 0;
+    assert_eq!(
+        rollups, expected_rollups,
+        "the rollup count matches the platform's read"
+    );
     for row in a_rows.iter().chain(&b_rows) {
         assert_eq!(row.split_whitespace().count(), 11, "malformed row: {row}");
     }

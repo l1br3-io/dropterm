@@ -1182,6 +1182,57 @@ fn every_config_key_is_documented() {
     }
 }
 
+#[test]
+fn the_default_font_is_per_os() {
+    // SPEC macos-parity decision 2's pin, both sides: the default
+    // config carries the platform's stock terminal font — Menlo on
+    // macOS (present on every stock install), Noto Sans Mono on
+    // Linux — while a user-set `font_name` is honored identically
+    // everywhere (the load tests' own territory) and an unheld name
+    // still falls back through the renderer either way.
+    #[cfg(target_os = "macos")]
+    let expected = "Menlo";
+    #[cfg(not(target_os = "macos"))]
+    let expected = "Noto Sans Mono";
+    assert_eq!(DropTermConfig::default().font_name, expected);
+}
+
+#[test]
+fn hotkey_defaults_to_the_documented_chord() {
+    // macos-hotkey decision 2's pin: one default string on every
+    // OS (inertness is the registration shell's property, not the
+    // value's), and the default is always a spec the parser
+    // accepts — a broken default would leave the summon keyless.
+    assert_eq!(DropTermConfig::default().hotkey, DEFAULT_HOTKEY);
+    assert_eq!(DEFAULT_HOTKEY, "Alt+Space");
+    crate::core::hotkey::parse_hotkey(DEFAULT_HOTKEY).expect("the shipped default must parse");
+}
+
+#[test]
+fn hotkey_round_trips_through_the_store_serde() {
+    // The key's value is the user's raw string (the parser runs at
+    // use, not at load), so the serde path must carry it verbatim.
+    for spec in ["Alt+Space", "Ctrl+Shift+T", "Super+F3"] {
+        let serialized = ron::to_string(&spec).expect("serialize the string");
+        let deserialized: String = ron::from_str(&serialized).expect("deserialize the string");
+        assert_eq!(deserialized, spec);
+    }
+}
+
+#[test]
+fn missing_hotkey_key_loads_as_the_default() {
+    // A settings section from a version that did not yet write
+    // `hotkey` loads as the default through the same missing-key
+    // leniency pinned for `tab_position` — the key list is additive.
+    let dir = TempDir::new("missing-hotkey-key");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.hotkey, DEFAULT_HOTKEY);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
 /// The pristine-config sample in docs/configuration.md is drift-gated
 /// the same way: every serialized key across the three sections must
 /// appear in the "The default config directory" section, and every

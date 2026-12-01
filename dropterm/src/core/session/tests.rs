@@ -967,3 +967,65 @@ fn due_writes_enabled_matches_the_plain_due() {
 fn panels_state_path_sits_beside_the_session_file() {
     assert_eq!(panels_state_path(), state_dir().join("panels.ron"));
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_state_seat_resolves_by_the_xdg_rules() {
+    // The Linux table, the rules the seat has always followed: only
+    // an absolute XDG_STATE_HOME counts, HOME's `.local/state` is
+    // the fallback, no HOME leaves the relative twin. The session
+    // file rides one `session.ron` join below the seat.
+    let app = PathBuf::from(crate::core::APP_ID);
+    let os = |value: &str| Some(std::ffi::OsString::from(value));
+    assert_eq!(
+        state_dir_with(os("/custom/state"), os("/home/u")),
+        PathBuf::from("/custom/state").join(&app)
+    );
+    assert_eq!(
+        state_dir_with(os("relative/x"), os("/home/u")),
+        PathBuf::from("/home/u/.local/state").join(&app),
+        "a relative XDG_STATE_HOME is ignored"
+    );
+    assert_eq!(
+        state_dir_with(None, os("/home/u")),
+        PathBuf::from("/home/u/.local/state").join(&app)
+    );
+    assert_eq!(
+        state_dir_with(None, None),
+        PathBuf::from(".local/state").join(&app),
+        "no HOME: the relative twin"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_state_seat_resolves_by_the_mac_rules() {
+    // SPEC macos-parity decision 1's table: the Application Support
+    // base (`dirs`' config seat — its state seat is XDG-only and
+    // answers `None` on mac), an explicit absolute XDG_STATE_HOME
+    // still winning over it, a relative one never steering, and no
+    // home leaving the Linux core's relative twin.
+    let app = PathBuf::from(crate::core::APP_ID);
+    let support = PathBuf::from("/Users/u/Library/Application Support");
+    let os = |value: &str| Some(std::ffi::OsString::from(value));
+    assert_eq!(
+        state_dir_with(None, Some(support.clone())),
+        support.join(&app),
+        "the native Application Support base seats the state files"
+    );
+    assert_eq!(
+        state_dir_with(os("/custom/state"), Some(support.clone())),
+        PathBuf::from("/custom/state").join(&app),
+        "an absolute XDG_STATE_HOME still wins on mac"
+    );
+    assert_eq!(
+        state_dir_with(os("relative/x"), Some(support.clone())),
+        support.join(&app),
+        "a relative XDG_STATE_HOME is ignored"
+    );
+    assert_eq!(
+        state_dir_with(None, None),
+        PathBuf::from(".local/state").join(&app),
+        "no home: the relative twin"
+    );
+}

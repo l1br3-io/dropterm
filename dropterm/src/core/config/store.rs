@@ -130,34 +130,45 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// `$XDG_CONFIG_HOME/<APP_ID>` — the store directory, the config
-/// twin of [`crate::core::session::state_file_path`], with cosmic-config's
-/// Flatpak semantics preserved: inside a sandbox the HOST's config
-/// is the truth (`HOST_XDG_CONFIG_HOME` when the runtime grants it,
-/// the flatpak `HOME` otherwise), outside it the XDG base-directory
+/// The store directory — the config twin of
+/// [`crate::core::session::state_file_path`]. Linux:
+/// `$XDG_CONFIG_HOME/<APP_ID>` with cosmic-config's Flatpak
+/// semantics preserved: inside a sandbox the HOST's config is the
+/// truth (`HOST_XDG_CONFIG_HOME` when the runtime grants it, the
+/// flatpak `HOME` otherwise), outside it the XDG base-directory
 /// rules — only an absolute `XDG_CONFIG_HOME` counts, `~/.config`
-/// otherwise. The directory is this build's app id
-/// ([`crate::core::APP_ID`]), so the dev identity gets its own config
-/// files.
+/// otherwise. macOS (SPEC macos-parity decision 1): the native
+/// `~/Library/Application Support/<APP_ID>` base via `dirs`, an
+/// explicit absolute `XDG_CONFIG_HOME` still winning. The
+/// directory is this build's app id ([`crate::core::APP_ID`]), so
+/// the dev identity gets its own config files.
 pub fn store_dir() -> PathBuf {
-    store_dir_with(
-        std::env::var_os("FLATPAK_ID").is_some(),
-        std::env::var_os("HOST_XDG_CONFIG_HOME"),
-        std::env::var_os("XDG_CONFIG_HOME"),
-        std::env::var_os("HOME"),
-    )
+    #[cfg(not(target_os = "macos"))]
+    {
+        store_dir_with(
+            std::env::var_os("FLATPAK_ID").is_some(),
+            std::env::var_os("HOST_XDG_CONFIG_HOME"),
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("HOME"),
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        store_dir_with(std::env::var_os("XDG_CONFIG_HOME"), dirs::config_dir())
+    }
 }
 
-/// The resolution core of [`store_dir`], every input explicit so
-/// the rules are table-testable: a Flatpak reads the host's config
-/// (absolute `HOST_XDG_CONFIG_HOME` only — a relative value never
-/// steers the store cwd-relative — falling to the flatpak HOME's
-/// `.config`); otherwise absolute `XDG_CONFIG_HOME` only, falling
-/// to HOME's `.config`. With neither variable set the relative
-/// `.config/<APP_ID>` twin of `session::state_file_path` answers —
-/// a session with no HOME has no absolute anything, and every
-/// consumer treats a relative store the way the state file always
-/// has.
+/// The Linux resolution core of [`store_dir`], every input explicit
+/// so the rules are table-testable: a Flatpak reads the host's
+/// config (absolute `HOST_XDG_CONFIG_HOME` only — a relative value
+/// never steers the store cwd-relative — falling to the flatpak
+/// HOME's `.config`); otherwise absolute `XDG_CONFIG_HOME` only,
+/// falling to HOME's `.config`. With neither variable set the
+/// relative `.config/<APP_ID>` twin of `session::state_file_path`
+/// answers — a session with no HOME has no absolute anything, and
+/// every consumer treats a relative store the way the state file
+/// always has.
+#[cfg(not(target_os = "macos"))]
 fn store_dir_with(
     flatpak: bool,
     host_xdg: Option<std::ffi::OsString>,
@@ -176,6 +187,29 @@ fn store_dir_with(
             .filter(|base| base.is_absolute())
             .or_else(|| home_config(home))
     };
+    match base {
+        Some(base) => base.join(crate::core::APP_ID),
+        None => PathBuf::from(".config").join(crate::core::APP_ID),
+    }
+}
+
+/// The macOS resolution core of [`store_dir`] (SPEC macos-parity
+/// decision 1), every input explicit so the rules are
+/// table-testable: an explicit absolute `XDG_CONFIG_HOME` still
+/// wins — the power-user hatch both platforms share — over the
+/// native base `dirs` seats at `~/Library/Application Support` (no
+/// hand-rolled Library strings; `dirs` reads no XDG variables on
+/// mac, so the hatch is layered here). A relative value never
+/// steers the store cwd-relative, and with no home `dirs` answers
+/// `None` and the Linux core's relative twin answers — the same
+/// no-HOME degenerate case. Flatpak is Linux packaging; it has no
+/// arm here.
+#[cfg(target_os = "macos")]
+fn store_dir_with(xdg: Option<std::ffi::OsString>, app_support: Option<PathBuf>) -> PathBuf {
+    let base = xdg
+        .map(PathBuf::from)
+        .filter(|base| base.is_absolute())
+        .or(app_support);
     match base {
         Some(base) => base.join(crate::core::APP_ID),
         None => PathBuf::from(".config").join(crate::core::APP_ID),
@@ -237,6 +271,7 @@ mod tests {
         sibling(path, ".bak")
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_store_dir_resolves_by_the_xdg_rules() {
         // The resolution table: absolute XDG wins, a relative XDG
@@ -279,6 +314,42 @@ mod tests {
             store_dir_with(true, os("relative/h"), None, os("/sandbox/home")),
             PathBuf::from("/sandbox/home/.config").join(&app),
             "a relative HOST_XDG_CONFIG_HOME is ignored"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_store_dir_resolves_by_the_mac_rules() {
+        // SPEC macos-parity decision 1's table: the native base
+        // (`dirs`' Application Support seat — no hand-rolled Library
+        // strings) seats the store, an explicit absolute
+        // XDG_CONFIG_HOME still wins over it (the power-user hatch
+        // both platforms share), a relative one never steers, and
+        // no home leaves the Linux core's relative twin — the same
+        // no-HOME answer both platforms share. Flatpak is Linux
+        // packaging; it has no row here.
+        let app = PathBuf::from(crate::core::APP_ID);
+        let support = PathBuf::from("/Users/u/Library/Application Support");
+        let os = |value: &str| Some(std::ffi::OsString::from(value));
+        assert_eq!(
+            store_dir_with(None, Some(support.clone())),
+            support.join(&app),
+            "the native Application Support base seats the store"
+        );
+        assert_eq!(
+            store_dir_with(os("/custom/config"), Some(support.clone())),
+            PathBuf::from("/custom/config").join(&app),
+            "an absolute XDG_CONFIG_HOME still wins on mac"
+        );
+        assert_eq!(
+            store_dir_with(os("relative/x"), Some(support.clone())),
+            support.join(&app),
+            "a relative XDG_CONFIG_HOME is ignored"
+        );
+        assert_eq!(
+            store_dir_with(None, None),
+            PathBuf::from(".config").join(&app),
+            "no home: the relative twin"
         );
     }
 

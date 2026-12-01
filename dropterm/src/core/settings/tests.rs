@@ -172,7 +172,11 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 #[test]
 fn the_exactly_once_count_is_42() {
     // One planned-write variant per exposed key, each in exactly one
-    // section: forty-two rows across the eleven pages.
+    // section: forty-two rows across the eleven pages; macOS's summon
+    // hotkey row (macos-hotkey mh-4) adds the one more.
+    #[cfg(target_os = "macos")]
+    assert_eq!(section_keys().len(), 43);
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(section_keys().len(), 42);
 }
 
@@ -242,6 +246,9 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::ColorSchemeDark(String::new()),
         PlannedWrite::ColorSchemeLight(String::new()),
         PlannedWrite::ThemePreference(ThemePreference::System),
+        // The summon hotkey's write (macos-hotkey mh-4, mac only).
+        #[cfg(target_os = "macos")]
+        PlannedWrite::Hotkey(String::new()),
     ];
     let keys = section_keys();
     assert_eq!(keys.len(), writers.len());
@@ -967,9 +974,20 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
 #[test]
 fn the_dropdown_card_hosts_the_dropdown_mechanics() {
     // The Dropdown page: the drop-down's own mechanics — the
-    // focus-loss hide and the slide. The drawer's click-close row
-    // retired with the drawer (settings-window SW6), and the Settings
+    // focus-loss hide and the slide; macOS adds the summon hotkey's
+    // row (macos-hotkey mh-4). The drawer's click-close row retired
+    // with the drawer (settings-window SW6), and the Settings
     // window's coexist sever with the window (settings-popup R5).
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        Section::Dropdown.keys(),
+        &[
+            ConfigKey::HideOnFocusLoss,
+            ConfigKey::SlideAnimationEnabled,
+            ConfigKey::Hotkey
+        ]
+    );
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(
         Section::Dropdown.keys(),
         &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled]
@@ -3849,4 +3867,24 @@ fn an_offers_write_lands_on_the_profile_file_and_replans_as_added() {
         plan_profile_offer(&offer, &loaded.profiles, None, &[]),
         ProfileSavePlan::Unchanged
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_hotkey_draft_refuses_through_the_parsers_own_verdict() {
+    // The field's refusal (macos-hotkey mh-4): submit_write runs the
+    // parser's gate — an invalid spec returns None (no write is
+    // planned, the blur revert snaps the display back) while a valid
+    // one lands verbatim as the trimmed string, and the stored default
+    // itself always commits.
+    assert_eq!(
+        submit_write(TextField::Hotkey, "Alt+Space"),
+        Some(PlannedWrite::Hotkey("Alt+Space".to_string()))
+    );
+    assert_eq!(
+        submit_write(TextField::Hotkey, "  Ctrl+Shift+T  "),
+        Some(PlannedWrite::Hotkey("Ctrl+Shift+T".to_string()))
+    );
+    assert_eq!(submit_write(TextField::Hotkey, "Hyper+Space"), None);
+    assert_eq!(submit_write(TextField::Hotkey, ""), None);
 }

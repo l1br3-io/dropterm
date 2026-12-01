@@ -36,6 +36,16 @@ pub use engine::{
 // engine's own decompression-bomb guard.
 pub use engine::decode_image;
 
+/// Silence the generator worker's landed-fetch wakeup — the gpui
+/// view-test suite's accommodation: the wakeup wakes the event
+/// channel's receiver waker from a worker thread, and the test
+/// scheduler aborts on any foreign-thread wake. The app never
+/// calls this. Forwards to the engine's switch (the engine module
+/// itself is private).
+pub fn suppress_generator_wakeups() {
+    engine::suppress_generator_wakeups();
+}
+
 #[cfg(test)]
 pub use host::PlainHost;
 pub use host::TextHost;
