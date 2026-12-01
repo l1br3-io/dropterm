@@ -515,6 +515,15 @@ fn read_comm(pid: i32) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// The Windows arm: neither `/proc/<pid>/comm` nor `proc_pidpath`
+/// exists there — always `None`, the band's own fallback (the
+/// engine never boots on Windows today; `windows-boot` revisits if
+/// a comm source lands).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_comm(_pid: i32) -> Option<String> {
+    None
+}
+
 /// The ssh stand-in's destination token (status-remote spec): the
 /// foreground group's NUL-split argv through [`ssh_destination`],
 /// read only when the group's own comm is `ssh` (any other comm
