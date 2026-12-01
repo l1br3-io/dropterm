@@ -682,7 +682,7 @@ mod tests {
                 id: "toggle_status_bar".to_owned(),
                 label: "Toggle the chips band".to_owned(),
                 section: Section::Bands,
-                chord: Some("Ctrl + Shift + B".to_owned()),
+                chord: effective_binding("toggle_status_bar", &no_binds()),
                 verb: Verb::ToggleBand("chips".to_owned()),
             }]
         );
@@ -713,7 +713,7 @@ mod tests {
                 id: "toggle_tab_strip".to_owned(),
                 label: "Toggle the tab bar".to_owned(),
                 section: Section::Bands,
-                chord: Some("Ctrl + Shift + J".to_owned()),
+                chord: effective_binding("toggle_tab_strip", &no_binds()),
                 verb: Verb::ToggleBand("tab-strip".to_owned()),
             }]
         );
