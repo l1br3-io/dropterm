@@ -378,7 +378,7 @@ fn foreground_check_tracks_a_live_pty_from_idle_to_child_and_back() {
     use alacritty_terminal::tty::Shell as PtyShell;
 
     let (tx, _rx) = mpsc::unbounded_channel();
-    let terminal = Terminal::new(
+    let mut terminal = Terminal::new(
         Box::new(PlainHost::default()),
         TabId(0),
         tx,
@@ -400,6 +400,16 @@ fn foreground_check_tracks_a_live_pty_from_idle_to_child_and_back() {
     // its own pgrp) takes the tty's foreground.
     terminal.input_no_scroll(&b"sleep 30\r"[..]);
     poll_until_foreground(&terminal, true, "foreground child takes the foreground");
+
+    // The interrupt's precondition, the one every stage shares
+    // ([`a_foreign_image_holds_the_foreground`]): a bare group
+    // switch can still be the shell's forked image, and a ^C there
+    // is lost at the exec.
+    poll_update_until(
+        &mut terminal,
+        a_foreign_image_holds_the_foreground,
+        "the command's own image takes the foreground",
+    );
 
     // SIGINT returns the foreground to the shell.
     terminal.input_no_scroll(&b"\x03"[..]);
@@ -1032,18 +1042,7 @@ fn autosuggest_records_a_run_command_and_suggests_its_prefix() {
         |t| bottom_line_text(t).contains("sleep 30"),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        &mut terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    run_and_interrupt_back_to_the_prompt(&mut terminal);
 
     // Typing a prefix suggests the recorded command's remainder —
     // the state-level pin (Task 3's overlay renders this).
@@ -1625,18 +1624,7 @@ fn autosuggest_accept_full_lands_the_suffix_in_the_grid() {
         |t| bottom_line_text(t).contains("sleep 30"),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        &mut terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    run_and_interrupt_back_to_the_prompt(&mut terminal);
     terminal.input_no_scroll(&b"slee"[..]);
     poll_update_until(
         &mut terminal,
@@ -1691,18 +1679,7 @@ fn autosuggest_accept_word_lands_one_word_and_resuggests() {
         |t| bottom_line_text(t).contains("sleep 30"),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        &mut terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    run_and_interrupt_back_to_the_prompt(&mut terminal);
     terminal.input_no_scroll(&b"sl"[..]);
     poll_update_until(
         &mut terminal,
@@ -5982,17 +5959,105 @@ fn record_command(terminal: &mut Terminal, command: &str) {
         |t| bottom_line_text(t).contains(command),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
+    run_and_interrupt_back_to_the_prompt(terminal);
+}
+
+/// Whether an image other than the shell's own holds the tty
+/// foreground: a process group other than the shell's leads it, and
+/// its kernel comm differs from the shell's. The group switch alone
+/// is not this. An interactive shell's parent hands the foreground
+/// over right after `fork`, while the forked child still runs the
+/// shell's image under the shell's SIGINT handler. A `^C` landing in
+/// that window is lost at the `exec`, and the command then runs to
+/// its own end past every poll bound (measured 2026-12-01 on macOS,
+/// `/bin/sh` forking `sleep`: 22% of the `^C`s written at the
+/// switch's instant were lost on an idle machine, against 0 of 200
+/// written after the exec; the suite's parallel load widens the
+/// window, and its stages lost 5 of 800 under four-way load). The
+/// comm flips with the `exec` itself, so this reading is exactly
+/// "the command's image, and nothing earlier, receives the
+/// interrupt".
+///
+/// Both names are read, never spelled. The kernel names a process
+/// by its resolved executable: `/bin/sh` is a launcher that execs
+/// `/bin/bash` on macOS (Linux's `comm` says `sh`), and a
+/// multiply-linked executable goes by whichever link was looked up
+/// last, system-wide (a running `grep` reads `egrep` once that name
+/// is exec'd). Comparing the leader against the shell's own reading
+/// is immune to both; matching a spelled program name is not.
+fn a_foreign_image_holds_the_foreground(terminal: &Terminal) -> bool {
+    let Some(leader) = terminal.foreground_process_name() else {
+        return false;
+    };
+    let shell_image = terminal
+        .shell_pid
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(super::read_comm);
+    shell_image.is_some_and(|shell_image| shell_image != leader)
+}
+
+/// One `^C` through the pty, then the shell's group back in the
+/// foreground. The caller holds the precondition (see
+/// [`a_foreign_image_holds_the_foreground`]): the command's own
+/// image is already the foreground's leader.
+fn sigint_back_to_the_prompt(terminal: &mut Terminal) {
     terminal.input_no_scroll(&b"\x03"[..]);
     poll_update_until(
         terminal,
         |t| !t.foreground_child_running(),
         "SIGINT returns the prompt",
+    );
+}
+
+/// Enter on the typed line, then [`sigint_back_to_the_prompt`]
+/// behind its precondition ([`a_foreign_image_holds_the_foreground`]).
+/// One call, so no caller can send the interrupt without the Enter
+/// that precedes it.
+fn run_and_interrupt_back_to_the_prompt(terminal: &mut Terminal) {
+    terminal.input_no_scroll(&b"\r"[..]);
+    poll_update_until(
+        terminal,
+        a_foreign_image_holds_the_foreground,
+        "the command's own image takes the foreground",
+    );
+    sigint_back_to_the_prompt(terminal);
+}
+
+#[test]
+fn a_process_group_switch_alone_is_not_a_foreign_image() {
+    // The interrupt precondition, pinned against the kernel: a job
+    // that still runs the shell's own image (here a subshell waiting
+    // on a builtin) holds the tty foreground, so the bare check
+    // reads it, and yet no foreign image leads: the leader's comm is
+    // the shell's own. That is the forked child's state in the
+    // window before its exec, the state a `^C` is lost in; the
+    // stage's wait must not settle on it.
+    let mut terminal = autosuggest_terminal();
+
+    terminal.input_no_scroll(b"( read x )\r".to_vec());
+    poll_update_until(
+        &mut terminal,
+        Terminal::foreground_child_running,
+        "the subshell takes the foreground",
+    );
+
+    let shell_pid = terminal.shell_pid.expect("the live pty records its shell");
+    let shell_image = super::read_comm(i32::try_from(shell_pid).expect("a pid fits c_int"));
+    assert_eq!(
+        terminal.foreground_process_name(),
+        shell_image,
+        "the pin's own stage: the foreground leader is the shell's image"
+    );
+    assert!(
+        !a_foreign_image_holds_the_foreground(&terminal),
+        "a group switch alone never reads as a foreign image"
+    );
+
+    terminal.input_no_scroll(&b"\n"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| !t.foreground_child_running(),
+        "the subshell exits and the shell takes the foreground back",
     );
 }
 
@@ -6339,13 +6404,16 @@ fn record_two_sleeps(terminal: &mut Terminal) {
 }
 
 /// Run `sleep N` from the typed line and let the child take the
-/// foreground, one update past the poll's first sight of it.
+/// foreground, one update past the poll's first sight of a foreign
+/// image ([`a_foreign_image_holds_the_foreground`]): the callers'
+/// `^C` below lands on the command, never on the shell's forked
+/// image before its exec.
 fn run_the_typed_line(terminal: &mut Terminal) {
     terminal.input_no_scroll(&b"\r"[..]);
     poll_update_until(
         terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
+        a_foreign_image_holds_the_foreground,
+        "the command's own image takes the foreground",
     );
     terminal.update();
 }
@@ -6704,12 +6772,7 @@ fn a_showing_menu_closes_when_a_program_takes_the_foreground() {
         !terminal.menu_is_open(),
         "a showing menu never outlives the live prompt"
     );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    sigint_back_to_the_prompt(&mut terminal);
 }
 
 #[test]
@@ -6757,12 +6820,7 @@ fn in_native_a_tab_opened_menu_keeps_its_frozen_rows_and_the_gates_never_close_i
         terminal.menu_is_open(),
         "the gates' close is the overlay lane's: native is untouched"
     );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    sigint_back_to_the_prompt(&mut terminal);
 }
 
 #[test]
