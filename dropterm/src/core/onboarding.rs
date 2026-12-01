@@ -569,10 +569,14 @@ impl Session {
 /// R7, assumption 1, 2026-12-01): the home folder shortened to `~`, the
 /// way a prompt prints it. Component-exact — a sibling folder such as
 /// `/home/alice2` is not under `/home/alice` — and a path outside
-/// `home`, or no `home` at all, prints whole. Pure: the shell reads the
-/// folder and the home, this only shortens.
+/// `home`, no `home` at all, or a `home` that is not an absolute path,
+/// prints whole. Pure: the shell reads the folder and the home, this
+/// only shortens.
 pub fn shorten_home(path: &Path, home: Option<&Path>) -> String {
-    let Some(home) = home else {
+    // An empty or relative `HOME` makes the config folder relative
+    // too, and `~` would then name a folder that does not exist: the
+    // page prints the real folder (R7), whole.
+    let Some(home) = home.filter(|home| home.is_absolute()) else {
         return path.display().to_string();
     };
     match path.strip_prefix(home) {
@@ -910,6 +914,38 @@ mod tests {
             shorten_home(Path::new("/home/alice/plugins"), None),
             "/home/alice/plugins",
             "no home: whole"
+        );
+    }
+
+    #[test]
+    fn shorten_home_prints_the_whole_path_when_the_home_is_empty_or_relative() {
+        // onboarding-plugins R7, assumption 1: a home that is not an
+        // absolute path is no home to shorten against. An empty `HOME`
+        // makes the real config folder a relative one, and `~` would
+        // name a folder that does not exist. A home with a trailing
+        // separator is still the home (the last clause).
+        assert_eq!(
+            shorten_home(Path::new("/home/alice/plugins"), Some(Path::new(""))),
+            "/home/alice/plugins",
+            "an empty home"
+        );
+        assert_eq!(
+            shorten_home(Path::new("relative/plugins"), Some(Path::new(""))),
+            "relative/plugins",
+            "a relative path under an empty home"
+        );
+        assert_eq!(
+            shorten_home(Path::new("home/plugins"), Some(Path::new("home"))),
+            "home/plugins",
+            "a relative home"
+        );
+        assert_eq!(
+            shorten_home(
+                Path::new("/home/alice/.local/share/dropterm/plugins"),
+                Some(Path::new("/home/alice/"))
+            ),
+            "~/.local/share/dropterm/plugins",
+            "a home with a trailing separator"
         );
     }
 
