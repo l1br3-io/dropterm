@@ -11,6 +11,9 @@
 //!   window mode.
 //! - else `DISPLAY` set: [`Verdict::X11Window`], with no probe of any
 //!   kind. GPUI connects to the X server itself.
+//! - on Windows: no session is read and no probe runs; the dispatch
+//!   prints [`windows_refusal`]'s one line and exits 1, until
+//!   `windows-boot` (windows-build, W8).
 //!
 //! Two sessions refuse, each with a message that names its cause, the
 //! known-issues link, and exit 1: one that names no display server at
@@ -21,8 +24,11 @@
 //! refusal.
 
 // The session dispatch reads core's tables; the `Verdict` type is
-// shared by the arms. The import skips mac, whose arm reads neither.
-#[cfg(not(target_os = "macos"))]
+// shared by the arms. Linux's dispatch block reads the module; the
+// tests carry their own import. The probe is Wayland's (windows-build,
+// W8): the crate is Linux's, and Windows has no dispatch until
+// `windows-boot`.
+#[cfg(target_os = "linux")]
 use dropterm::core::transport;
 use dropterm::core::transport::Verdict;
 
@@ -37,10 +43,14 @@ use wayland_client::{Connection, Dispatch, QueueHandle};
 /// the globals itself in the registry's object data; this state sees
 /// only the dynamic add/remove events after that, which a one-shot
 /// startup probe ignores — the libcosmic twin's shape exactly.
+// The probe is Wayland's (windows-build, W8): the crate is Linux's,
+// and Windows has no dispatch until `windows-boot`.
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct RegistryProbe;
 
+// The probe is Wayland's (windows-build, W8): the crate is Linux's,
+// and Windows has no dispatch until `windows-boot`.
 #[cfg(target_os = "linux")]
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for RegistryProbe {
     fn event(
@@ -59,6 +69,8 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for RegistryProbe {
 /// to core's verdict. A failure to connect or roundtrip is an error:
 /// the dispatch reports it as the unreachable-display refusal, so the
 /// reason travels back with the verdict.
+// The probe is Wayland's (windows-build, W8): the crate is Linux's,
+// and Windows has no dispatch until `windows-boot`.
 #[cfg(target_os = "linux")]
 pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     let conn = Connection::connect_to_env().map_err(|err| err.to_string())?;
@@ -92,25 +104,29 @@ pub(crate) fn startup_verdict() -> Result<Verdict, String> {
     Ok(Verdict::LayerShell)
 }
 
-/// The remaining stub arm (macos-build mb-2): every platform without
-/// a surface backend refuses — never a probe, never a false
-/// `Supported`. The message rides core's typed refusals through the
-/// dispatch's `Err(String)` contract: the stub's own wording travels
-/// back as the probe's reason.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn startup_verdict() -> Result<Verdict, String> {
-    Err(unsupported_platform_startup_error())
+/// The Windows dispatch's one line (windows-build, W8; the Objective):
+/// the reason, the module that removes it, and the known-issues page,
+/// in the startup refusals' shape. Compiled on every system so its pin
+/// runs beside the other arms'; `windows-boot` replaces the refusal
+/// with a dispatch. It takes the place of the macos-build mb-2 stub:
+/// every platform without a surface backend refuses here — never a
+/// probe, never a false `Supported`.
+// Off Windows the program never prints it outside the tests: the
+// Windows dispatch and the pin alone read it (windows-build, W8).
+#[cfg_attr(
+    all(not(target_os = "windows"), not(test)),
+    expect(dead_code, reason = "only the Windows dispatch prints it")
+)]
+pub(crate) fn windows_refusal() -> String {
+    format!(
+        "dropterm: this is Windows, where DropTerm has no window yet (the windows-boot \
+         module lifts this), so DropTerm cannot start here; see {KNOWN_ISSUES_URL}"
+    )
 }
 
-/// The no-backend refusal — the marker a future backend module
-/// replaces. Mirrors core's unsupported-startup error's shape: the
-/// platform named, the reason, the docs link.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn unsupported_platform_startup_error() -> String {
-    "dropterm: this platform is not yet supported — no surface backend \
-     exists here; see https://l1br3-io.github.io/dropterm/known-issues/"
-        .to_string()
-}
+/// The docs page the refusal links, spelled as `core::transport`'s
+/// refusals spell it.
+const KNOWN_ISSUES_URL: &str = "https://l1br3-io.github.io/dropterm/known-issues/";
 
 /// The startup dispatch: read the session, decide, and return the
 /// surface strategy it boots under. This is the launch path's one
@@ -125,7 +141,8 @@ pub(crate) fn surface_mode_or_exit() -> Verdict {
     // The arm's `Ok` is total; the expect names the contract.
     #[cfg(target_os = "macos")]
     return startup_verdict().expect("the mac dispatch never refuses (macos-surface ms-3)");
-    #[cfg(not(target_os = "macos"))]
+    // The session questions are a Linux desktop's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     {
         let session = transport::detect_session(
             std::env::var_os("WAYLAND_DISPLAY").as_deref(),
@@ -139,15 +156,23 @@ pub(crate) fn surface_mode_or_exit() -> Verdict {
             }
         }
     }
+    // Windows has no dispatch until `windows-boot` (windows-build, W8):
+    // the refusal prints, and the launch exits 1.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        eprintln!("{}", windows_refusal());
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     // Core's wording is platform-independent; the module-level
     // `transport` import is Linux-only (the mac probe arm never
-    // formats it), so the tests carry their own path. The glob is
-    // the mac pin's alone: Linux reads nothing of this module here.
-    #[cfg(target_os = "macos")]
+    // formats it), so the tests carry their own path. The glob serves
+    // the pins that read this module's arms: the mac pin and the
+    // Windows refusal pin; Linux reads nothing of this module here.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     use super::*;
     use dropterm::core::transport;
 
@@ -189,5 +214,21 @@ mod tests {
             panic!("the mac arm must boot, never refuse");
         };
         assert_eq!(mode, Verdict::LayerShell);
+    }
+
+    #[test]
+    fn the_windows_refusal_names_its_reason_its_module_and_the_known_issues_page() {
+        // The same template, for the arm Windows takes until
+        // `windows-boot`: it opens with the program's name, closes at
+        // the known-issues page, and names the reason and the module
+        // that removes it.
+        let message = super::windows_refusal();
+        assert!(message.starts_with("dropterm: "), "{message}");
+        assert!(
+            message.ends_with("https://l1br3-io.github.io/dropterm/known-issues/"),
+            "{message}"
+        );
+        assert!(message.contains("Windows"), "{message}");
+        assert!(message.contains("windows-boot"), "{message}");
     }
 }

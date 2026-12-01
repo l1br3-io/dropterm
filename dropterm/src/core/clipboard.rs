@@ -19,10 +19,17 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::io::Read;
 use std::sync::PoisonError;
+// The Linux watch and the tests' fakes read it.
+#[cfg(any(target_os = "linux", test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
+// The crate speaks Wayland's data-control protocol and sits behind the
+// Linux dependency table (windows-build; the owner's ruling at Task 2's
+// stop, B): every item below that names it is Linux's, and an arm
+// beside each answers the protocol's absence off Linux.
+#[cfg(target_os = "linux")]
 use wl_clipboard_rs::{copy, paste, watch};
 
 /// The most text one clipboard verb moves, in bytes (clipboard-verb
@@ -103,6 +110,7 @@ pub(crate) trait ClipboardTransport {
 /// behind it.
 pub(crate) struct DataControl;
 
+#[cfg(target_os = "linux")]
 impl ClipboardTransport for DataControl {
     fn write(&self, text: &str, primary: bool) -> Result<(), ClipboardRefusal> {
         // The pane's seam makes this same call: text verbatim, so a
@@ -138,10 +146,32 @@ impl ClipboardTransport for DataControl {
     }
 }
 
+// The one line every off-Linux arm of this file answers (windows-build;
+// the owner's ruling at Task 2's stop, B): the commands and the watch
+// exist on every system, and say here that no road stands.
+#[cfg(not(target_os = "linux"))]
+const NO_DATA_CONTROL: &str = "no Wayland data-control protocol on this system";
+
+// No data-control protocol exists off Wayland: the commands answer
+// `Unavailable`, the refusal a compositor without the protocol already
+// gets. `windows-desktop` fills the road or leaves the gap.
+#[cfg(not(target_os = "linux"))]
+impl ClipboardTransport for DataControl {
+    fn write(&self, _text: &str, _primary: bool) -> Result<(), ClipboardRefusal> {
+        Err(ClipboardRefusal::Unavailable(NO_DATA_CONTROL.to_owned()))
+    }
+
+    fn read(&self, _primary: bool) -> Result<Option<String>, ClipboardRefusal> {
+        Err(ClipboardRefusal::Unavailable(NO_DATA_CONTROL.to_owned()))
+    }
+}
+
 /// Sort one `paste::get_contents` failure into the verb's answer: the
 /// crate's three "nothing to read" errors are the quiet `None`, with
 /// no line, and every other error is the transport's words. Its own
-/// function so a pin can hand it the crate's values.
+/// function so a pin can hand it the crate's values. Linux's alone:
+/// its parameter is the crate's own error type.
+#[cfg(target_os = "linux")]
 pub(crate) fn classify_paste_error(err: paste::Error) -> Result<Option<String>, ClipboardRefusal> {
     match err {
         paste::Error::ClipboardEmpty | paste::Error::NoMimeType | paste::Error::NoSeats => Ok(None),
@@ -216,6 +246,7 @@ pub(crate) enum WatchOut {
 /// The real session: the crate's `Watcher` over the regular clipboard,
 /// connected inside [`WatchSession::open`] on the watcher thread. The
 /// primary selection is never watched, and wlr-data-control v1 serves.
+#[cfg(target_os = "linux")]
 struct DataControlWatch {
     /// The watcher, from a successful open until the watch ends: a
     /// dead watch holds no connection.
@@ -228,6 +259,7 @@ struct DataControlWatch {
     stopped: AtomicBool,
 }
 
+#[cfg(target_os = "linux")]
 impl DataControlWatch {
     fn new() -> Self {
         Self {
@@ -238,6 +270,7 @@ impl DataControlWatch {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl WatchSession for DataControlWatch {
     fn open(&self) -> Result<(), String> {
         let mut watcher =
@@ -281,6 +314,7 @@ impl WatchSession for DataControlWatch {
 /// The crate's next event as the step it means. The event's offer
 /// borrows the watcher, so the borrow ends with this call and `next`
 /// can drop the watcher after a step that ends the watch.
+#[cfg(target_os = "linux")]
 fn read_step(watcher: &mut watch::Watcher, stopped: &AtomicBool) -> WatchStep {
     if stopped.load(Ordering::SeqCst) {
         return WatchStep::Stopped;
@@ -319,8 +353,33 @@ fn read_step(watcher: &mut watch::Watcher, stopped: &AtomicBool) -> WatchStep {
 /// crate's watcher over the live compositor, connected on the watcher
 /// thread at each start. The one constructor that reaches the live
 /// session, which is why every pin passes a fake instead.
+#[cfg(target_os = "linux")]
 pub fn data_control_sessions() -> SessionFactory {
     Box::new(|| Box::new(DataControlWatch::new()))
+}
+
+// The session off Linux (windows-build; the owner's ruling at Task 2's
+// stop, B): no data-control protocol exists there, so the watch says so
+// once at its open and ends, on the line the loop already prints.
+#[cfg(not(target_os = "linux"))]
+struct NoDataControl;
+
+#[cfg(not(target_os = "linux"))]
+impl WatchSession for NoDataControl {
+    fn open(&self) -> Result<(), String> {
+        Err(NO_DATA_CONTROL.to_owned())
+    }
+
+    fn next(&self) -> WatchStep {
+        WatchStep::Stopped
+    }
+
+    fn stop(&self) {}
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn data_control_sessions() -> SessionFactory {
+    Box::new(|| Box::new(NoDataControl))
 }
 
 /// The watch's owner (clipboard-signal spec): one watcher thread while
@@ -544,6 +603,8 @@ pub(crate) mod tests {
         );
     }
 
+    // The crate's own error values: Linux's with `classify_paste_error`.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_clipboard_read_maps_the_crate_s_three_empty_answers_to_the_quiet_nil() {
         for empty in [
@@ -556,6 +617,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_clipboard_read_maps_every_other_crate_error_to_the_transport_s_words() {
         assert_eq!(
@@ -826,6 +888,8 @@ pub(crate) mod tests {
         }
     }
 
+    // It pins the crate, which is Linux's.
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_text_types_count_as_clipboard_text() {
         // The crate's text choice with no compositor: the claim the

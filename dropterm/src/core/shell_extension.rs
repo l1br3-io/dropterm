@@ -333,14 +333,24 @@ fn block_on<T>(call: impl Future<Output = T>) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The pair pins' (windows-build, W8).
+    #[cfg(unix)]
     use std::sync::{Arc, Mutex};
 
+    // The unix socket pair's, with the pins that open one (windows-build, W8);
+    // `windows-transport` gives the wire its Windows socket.
+    #[cfg(unix)]
     use futures::join;
+    #[cfg(unix)]
     use zbus::connection;
 
     /// Bounded so a broken wire path fails the test instead of hanging it.
+    // The pair pins' bound (windows-build, W8).
+    #[cfg(unix)]
     const WIRE_TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+    // The pair pins' runtime (windows-build, W8).
+    #[cfg(unix)]
     fn current_thread_runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -671,6 +681,8 @@ mod tests {
     /// The Shell's two members as a mock serves them: what it says
     /// about the extension, what it answers to a switch-on, and every
     /// uuid it was asked for.
+    // A unix socket pair serves it (windows-build, W8).
+    #[cfg(unix)]
     struct ShellMock {
         scanned: bool,
         state: u8,
@@ -680,6 +692,8 @@ mod tests {
     }
 
     #[zbus::interface(name = "org.gnome.Shell.Extensions")]
+    // The mock's (windows-build, W8).
+    #[cfg(unix)]
     impl ShellMock {
         fn get_extension_info(&self, uuid: String) -> HashMap<String, OwnedValue> {
             self.asked.lock().expect("asked lock").push(uuid);
@@ -706,6 +720,8 @@ mod tests {
     /// A peer-to-peer pair with the mock served at the Shell's object
     /// path, the shape `dbus_state`'s wire tests use: both ends of the
     /// handshake are driven together, or the SASL exchange deadlocks.
+    // A unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     async fn shell_pair(mock: ShellMock) -> (zbus::Connection, zbus::Connection) {
         let guid: zbus::Guid = "664a0d6b8db84a7e9e41e46a2d2817ba"
             .parse()
@@ -731,10 +747,14 @@ mod tests {
         )
     }
 
+    // The pair pins' (windows-build, W8).
+    #[cfg(unix)]
     fn asked_log() -> Arc<Mutex<Vec<String>>> {
         Arc::new(Mutex::new(Vec::new()))
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn an_unscanned_uuid_comes_back_unscanned() {
         current_thread_runtime().block_on(async {
@@ -757,6 +777,8 @@ mod tests {
         });
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn a_scanned_uuid_comes_back_in_its_state_with_its_version() {
         current_thread_runtime().block_on(async {
@@ -777,6 +799,8 @@ mod tests {
         });
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn the_switch_on_call_returns_the_shell_answer_and_names_the_uuid() {
         for switches_on in [true, false] {

@@ -425,7 +425,11 @@ mod tests {
     // The wire tests' stream combinators and `join!` — the toolkit-free
     // twin of the frontend's `cosmic::iced::futures` re-export
     // (dev-dependency, tests only).
+    // The unix socket pair's, with the pins that open one (windows-build, W8);
+    // `windows-transport` gives the wire its Windows socket.
+    #[cfg(unix)]
     use futures::{StreamExt, join};
+    #[cfg(unix)]
     use zbus::connection;
 
     #[test]
@@ -742,6 +746,8 @@ mod tests {
     /// tests need no session bus and no display. Mirrors the p2p
     /// setup of zbus's own e2e suite: both ends of the handshake must
     /// be driven concurrently or the SASL exchange deadlocks.
+    // A unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     async fn serve_pair(
         state: Arc<Mutex<State>>,
         activation: Activation,
@@ -775,6 +781,8 @@ mod tests {
 
     /// [`serve_pair`] with a discard-only [`Activation`] — the V1 wire
     /// tests below have no forwarded actions to observe.
+    // `serve_pair`'s (windows-build, W8).
+    #[cfg(unix)]
     async fn p2p_pair(state: Arc<Mutex<State>>) -> (zbus::Connection, zbus::Connection) {
         let (tx, _rx) = tokio::sync::mpsc::channel(FORWARD_CAPACITY);
         serve_pair(state, Activation::new(tx)).await
@@ -784,6 +792,8 @@ mod tests {
     /// that arrives here through zbus itself, not through our own tokio
     /// declaration (sync, time) — build the runtime explicitly instead
     /// of `#[tokio::test]`, which would need the macros feature.
+    // The pair pins' runtime (windows-build, W8).
+    #[cfg(unix)]
     fn current_thread_runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -794,8 +804,12 @@ mod tests {
     /// Bounded so a broken wire path fails the test instead of hanging
     /// it: a property getter that panics, for example, never answers
     /// the client's method call.
+    // The pair pins' bound (windows-build, W8).
+    #[cfg(unix)]
     const WIRE_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn proxy_reads_served_state_over_p2p() {
         current_thread_runtime().block_on(async {
@@ -825,6 +839,8 @@ mod tests {
         });
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn changed_helpers_emit_properties_changed_with_new_values() {
         current_thread_runtime().block_on(async {
@@ -1001,6 +1017,8 @@ mod tests {
     /// The empty platform-data dictionary every activation call in
     /// these tests carries (the payload-bearing half is exercised by
     /// the pin test's signature assertions, not the forwarding ones).
+    // The pair pins' (windows-build, W8).
+    #[cfg(unix)]
     fn no_platform_data() -> HashMap<&'static str, zbus::zvariant::Value<'static>> {
         HashMap::new()
     }
@@ -1009,6 +1027,8 @@ mod tests {
     /// both connections (the server one must outlive the calls — a
     /// dropped server closes the socket) and the receiver — the shape
     /// the activation wire tests share.
+    // `serve_pair`'s (windows-build, W8).
+    #[cfg(unix)]
     async fn activation_pair() -> (
         zbus::Connection,
         zbus::Connection,
@@ -1024,6 +1044,8 @@ mod tests {
         (server, client, rx)
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn activation_forwards_every_member_as_its_message() {
         current_thread_runtime().block_on(async {
@@ -1069,6 +1091,8 @@ mod tests {
         });
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn a_dead_receiver_never_wedges_the_served_object() {
         // Fire-and-forget's error contract: the receiver can die (the
@@ -1106,6 +1130,8 @@ mod tests {
         });
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn a_full_queue_drops_the_verb_and_still_replies_ok() {
         // The bounded channel's other half: FORWARD_CAPACITY verbs
@@ -1153,6 +1179,8 @@ mod tests {
         });
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn activation_payloads_carry_the_verbs_a_second_launch_sends() {
         // The exact words the CLI forwards (forward_words' encoding)
@@ -1196,6 +1224,8 @@ mod tests {
     /// ordered `(type, direction)` list of its `<arg>`s, enumerated
     /// from the introspection XML rather than string-matched — the
     /// pin holds the served surface, not the XML's spelling of it.
+    // The introspection pins' (windows-build, W8).
+    #[cfg(unix)]
     fn methods(block: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
         block
             .split("<method")
@@ -1215,6 +1245,8 @@ mod tests {
 
     /// The `<property>` entries of one interface block:
     /// `(name, type, access)`, enumerated like [`methods`].
+    // The introspection pins' (windows-build, W8).
+    #[cfg(unix)]
     fn properties(block: &str) -> Vec<(&str, &str, &str)> {
         block
             .split("<property")
@@ -1230,6 +1262,8 @@ mod tests {
     }
 
     /// One `key="value"` attribute of an XML fragment (the first).
+    // The introspection pins' (windows-build, W8).
+    #[cfg(unix)]
     fn attr_of<'a>(fragment: &'a str, key: &str) -> &'a str {
         fragment
             .split(&format!("{key}=\""))
@@ -1239,6 +1273,8 @@ mod tests {
 
     /// The `<interface name="...">...</interface>` blocks of the
     /// introspection XML.
+    // The introspection pins' (windows-build, W8).
+    #[cfg(unix)]
     fn interfaces(xml: &str) -> Vec<(&str, &str)> {
         xml.split("<interface")
             .skip(1)
@@ -1249,6 +1285,8 @@ mod tests {
             .collect()
     }
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn served_contract_surface_is_pinned() {
         // The contract is *the* API: this pins what the control bus
@@ -1379,6 +1417,8 @@ mod tests {
 
     // --- the docs pin (contract-docs) ---
 
+    // Opens a unix socket pair (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn every_dbus_member_is_documented() {
         // The docs-as-code drift gate for the contract page, the
