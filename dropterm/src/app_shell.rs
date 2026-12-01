@@ -11741,8 +11741,13 @@ mod tests {
         // own Hide through the pane-signal channel: the same funnel
         // the Hide action rides, decided at the tick's window point.
         let (shell, _signals_tx, _tab, cx) = shell_with_standing_panel(cx);
-        // Flag on (the default): the launch hands nothing — the
-        // viewer's grab runs the natural focus-loss hide.
+        // Flag on: the launch hands nothing — the viewer's grab runs
+        // the natural focus-loss hide.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| {
+                shell.inputs.hide_on_focus_loss = true;
+            });
+        });
         cx.update(|_, cx| {
             shell.update(cx, super::Shell::system_open_landed);
         });
@@ -12188,11 +12193,13 @@ mod tests {
         // release delivers the SNI Activate's Toggle (the pump after
         // that). The end state must be hidden — once — never the
         // hide-then-reshow flicker the two independent signals
-        // produced without coalescing.
+        // produced without coalescing. The report's config carried
+        // `hide_on_focus_loss` on, so the fixture states it.
         let (shell, _verbs, tray, cx) = shell_with_verb_wire(
             cx,
             DropTermConfig {
                 slide_animation_enabled: true,
+                hide_on_focus_loss: true,
                 ..DropTermConfig::default()
             },
         );
@@ -12211,15 +12218,15 @@ mod tests {
             });
         });
         // The click's first half: the press's activation loss runs
-        // the focus-loss hide (the default config arms it) — the
-        // surface enters its slide-out, `Hiding`.
+        // the focus-loss hide (`hide_on_focus_loss` on, as the fixture
+        // states it) — the surface enters its slide-out, `Hiding`.
         let hidden_by_focus_loss = cx.update(|_window, cx| shell.update(cx, Shell::pump));
         assert!(
             matches!(
                 cx.update(|_window, cx| shell.read(cx).machine.state),
                 SurfaceState::Hiding(_) | SurfaceState::Hidden
             ),
-            "the focus-loss half of the click hides (hide_on_focus_loss is on by default)"
+            "the focus-loss half of the click hides (`hide_on_focus_loss` on, as the fixture states it)"
         );
         assert!(
             !hidden_by_focus_loss.quit,
@@ -16248,6 +16255,10 @@ deploy:line('deploy started')";
         cx.update(|_, cx| {
             shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
         });
+        // The switch starts on, so its press is the flip off.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.config.hide_on_focus_loss = true);
+        });
         cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
                 shell.settings_search("focus".to_string(), cx);
@@ -16265,7 +16276,7 @@ deploy:line('deploy started')";
         .expect("the toggle's press persisted the section");
         assert!(
             !written.hide_on_focus_loss,
-            "the filtered toggle wrote the flip (the default is on)"
+            "the filtered toggle wrote the flip (the switch started on)"
         );
     }
 
