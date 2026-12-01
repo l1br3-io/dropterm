@@ -193,6 +193,10 @@ impl WizardView {
     // Windows has no capture to disarm and no seat error to clear
     // (windows-build, W8): nothing arms there.
     #[cfg(not(target_os = "linux"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "Windows no-op twin of the Linux method that clears summon capture state"
+    )]
     fn disarm(&mut self) {}
 
     /// "I've set the key" (R7): the user's word that the key is bound.
@@ -1031,6 +1035,13 @@ impl WizardView {
     /// listener behavior), a chord that will not resolve errors, and
     /// anything else takes the verdict path. With no capture armed an
     /// Escape closes the window (R5), and any other key does nothing.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            clippy::unused_self,
+            reason = "cx.listener requires &mut self; off Linux only the unarmed escape path stands"
+        )
+    )]
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         if !self.capture_armed {

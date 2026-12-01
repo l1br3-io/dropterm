@@ -82,11 +82,11 @@ pub(crate) fn startup_verdict() -> Result<Verdict, String> {
 /// the reason, the module that removes it, and the known-issues page,
 /// in the startup refusals' shape. Compiled on every system so its pin
 /// runs on Linux; `windows-boot` replaces the refusal with a dispatch.
-// Off Windows the program never prints it: the Windows arm and the pin
-// alone read it (windows-build, W8).
+// On Linux the program never prints it: the non-Linux dispatch and the
+// pin alone read it (windows-build, W8).
 #[cfg_attr(
-    not(any(test, target_os = "windows")),
-    expect(dead_code, reason = "only the Windows dispatch prints it")
+    all(target_os = "linux", not(test)),
+    expect(dead_code, reason = "only the non-Linux dispatch prints it")
 )]
 pub(crate) fn windows_refusal() -> String {
     format!(

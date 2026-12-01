@@ -1542,6 +1542,9 @@ fn run_under_deadline(mut command: std::process::Command, deadline: Duration) ->
             {
                 let _ = std::process::Command::new("taskkill")
                     .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
                     .status();
             }
             let _ = waiter.join();
@@ -1738,7 +1741,7 @@ impl Terminal {
         #[cfg(not(windows))]
         let shell_pid = Some(pty.child().id());
         #[cfg(windows)]
-        let shell_pid = pty.child_watcher().pid().map(|pid| pid.get());
+        let shell_pid = pty.child_watcher().pid().map(std::num::NonZero::get);
 
         // The dup'd master handle foreground-process detection reads
         // (close-confirm criterion 2): cloned before `pty` moves into

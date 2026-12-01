@@ -729,15 +729,15 @@ pub fn program_is_runnable(program: &str) -> bool {
     #[cfg(windows)]
     let pathext = std::env::var("PATHEXT").ok();
     #[cfg(windows)]
-    let extensions: Vec<&str> = pathext
-        .as_deref()
-        .map(|listed| {
+    let extensions: Vec<&str> = pathext.as_deref().map_or_else(
+        || vec![".exe"],
+        |listed| {
             listed
                 .split(';')
                 .filter(|listed| !listed.is_empty())
                 .collect()
-        })
-        .unwrap_or_else(|| vec![".exe"]);
+        },
+    );
     program_is_runnable_with(program, std::env::var_os("PATH").as_deref(), &extensions)
 }
 
