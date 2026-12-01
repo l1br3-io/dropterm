@@ -1530,7 +1530,10 @@ fn buffer_text_draft_wins_until_it_is_cleared() {
 
 #[test]
 fn buffer_slider_value_falls_back_to_the_config_value() {
-    let config = DropTermConfig::default();
+    let config = DropTermConfig {
+        height_percent: 40,
+        ..DropTermConfig::default()
+    };
     let mut buffer = SettingsBuffer::default();
     assert_eq!(buffer.slider_value(ConfigKey::HeightPercent, &config), 40.0);
     buffer.set_slider(ConfigKey::HeightPercent, 77.0);
