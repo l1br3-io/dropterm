@@ -372,6 +372,12 @@ summon path lands.
 - [ ] Live geometry edits: a width/alignment edit in the settings drawer recreates the drawer at the new placement (~140 ms, accepted); a height edit at the bottom edge resizes in place
 - [ ] Session restore: quit (the close-confirm chord) and relaunch — tabs, order, and the settled height come back
 
+### Windows
+
+Windows is not supported yet; these rows are walked by the owner in the Windows VM, on the build the hand-off names. The agent never runs them and never marks one green.
+
+- [ ] WB-w1 - The refusal (the Windows VM, `dropterm.exe` from the CI job's artifact, or a cross build as evidence only): in PowerShell, `.\dropterm.exe --version` prints the version; `.\dropterm.exe --is-visible` prints `false` and `echo $LASTEXITCODE` reads 1; `.\dropterm.exe toggle` prints one line that says Windows is not supported yet and names the [known issues](known-issues.md) page, and `$LASTEXITCODE` reads 1; no window opens; Task Manager's Details tab shows no `dropterm.exe` left behind. Evidence: the three outputs with their exit codes, and a screenshot of Task Manager
+
 ## The full checklist
 
 After building, check:

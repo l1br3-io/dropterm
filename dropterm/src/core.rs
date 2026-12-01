@@ -37,10 +37,11 @@ pub mod context_menu;
 pub mod dbus_state;
 pub mod font_list;
 pub mod geometry;
-// COSMIC's custom-shortcuts file and its cosmic-comp keysym names
-// are a Linux-session shape a mac never has, and the crate's keysym
-// path links libxkbcommon — a system library no mac has
-// (macos-hotkey's baseline fix).
+// The COSMIC custom-shortcuts file and its cosmic-comp keysym names
+// are a Linux-session shape neither a mac nor Windows ever has, and
+// the crate's keysym path links libxkbcommon — a system library no
+// mac has (macos-hotkey's baseline fix). The module is Linux's until
+// `windows-hotkey` (P47) gives the summon its road.
 #[cfg(target_os = "linux")]
 pub mod global_shortcut;
 pub mod hotkey;

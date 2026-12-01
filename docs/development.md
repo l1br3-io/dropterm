@@ -115,6 +115,7 @@ Which recipe targets what, in one table:
 | `just build-all` + `sudo just install` | Installed — the release build into `/usr`; a release tarball's `usr/` tree lands in the same places, and `sudo just uninstall` removes it |
 | `just check` | The gate — fmt + clippy + test across the workspace, each package also once under `dev-identity`, then the docs link check and the extension gate below |
 | `just ext-check` | The GNOME Shell extension's gate: Biome's lint and format check and the extension's `node --test` tests over `gnome-extension/`. It runs inside `just check`, and it alone needs Node 22 or later on `PATH` |
+| `just check-windows` | Windows cross-check from Linux: compiles the whole workspace and every test target for `x86_64-pc-windows-gnu`. Not part of `just check`, so the Linux gate never needs the cross tools |
 | `just vendor` / `build-vendored` | Release machinery — the offline dependency snapshot and the offline build proof |
 
 ## Running locally without a shortcut
@@ -275,6 +276,79 @@ What the VM cannot prove: real-hardware timing (GPU throughput,
 scanout), and the two GUI steps a script should not fake — the
 Settings → Panel listing and the custom-keybind press belong to a
 human at the SPICE console.
+
+## Checking Windows code from Linux
+
+Windows is not supported yet, but the crate and every test target compile
+for Windows from Linux so platform gates stay checked on every change.
+The cross-check compiles only; it does not run the binary or its tests.
+
+Install the cross tools once per machine:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+sudo apt install gcc-mingw-w64-x86-64
+```
+
+Then run the recipe (not part of `just check`, so Linux builds never need
+the cross tools):
+
+```sh
+just check-windows
+```
+
+It runs:
+
+```sh
+cargo check --workspace --all-targets --locked --target x86_64-pc-windows-gnu
+```
+
+If either tool is missing, `just check-windows` prints both install
+commands and exits 1 without installing anything. Once warm, a check
+takes about a second. Artifacts under `target/x86_64-pc-windows-gnu`
+take about 780 MB for the library and program alone (about 2.1 GB after
+`--all-targets` checks, and about 5.7 GB after a full debug cross build).
+
+Verify that no Linux-only Wayland or clipboard crate enters the Windows
+dependency graph (must print `0`):
+
+```sh
+cargo tree --target x86_64-pc-windows-gnu -e normal,build \
+  | grep -c -E 'wayland|xkbcommon|wl-clipboard'
+```
+
+A debug cross build also links on this setup into
+`target/x86_64-pc-windows-gnu/debug/dropterm.exe`:
+
+```sh
+cargo build --locked --target x86_64-pc-windows-gnu
+```
+
+That MinGW cross build is evidence only for quick checks and never the
+shipped Windows binary.
+
+## Building on Windows
+
+Windows builds are compile-only at this stage; DropTerm is not yet a
+supported Windows app. Do not use `just` on Windows: the justfile is a
+bash script and its `deps` recipe has no Windows arm. Use the same three
+cargo commands that CI's `windows` job runs:
+
+```powershell
+cargo build --locked
+cargo clippy --all-targets --workspace --locked -- -D warnings
+cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings
+```
+
+`cargo test --locked` joins the workflow with `windows-tests` once the
+Unix-only shell tests are gated for Windows.
+
+At this stage, `dropterm.exe` prints its version for `--version`, prints
+`false` and exits 1 for `--is-visible`, and prints a one-line refusal
+and exits 1 for every other launch; no window opens and nothing stays
+running. On GitHub, CI's `windows` job builds the `x86_64-pc-windows-msvc`
+binary on `windows-latest`, runs both clippy gates, and uploads
+`target/debug/dropterm.exe` as an artifact.
 
 ## Releasing
 

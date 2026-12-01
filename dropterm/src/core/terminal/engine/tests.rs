@@ -2043,6 +2043,8 @@ fn the_listing_cache_reads_once_per_parent_not_per_keystroke() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// An unreadable directory is a file mode: Unix's (windows-build, W8).
+#[cfg(unix)]
 #[test]
 fn an_unreadable_directory_yields_an_empty_listing_never_a_stale_one() {
     use std::os::unix::fs::PermissionsExt;
@@ -2150,6 +2152,8 @@ fn catalog_fixture(name: &str) -> std::path::PathBuf {
 
 /// Marks `path` executable (0755) — `fs::write` creates 0644, and
 /// the catalog walks only executables.
+// The execute bit, a file mode, is a Unix notion (windows-build, W8).
+#[cfg(unix)]
 fn mark_executable(path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
 
@@ -2196,6 +2200,9 @@ fn the_catalog_walks_regular_executables_sorted_and_deduped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// `mark_executable`'s fixture: Unix's (windows-build, W8); on Windows the catalog
+// is empty and no binary resolves.
+#[cfg(unix)]
 #[test]
 fn the_catalog_dedupes_across_path_directories() {
     // A name in two PATH directories appears once: the set is keyed
@@ -2216,6 +2223,9 @@ fn the_catalog_dedupes_across_path_directories() {
     let _ = std::fs::remove_dir_all(&second);
 }
 
+// `mark_executable`'s fixture: Unix's (windows-build, W8); on Windows the catalog
+// is empty and no binary resolves.
+#[cfg(unix)]
 #[test]
 fn a_missing_path_directory_is_skipped_silently() {
     // The walk never guesses and never fails: a PATH entry that does
@@ -2427,6 +2437,9 @@ fn generator_command_without_home_sets_only_lang() {
     assert_eq!(env, vec!["LANG".to_string()]);
 }
 
+// `mark_executable`'s fixture: Unix's (windows-build, W8); on Windows the catalog
+// is empty and no binary resolves.
+#[cfg(unix)]
 #[test]
 fn the_generator_binary_resolves_against_the_spawn_path() {
     // First-hit resolution over the spawn-time snapshot — the
