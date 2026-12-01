@@ -457,6 +457,61 @@ mod tests {
     }
 
     #[test]
+    fn the_ci_windows_job_builds_lints_and_hands_the_exe_to_the_walks() {
+        // The Windows gate (windows-build, P21) as text: the job
+        // builds, lints both ways, and uploads the exe the owner's
+        // walks use. Its test step is `windows-tests`'s to add, so
+        // none may ride in before it.
+        let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
+        let ci = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = ci.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| *line == "  windows:")
+            .expect("a `windows:` job");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| line.starts_with("  ") && !line.starts_with("    "))
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        for command in [
+            "cargo build --locked",
+            "cargo clippy --all-targets --workspace --locked -- -D warnings",
+            "cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings",
+        ] {
+            let step = format!("run: {command}");
+            assert!(
+                job.iter().any(|line| line.trim() == step),
+                "the windows job lacks `{step}`"
+            );
+        }
+        let tests: Vec<&str> = job
+            .iter()
+            .copied()
+            .filter(|line| line.trim().starts_with("run:") && line.contains("cargo test"))
+            .collect();
+        assert!(
+            tests.is_empty(),
+            "the test step is `windows-tests`'s: {tests:?}"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim().starts_with("uses: actions/upload-artifact@")),
+            "the job uploads the exe"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "path: target/debug/dropterm.exe"),
+            "the artifact is the debug exe"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "if-no-files-found: error"),
+            "a missing exe fails the job"
+        );
+    }
+
+    #[test]
     fn the_kit_enters_component_only_at_the_ruled_version() {
         // kit-pass C3 + plan item 7's ruling: gpui-component exact at
         // 0.9.1, component-only (default-features = false) — the
