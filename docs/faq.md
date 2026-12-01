@@ -24,8 +24,8 @@ Remove the two `dropterm*` binaries from `/usr/bin`, the `io.github.l1br3_io.dro
 
 ## Behavior
 
-**Why does the terminal hide when I click another window? Can I stop that?**
-That is `hide_on_focus_loss`, on by default because a hotkey-driven drop-down lives on focus - click away, it is gone; press the key, it is back, shell intact. Write `false` to the key (Behavior tab in settings) to keep the overlay up while you work elsewhere ([configuration](configuration.md#behavior-toggles)).
+**Why does the terminal stay open when I click another window? Can I make it hide?**
+That is `hide_on_focus_loss`, off by default: the terminal shares keyboard focus like a normal window, so you can click away to type elsewhere and click it to take focus back, and the summon key, the tray, the close button, or `Ctrl+Shift+Q` puts it away. For the hotkey-driven drop-down instead - click away, it is gone; press the key, it is back, shell intact - turn **Hide on focus loss** on (the Dropdown page of the [Settings](settings.md)) or write `true` to the key ([configuration](configuration.md#behavior-toggles)).
 
 **Does my shell session survive the hide? What about a reboot?**
 Each in its own way. Hiding preserves the *live* session - only the surface is destroyed, the PTY keeps running, so a `sleep` or an editor outlives every toggle. A reboot cannot preserve live processes; what restores is the layout: tabs with their directories, profiles, and renames save on change and come back on launch (`session_persistence_enabled` is the switch, on by default) ([sessions](sessions.md)).
