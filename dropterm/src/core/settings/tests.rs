@@ -337,6 +337,10 @@ fn key_names_match_the_config_file_fields() {
             ConfigKey::OnboardingAutocompleteSettled,
             "onboarding_autocomplete_settled",
         ),
+        (
+            ConfigKey::OnboardingPluginsSettled,
+            "onboarding_plugins_settled",
+        ),
         (ConfigKey::PanelRailEnabled, "panel_rail_enabled"),
         (ConfigKey::PanelRailSections, "panel_rail_sections"),
         (ConfigKey::LeftRailEnabled, "left_rail_enabled"),
@@ -3209,6 +3213,34 @@ fn onboarding_autocomplete_settled_rides_the_live_pass() {
     // boot.
     assert_eq!(
         apply_timing(ConfigKey::OnboardingAutocompleteSettled),
+        ApplyTiming::Live
+    );
+}
+
+#[test]
+fn onboarding_plugins_settled_writes_round_trip_through_the_section() {
+    // The plugins page's settled flag persists through the one write
+    // path (onboarding-plugins R5): the footer's forward button
+    // writes the key, a reload reads it back, and a settled page is
+    // never offered at a cold boot again.
+    let dir = TempDir::new("onboarding-plugins-settled-write");
+
+    PlannedWrite::OnboardingPluginsSettled(true)
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the settled flag");
+
+    let loaded = DropTermConfig::load_from(&dir.0);
+    assert!(loaded.onboarding_plugins_settled);
+}
+
+#[test]
+fn onboarding_plugins_settled_rides_the_live_pass() {
+    // The fourth settled flag rides the same live pass as its three
+    // siblings (the onboarding-plugins spec, "The config key"): the
+    // answer persists at once, and the landing re-reads it at the
+    // next cold boot.
+    assert_eq!(
+        apply_timing(ConfigKey::OnboardingPluginsSettled),
         ApplyTiming::Live
     );
 }

@@ -518,6 +518,13 @@ pub struct DropTermConfig {
     /// `input_mode`'s to say, whose default stays `native`. Defaults
     /// to `false`.
     pub onboarding_autocomplete_settled: bool,
+    /// The setup wizard's plugins page, settled
+    /// (onboarding-plugins R5, 2026-12-01): the footer's forward
+    /// button, **Skip** or **Next**, sets it, so the page is asked
+    /// once and never again at a cold start. It owns only the
+    /// question: plugins themselves need no switch. Defaults to
+    /// `false`.
+    pub onboarding_plugins_settled: bool,
     /// The shell-integration kill switch (shell-integration spec):
     /// with it on — the default — every spawned bash/zsh/fish is
     /// injected with `DropTerm`'s own emitters (argv/env only, never an
@@ -588,6 +595,7 @@ impl Default for DropTermConfig {
             onboarding_dismissed: false,
             gnome_extension_asked: false,
             onboarding_autocomplete_settled: false,
+            onboarding_plugins_settled: false,
             shell_integration: true,
         }
     }
