@@ -39,7 +39,7 @@ use gpui_component::stepper::{Stepper, StepperItem};
 use gpui_component::{IconName, Sizable, h_flex, v_flex};
 
 use dropterm::core::global_shortcut as gs;
-use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session};
+use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session, shorten_home};
 use dropterm::core::settings::PlannedWrite;
 
 use crate::app_shell::{Shell, load_summon_snapshot};
@@ -72,6 +72,11 @@ pub(crate) enum Request {
 /// wizard.
 type Report = Box<dyn Fn(Request, &mut App)>;
 
+/// The online plugin guide the plugins page's button opens
+/// (onboarding-plugins R8, assumption 9, 2026-12-01): the published
+/// docs site, which follows `main`.
+pub(crate) const PLUGIN_GUIDE_URL: &str = "https://l1br3-io.github.io/dropterm/plugins/";
+
 /// Everything a session needs, read before the window opens: the
 /// shell gathers it at App level (the boot consult's rule), and a
 /// test builds it by hand.
@@ -92,6 +97,16 @@ pub(crate) struct WizardInput {
     /// onboarding-autocomplete): the example line borrows it, so the
     /// sketch reads as it will at a prompt.
     pub(crate) font: String,
+    /// The plugins folder as the plugins page prints it
+    /// (onboarding-plugins R7, 2026-12-01): the running build's folder,
+    /// read shell-side and already shortened to `~`. Injected so the
+    /// view holds no shell and the model stays pure.
+    pub(crate) plugins_dir: String,
+    /// The guide button's opener (onboarding-plugins R8, 2026-12-01;
+    /// POPL7): given a URL, it opens the browser. Injected so a test
+    /// never opens one; the production opener is built only in
+    /// [`open_onboarding`].
+    pub(crate) open_guide: Rc<dyn Fn(&str)>,
 }
 
 /// The wizard popup's view: the session's state plus the summon
@@ -128,6 +143,11 @@ pub(crate) struct WizardView {
     /// The family the terminal renders with (PA2): the example line
     /// borrows it.
     example_font: String,
+    /// The plugins folder the page prints, as handed in
+    /// (onboarding-plugins R7): already shortened to `~`.
+    plugins_dir: String,
+    /// The guide button's opener (onboarding-plugins R8; POPL7).
+    open_guide: Rc<dyn Fn(&str)>,
 }
 
 impl WizardView {
@@ -149,7 +169,17 @@ impl WizardView {
             seat_error: None,
             focus: cx.focus_handle(),
             example_font: input.font,
+            plugins_dir: input.plugins_dir,
+            open_guide: input.open_guide,
         }
+    }
+
+    /// The plugins folder the page was handed (onboarding-plugins R7,
+    /// criterion 7): the test platform reads bounds, not text, so this
+    /// is where the printed line is pinned.
+    #[cfg(test)]
+    pub(crate) fn plugins_dir(&self) -> &str {
+        &self.plugins_dir
     }
 
     /// Every advance and every confirm disarms the capture and clears
@@ -356,6 +386,64 @@ impl WizardView {
             .debug_selector(|| "onboarding-suggestions-on".to_string())
             .text_color(cx.theme().muted_foreground)
             .child("Suggestions are on.")
+            .into_any_element()
+    }
+
+    /// The plugins page (onboarding-plugins R3, R7, R8, 2026-12-01;
+    /// the approved copy, POPL6): a heads-up that `DropTerm` takes Lua
+    /// plugins, the folder they go in on its own line in the terminal's
+    /// family, the full access a plugin runs with, and **Read the
+    /// plugin guide**, which opens the online guide through the
+    /// injected opener and changes nothing here. No completing button:
+    /// the footer's forward button is the page's only answer (R9).
+    fn render_plugins(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open_guide = cx.listener(
+            |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, _: &mut Context<Self>| {
+                (view.open_guide)(PLUGIN_GUIDE_URL);
+            },
+        );
+        let font = self.example_font.clone();
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-title".to_string())
+                    .text_xl()
+                    .child("Plugins: small scripts that extend DropTerm"),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-body".to_string())
+                    .child(
+                        "A plugin is a small script, written in Lua, that adds something to \
+                         DropTerm: a chip in the chips band, a command you can bind to a key, a \
+                         view in the side panel, or a small dialog. Plugins are optional extras, \
+                         and nothing needs switching on. To add one, put its folder here:",
+                    ),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-dir".to_string())
+                    .font_family(font)
+                    .child(self.plugins_dir.clone()),
+            )
+            .child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-plugins-trust".to_string())
+                    .child(
+                        "A plugin runs with the same access as you, your files included, so \
+                         add only one you have read and trust, the same as a line you paste \
+                         into your shell's config.",
+                    ),
+            )
+            .child(wrapped(
+                "onboarding-plugins-guide",
+                Button::new("onboarding-plugins-guide")
+                    .label("Read the plugin guide")
+                    .small()
+                    .secondary()
+                    .on_click(open_guide),
+            ))
             .into_any_element()
     }
 
@@ -836,6 +924,15 @@ pub(crate) fn open_onboarding(
     let facts = shell.read(cx).onboarding_facts();
     let snapshot = shell.read(cx).settings.summon.clone();
     let font = shell.read(cx).rendered_font_family().to_string();
+    // The plugins page's folder (onboarding-plugins R7, POPL3): the
+    // running host's, with the home folder shortened the way a prompt
+    // prints it. Both reads are the shell's and the environment's; the
+    // view only shows the result.
+    let home = std::env::var_os("HOME");
+    let plugins_dir = shorten_home(
+        shell.read(cx).plugins_dir(),
+        home.as_deref().map(std::path::Path::new),
+    );
     let store = read_session_store();
     let reporting = shell.clone();
     let view = open_with(
@@ -847,6 +944,15 @@ pub(crate) fn open_onboarding(
             store,
             reread: Rc::new(load_summon_snapshot),
             font,
+            plugins_dir,
+            // POPL7: the one production opener, the About card's call
+            // (onboarding-plugins R8). A failed open prints one line
+            // and changes nothing; the press writes nothing.
+            open_guide: Rc::new(|url: &str| {
+                if let Err(err) = open::that_detached(url) {
+                    eprintln!("dropterm: opening the plugin guide failed: {err}");
+                }
+            }),
         },
         move |request, cx| match request {
             Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
@@ -938,6 +1044,10 @@ impl Render for WizardView {
                     Self::render_suggestions_on(cx)
                 }
                 Some(Page::Suggestions) => self.render_suggestions(cx),
+                // The plugins page (onboarding-plugins R3): a
+                // heads-up with no completing press, the same in
+                // every origin.
+                Some(Page::Plugins) => self.render_plugins(cx),
                 // The summon page; also the summon-only origin's ended
                 // instant, whose window is already on its way out.
                 _ => self.render_ask(cx),

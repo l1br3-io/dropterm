@@ -1683,6 +1683,15 @@ impl Shell {
         &self.rendered_font_family
     }
 
+    /// The running build's plugins folder (onboarding-plugins R7,
+    /// 2026-12-01; POPL3): the wizard's plugins page prints it, read
+    /// from the live host so an installed build, a dev build, and a
+    /// test rig each print their own. The shell reads the folder; the
+    /// page only shortens and shows it.
+    pub(crate) fn plugins_dir(&self) -> &std::path::Path {
+        self.lua_host.plugins_dir()
+    }
+
     /// Arms the wizard's extension page (onboarding-extension) and
     /// answers with the whole body of the look's thread, when this
     /// purpose needs one. A second look replaces the receiver, so an
@@ -23053,12 +23062,21 @@ end)";
         /// What the store says about the wizard's flag: `None` while
         /// nothing was written to it.
         fn dismissed_in_the_store(&self) -> Option<bool> {
+            self.flag_in_the_store(|config| config.onboarding_dismissed)
+        }
+
+        /// The same read for the plugins page's flag
+        /// (onboarding-plugins R5).
+        fn plugins_settled_in_the_store(&self) -> Option<bool> {
+            self.flag_in_the_store(|config| config.onboarding_plugins_settled)
+        }
+
+        fn flag_in_the_store(&self, flag: impl Fn(&DropTermConfig) -> bool) -> Option<bool> {
             let path = self
                 .store
                 .0
                 .join(dropterm::core::config::store::SETTINGS_FILE);
-            dropterm::core::config::store::load::<DropTermConfig>(&path)
-                .map(|config| config.onboarding_dismissed)
+            dropterm::core::config::store::load::<DropTermConfig>(&path).map(|config| flag(&config))
         }
     }
 
@@ -23557,6 +23575,58 @@ end)";
         click_selector(&mut terminal, "onboarding-forward");
         assert_eq!(
             rig.dismissed_in_the_store(),
+            Some(true),
+            "Skip's write landed in the store"
+        );
+    }
+
+    #[gpui::test]
+    fn the_plugins_page_receives_the_shells_plugins_dir_and_skip_persists_the_flag(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // onboarding-plugins R7, criterion 7 (2026-12-01; POPL3): the
+        // production opener's wiring, end to end through
+        // `open_onboarding` — the shell reads the running host's
+        // plugins folder, shortens the home folder, and hands the page
+        // the result. Skip then persists the flag through the one write
+        // path, as the summon page's Skip does. The guide button is
+        // never pressed here: this opener is the real one.
+        let config = DropTermConfig {
+            onboarding_dismissed: true,
+            onboarding_autocomplete_settled: true,
+            ..DropTermConfig::default()
+        };
+        let (rig, _) = wizard_rig(cx, config);
+        let mut terminal = terminal_window(&rig.shell, cx);
+        let view = terminal.update(|_, cx| {
+            crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
+        });
+        terminal.run_until_parked();
+        assert!(
+            nothing_written(&rig.store.0),
+            "opening the wizard writes nothing"
+        );
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        terminal.update(|_, cx| {
+            let shell = rig.shell.read(cx);
+            assert_eq!(
+                view.read(cx).current_page(),
+                Some(dropterm::core::onboarding::Page::Plugins),
+                "the walk lands on the plugins page"
+            );
+            assert_eq!(
+                view.read(cx).plugins_dir(),
+                dropterm::core::onboarding::shorten_home(shell.plugins_dir(), home.as_deref()),
+                "the page prints the shell's folder, the home folder shortened"
+            );
+        });
+        assert!(
+            terminal.debug_bounds("onboarding-plugins-guide").is_some(),
+            "the page renders in the terminal's window"
+        );
+        click_selector(&mut terminal, "onboarding-forward");
+        assert_eq!(
+            rig.plugins_settled_in_the_store(),
             Some(true),
             "Skip's write landed in the store"
         );
