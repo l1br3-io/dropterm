@@ -12,6 +12,8 @@ plugins/
     plugin.json       # the manifest - what the host advertises without running anything
 ```
 
+The setup wizard's plugins page names this folder once, as a heads-up ([settings](settings.md)).
+
 The directory's name is the plugin's id: a lowercase slug - letters,
 digits, hyphens, up to 64 characters. It is the persistent key
 everywhere the plugin is named: log lines, settings grouping, and the
