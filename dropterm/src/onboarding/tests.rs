@@ -182,8 +182,10 @@ fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext)
         vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
         "Skip settles the page with its one write"
     );
-    // The walk's second question page: Skip settles it too, and the
-    // final page follows the walk.
+    // The walk's second and third question pages: Skip settles them
+    // too, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -209,6 +211,8 @@ fn the_final_page_offers_back_and_finish(cx: &mut gpui::TestAppContext) {
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -337,7 +341,7 @@ fn escape_reports_close_and_nothing_else(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn finish_reports_two_writes_then_close(cx: &mut gpui::TestAppContext) {
+fn finish_reports_the_walks_writes_then_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let (_view, log, mut wizard) = opened(
         cx,
@@ -349,6 +353,8 @@ fn finish_reports_two_writes_then_close(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-finish");
     cx.run_until_parked();
     assert_eq!(
@@ -356,9 +362,10 @@ fn finish_reports_two_writes_then_close(cx: &mut gpui::TestAppContext) {
         vec![
             Request::Write(PlannedWrite::OnboardingDismissed(true)),
             Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+            Request::Write(PlannedWrite::OnboardingPluginsSettled(true)),
             Request::Close,
         ],
-        "the walk's two Skips' writes stand, then Close: Finish writes nothing of its own"
+        "the walk's three Skips' writes stand, then Close: Finish writes nothing of its own"
     );
 }
 
@@ -650,6 +657,8 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     let bounds = wizard
         .debug_bounds("onboarding-indicator")
         .expect("the indicator still renders on the final page");
@@ -665,6 +674,7 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
         vec![
             Request::Write(PlannedWrite::OnboardingDismissed(true)),
             Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+            Request::Write(PlannedWrite::OnboardingPluginsSettled(true)),
         ],
         "the click writes nothing"
     );
@@ -681,6 +691,8 @@ fn the_final_page_renders_each_outcome_line(cx: &mut gpui::TestAppContext) {
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
@@ -747,8 +759,10 @@ fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) 
         vec![Request::Write(PlannedWrite::OnboardingDismissed(true))],
         "the press settles the page with its one write"
     );
-    // The walk continues on the suggestions page; Skip settles it and
-    // the final page follows the walk.
+    // The walk continues on the suggestions page and then the plugins
+    // page; Skip settles each, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -800,8 +814,10 @@ fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
         ],
         "the flag's write, then the switch-on"
     );
-    // The walk continues on the suggestions page; Skip settles it and
-    // the final page follows the walk.
+    // The walk continues on the suggestions page and then the plugins
+    // page; Skip settles each, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -828,8 +844,10 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
         vec![Request::Write(PlannedWrite::GnomeExtensionAsked(true))],
         "Skip writes the flag and switches nothing on"
     );
-    // The walk continues on the suggestions page; Skip settles it and
-    // the final page follows the walk.
+    // The walk continues on the suggestions page and then the plugins
+    // page; Skip settles each, and the final page follows the walk.
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     assert!(
@@ -865,10 +883,13 @@ fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpu
 fn turn_on_suggestions_writes_the_mode_then_the_flag_and_advances(cx: &mut gpui::TestAppContext) {
     // R4: the completing press's contract — the page's own write (the
     // global mode), then the flag its answer settles, then the
-    // advance to the final page.
+    // advance to the final page. The plugins page is settled in the
+    // fixture, so the walk holds the suggestions page alone and the
+    // two writes stay the whole log.
     cx.update(gpui_component::init);
     let facts = Facts {
         summon_settled: true,
+        plugins_settled: true,
         ..Facts::default()
     };
     let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
@@ -1005,7 +1026,7 @@ fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
 fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext) {
     // R6: the answer that lands on the final page joins the page
     // before it and shows it — the page is current and its forward
-    // button renders. (The indicator's three items are the model's
+    // button renders. (The indicator's four items are the model's
     // pin.)
     cx.update(gpui_component::init);
     let (view, _log, mut wizard) = opened(
@@ -1014,6 +1035,8 @@ fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext
         Facts::default(),
         gs::Environment::Other,
     );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
     cx.run_until_parked();
     click(&mut wizard, "onboarding-forward");
