@@ -1,0 +1,8 @@
+{
+  "name": "Tasks",
+  "commands": [
+    { "id": "tasks-add", "description": "Add a task in a dialog" },
+    { "id": "tasks-clear-done", "description": "Remove the done tasks" }
+  ],
+  "activation": []
+}

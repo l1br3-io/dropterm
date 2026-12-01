@@ -1,0 +1,12 @@
+{
+  "name": "Selection tools",
+  "commands": [
+    { "id": "selection-upper", "description": "Paste the selection in upper case" },
+    { "id": "selection-lower", "description": "Paste the selection in lower case" }
+  ],
+  "menu": [
+    { "label": "Upper case", "command": "selection-upper", "when": "selection" },
+    { "label": "Lower case", "command": "selection-lower", "when": "selection" }
+  ],
+  "activation": []
+}

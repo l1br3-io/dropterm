@@ -1,0 +1,4 @@
+{
+  "name": "Tab titles by directory",
+  "activation": ["on_startup"]
+}

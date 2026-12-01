@@ -1,0 +1,9 @@
+{
+  "name": "Clipboard history",
+  "permissions": ["clipboard-watch"],
+  "settings": [
+    { "key": "keep", "type": "number", "label": "Entries to keep",
+      "default": 10, "description": "How many clips the panel remembers" }
+  ],
+  "activation": ["on_startup"]
+}

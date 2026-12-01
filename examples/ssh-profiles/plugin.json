@@ -1,0 +1,23 @@
+{
+  "name": "SSH hosts",
+  "profiles": [
+    {
+      "id": "web-prod",
+      "name": "web-prod",
+      "command": "ssh web-prod.example.com",
+      "env": { "TERM": "xterm-256color" }
+    },
+    {
+      "id": "db-staging",
+      "name": "db-staging",
+      "command": "ssh -J bastion.example.com db-staging.example.com",
+      "cwd": "/var/log"
+    },
+    {
+      "id": "build-box",
+      "name": "build-box",
+      "command": "ssh build@buildbox.example.com",
+      "scrollback-lines": 50000
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "name": "Bell notify",
+  "activation": ["on_startup"]
+}

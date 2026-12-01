@@ -1,0 +1,8 @@
+{
+  "name": "Pomodoro",
+  "commands": [
+    { "id": "pomodoro-start", "description": "Start a 25-minute focus timer" },
+    { "id": "pomodoro-stop", "description": "Stop the focus timer" }
+  ],
+  "activation": []
+}

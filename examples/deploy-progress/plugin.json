@@ -1,0 +1,7 @@
+{
+  "name": "Deploy progress",
+  "commands": [
+    { "id": "deploy-run", "description": "Start a 10-step demo deploy" }
+  ],
+  "activation": []
+}
