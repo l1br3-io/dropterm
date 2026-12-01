@@ -557,6 +557,19 @@ pub(crate) struct Shell {
     /// The wizard standing over this shell, if one does (PE2): the
     /// popup the render mounts and the door an offer knocks on.
     wizard: Option<StandingWizard>,
+    /// The About card showing over this shell, if one does
+    /// (about-popup PAB1): the popup the render mounts, the card the
+    /// tray's About asks for.
+    about: Option<Entity<crate::tray::AboutView>>,
+    /// The standing card's keyboard anchor (about-popup PAB1): taken
+    /// at open, never read off the view — a read at close panics
+    /// under the view's own event lease, the wizard's
+    /// `StandingWizard` rule. The close moves it to the repair slot.
+    about_focus: Option<gpui::FocusHandle>,
+    /// A closed card's departed handle (about-popup PAB1, keyboard
+    /// rule 3): the close captures it, the repair hands the keyboard
+    /// to the popup beneath or the pane.
+    about_focus_repair: Option<gpui::FocusHandle>,
     /// The pasted-images panel (py-6): the open door, the armed
     /// delete row (the single-arm seat), and the decoded thumbnails
     /// by path — the drawer's own state shape.
@@ -1365,6 +1378,9 @@ impl Shell {
             extension_page_decisions: std::sync::mpsc::channel().1,
             extension_askable: false,
             wizard: None,
+            about: None,
+            about_focus: None,
+            about_focus_repair: None,
             images_panel,
             left_rail: PanelContainer::left_rail(DEFAULT_RAIL_WIDTH),
             rail,
@@ -1683,14 +1699,59 @@ impl Shell {
         cx.notify();
     }
 
+    /// The card's open (about-popup spec, R1, PAB1): the view entity
+    /// built with a close report that lands here. No window exists —
+    /// the render mounts the card, the top popup of the seat.
+    pub(crate) fn open_about(&mut self, cx: &mut Context<Self>) {
+        if self.about.is_some() {
+            return;
+        }
+        let shell = cx.entity();
+        let about = cx.new(|cx| {
+            crate::tray::AboutView::new(
+                std::rc::Rc::new(move |_window: &mut Window, cx: &mut App| {
+                    shell.update(cx, Shell::close_about);
+                }),
+                cx,
+            )
+        });
+        self.about_focus = Some(about.read(cx).focus.clone());
+        self.about = Some(about);
+        // A close's repair slot dies with the reopen, the Settings
+        // reopen's rule: the popup's own claim holds the keyboard now.
+        self.about_focus_repair = None;
+        cx.notify();
+    }
+
+    /// Every card close's landing (about-popup spec, R2): the header's
+    /// close, Escape, and a scrim press, each through the view's one
+    /// report. The card leaves and nothing is written, hidden, or sent.
+    /// The repair slot (keyboard rule 3) returns the keyboard to the
+    /// popup beneath — the wizard's, Settings when it is showing, else
+    /// the active pane — on the close's own frame, the wizard close's
+    /// rule. The close focuses nothing itself: on the scrim route a
+    /// focus applied here did not hold, and the departed handle kept
+    /// the keyboard until the slot moved it.
+    pub(crate) fn close_about(&mut self, cx: &mut Context<Self>) {
+        if self.about.take().is_none() {
+            return;
+        }
+        self.about_focus_repair = self.about_focus.take();
+        println!(
+            "dropterm: about card closed at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        cx.notify();
+    }
+
     /// Applies what the look's thread decided about the page
     /// (onboarding-extension): the thread only decides, and the
     /// decision is applied here, where a settings write and a queued
     /// window open both have the context they need.
     /// The tray's activations, mapped onto the verb queue's own
     /// actions: a tray Toggle rides the debounced funnel, a tray Quit
-    /// the bypassing peel, and Help arrives as the About window's
-    /// open action. A Toggle the click's own focus loss already
+    /// the bypassing peel, and About arrives as the card's open
+    /// action. A Toggle the click's own focus loss already
     /// satisfied is swallowed (only the tray's — a click on the icon
     /// unfocuses the surface, a forwarded verb never does).
     fn drain_tray_actions(
@@ -1717,8 +1778,18 @@ impl Shell {
                 }
                 self.dispatch(cx, verb, actions, tab_verbs);
             } else {
+                // The tray's About (about-popup spec, R3): a hidden or
+                // hiding terminal is shown first — the show half every
+                // tab-facing verb rides — then the card opens over it.
+                // A showing terminal gains the card alone.
+                if matches!(
+                    self.machine.state,
+                    SurfaceState::Hidden | SurfaceState::Hiding(_)
+                ) {
+                    self.show_intent(actions);
+                }
                 println!(
-                    "dropterm: tray help -> the about window at +{}ms",
+                    "dropterm: tray about -> the card at +{}ms",
                     self.boot.elapsed().as_millis()
                 );
                 actions.push(Action::OpenAbout);
@@ -2128,10 +2199,10 @@ impl Shell {
         // The tray's activations (tray Task T3), drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the
-        // bypassing peel — one dispatch path, two arrival wires. Help
-        // is not a verb: it arrives as the About window's open action,
-        // applied at the tick's App-level point like every window
-        // open (T4, the `apply_action` region's rule). A Toggle the
+        // bypassing peel — one dispatch path, two arrival wires. About
+        // is not a verb: it arrives as the card's open action, applied
+        // at the tick's App-level point (about-popup spec, R1; the
+        // `apply_action` region's rule). A Toggle the
         // click's own focus loss already satisfied is swallowed
         // (only the tray's — a click on the icon unfocuses the
         // surface, a forwarded verb never does).
@@ -3058,10 +3129,9 @@ fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<
 }
 
 /// The tray drain's one mapping (tray Task T3): the tray port's
-/// neutral vocabulary onto the verb queue's own actions — Help maps
-/// to nothing yet, because the shipped menu carries no Help item
-/// until its About window lands (T4; no dead menu item, no phantom
-/// verb).
+/// neutral vocabulary onto the verb queue's own actions. About maps to
+/// no verb: it is the card's open action (about-popup spec, R1), queued
+/// by the drain with a show in front of it, never a phantom verb.
 fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
@@ -3388,17 +3458,15 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             }
         }
         Action::OpenAbout => {
-            // The tray's Help (tray Task T4): the About window, opened
-            // here like every window — never inside a shell update. A
-            // failed open logs and the daemon runs on; `QuitMode::
-            // Explicit` means closing the window can never quit it
-            // either.
-            if crate::tray::open_about(cx).is_some() {
-                println!(
-                    "dropterm: about window opened at +{}ms",
-                    shell.read(cx).boot.elapsed().as_millis()
-                );
-            }
+            // The tray's About (about-popup spec, R1): the card is
+            // shell state, built here at the App-level apply point
+            // and mounted by the render — no window anywhere. The
+            // show half rode the drain; this arm only opens.
+            shell.update(cx, Shell::open_about);
+            println!(
+                "dropterm: about opened at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
         }
         Action::FocusTerminal { handle } => {
             // The pane holds the keyboard by construction (its focus
@@ -5630,11 +5698,15 @@ impl Shell {
     }
 
     /// The top popup's focus handle while one shows (settings-popup
-    /// spec, keyboard rule 2): the wizard's while one stands, then
-    /// Settings' while it is open (onboarding-popup spec, POP3). The
-    /// rules bind the top popup alone, so a popup beneath never claims
-    /// while another shows over it.
+    /// spec, keyboard rule 2): the card's while it shows, then the
+    /// wizard's while one stands, then Settings' while it is open
+    /// (onboarding-popup spec, POP3; about-popup PAB5). The rules bind
+    /// the top popup alone, so a popup beneath never claims while
+    /// another shows over it.
     fn top_popup_focus(&self) -> Option<gpui::FocusHandle> {
+        if let Some(focus) = self.about_focus.as_ref() {
+            return Some(focus.clone());
+        }
         self.wizard
             .as_ref()
             .map(|wizard| wizard.focus.clone())
@@ -5693,12 +5765,14 @@ impl Shell {
             palette_focus_repair,
             settings_focus_repair,
             wizard_focus_repair,
+            about_focus_repair,
             dialog_focus_repair,
             ..
         } = self;
         Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(wizard_focus_repair, repair_target.as_ref(), window, cx);
+        Self::repair_modal_focus(about_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
     }
 
@@ -8732,6 +8806,7 @@ impl gpui::Render for Shell {
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
         band = self.wizard_layer(band);
+        band = self.about_layer(band);
         band = self.slide(band);
         if !self.floating.is_empty() {
             band = self.floating_overlay(band, cx);
@@ -8786,6 +8861,24 @@ impl Shell {
             .relative()
             .child(band.into_any_element())
             .child(wizard.view.clone())
+            .into_any_element()
+    }
+
+    /// Composes the About card over the band and every popup beneath
+    /// it (about-popup spec, R1, R5): the seat's second card — the
+    /// band beneath, Settings and the wizard above that, the card
+    /// above them whole, a sibling of the terminal's column and never
+    /// inside the pane's div. The render applies it before the slide,
+    /// like the layers beneath it.
+    fn about_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
+        let Some(about) = self.about.as_ref() else {
+            return band.into_any_element();
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(band.into_any_element())
+            .child(about.clone())
             .into_any_element()
     }
 
@@ -10014,6 +10107,10 @@ pub(crate) fn boot(
     // The dialog slot claims Tab the same way (input-slot): the Root's
     // traversal would otherwise take the key off a dialog's field or list.
     crate::dialog_slot::bind_dialog_keys(cx);
+    // The About card claims Tab and Escape the same way (about-popup
+    // R2): the Root's traversal would walk off the card, and Escape is
+    // the card's own dismissal.
+    crate::tray::bind_about_keys(cx);
     // A rail field claims Tab, Shift-Tab, and Escape the same way
     // (panel-controls): Tab cycles the view's fields and never leaves
     // the rail, Escape hands the keyboard back.
@@ -11793,9 +11890,9 @@ mod tests {
     fn the_tray_actions_map_onto_the_verb_queue() {
         // The tray drain's one mapping (tray Task T3): Toggle rides
         // the same debounced funnel a forwarded toggle rides, Quit the
-        // same debounce-bypassing peel — and Help maps to nothing yet,
-        // because the shipped menu carries no Help item until its
-        // About window lands (T4; no dead menu item, no phantom verb).
+        // same debounce-bypassing peel — and About maps to no verb: it
+        // is the card's open action, queued by the drain itself
+        // (about-popup spec, R1; no phantom verb).
         assert_eq!(
             tray_verb(crate::tray::TrayAction::Toggle),
             Some(cli::Action::Toggle)
@@ -11823,12 +11920,14 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_tray_about_routes_the_about_window_open(cx: &mut gpui::TestAppContext) {
-        // The About wiring (tray Task T4): the menu's third item
-        // reaches the pump as a window action — App-level work like
-        // every open (the `apply_action` region's rule), never a verb
-        // on the funnel.
+    fn a_tray_about_shows_a_hidden_terminal_and_opens_the_card(cx: &mut gpui::TestAppContext) {
+        // The About wiring (about-popup spec, R3): a hidden terminal
+        // is shown first — the show half every tab-facing verb rides —
+        // and the card's open queues behind it, one pump's actions in
+        // that order of business. The scaffold's own startup Toggle is
+        // retired unread, so the pump reads the About's drain alone.
         let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        shell.update(cx, |shell, _| shell.pending_startup = None);
         tray.send(crate::tray::TrayAction::About)
             .expect("the tray activation queues");
         let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
@@ -11837,8 +11936,169 @@ mod tests {
                 .actions
                 .iter()
                 .any(|action| matches!(action, Action::OpenAbout)),
-            "the tray's About must arrive as the About window action"
+            "the tray's About arrives as the card's open action"
         );
+        assert!(
+            pumped.actions.iter().any(|action| matches!(
+                action,
+                Action::OpenMeasuring { .. } | Action::OpenShaped { .. }
+            )),
+            "a hidden terminal is shown first — the show's intents ride the same pump"
+        );
+    }
+
+    #[gpui::test]
+    fn with_the_terminal_showing_the_trays_about_opens_the_card_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R3's other half: a showing terminal only gains the card —
+        // no show intent rides, nothing hides. The scaffold's own
+        // startup Toggle is retired unread, and the show half runs
+        // through its own fixture, so the pump reads the About alone.
+        let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        shell.update(cx, |shell, _| shell.pending_startup = None);
+        show_and_apply(&shell, cx);
+        tray.send(crate::tray::TrayAction::About)
+            .expect("the tray activation queues");
+        let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        assert!(
+            pumped
+                .actions
+                .iter()
+                .any(|action| matches!(action, Action::OpenAbout)),
+            "the tray's About arrives as the card's open action"
+        );
+        assert!(
+            pumped
+                .actions
+                .iter()
+                .all(|action| matches!(action, Action::OpenAbout)),
+            "a showing terminal gains the card alone"
+        );
+    }
+
+    #[gpui::test]
+    fn the_card_closes_by_its_button_escape_and_a_scrim_press_and_returns_the_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // R2's three doors over an open Settings (R5): each closes the
+        // card, and the keyboard returns to the popup beneath —
+        // Settings' own handle here (keyboard rule 3).
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+        );
+        settings.update(|_, cx| crate::tray::bind_about_keys(cx));
+        for route in ["about-close", "escape", "scrim"] {
+            settings.update(|_, cx| shell.update(cx, Shell::open_about));
+            settings.run_until_parked();
+            assert!(
+                settings.debug_bounds("about-card").is_some(),
+                "the card renders over Settings"
+            );
+            match route {
+                "about-close" => {
+                    let at = settings
+                        .debug_bounds("about-close")
+                        .expect("the close renders")
+                        .center();
+                    settings.simulate_click(at, gpui::Modifiers::default());
+                }
+                "escape" => settings.simulate_keystrokes("escape"),
+                _ => {
+                    // A point on the scrim, left of the centered card.
+                    let root = settings
+                        .debug_bounds("about-root")
+                        .expect("the card renders");
+                    let at =
+                        gpui::point(root.origin.x + gpui::px(40.), root.origin.y + gpui::px(40.));
+                    settings.simulate_click(at, gpui::Modifiers::default());
+                }
+            }
+            settings.run_until_parked();
+            assert!(
+                settings.debug_bounds("about-card").is_none(),
+                "the card leaves by {route}"
+            );
+            // The repair's follow-up frame: the slot restored at the
+            // close's own frame lands on this one (paint_settings's
+            // shape, the wizard pin's precedent).
+            settings.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            settings.update(|window, cx| {
+                assert!(
+                    shell.read(cx).settings_capture_focus.is_focused(window),
+                    "the keyboard returns to Settings after {route}"
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_hide_and_show_leaves_the_card(cx: &mut gpui::TestAppContext) {
+        // R6: the card rides the terminal's switch like every popup —
+        // a hide and show finds it as it was left, PAB6's untouched
+        // slot.
+        let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
+        let debounce = dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE
+            + std::time::Duration::from_millis(10);
+        cx.update(|_, cx| shell.update(cx, Shell::open_about));
+        for step in ["the show", "the hide", "the show again"] {
+            std::thread::sleep(debounce);
+            verbs.send(cli::Action::Toggle).expect("the switch queues");
+            pump_and_apply(&shell, cx);
+            cx.update(|_, cx| {
+                assert!(shell.read(cx).about.is_some(), "the card survives {step}");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn the_card_stacks_over_settings_and_closes_back_onto_it(cx: &mut gpui::TestAppContext) {
+        // R5's stack: the card is the top popup — its scrim spans the
+        // window whole over the showing Settings, and its close lands
+        // the keyboard back on Settings as it was left.
+        let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Appearance,
+        );
+        settings.update(|_, cx| crate::tray::bind_about_keys(cx));
+        settings.update(|_, cx| shell.update(cx, Shell::open_about));
+        settings.run_until_parked();
+        let (size, root) = (
+            settings.update(|window, _| window.bounds().size),
+            settings
+                .debug_bounds("about-root")
+                .expect("the card renders over Settings"),
+        );
+        assert_eq!(root.size, size, "the card's scrim spans the window whole");
+        let at = settings
+            .debug_bounds("about-close")
+            .expect("the close renders")
+            .center();
+        settings.simulate_click(at, gpui::Modifiers::default());
+        settings.run_until_parked();
+        assert!(
+            settings.debug_bounds("about-card").is_none(),
+            "the card leaves"
+        );
+        // The repair's follow-up frame (the wizard pin's precedent).
+        settings.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        settings.update(|window, cx| {
+            assert!(
+                shell.read(cx).settings_capture_focus.is_focused(window),
+                "closing returns the keyboard to Settings"
+            );
+        });
     }
 
     /// The shell's own show path (the `show` verb's body), applied the
