@@ -24,8 +24,8 @@ Remove the two `dropterm*` binaries from `/usr/bin`, the `io.github.l1br3_io.dro
 
 ## Behavior
 
-**Why does the terminal hide when I click another window? Can I stop that?**
-That is `hide_on_focus_loss`, on by default because a hotkey-driven drop-down lives on focus - click away, it is gone; press the key, it is back, shell intact. Write `false` to the key (Behavior tab in settings) to keep the overlay up while you work elsewhere ([configuration](configuration.md#behavior-toggles)).
+**Why does the terminal stay open when I click another window? Can I make it hide?**
+That is `hide_on_focus_loss`, off by default: the terminal shares keyboard focus like a normal window, so you can click away to type elsewhere and click it to take focus back, and the summon key, the tray, the close button, or `Ctrl+Shift+Q` puts it away. For the hotkey-driven drop-down instead - click away, it is gone; press the key, it is back, shell intact - turn **Hide on focus loss** on (the Dropdown page of the [Settings](settings.md)) or write `true` to the key ([configuration](configuration.md#behavior-toggles)).
 
 **Does my shell session survive the hide? What about a reboot?**
 Each in its own way. Hiding preserves the *live* session - only the surface is destroyed, the PTY keeps running, so a `sleep` or an editor outlives every toggle. A reboot cannot preserve live processes; what restores is the layout: tabs with their directories, profiles, and renames save on change and come back on launch (`session_persistence_enabled` is the switch, on by default) ([sessions](sessions.md)).
@@ -40,7 +40,7 @@ Those programs turn on mouse reporting, and the terminal hands every press to th
 By design, and no - the running terminal's window is never listed in the dock or the window switcher; it is summoned by its app-library icon (a cold click starts DropTerm and shows the dropdown, a warm click toggles it), the tray icon where the desktop hosts one, your shortcut, or the CLI, and the window stays out of both listings for its whole life. (Older versions had a dock-presence setting for this; a config file still carrying it loads fine, the now-unknown key is simply ignored.)
 
 **Is there a tray icon?**
-On desktops that host StatusNotifierItem - the COSMIC panel, KDE, XFCE, waybar - yes: left-click toggles the dropdown, and the menu carries About (version, description, and the support link in an About window) and Quit. Vanilla GNOME without the AppIndicator extension hosts no SNI, so there is simply no icon - the app-library, shortcut, and CLI summons are unaffected.
+On desktops that host StatusNotifierItem - the COSMIC panel, KDE, XFCE, waybar - yes: left-click toggles the dropdown, and the menu carries About and Quit. About is a card drawn inside the terminal, centered over a dimmed pane and carrying the version, the description, the support link, the config path, and the license; a hidden terminal is shown first, and the card closes by its close button, Escape, or a click beside it. Vanilla GNOME without the AppIndicator extension hosts no SNI, so there is simply no icon - the app-library, shortcut, and CLI summons are unaffected.
 
 **Why does the window flash or recreate when it hides?**
 Hiding destroys the layer surface and the next show builds a fresh one - deliberately, to sidestep a cosmic-comp bug other layer-shell clients hit when a surface is updated after its role is destroyed. You are seeing the designed path, not a glitch ([Known issues](known-issues.md)).

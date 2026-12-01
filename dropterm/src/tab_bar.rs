@@ -1393,20 +1393,23 @@ impl TabBarView {
     /// press opens the profile dropdown (py-5, the reference `+`
     /// dropdown): New Tab first, then one row per profile in config
     /// order, on the Kit's popover path. Zero profiles keep the flat
-    /// shape: no context menu arms, a right press no-ops.
+    /// shape: no context menu arms, a right press no-ops. The hide
+    /// button lays between the `+` and the gear only while the shell
+    /// hands one over (close-button R1, R4), and it and the gear
+    /// carry the shell's tips (R5).
     #[expect(
         clippy::too_many_arguments,
-        reason = "the corner's whole wiring beside its view models: one element, one wiring block, one callback per button"
+        reason = "the corner's whole gesture surface beside the strip's: one element, one wiring block, uniform across the three buttons"
     )]
     fn corner(
         fg: gpui::Hsla,
         profile_names: Vec<String>,
         on_new_tab: CornerFn,
         on_plus_menu: PlusMenuFn,
-        on_settings: CornerFn,
         hide_button: Option<HideButton>,
         on_hide: CornerFn,
         settings_tip: Option<gpui::SharedString>,
+        on_settings: CornerFn,
     ) -> impl gpui::IntoElement {
         let plus: gpui::AnyElement = if profile_names.is_empty() {
             Self::glyph_button("+", fg, on_new_tab).into_any_element()
@@ -1439,8 +1442,6 @@ impl TabBarView {
                     .debug_selector(|| "strip-plus".to_owned())
                     .child(plus),
             )
-            // The hide button (close-button R1, R4): between the `+`
-            // and the gear, only while the corner lays.
             .when_some(hide_button, |corner, hide| {
                 corner.child(
                     gpui::div()
@@ -1758,6 +1759,10 @@ impl TabBarView {
 impl gpui::RenderOnce for TabBarView {
     fn render(self, window: &mut gpui::Window, _cx: &mut gpui::App) -> impl gpui::IntoElement {
         let fg = self.fg;
+        let hide_button = self.hide_button.clone();
+        let on_hide = std::rc::Rc::clone(&self.on_hide);
+        let settings_tip = self.settings_tip.clone();
+        let on_settings = std::rc::Rc::clone(&self.on_settings);
         let count = self.rows.len();
         let on_cancel_rename = std::rc::Rc::clone(&self.on_cancel_rename);
         // The strip's rules resolve once per frame (style-engine
@@ -1857,10 +1862,10 @@ impl gpui::RenderOnce for TabBarView {
                 self.profile_names,
                 self.on_new_tab,
                 self.on_plus_menu,
-                self.on_settings,
-                self.hide_button,
-                self.on_hide,
-                self.settings_tip,
+                hide_button,
+                on_hide,
+                settings_tip,
+                on_settings,
             ))
         })
     }

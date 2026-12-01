@@ -3053,23 +3053,27 @@ impl SettingsWindow {
         // the settings panel, with a Close button and no forward
         // button. Closing from this origin persists nothing. The
         // dropdown leaves first (the summon-onboarding spec's
-        // assumption 8): the wizard's
-        // window opens over the standing Settings window — nothing is
-        // left to dismiss, and a commit or a "Check again" there
-        // refreshes the Global group's chord through the snapshot
-        // this window already reads.
+        // assumption 8): the wizard opens as a popup over the standing
+        // Settings (onboarding-popup spec, R5) — nothing is left to
+        // dismiss, and a commit or a "Check again" there refreshes the
+        // Global group's chord through the snapshot this popup already
+        // reads.
         let shell = self.shell.clone();
-        group = group.child(small_button(
-            "summon-open-onboarding",
-            "Set up the summon key…",
-            move |_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &shell,
-                    crate::onboarding::Origin::SummonKey,
-                );
-            },
-        ));
+        group = group.child(
+            gpui::div()
+                .debug_selector(|| "summon-open-onboarding".to_string())
+                .child(small_button(
+                    "summon-open-onboarding",
+                    "Set up the summon key…",
+                    move |_, cx| {
+                        crate::onboarding::open_onboarding(
+                            cx,
+                            &shell,
+                            crate::onboarding::Origin::SummonKey,
+                        );
+                    },
+                )),
+        );
         group.into_any_element()
     }
 
