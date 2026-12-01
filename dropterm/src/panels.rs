@@ -577,18 +577,21 @@ impl BandSet {
 pub const STRIP_BAND_HEIGHT: u32 = 32;
 
 /// The tabs a strip band needs before it shows its own chrome
-/// (panel-bands ruling 23): its rows, the `+`, and the gear.
-pub const STRIP_CHROME_FROM_TABS: usize = 2;
+/// (panel-bands ruling 23, superseded 2026-12-02 at the owner's
+/// call): its rows, the `+`, and the gear. One tab shows them.
+pub const STRIP_CHROME_FROM_TABS: usize = 1;
 
-/// The strip band's existence rule (panel-bands decision 2): two
-/// tabs, or one docked view. At one tab and no view it lays nothing.
+/// The strip band's existence rule (panel-bands decision 2,
+/// superseded 2026-12-02 at the owner's call): any tab, or one
+/// docked view. No tab and no view lays nothing.
 pub fn strip_stands(tab_count: usize, docked_views: usize) -> bool {
     strip_shows_chrome(tab_count) || docked_views > 0
 }
 
 /// Whether the strip band shows its own chrome, its rows, the `+`,
-/// and the gear (panel-bands ruling 23): from two tabs on, so at one
-/// tab a docked view stands alone.
+/// and the gear (panel-bands ruling 23, superseded 2026-12-02 at the
+/// owner's call): from one tab on, so a docked view never stands
+/// alone.
 pub fn strip_shows_chrome(tab_count: usize) -> bool {
     tab_count >= STRIP_CHROME_FROM_TABS
 }
@@ -612,7 +615,7 @@ pub struct ColumnRows {
 /// The column's rows per edge (panel-bands decision 4) over the bands
 /// that stand. The strip band, when it stands, is the strip row: it
 /// is home at its own edge, nearest the pane, and the first declared
-/// band lays nearest it. A strip band that does not stand (one tab
+/// band lays nearest it. A strip band that does not stand (no tab
 /// and no docked view, or hidden) lays no strip row, and the other
 /// bands keep their slots.
 pub fn column_rows(standing: &[(&BandContainer, BandEdge)]) -> ColumnRows {
@@ -1481,12 +1484,13 @@ mod tests {
         );
     }
 
-    /// The strip band's existence rule (panel-bands decision 2): two
-    /// tabs, or one docked view. One tab and no view lays nothing.
+    /// The strip band's existence rule (panel-bands decision 2,
+    /// superseded 2026-12-02 at the owner's call): any tab, or one
+    /// docked view. No tab and no view lays nothing.
     #[test]
-    fn the_strip_band_stands_from_two_tabs_or_one_docked_view() {
-        assert!(!strip_stands(0, 0));
-        assert!(!strip_stands(1, 0), "one tab and no view lays nothing");
+    fn the_strip_band_stands_from_one_tab_or_one_docked_view() {
+        assert!(!strip_stands(0, 0), "no tab and no view lays nothing");
+        assert!(strip_stands(1, 0), "one tab stands it");
         assert!(
             strip_stands(1, 1),
             "one tab and a docked view stands the band"
@@ -1495,14 +1499,14 @@ mod tests {
         assert!(strip_stands(7, 3));
     }
 
-    /// The strip's own chrome renders from two tabs (panel-bands
-    /// ruling 23): its rows, the `+`, and the gear, so at one tab a
-    /// docked view stands alone.
+    /// The strip's own chrome renders from one tab (panel-bands
+    /// ruling 23, superseded 2026-12-02 at the owner's call): its
+    /// rows, the `+`, and the gear, beside a docked view too.
     #[test]
-    fn the_strips_own_chrome_renders_from_two_tabs() {
-        assert_eq!(STRIP_CHROME_FROM_TABS, 2);
-        assert!(!strip_shows_chrome(0));
-        assert!(!strip_shows_chrome(1), "one tab: no row, no `+`, no gear");
+    fn the_strips_own_chrome_renders_from_one_tab() {
+        assert_eq!(STRIP_CHROME_FROM_TABS, 1);
+        assert!(!strip_shows_chrome(0), "no tab: no row, no `+`, no gear");
+        assert!(strip_shows_chrome(1));
         assert!(strip_shows_chrome(2));
         assert!(strip_shows_chrome(9));
     }
