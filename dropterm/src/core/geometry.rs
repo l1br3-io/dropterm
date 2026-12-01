@@ -97,6 +97,74 @@ pub fn requested_size(geom: Geometry, output: (u32, u32)) -> (Option<u32>, u32) 
     (width, surface_height(output.1 as f32, geom.height_percent))
 }
 
+/// The usable area of one display, in that display's frame-local
+/// top-left coordinates: where a window may sit without being
+/// obscured by system chrome. The mac backend reports
+/// `NSScreen.visibleFrame` here (menu bar and dock excluded); a
+/// wayland output's whole frame is usable (origin `(0, 0)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsableArea {
+    /// Top-left corner, display-frame-local pixels.
+    pub origin: (i32, i32),
+    /// Width and height in pixels.
+    pub size: (u32, u32),
+}
+
+/// A screen-anchored window rectangle in display-frame-local
+/// coordinates: top-left origin, pixel size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnchoredBounds {
+    /// Top-left corner, display-frame-local pixels.
+    pub origin: (i32, i32),
+    /// Width and height in pixels.
+    pub size: (u32, u32),
+}
+
+/// The drawer's window bounds for a geometry over a display's usable
+/// area — the `PopUp` executor's placement math (macos-surface). Width
+/// is the percent of the usable width, `100%` filling it exactly;
+/// the alignment places a narrow width with the odd centered pixel
+/// going right (the libcosmic rule verbatim). The height arrives
+/// already resolved — the caller answers the `ShapeHeight` language
+/// (percent quantized against this area, or live drag pixels) — and
+/// anchors to the configured edge of the usable area, never the
+/// frame: a nonzero origin (menu bar, side dock) moves the drawer
+/// with it.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap,
+    reason = "display px are < 2^24, exact in f32; u32 shares are < 2^31 px by any display standard"
+)]
+pub fn popup_bounds(geom: Geometry, usable: UsableArea, height_px: u32) -> AnchoredBounds {
+    let (usable_w, usable_h) = usable.size;
+    let fill = geom.width_percent >= MAX_WIDTH_PERCENT;
+    let width = if fill {
+        usable_w
+    } else {
+        surface_width(usable_w as f32, geom.width_percent)
+    };
+    let x = if fill {
+        // Fill spans the usable width whatever the alignment says —
+        // the moot-at-fill rule the reconcile's basis leans on.
+        usable.origin.0
+    } else {
+        let slack = usable_w.saturating_sub(width);
+        match geom.h_align {
+            HAlign::Left => usable.origin.0,
+            HAlign::Right => usable.origin.0 + slack as i32,
+            HAlign::Center => usable.origin.0 + (slack / 2) as i32,
+        }
+    };
+    let y = match geom.edge {
+        Edge::Top => usable.origin.1,
+        Edge::Bottom => usable.origin.1 + usable_h.saturating_sub(height_px) as i32,
+    };
+    AnchoredBounds {
+        origin: (x, y),
+        size: (width, height_px),
+    }
+}
+
 /// Whether two geometries differ in any field that shapes the surface.
 ///
 /// The gate for in-place reshapes on config edits: non-geometry config

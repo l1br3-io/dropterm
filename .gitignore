@@ -12,7 +12,6 @@ docs/_site/
 .zcode-site.json
 /SPEC*.md
 /tasks/
-
 # The standalone test seat build output (SI-3)
 carried/alacritty-terminal/target/
 
@@ -23,3 +22,5 @@ carried/alacritty-terminal/target/
 # regenerated per hand-off (gnome-slide task 11)
 /stage/
 /dropterm-*-extension.tar.gz
+
+.DS_Store

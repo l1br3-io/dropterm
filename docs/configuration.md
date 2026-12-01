@@ -10,7 +10,7 @@ DropTerm keeps every setting in plain RON files under one directory and reloads 
 └── completions.toml  optional: your own completions
 ```
 
-The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset). Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
+The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`, with an absolute `$XDG_CONFIG_HOME` still winning on either platform. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
@@ -47,13 +47,14 @@ A fresh install has no files here at all - each appears the first time something
 | `layer` | `Top` |
 | `keyboard_mode` | `Exclusive` |
 | `respect_panel` | `true` |
-| `font_name` | `"Noto Sans Mono"` |
+| `font_name` | `"Noto Sans Mono"` (Linux) / `"Menlo"` (macOS) |
 | `font_size` | `14` |
 | `color_scheme_dark` | `"GitHub Dark"` |
 | `color_scheme_light` | `"GitHub Light"` |
 | `opacity` | `100` |
 | `scrollback_lines` | `10000` |
 | `hide_on_focus_loss` | `false` |
+| `hotkey` | `"Alt+Space"` |
 | `session_persistence_enabled` | `true` |
 | `slide_animation_enabled` | `false` |
 | `bell_notification_enabled` | `true` |
@@ -104,7 +105,7 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `font_name` | font family name | `Noto Sans Mono` | The terminal's typeface. The default family ships inside the app, so it renders on every platform — including systems that install no fonts at all (box-drawing and block glyphs included). Settings' picker lists the installed monospace families; a name the renderer cannot resolve falls back through the platform natives (Menlo, Consolas, and their peers) to the bundled default, keeping your value in the file. |
+| `font_name` | font family name | `Noto Sans Mono` (Linux) / `Menlo` (macOS) | The terminal's typeface. The default family ships inside the app, so it renders on every platform — including systems that install no fonts at all (box-drawing and block glyphs included); the macOS default, Menlo, additionally ships with every stock install. Settings' picker lists the installed monospace families; a name the renderer cannot resolve falls back through the platform natives (Menlo, Consolas, and their peers) to the bundled default, keeping your value in the file. |
 | `font_size` | points | `14` | The terminal's font size. |
 | `opacity` | 0-100 | `100` | Background opacity. Below `100` it needs a running compositor: on an X11 session with the compositor off, there is nothing behind the window to show through (experimental [window mode](known-issues.md)). |
 | `color_scheme_dark` | scheme name | `GitHub Dark` | Scheme used while the system is in dark mode. |
@@ -272,6 +273,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | Key | Default | What it does |
 |---|---|---|
 | `hide_on_focus_loss` | `false` | Hide the terminal when it loses keyboard focus. Off, the terminal stays open when you click another window and shares keyboard focus like a normal window - click away to type elsewhere, click the terminal to take focus back - instead of holding an exclusive grab; the summon key, the tray, the close button, or `Ctrl+Shift+Q` put it away. Write `true` for the hotkey-driven drop-down: click away, it is gone; press the key, it is back. Applies live: a shown drop-down's keyboard grab downgrades (or returns to the configured mode) in place; a hidden one resolves on its next show. A stay-open surface also follows the images panel's launches out on its own (Open / Open folder hand it a hide), so a launched viewer is never left sitting behind the mapped drop-down. Applies in window mode too: with the switch on, the window hides when it loses keyboard focus, and on an X11 session under a window manager set to focus-follows-mouse that means it hides as soon as the pointer leaves it (experimental [window mode](known-issues.md)). |
+| `hotkey` | Modifier+Key string | `Alt+Space` | The summon hotkey: `Modifier+…+Key`, e.g. `Alt+Space` or `Ctrl+Shift+T`, parsed by DropTerm's own truth table. On macOS it is the native in-app global summon key - pressing it anywhere toggles the drop-down, no Accessibility permission - and Settings' **Summon hotkey** field (the Drop-down card) edits it: submit commits, an invalid spec refuses and snaps back, and the field carries the registration state beneath it (the chord when registered, the refusal's reason when the key is taken), live re-registering on save. On Linux the key parses and is inert: the compositor's external binding stays the summon path (see [keybindings](keybindings.md)). |
 | `session_persistence_enabled` | `true` | Save the session on change and restore it on launch ([sessions](sessions.md)). `false` stops saves and skips restore; the saved file is never deleted, so re-enabling resumes over it. |
 | `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)): on layer-shell desktops the app draws it, and `true` opts into the animation there. On GNOME (window mode, experimental) the slide is not supported - the walk found no animation - so the switch is disabled in Settings and the terminal appears and leaves at once whatever the file says ([known issues](known-issues.md)). |
 | `bell_notification_enabled` | `true` | Post a desktop notification when a bell rings while the terminal is hidden ([bell](bell.md)). |

@@ -12,7 +12,7 @@
 # table is never read by the root build).
 [workspace]
 members = ["dropterm"]
-exclude = ["carried/alacritty-terminal"]
+exclude = ["carried/alacritty-terminal", "carried/accesskit-macos"]
 resolver = "3"
 
 # status-exit (OQ-1, decided 2026-11-03): the shell's own "command
@@ -64,3 +64,22 @@ alacritty_terminal = { path = "carried/alacritty-terminal" }
 # record is docs/research/kit-root-border.md. Retirement: an upstream
 # per-window border opt-out (the ask stays the owner's outward action).
 gpui-component = { path = "carried/gpui-component" }
+# The TouchBar crash carry (macos-tbfix): the owner's mac walks died
+# ~18 s after launch — SIGABRT from an uncaught AppKit exception in
+# `_NSTouchBarFinderObservation invalidate` (`nextResponder` "not
+# registered as an observer") inside the display-cycle flush, no
+# application frame in the backtrace. Mechanism: accesskit_macos
+# 0.26.3's SubclassingAdapter Drop un-subclasses a torn-down window's
+# content view unconditionally, stripping the KVO subclass AppKit's
+# Touch Bar support had registered on it, and the finder's next
+# update throws — accesskit#823, fixed by accesskit PR #835,
+# released in 0.27.2. gpui-pre-macos 0.3.12 requires accesskit_macos
+# 0.26 / accesskit 0.24, so [patch] cannot point at 0.27.2; this
+# entry REPLACES the registry source with the published 0.26.3
+# sources plus exactly that one file (src/subclass.rs, byte-verified
+# identical to 0.27.2's). Inert on Linux: the mac backend is a
+# macos-only dependency. The carry record, the owner-run Touch Bar
+# simulator walk, and the why-not-0.27.2 are in
+# carried/accesskit-macos/UPSTREAM.md. Retirement: gpui-pre's mac
+# backend on accesskit_macos >= 0.27.2 (or off SubclassingAdapter).
+accesskit_macos = { path = "carried/accesskit-macos" }
