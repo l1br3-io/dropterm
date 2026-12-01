@@ -751,23 +751,88 @@ pub struct KeybindsSection {
 
 /// Whether a command program could exec right now: a slash-bearing
 /// path is checked directly, a bare name is searched on `PATH`, and
-/// either way the file must carry an execute bit. Best-effort by
+/// either way the file must carry an execute bit (on Windows, an
+/// extension the shell runs). Best-effort by
 /// design — it lets config- and spawn-resolved programs degrade
 /// before they reach a pty whose failure would kill the whole tab,
 /// not predict every exec failure (races and permission oddities
 /// still land in `Terminal::new`'s error log).
 pub fn program_is_runnable(program: &str) -> bool {
-    let runnable_file = |path: &Path| {
-        use std::os::unix::fs::PermissionsExt;
+    #[cfg(not(windows))]
+    let extensions: Vec<&str> = Vec::new();
+    // Windows has no execute bit (windows-build, W8): a program is
+    // runnable there when its extension is one the shell runs. The
+    // list is `PATHEXT`'s; unset, it answers `.exe` alone.
+    #[cfg(windows)]
+    let pathext = std::env::var("PATHEXT").ok();
+    #[cfg(windows)]
+    let extensions: Vec<&str> = pathext.as_deref().map_or_else(
+        || vec![".exe"],
+        |listed| {
+            listed
+                .split(';')
+                .filter(|listed| !listed.is_empty())
+                .collect()
+        },
+    );
+    program_is_runnable_with(program, std::env::var_os("PATH").as_deref(), &extensions)
+}
 
-        path.is_file()
-            && std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+/// The decision core of [`program_is_runnable`], every input explicit
+/// so the rules are table-testable (the `store_dir_with` shape): a
+/// program spelled as a path is checked as the path it is and never
+/// walked; a bare name is looked for under each directory of `path`,
+/// as itself and with each of `extensions` appended. A missing
+/// directory contributes nothing.
+pub(crate) fn program_is_runnable_with(
+    program: &str,
+    path: Option<&std::ffi::OsStr>,
+    extensions: &[&str],
+) -> bool {
+    let runnable_file = |path: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            path.is_file()
+                && std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+        }
+        // Windows has no execute bit (windows-build, W8): a program is
+        // runnable when the file is there and its extension is one the
+        // shell runs (the `PATHEXT` list, `.exe` by default), spelled
+        // either case.
+        #[cfg(not(unix))]
+        {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .is_some_and(|ext| {
+                        extensions.iter().any(|listed| {
+                            listed
+                                .strip_prefix('.')
+                                .is_some_and(|stem| stem.eq_ignore_ascii_case(ext))
+                        })
+                    })
+        }
     };
-    if program.contains('/') {
+    #[cfg(not(windows))]
+    let spells_a_path = program.contains('/');
+    // `\` is a separator on Windows too (windows-build, W8), so a
+    // backslash-spelled program is a path there. On Unix it stays an
+    // ordinary letter, and the name is walked like any bare name.
+    #[cfg(windows)]
+    let spells_a_path = program.contains('/') || program.contains('\\');
+    if spells_a_path {
         runnable_file(Path::new(program))
     } else {
-        std::env::var_os("PATH").is_some_and(|paths| {
-            std::env::split_paths(&paths).any(|dir| runnable_file(&dir.join(program)))
+        path.is_some_and(|paths| {
+            std::env::split_paths(paths).any(|dir| {
+                runnable_file(&dir.join(program))
+                    || extensions
+                        .iter()
+                        .any(|listed| runnable_file(&dir.join(format!("{program}{listed}"))))
+            })
         })
     }
 }

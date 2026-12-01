@@ -707,6 +707,8 @@ mod tests {
     }
 
     /// A clipboard item holding one image entry, its bytes in `format`.
+    // The X11 pin's, Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn image_item(format: gpui::ImageFormat, bytes: &[u8]) -> ClipboardItem {
         ClipboardItem::new_image(&gpui::Image::from_bytes(format, bytes.to_vec()))
     }
