@@ -3059,17 +3059,21 @@ impl SettingsWindow {
         // Global group's chord through the snapshot this popup already
         // reads.
         let shell = self.shell.clone();
-        group = group.child(small_button(
-            "summon-open-onboarding",
-            "Set up the summon key…",
-            move |_, cx| {
-                crate::onboarding::open_onboarding(
-                    cx,
-                    &shell,
-                    crate::onboarding::Origin::SummonKey,
-                );
-            },
-        ));
+        group = group.child(
+            gpui::div()
+                .debug_selector(|| "summon-open-onboarding".to_string())
+                .child(small_button(
+                    "summon-open-onboarding",
+                    "Set up the summon key…",
+                    move |_, cx| {
+                        crate::onboarding::open_onboarding(
+                            cx,
+                            &shell,
+                            crate::onboarding::Origin::SummonKey,
+                        );
+                    },
+                )),
+        );
         group.into_any_element()
     }
 
