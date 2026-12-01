@@ -241,6 +241,21 @@ ext-check: ext-deps
     {{just_executable()}} quietly 'cd gnome-extension && node_modules/.bin/biome check .'
     {{just_executable()}} ext-run-tests
 
+# Cross-checks the whole workspace (every target) for Windows from Linux
+# (windows-build, W9). Not part of `just check`: the Linux gate must not
+# need the cross tools. Fails with one line naming both installs when
+# either is missing, and installs nothing.
+check-windows:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    targets="$(rustup target list --installed 2>/dev/null || true)"
+    if ! printf '%s\n' "$targets" | grep -qx 'x86_64-pc-windows-gnu' \
+        || ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+        echo "check-windows: missing: rustup target add x86_64-pc-windows-gnu; sudo apt install gcc-mingw-w64-x86-64" >&2
+        exit 1
+    fi
+    {{just_executable()}} quietly 'cargo check --workspace --all-targets --locked --target x86_64-pc-windows-gnu'
+
 # The incident probe as a recipe (ram-leak rl-1): the real-rc
 # toggle churn test is ignore-gated because its growth path must
 # only ever run under a hard cap — until now the pinned

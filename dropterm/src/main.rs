@@ -786,6 +786,40 @@ mod tests {
     }
 
     #[test]
+    fn check_windows_recipe_cross_checks_every_target_outside_check() {
+        // The Windows cross-check recipe (windows-build, W9): checks
+        // every target for `x86_64-pc-windows-gnu` and stays out of
+        // `check` so the Linux gate never requires the cross tools.
+        let path = format!("{}/../justfile", env!("CARGO_MANIFEST_DIR"));
+        let justfile = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = justfile.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| line.starts_with("check-windows:"))
+            .expect("a `check-windows:` recipe");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| !line.is_empty() && !line.starts_with(' ') && !line.starts_with('\t'))
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let body = &lines[start + 1..end];
+        assert!(
+            body.iter().any(|line| {
+                line.contains("--target x86_64-pc-windows-gnu") && line.contains("--all-targets")
+            }),
+            "the `check-windows` body names `--target x86_64-pc-windows-gnu` and `--all-targets`"
+        );
+        let check_line = lines
+            .iter()
+            .copied()
+            .find(|line| line.starts_with("check:"))
+            .expect("a `check:` recipe");
+        assert!(
+            !check_line.contains("check-windows"),
+            "`check:` must not depend on `check-windows`: {check_line}"
+        );
+    }
+
+    #[test]
     fn extension_contract_pins_the_interface_and_the_terminal_title() {
         let contract = extension_contract();
 
