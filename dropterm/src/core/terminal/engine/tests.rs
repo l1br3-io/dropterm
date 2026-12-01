@@ -978,7 +978,9 @@ where
         }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for the autosuggest state: {what}"
+            "timed out waiting for the autosuggest state: {what} (the screen's last line reads {:?}; the suggestion reads {:?})",
+            bottom_line_text(terminal).trim_end(),
+            terminal.suggestion()
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -6004,7 +6006,7 @@ fn sigint_back_to_the_prompt(terminal: &mut Terminal) {
     terminal.input_no_scroll(&b"\x03"[..]);
     poll_update_until(
         terminal,
-        |t| !t.foreground_child_running(),
+        |t| !t.foreground_child_running() && prompt_line(t).trim_end() == "$",
         "SIGINT returns the prompt",
     );
 }
