@@ -378,7 +378,7 @@ fn foreground_check_tracks_a_live_pty_from_idle_to_child_and_back() {
     use alacritty_terminal::tty::Shell as PtyShell;
 
     let (tx, _rx) = mpsc::unbounded_channel();
-    let terminal = Terminal::new(
+    let mut terminal = Terminal::new(
         Box::new(PlainHost::default()),
         TabId(0),
         tx,
@@ -400,6 +400,16 @@ fn foreground_check_tracks_a_live_pty_from_idle_to_child_and_back() {
     // its own pgrp) takes the tty's foreground.
     terminal.input_no_scroll(&b"sleep 30\r"[..]);
     poll_until_foreground(&terminal, true, "foreground child takes the foreground");
+
+    // The interrupt's precondition, the one every stage shares
+    // ([`a_foreign_image_holds_the_foreground`]): a bare group
+    // switch can still be the shell's forked image, and a ^C there
+    // is lost at the exec.
+    poll_update_until(
+        &mut terminal,
+        a_foreign_image_holds_the_foreground,
+        "the command's own image takes the foreground",
+    );
 
     // SIGINT returns the foreground to the shell.
     terminal.input_no_scroll(&b"\x03"[..]);
@@ -805,6 +815,20 @@ fn a_live_ssh_comm_reads_its_cmdline_destination() {
     fs::create_dir_all(&dir).expect("make the pin's temp dir");
     let ssh = dir.join("ssh");
     fs::copy("/bin/sleep", &ssh).expect("copy sleep as an ssh-named binary");
+    // arm64 macOS kills a relocated copy of a platform binary at
+    // exec (signature validation), so the fixture re-signs its copy
+    // ad-hoc — the only OS where a copied binary needs it; the
+    // kernel still names the process by its path, which is the
+    // fixture's whole point.
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&ssh)
+            .status()
+            .expect("run codesign on the copy");
+        assert!(status.success(), "ad-hoc re-sign the ssh copy");
+    }
 
     let (tx, _rx) = mpsc::unbounded_channel();
     let terminal = Terminal::new(
@@ -853,6 +877,56 @@ fn poll_until_ssh_destination(terminal: &Terminal, want: Option<&str>, what: &st
     }
 }
 
+// The macOS read arms' own-process fixtures (mp-2): the same-user
+// scope libproc allows is exactly this — the test binary's own pid,
+// readable by construction.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_name_read_names_the_own_process() {
+    let pid = i32::try_from(std::process::id()).expect("the own pid fits c_int");
+    let name = super::read_comm(pid).expect("the own process is readable");
+    assert!(
+        name.starts_with("dropterm"),
+        "the test binary's pidpath basename: {name}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_argv_read_returns_the_own_process_argv() {
+    let pid = i32::try_from(std::process::id()).expect("the own pid fits c_int");
+    let argv = super::read_cmdline_argv(pid).expect("the own process is readable");
+    let argv0 = argv.first().expect("argc > 0 keeps argv[0]");
+    assert!(
+        argv0.contains("dropterm"),
+        "the test binary's own argv[0]: {argv0}"
+    );
+}
+
+#[test]
+fn the_live_cwd_read_follows_a_cd() {
+    // The suggest engine's live-cwd feed (path-suggest spec): the
+    // shell's own working directory read from the kernel's per-pid
+    // truth — `/proc/<pid>/cwd` on Linux, `PROC_PIDVNODEPATHINFO` on
+    // macOS — follows a cd within the poll bound.
+    let dir = std::env::temp_dir().join(format!("dropterm-cwd-pin-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("make the pin's temp dir");
+    // macOS's temp dir is a symlink (/var → /private/var): the
+    // kernel's cwd truth is the resolved path, so the pin cds to the
+    // canonical form — the one both OSes report.
+    let dir = dir.canonicalize().expect("canonicalize the pin's dir");
+    let mut terminal = autosuggest_terminal();
+    let go = format!("cd {}\r", dir.display());
+    terminal.input_no_scroll(go.into_bytes());
+    poll_update_until(
+        &mut terminal,
+        |t| t.working_directory() == Some(dir.clone()),
+        "the live cwd follows the cd",
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // --- autosuggest (autosuggest spec) ---
 //
 // The live pins ride the foreground_check harness: a real
@@ -862,8 +936,14 @@ fn poll_until_ssh_destination(terminal: &Terminal, want: Option<&str>, what: &st
 // construction: nothing recorded, nothing anchored, nothing
 // showing.
 
+/// The dash-family's terminal: /bin/sh with `PS1='$ '` pinned
+/// through the environment — dash and mac's bash-as-sh honor an
+/// inherited PS1 equally, so the family's `$ `-prompt pins hold
+/// byte-identically on every unix (the PS1-harness ruling,
+/// macos-process's testing amendment).
 fn autosuggest_terminal() -> Terminal {
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
     let (tx, _rx) = mpsc::unbounded_channel();
     Terminal::new(
         Box::new(PlainHost::default()),
@@ -873,6 +953,7 @@ fn autosuggest_terminal() -> Terminal {
         &Options {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             drain_on_exit: true,
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
         &isolated_options(),
@@ -897,7 +978,9 @@ where
         }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for the autosuggest state: {what}"
+            "timed out waiting for the autosuggest state: {what} (the screen's last line reads {:?}; the suggestion reads {:?})",
+            bottom_line_text(terminal).trim_end(),
+            terminal.suggestion()
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -961,18 +1044,7 @@ fn autosuggest_records_a_run_command_and_suggests_its_prefix() {
         |t| bottom_line_text(t).contains("sleep 30"),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        &mut terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    run_and_interrupt_back_to_the_prompt(&mut terminal);
 
     // Typing a prefix suggests the recorded command's remainder —
     // the state-level pin (Task 3's overlay renders this).
@@ -1554,18 +1626,7 @@ fn autosuggest_accept_full_lands_the_suffix_in_the_grid() {
         |t| bottom_line_text(t).contains("sleep 30"),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        &mut terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    run_and_interrupt_back_to_the_prompt(&mut terminal);
     terminal.input_no_scroll(&b"slee"[..]);
     poll_update_until(
         &mut terminal,
@@ -1620,18 +1681,7 @@ fn autosuggest_accept_word_lands_one_word_and_resuggests() {
         |t| bottom_line_text(t).contains("sleep 30"),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        &mut terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    run_and_interrupt_back_to_the_prompt(&mut terminal);
     terminal.input_no_scroll(&b"sl"[..]);
     poll_update_until(
         &mut terminal,
@@ -1776,7 +1826,6 @@ fn assert_bounded_live_duration(duration: Duration, since_enter: Instant, pin: &
         "{pin}: the frozen duration {duration:?} outran the wall clock since Enter"
     );
 }
-
 #[test]
 fn command_timer_freezes_a_bounded_duration_and_drains_the_latch_once() {
     let mut terminal = autosuggest_terminal();
@@ -1876,6 +1925,7 @@ fn command_timer_steps_with_autosuggestions_disabled() {
     // foreground diff, never suggest's — a disabled kill switch
     // changes nothing about the edges or the freeze.
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
     let (tx, _rx) = mpsc::unbounded_channel();
     let mut terminal = Terminal::new(
         Box::new(PlainHost::default()),
@@ -1885,6 +1935,7 @@ fn command_timer_steps_with_autosuggestions_disabled() {
         &Options {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             drain_on_exit: true,
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
         &TerminalOptions {
@@ -2106,6 +2157,10 @@ fn mark_executable(path: &std::path::Path) {
         .expect("fixture exec bit");
 }
 
+// Linux-only (macos-build mb-2): the non-UTF-8 fixture name cannot
+// exist on APFS (EILSEQ at create) — the filter's edge case is only
+// exercisable where the filesystem can hold the name.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_catalog_walks_regular_executables_sorted_and_deduped() {
     use std::os::unix::ffi::OsStrExt;
@@ -2478,12 +2533,38 @@ fn a_two_branch_repo_yields_both_names_after_revalidation() {
         let state = runner.lock_generator_state();
         assert_eq!(state.spawns - spawns_before, 3, "one worker per argv");
     }
-    let sets = poll_generator_sets(&runner, &dir);
+    poll_generator_sets(&runner, &dir);
+    // The three workers land independently: the first cached set can
+    // beat the others' retirement (observed as a full-suite flake
+    // under load), so the SWR bookkeeping asserts after a bounded
+    // drain — the poll's own shape — not at the first landing.
     {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let settled = {
+                let state = runner.lock_generator_state();
+                state.in_flight.is_empty() && state.cache.len() == 3
+            };
+            if settled {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "landed workers retire (and cache once per argv)"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
         let state = runner.lock_generator_state();
         assert!(state.in_flight.is_empty(), "landed workers retire");
         assert_eq!(state.cache.len(), 3, "one cache entry per argv");
     }
+    // The drain's lesson read end-to-end: the first landing's sets
+    // can predate a slow argv worker, so the content asserts read
+    // the post-drain cache — the settled whole, never a partial
+    // first set.
+    let sets = runner
+        .sets_for(Some(&dir))
+        .expect("the drained cache holds the dir's sets");
     assert!(sets.branches.iter().any(|name| name == "main"));
     assert!(sets.branches.iter().any(|name| name == "feature/x"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2582,8 +2663,11 @@ fn a_tab_without_git_on_its_spawn_path_never_spawns() {
 /// One live terminal spawned inside `dir` with git resolvable on
 /// its spawn PATH — the engine-level generator harness: construction
 /// pre-warms, updates serve from cache, typing must spawn nothing.
+/// The `PS1`-pinned prompt harness (`autosuggest_terminal`'s ruling)
+/// keeps the shell settle deterministic on every unix.
 fn generator_terminal(dir: &Path) -> Terminal {
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
 
     let (tx, _rx) = mpsc::unbounded_channel();
     Terminal::new(
@@ -2595,7 +2679,7 @@ fn generator_terminal(dir: &Path) -> Terminal {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             working_directory: Some(dir.to_path_buf()),
             drain_on_exit: true,
-            ..Options::default()
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
         },
         &TerminalOptions {
             spawned_program: "/bin/sh".to_owned(),
@@ -5064,7 +5148,9 @@ fn an_over_cap_inflate_refuses_whole() {
 
 /// `/proc/self/status`'s `VmRSS` in KiB — the same field the
 /// telemetry spec samples, read straight from the procfs text (no
-/// dependency for one number).
+/// dependency for one number). Linux-only with the churn probe it
+/// serves (mb-2's gate).
+#[cfg(target_os = "linux")]
 fn vm_rss_kib() -> u64 {
     let status =
         std::fs::read_to_string("/proc/self/status").expect("/proc/self/status is readable");
@@ -5092,6 +5178,10 @@ fn vm_rss_kib() -> u64 {
 /// the justfile recipe holding the pinned systemd-run scope
 /// (`MemoryMax=2G`, `MemoryHigh=1536M`, `MemorySwapMax=0`), the
 /// one home of the caps.
+// Linux-only (macos-build mb-2): the probe reads /proc VmRSS and
+// yama's prctl — neither exists on the mac target, and the recipe's
+// systemd-run scope is Linux's own.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the real login rc and a hard memory cap; run via `just mem-churn` (the pinned scope)"]
 fn real_rc_toggle_churn_rss_curve() {
@@ -5497,6 +5587,7 @@ fn rich_terminal() -> Terminal {
 /// included: it is read once at construction).
 fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
     use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
     let (tx, _rx) = mpsc::unbounded_channel();
     let mut options = TerminalOptions {
         input_mode: InputMode::Rich,
@@ -5512,6 +5603,11 @@ fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
         &Options {
             shell: Some(PtyShell::new("/bin/sh".to_owned(), Vec::new())),
             drain_on_exit: true,
+            // The PS1 harness (the macos-process amendment): the
+            // overlay pins read `$`-shaped prompts, and only a shell
+            // honoring an inherited PS1 prints one everywhere — mac's
+            // bash-as-sh defaults to `sh-3.2$`, dash to `$ `.
+            env: HashMap::from([("PS1".to_string(), "$ ".to_string())]),
             ..Options::default()
         },
         &options,
@@ -5865,17 +5961,105 @@ fn record_command(terminal: &mut Terminal, command: &str) {
         |t| bottom_line_text(t).contains(command),
         "the typed line echoes",
     );
-    terminal.input_no_scroll(&b"\r"[..]);
-    poll_update_until(
-        terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
-    );
+    run_and_interrupt_back_to_the_prompt(terminal);
+}
+
+/// Whether an image other than the shell's own holds the tty
+/// foreground: a process group other than the shell's leads it, and
+/// its kernel comm differs from the shell's. The group switch alone
+/// is not this. An interactive shell's parent hands the foreground
+/// over right after `fork`, while the forked child still runs the
+/// shell's image under the shell's SIGINT handler. A `^C` landing in
+/// that window is lost at the `exec`, and the command then runs to
+/// its own end past every poll bound (measured 2026-12-01 on macOS,
+/// `/bin/sh` forking `sleep`: 22% of the `^C`s written at the
+/// switch's instant were lost on an idle machine, against 0 of 200
+/// written after the exec; the suite's parallel load widens the
+/// window, and its stages lost 5 of 800 under four-way load). The
+/// comm flips with the `exec` itself, so this reading is exactly
+/// "the command's image, and nothing earlier, receives the
+/// interrupt".
+///
+/// Both names are read, never spelled. The kernel names a process
+/// by its resolved executable: `/bin/sh` is a launcher that execs
+/// `/bin/bash` on macOS (Linux's `comm` says `sh`), and a
+/// multiply-linked executable goes by whichever link was looked up
+/// last, system-wide (a running `grep` reads `egrep` once that name
+/// is exec'd). Comparing the leader against the shell's own reading
+/// is immune to both; matching a spelled program name is not.
+fn a_foreign_image_holds_the_foreground(terminal: &Terminal) -> bool {
+    let Some(leader) = terminal.foreground_process_name() else {
+        return false;
+    };
+    let shell_image = terminal
+        .shell_pid
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(super::read_comm);
+    shell_image.is_some_and(|shell_image| shell_image != leader)
+}
+
+/// One `^C` through the pty, then the shell's group back in the
+/// foreground. The caller holds the precondition (see
+/// [`a_foreign_image_holds_the_foreground`]): the command's own
+/// image is already the foreground's leader.
+fn sigint_back_to_the_prompt(terminal: &mut Terminal) {
     terminal.input_no_scroll(&b"\x03"[..]);
     poll_update_until(
         terminal,
-        |t| !t.foreground_child_running(),
+        |t| !t.foreground_child_running() && prompt_line(t).trim_end() == "$",
         "SIGINT returns the prompt",
+    );
+}
+
+/// Enter on the typed line, then [`sigint_back_to_the_prompt`]
+/// behind its precondition ([`a_foreign_image_holds_the_foreground`]).
+/// One call, so no caller can send the interrupt without the Enter
+/// that precedes it.
+fn run_and_interrupt_back_to_the_prompt(terminal: &mut Terminal) {
+    terminal.input_no_scroll(&b"\r"[..]);
+    poll_update_until(
+        terminal,
+        a_foreign_image_holds_the_foreground,
+        "the command's own image takes the foreground",
+    );
+    sigint_back_to_the_prompt(terminal);
+}
+
+#[test]
+fn a_process_group_switch_alone_is_not_a_foreign_image() {
+    // The interrupt precondition, pinned against the kernel: a job
+    // that still runs the shell's own image (here a subshell waiting
+    // on a builtin) holds the tty foreground, so the bare check
+    // reads it, and yet no foreign image leads: the leader's comm is
+    // the shell's own. That is the forked child's state in the
+    // window before its exec, the state a `^C` is lost in; the
+    // stage's wait must not settle on it.
+    let mut terminal = autosuggest_terminal();
+
+    terminal.input_no_scroll(b"( read x )\r".to_vec());
+    poll_update_until(
+        &mut terminal,
+        Terminal::foreground_child_running,
+        "the subshell takes the foreground",
+    );
+
+    let shell_pid = terminal.shell_pid.expect("the live pty records its shell");
+    let shell_image = super::read_comm(i32::try_from(shell_pid).expect("a pid fits c_int"));
+    assert_eq!(
+        terminal.foreground_process_name(),
+        shell_image,
+        "the pin's own stage: the foreground leader is the shell's image"
+    );
+    assert!(
+        !a_foreign_image_holds_the_foreground(&terminal),
+        "a group switch alone never reads as a foreign image"
+    );
+
+    terminal.input_no_scroll(&b"\n"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| !t.foreground_child_running(),
+        "the subshell exits and the shell takes the foreground back",
     );
 }
 
@@ -6222,13 +6406,16 @@ fn record_two_sleeps(terminal: &mut Terminal) {
 }
 
 /// Run `sleep N` from the typed line and let the child take the
-/// foreground, one update past the poll's first sight of it.
+/// foreground, one update past the poll's first sight of a foreign
+/// image ([`a_foreign_image_holds_the_foreground`]): the callers'
+/// `^C` below lands on the command, never on the shell's forked
+/// image before its exec.
 fn run_the_typed_line(terminal: &mut Terminal) {
     terminal.input_no_scroll(&b"\r"[..]);
     poll_update_until(
         terminal,
-        Terminal::foreground_child_running,
-        "the child takes the foreground",
+        a_foreign_image_holds_the_foreground,
+        "the command's own image takes the foreground",
     );
     terminal.update();
 }
@@ -6587,12 +6774,7 @@ fn a_showing_menu_closes_when_a_program_takes_the_foreground() {
         !terminal.menu_is_open(),
         "a showing menu never outlives the live prompt"
     );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    sigint_back_to_the_prompt(&mut terminal);
 }
 
 #[test]
@@ -6640,12 +6822,7 @@ fn in_native_a_tab_opened_menu_keeps_its_frozen_rows_and_the_gates_never_close_i
         terminal.menu_is_open(),
         "the gates' close is the overlay lane's: native is untouched"
     );
-    terminal.input_no_scroll(&b"\x03"[..]);
-    poll_update_until(
-        &mut terminal,
-        |t| !t.foreground_child_running(),
-        "SIGINT returns the prompt",
-    );
+    sigint_back_to_the_prompt(&mut terminal);
 }
 
 #[test]
