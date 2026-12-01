@@ -4,7 +4,7 @@ How the DropTerm codebase is laid out: one package with two halves, one module i
 
 ## One package, two halves
 
-- **The bin** (`dropterm/src/main.rs` + the bin's modules) - the terminal itself, a GPUI program: the surface, the terminal pane, the chrome (tab strip, the chips band, the Settings popup, the setup wizard, menus), and the CLI. Built on the ruled `gpui-pre` pin through the [Kit](research/kit-root-border.md).
+- **The bin** (`dropterm/src/main.rs` + the bin's modules) - the terminal itself, a GPUI program: the surface, the terminal pane, the chrome (tab strip, the chips band, the Settings popup, the setup wizard, the About card, menus), and the CLI. Built on the ruled `gpui-pre` pin through the [Kit](research/kit-root-border.md).
 - **The lib** (`dropterm/src/lib.rs` + the `core` module) - the toolkit-neutral core: the config store, session, profiles, the engine, the pure models (spawn resolution, tabs, geometry, keybinds, the status mirror and the chip rows behind the bands, context-menu rows), and `dbus_state`. No toolkit dependency, pinned by test; the bin consumes it by name.
 
 ## How it connects
@@ -24,7 +24,7 @@ flowchart LR
         EXEC["GpuiExecutor"]
         CONFIG["config store: RON sections + watcher"]
         TABS["tab fleet: core's model + the pane entities"]
-        CHROME["chrome: tab strip, chips band, settings popup, setup wizard, menus, images panel"]
+        CHROME["chrome: tab strip, chips band, settings popup, setup wizard, about card, menus, images panel"]
         THEME["theme_gen over theme_source: scheme registry"]
     end
     subgraph desktop["Desktop"]
