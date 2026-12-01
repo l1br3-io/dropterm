@@ -40,7 +40,7 @@ A fresh install has no files here at all - each appears the first time something
 
 | Key | Default |
 |---|---|
-| `height_percent` | `40` |
+| `height_percent` | `50` |
 | `width_percent` | `100` |
 | `h_align` | `Center` |
 | `edge` | `Top` |
@@ -53,7 +53,7 @@ A fresh install has no files here at all - each appears the first time something
 | `color_scheme_light` | `"GitHub Light"` |
 | `opacity` | `100` |
 | `scrollback_lines` | `10000` |
-| `hide_on_focus_loss` | `true` |
+| `hide_on_focus_loss` | `false` |
 | `session_persistence_enabled` | `true` |
 | `slide_animation_enabled` | `false` |
 | `bell_notification_enabled` | `true` |
@@ -92,7 +92,7 @@ The remaining keys default to unset or empty. In `config.ron`: `shell` (unset fa
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `height_percent` | 10-100 | `40` | Surface height as a percentage of the output height. Written automatically after a grab-bar drag settles. In window mode (experimental) a resize of the window's border is never written here: that size is remembered for the session, and an edit to this key or to `width_percent`, or a grab-bar drag, replaces it. |
+| `height_percent` | 10-100 | `50` | Surface height as a percentage of the output height. Written automatically after a grab-bar drag settles. In window mode (experimental) a resize of the window's border is never written here: that size is remembered for the session, and an edit to this key or to `width_percent`, or a grab-bar drag, replaces it. |
 | `width_percent` | 30-100 | `100` | Surface width as a percentage of the output width. `100` is the original full-width surface. On an X11 session the width is a share of the whole screen, every monitor together, so `100` spans them all (experimental [window mode](known-issues.md)). |
 | `h_align` | `Left`, `Center`, `Right` | `Center` | Horizontal placement of the surface. Only meaningful below `width_percent` 100. Applies on layer-shell desktops and on GNOME with the Shell extension switched on (experimental). Elsewhere a window-mode window is placed by the desktop. |
 | `edge` | `Top`, `Bottom` | `Top` | The screen edge the terminal drops from. Applies on layer-shell desktops and on GNOME with the Shell extension switched on (experimental). Elsewhere a window-mode window is placed by the desktop. |
@@ -270,7 +270,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 
 | Key | Default | What it does |
 |---|---|---|
-| `hide_on_focus_loss` | `true` | Hide the terminal when it loses keyboard focus. The opposite of Yakuake, Guake, and Ghostty's quick terminal - for a hotkey-driven drop-down, focus is the whole interaction model. Write `false` to keep the overlay open; it then shares keyboard focus like a normal window - click away to type elsewhere, click the terminal to take focus back - instead of holding an exclusive grab. Applies live: a shown drop-down's keyboard grab downgrades (or returns to the configured mode) in place; a hidden one resolves on its next show. A stay-open surface also follows the images panel's launches out on its own (Open / Open folder hand it a hide), so a launched viewer is never left sitting behind the mapped drop-down. Applies in window mode too: the window hides when it loses keyboard focus. On an X11 session under a window manager set to focus-follows-mouse, that means the window hides as soon as the pointer leaves it (experimental [window mode](known-issues.md)). |
+| `hide_on_focus_loss` | `false` | Hide the terminal when it loses keyboard focus. Off, the terminal stays open when you click another window and shares keyboard focus like a normal window - click away to type elsewhere, click the terminal to take focus back - instead of holding an exclusive grab; the summon key, the tray, the close button, or `Ctrl+Shift+Q` put it away. Write `true` for the hotkey-driven drop-down: click away, it is gone; press the key, it is back. Applies live: a shown drop-down's keyboard grab downgrades (or returns to the configured mode) in place; a hidden one resolves on its next show. A stay-open surface also follows the images panel's launches out on its own (Open / Open folder hand it a hide), so a launched viewer is never left sitting behind the mapped drop-down. Applies in window mode too: with the switch on, the window hides when it loses keyboard focus, and on an X11 session under a window manager set to focus-follows-mouse that means it hides as soon as the pointer leaves it (experimental [window mode](known-issues.md)). |
 | `session_persistence_enabled` | `true` | Save the session on change and restore it on launch ([sessions](sessions.md)). `false` stops saves and skips restore; the saved file is never deleted, so re-enabling resumes over it. |
 | `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)): on layer-shell desktops the app draws it, and `true` opts into the animation there. On GNOME (window mode, experimental) the slide is not supported - the walk found no animation - so the switch is disabled in Settings and the terminal appears and leaves at once whatever the file says ([known issues](known-issues.md)). |
 | `bell_notification_enabled` | `true` | Post a desktop notification when a bell rings while the terminal is hidden ([bell](bell.md)). |
@@ -325,7 +325,7 @@ The alias map is written by hand in `config.ron`, one expansion per declared ali
 | Key | Values | Default | What it does |
 |---|---|---|---|
 | `layer` | `Overlay`, `Top` | `Top` | `Overlay` sits above fullscreen windows; `Top` — the default — sits below them but behaves better with input methods. Layer-shell desktops only; window mode (experimental) has no layers. |
-| `keyboard_mode` | `Exclusive`, `OnDemand` | `Exclusive` | How the surface asks for keyboard focus. `Exclusive` always grabs the keyboard while shown; `OnDemand` is gentler but not auto-focused by every compositor. While `hide_on_focus_loss` is `false` the shown surface always runs `OnDemand`: an exclusive grab held by a stay-open surface would keep winning the keyboard back from every other input. |
+| `keyboard_mode` | `Exclusive`, `OnDemand` | `Exclusive` | How the surface asks for keyboard focus. `Exclusive` always grabs the keyboard while shown; `OnDemand` is gentler but not auto-focused by every compositor. A fresh config keeps `hide_on_focus_loss` off, and a shown surface runs `OnDemand` while that switch is off, whatever this key says: an exclusive grab held by a stay-open surface would keep winning the keyboard back from every other input. `Exclusive` applies only with the switch on. |
 | `respect_panel` | `true`/`false` | `true` | `true` places the drop-down inside the compositor's usable area instead of covering panels and docks, staying on its configured layer. Applies immediately — a shown drop-down re-places itself in place; a hidden one picks the value up on its next show. Layer-shell desktops only. In window mode (experimental) the switch is disabled and the setting has no effect: on GNOME the extension places the terminal inside the work area, below the top bar, so the panel is respected whatever the file says, and on X11 the window manager places the window ([known issues](known-issues.md)). |
 
 With an autohide panel, the hidden panel still reserves its handle strip, so a respecting drop-down sits a few pixels below the screen edge. To cover panels and docks instead, write `false` — on a layer-shell desktop:
