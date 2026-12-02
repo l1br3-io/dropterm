@@ -233,18 +233,18 @@ pub fn socket_path_from_env() -> Result<std::path::PathBuf, SocketPathError> {
 
 /// The control socket's types per system (windows-transport, W20):
 /// tokio's on mac — the serve loop's accept and the builder's
-/// `unix_stream` take them — and uds_windows's on Windows, where
+/// `unix_stream` take them — and `uds_windows`'s on Windows, where
 /// tokio has no unix socket types (zbus fact 5) and
 /// `Builder::async_io_unix_stream` takes the raw socket and wraps
 /// it itself (connection/builder.rs:747).
 #[cfg(target_os = "macos")]
-pub(crate) type ControlListener = std::os::unix::net::UnixListener;
+pub type ControlListener = std::os::unix::net::UnixListener;
 #[cfg(target_os = "windows")]
-pub(crate) type ControlListener = uds_windows::UnixListener;
+pub type ControlListener = uds_windows::UnixListener;
 #[cfg(target_os = "macos")]
-pub(crate) type ControlStream = tokio::net::UnixStream;
+pub type ControlStream = tokio::net::UnixStream;
 #[cfg(target_os = "windows")]
-pub(crate) type ControlStream = uds_windows::UnixStream;
+pub type ControlStream = uds_windows::UnixStream;
 
 /// What a bind at the control socket's path found (SPEC
 /// decision 3's single-instance rule: the bind IS the ownership):
@@ -1338,6 +1338,10 @@ mod socket_tests {
         // only, so another account cannot connect even where the
         // directory is traversable.
         let sock = TempSocket::new("probe");
+        let SocketProbe::Owner(listener) = probe_socket(&sock.0).expect("a free path must bind")
+        else {
+            panic!("a free path must be owned, not probed live or stale");
+        };
         // The mode assertion is mac's: Windows has no file mode
         // for sockets (spec fact 8); the folder is the protection.
         #[cfg(target_os = "macos")]
@@ -1349,10 +1353,6 @@ mod socket_tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600, "the control socket is user-only");
         }
-        let SocketProbe::Owner(listener) = probe_socket(&sock.0).expect("a free path must bind")
-        else {
-            panic!("a free path must be owned, not probed live or stale");
-        };
 
         // A live listener behind the path: the second launch's probe
         // must see it and forward (never a duplicate instance).

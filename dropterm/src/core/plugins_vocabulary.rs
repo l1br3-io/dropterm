@@ -700,6 +700,18 @@ static ROWS: &[VocabRow] = &[
             "reserved emit word: the host translates it into a requery, it never dispatches",
         ),
     },
+    VocabRow {
+        name: "slot-event",
+        group: VocabGroup::BusEvent,
+        pin: VocabPin::Pinned {
+            source: "slots::SLOT_EVENT",
+        },
+        grammar: None,
+        note: Some(
+            "every interactive answer rides it: surface, slot, element_id and kind, \
+             plus request_id and value where the kind carries them",
+        ),
+    },
     // ── Module names (the module.set lines; the runtime pin enforces) ──
     VocabRow {
         name: "on",
@@ -1220,7 +1232,7 @@ mod tests {
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
         assert_eq!(count(VocabGroup::TerminalEvent), 7, "terminal events");
-        assert_eq!(count(VocabGroup::BusEvent), 2, "other bus events");
+        assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 16, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 19, "nested calls");
         assert_eq!(count(VocabGroup::ContainerWord), 3, "container words");

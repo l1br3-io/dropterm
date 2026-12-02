@@ -5,7 +5,7 @@ redirect_from:
 
 # Configuration
 
-DropTerm keeps every setting in plain RON files under one directory and reloads them live - changes apply without a restart, whether made in [Settings](settings.md) or by editing a file directly.
+DropTerm keeps every setting in plain RON files under one directory and reloads them live - a change made in [Settings](settings.md) or by editing a file directly applies without a restart.
 
 ```
 ~/.config/io.github.l1br3_io.dropterm/
@@ -15,7 +15,7 @@ DropTerm keeps every setting in plain RON files under one directory and reloads 
 └── completions.toml  optional: your own completions
 ```
 
-The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`, with an absolute `$XDG_CONFIG_HOME` still winning on either platform. On Windows it is `%APPDATA%\io.github.l1br3_io.dropterm\`, with an absolute `$XDG_CONFIG_HOME` still winning. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
+The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`; on Windows it is `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
@@ -27,21 +27,21 @@ The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux
 
 Most keys are editable in [Settings](settings.md); one is reserved for behavior that does not ship yet ([Parked and reserved keys](#parked-and-reserved-keys)).
 
-This layout starts fresh: versions before it kept settings under `~/.config/cosmic/<app id>/v1/` (one file per key, through cosmic-config), and nothing here reads or imports those files - the first start of this version begins from the defaults. Copy over any setting you want to keep by writing it into the section file that owns it.
+This layout starts fresh: versions before it kept settings under `~/.config/cosmic/<app id>/v1/` (one file per key, through cosmic-config), and nothing here reads or imports them - the first start of this version begins from the defaults. Copy over any setting you want to keep by writing it into the section file that owns it.
 
 ## How edits apply
 
-- **Live.** Saving a file applies it at once, exactly like a drawer change - the two are one path. Live apply rides the store's file watcher: if the watcher cannot start (a system at its inotify watch limit, say), writes still persist and apply at the next start - they just stop applying mid-session until a restart.
+- **Live.** Saving a file applies it at once, like a drawer change - the two are one path. Live apply rides the store's file watcher: if the watcher cannot start (a system at its inotify watch limit, say), writes still persist and apply at the next start - they stop applying mid-session.
 - **A file that does not parse is ignored while DropTerm runs.** The last good values stay in effect until the file parses again, so a half-saved edit or a typo never resets anything mid-session. A deleted file likewise changes nothing until the next start.
-- **A file that parses replaces its section whole.** Keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay on the running values, and trimming a file down is a reset of everything removed. (Keys a file leaves out when no file parsed before are simply defaults; see the next rule for the ones that do not parse at all.)
+- **A file that parses replaces its section whole.** Keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay on the running values. (Keys a file leaves out when no file parsed before are simply defaults; the next rule covers the ones that do not parse at all.)
 - **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`) and its keys start from their defaults; the other files are unaffected. Correct the `.bak` and move it back.
-- **The drawer rewrites the whole file it saves.** It re-reads the file first, so keys you edited by hand are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset.
+- **The drawer rewrites the whole file it saves.** It re-reads the file first, so hand-edited keys are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset.
 - **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, and `output` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
 - **The bands' arrangement is state, not config.** `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after you hide, move, or resize a band; the rules above are the config files'.
 
 ## The default config directory
 
-A fresh install has no files here at all - each appears the first time something in it is saved. These are the defaults: every key that has one, with its value as it is written in `config.ron` (a genuine string quoted; an enum, a number, or a bool bare). Pinned to the code by a test, so it cannot drift:
+A fresh install has no files here - each appears the first time something in it is saved. These are the defaults: every key that has one, with its value as it is written in `config.ron` (a genuine string quoted; an enum, a number, or a bool bare). Pinned to the code by a test, so it cannot drift:
 
 | Key | Default |
 |---|---|
@@ -387,7 +387,7 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
 
-The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value - and each decides on its own. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
+The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
 
 `env` values are verbatim strings - no expansion or interpolation, ever; keys must be non-empty and free of `=`. A profile whose `command` is blank (a hand-edited file) degrades to a plain shell and carries none of the profile's identity.
 
@@ -453,7 +453,7 @@ name = "--repo"
 description = "Select another repository"
 ```
 
-The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, taking the same keys and its own `subcommands`, `flags`, and positional `args`, so `docker compose` and everything under it are described exactly as `docker` is. A command or subcommand also takes `aliases` (its other names, `co` for `checkout`), `hidden` (suggested only when typed exactly), `priority` (a 0-100 ordering hint), and `filter_strategy` (`"prefix"`, the default, or `"fuzzy"`). A flag entry takes `aliases` for its other forms - short forms included, so the table knows a typed `-d` is `--detach`, while short forms themselves are never suggested - plus `persistent` (the flag rides into every subcommand), `exclusive_on` (flags that hide it once typed), `hidden`, `priority`, and the `args` it consumes. An `args` entry takes `optional`, `variadic` (consumes every following token), `command` (the argument is itself a command word - the `sudo` shape), `template` (`"filepaths"` or `"folders"`, a path-shaped argument), and literal `suggestions` (a list of `name` + `description` entries). Every key at every depth is optional with a default - an entry carrying none of them is the plain `name`-plus-`description` shape above - and the same rejection rule holds at every depth: an unknown key anywhere fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker that reads them.
+The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, taking the same keys and its own `subcommands`, `flags`, and positional `args`, so `docker compose` and everything under it are described as `docker` is. A command or subcommand also takes `aliases` (its other names, `co` for `checkout`), `hidden` (suggested only when typed exactly), `priority` (a 0-100 ordering hint), and `filter_strategy` (`"prefix"`, the default, or `"fuzzy"`). A flag entry takes `aliases` for its other forms - short forms included, so the table knows a typed `-d` is `--detach`, while short forms themselves are never suggested - plus `persistent` (the flag rides into every subcommand), `exclusive_on` (flags that hide it once typed), `hidden`, `priority`, and the `args` it consumes. An `args` entry takes `optional`, `variadic` (consumes every following token), `command` (the argument is itself a command word - the `sudo` shape), `template` (`"filepaths"` or `"folders"`, a path-shaped argument), and literal `suggestions` (a list of `name` + `description` entries). Every key at every depth is optional with a default - an entry carrying none of them is the plain `name`-plus-`description` shape above - and the same rejection rule holds at every depth: an unknown key anywhere fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker that reads them.
 
 Rules the loader holds:
 

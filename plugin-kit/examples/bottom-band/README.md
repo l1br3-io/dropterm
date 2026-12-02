@@ -37,6 +37,8 @@ missing fact hides the chip for that round.
 - the edge word `bottom` (`top` and `free` are the same key's other
   values)
 - seating a view in a declared band - `container` names the band id
+- `dropterm.panel_view` - the view seated in the declared band
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Reading further
 

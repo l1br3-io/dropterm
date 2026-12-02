@@ -16,7 +16,7 @@ dropterm.tab_title(function(tab)
 end)
 ```
 
-gives every tab its shell's own OSC title, the way the old `Shell` title mode did. There is no mode to set: a provider is asked as soon as one is registered, whenever a script registers it, and a tab reads `Terminal N` until a provider names it. The [plugins page](plugins.md) covers the runtime these scripts run on - the lazy host, hot reload, the timeout machinery - and the trust model stated plainly: a plugin is your own config executing as you, complete standard library, no sandbox.
+gives every tab its shell's own OSC title, the way the old `Shell` title mode did. There is no mode to set: a provider is asked as soon as a script registers it, and a tab reads `Terminal N` until a provider names it. The [plugins page](plugins.md) covers the runtime these scripts run on - the lazy host, hot reload, the timeout machinery - and the trust model stated plainly: a plugin is your own config executing as you, complete standard library, no sandbox.
 
 ## The provider contract
 

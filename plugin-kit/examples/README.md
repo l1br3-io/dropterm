@@ -13,6 +13,11 @@ The complete surface map - every closed name in the plugin contract,
 each covered or explicitly waived - is [the coverage
 map](../coverage.md).
 
+Writing one over a plain chat model? The plugins page's
+[Authoring with a chat model](../../docs/docs/plugins.md#authoring-with-a-chat-model)
+carries the prompt to paste first; an example above, pasted whole, is
+the brief that teaches the surface.
+
 ## The index
 
 | I want | Example | The surface's docs |
@@ -28,7 +33,7 @@ map](../coverage.md).
 | the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/docs/plugins.md#output-channels) |
 | a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
 | to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
-| a settings row that flips behavior | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
+| settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
 | to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
@@ -58,7 +63,7 @@ map](../coverage.md).
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
 | [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
-| [toggle-greet](toggle-greet/README.md) | a toggle and a choice strip that steer a command | the `boolean` and `enum` setting kinds, the `enum` row key |
+| [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
 
 Start with paste-uptime - it is the whole loop (declare, register,

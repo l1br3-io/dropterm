@@ -1,19 +1,11 @@
-# selection-tools - commands on the context menu
+# Selection tools
 
 Select text in the terminal, right-click, and two rows - **Upper case**
-and **Lower case** - retype it in the pane in that case.
+and **Lower case** - retype it in the pane in that case. It demonstrates
+a manifest's `menu` rows, the `when: 'selection'` gating, and the extra
+handler keys a menu run carries.
 
-**What it teaches:** a manifest's `menu` rows, the `when: 'selection'`
-gating, and the extra handler keys a menu run carries.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/selection-tools ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Select some text in the terminal - a path, an identifier, anything.
 2. Right-click the selection. The two rows stand above **Settings…**
@@ -26,10 +18,10 @@ the Keybindings page like any plugin command. On a chord press the
 handler still runs; it just has no selection to work on and does
 nothing.
 
-## How it works
+## The files, one by one
 
-The manifest does the advertising - two commands, two menu rows naming
-them, each gated with `when: 'selection'`:
+**`plugin.json`** - the manifest does the advertising - two commands, two
+menu rows naming them, each gated with `when: 'selection'`:
 
 ```json
 "menu": [
@@ -42,8 +34,9 @@ word under the click), or nothing (always). The menu rows' shape is
 checked at the manifest scan; a wrong row costs one log line and the
 row, never the plugin.
 
-The script registers the handlers. A menu run's handler receives the
-keys a chord run gives it (`{ tab }`) and three more beside them:
+**`plugin.lua`** - the script registers the handlers. A menu run's handler
+receives the keys a chord run gives it (`{ tab }`) and three more beside
+them:
 
 ```lua
 dropterm.command('selection-upper', '...', function(p)
@@ -57,6 +50,14 @@ end)
 - `p.word` - the run of non-blank characters under the clicked cell
 - `p.cwd` - the pane's working directory
 
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `selection-upper` and `selection-lower`
+- the `menu` manifest key - a row's `label`, `command` and `when`, with
+  the `selection` word
+- `dropterm.command` and `dropterm.send_text`
+- the manifest's `name` key; `commands` - `selection-upper`, `selection-lower`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
+
 ## Customize
 
 - Add a **Title case** row, or one that wraps the selection in quotes.
@@ -65,7 +66,7 @@ end)
 - Which of a plugin's menu rows show, and in what order, is the user's
   say, through `context_menu_rows` in the configuration.
 
-## Details
+## Reading further
 
 - [Menu rows](../../../docs/docs/plugins.md#menu-rows) - the row keys and the shape checks
 - [Script commands](../../../docs/docs/script-commands.md) - the dispatch both surfaces share

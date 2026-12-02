@@ -4000,3 +4000,74 @@ d.on('title', function(p) print('EH title tab=' .. tostring(p.tab) .. ' title=af
         "the next event still delivers after a raise — saw {after:?}"
     );
 }
+
+// --- the wheel's direction over the scrollback ---
+
+/// GPUI hands a wheel's vertical delta with its sign intact: positive
+/// is up, negative is down. Each platform delivers it with the user's
+/// natural-scrolling choice already applied (libinput inside the
+/// Wayland compositor, `AppKit`'s `scrollingDeltaY`, the Windows wheel
+/// message), so the pane forwards the sign and never inverts it
+/// itself: inverting here would undo the desktop's setting. A scroll
+/// up travels into the history; a scroll down returns toward the
+/// prompt. Both delta shapes carry the sign.
+#[gpui::test]
+fn a_wheel_scrolls_the_scrollback_in_the_delta_direction(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let (terminal, _pane, mut visual) = pane_over(
+        cx,
+        &["/bin/sh", "-c", "seq 1 80; exec sleep 60"],
+        &request_config(),
+        400.,
+    );
+    let cx = &mut visual;
+    paint_until(
+        cx,
+        &terminal,
+        |engine| {
+            engine.term.lock().grid().history_size() >= 50
+                && engine.visible_rows().iter().any(|row| row.contains("80"))
+        },
+        "the seq never built its scrollback",
+    );
+    // One frame past the last line, so the reader has no bytes left.
+    paint_frame(cx);
+    let back = || terminal.lock().expect("engine lock").scrolled_back_lines();
+    assert_eq!(back(), 0, "a fresh pane sits at the bottom of its history");
+
+    let over = gpui::point(gpui::px(450.), gpui::px(200.));
+    let wheel = |delta: gpui::ScrollDelta| gpui::ScrollEvent {
+        position: over,
+        delta,
+        ..Default::default()
+    };
+
+    // One wheel notch on Linux carries three lines.
+    cx.simulate_event(wheel(gpui::ScrollDelta::Lines(gpui::point(0., 3.))));
+    assert_eq!(
+        back(),
+        3,
+        "a positive line delta scrolls up, into the history"
+    );
+
+    cx.simulate_event(wheel(gpui::ScrollDelta::Lines(gpui::point(0., -3.))));
+    assert_eq!(
+        back(),
+        0,
+        "a negative line delta scrolls down, back toward the prompt"
+    );
+
+    // A touchpad's continuous delta arrives in pixels: two cells up.
+    let cell_height = terminal.lock().expect("engine lock").size().cell_height;
+    cx.simulate_event(wheel(gpui::ScrollDelta::Pixels(gpui::point(
+        gpui::px(0.),
+        gpui::px(2. * cell_height),
+    ))));
+    assert_eq!(
+        back(),
+        2,
+        "a positive pixel delta scrolls up, into the history"
+    );
+
+    std::mem::forget(terminal);
+}

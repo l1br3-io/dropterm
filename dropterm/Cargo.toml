@@ -107,7 +107,7 @@ alacritty_terminal = "0.25.1"
 # four formats into its cache; the view turns the stored pixels into
 # GPUI `RenderImage` frames (gpui-parity Task 2). Same 0.25 line the
 # lock already carries.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 # The engine's text stack (core module): plain data plus the shaper
 # the test host uses, the `TextHost` seam's `Buffer` ownership, and
@@ -150,16 +150,6 @@ open = "5.3.2"
 # The bell's desktop notification (gpui-parity Task 3): direct-D-Bus
 # notify-rust, 4.18, the line the lock already carries.
 notify-rust = "4.18"
-
-# The tray's StatusNotifierItem client (tray spec, approved with the
-# dependency named): pure-Rust SNI/DBusMenu with the blocking
-# `TrayService` its own thread rides (the dbus sidecar pattern, no
-# coupling with the control bus's zbus connection). The ruling's
-# constraint holds: no GTK, no libappindicator — ksni is the direct
-# D-Bus client, nothing native enters sideways. 0.3.3 per the spec
-# (the lock's 0.3 line), +blocking for the spawn API the sidecar
-# thread runs.
-ksni = { version = "0.3.3", features = ["blocking"] }
 
 # The status band's clock (gpui-status spec): `Zoned::now` for the
 # minute-boundary text — the core module owns the arithmetic, the
@@ -245,6 +235,16 @@ xkbcommon = "0.8"
 # its callers (windows-build): the crate speaks Wayland's
 # data-control protocol, so it does not compile for Windows.
 wl-clipboard-rs = "0.9"
+# The tray's StatusNotifierItem client (tray spec, approved with the
+# dependency named): pure-Rust SNI/DBusMenu with the blocking
+# `TrayService` its own thread rides (the dbus sidecar pattern, no
+# coupling with the control bus's zbus connection). The ruling's
+# constraint holds: no GTK, no libappindicator — ksni is the direct
+# D-Bus client, nothing native enters sideways. 0.3.3 per the spec
+# (the lock's 0.3 line), +blocking for the spawn API the sidecar
+# thread runs. Linux-gated with its callers in `tray.rs` so non-Linux
+# builds do not carry an unused dependency.
+ksni = { version = "0.3.3", features = ["blocking"] }
 
 # The control socket's Windows road (windows-transport, W20): zbus's
 # async-io backend is the one that reaches Windows sockets — with the
@@ -288,6 +288,13 @@ raw-window-handle = "0.6"
 # lock's entries are matched to the Mac branch's.
 global-hotkey = "0.10"
 winreg = "0.56"
+# The tray (windows-desktop, P68, P69): the notification-area icon and
+# its menu, created on the message loop's thread and polled by the
+# shell's pump. Licenses (W16), read at the pinned sources: `MIT OR
+# Apache-2.0` (tray-icon 0.24.2), and `muda` rides in with it at
+# 0.19.3, `Apache-2.0 OR MIT` — `tray_icon::menu` re-exports it, so it
+# is no direct dependency.
+tray-icon = "0.24"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
@@ -310,4 +317,13 @@ gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support", 
 # test builds only, never the shipped binary. Already vendored in the
 # lock via transitive pulls; owner-approved 2026-11-22.
 sha2 = "0.10"
+# The schema pin (plugin-kit-hardening Task A6): the tests compile
+# `plugin-kit/plugin.schema.json` once and validate every example
+# manifest under a real validator, where the structural checker stops
+# at the keywords it knows. Default features off: they pull `reqwest`
+# and TLS to retrieve remote `$ref`, and this schema references
+# nothing outside itself — the pin builds its validator offline too.
+# Test builds only, never the shipped binary; owner-approved
+# 2026-12-02.
+jsonschema = { version = "0.64", default-features = false }
 

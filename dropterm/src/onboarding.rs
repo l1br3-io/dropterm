@@ -576,18 +576,29 @@ impl WizardView {
             );
         }
         if self.cosmic {
-            ask = ask.child(small_button(
-                "onboarding-open-keyboard",
-                "Open keyboard settings",
-                |_, _| {
-                    if let Err(err) = std::process::Command::new("cosmic-settings")
-                        .arg("keyboard")
-                        .spawn()
-                    {
-                        eprintln!("dropterm: cosmic-settings spawn failed: {err}");
-                    }
-                },
-            ));
+            // The wrapper opts out of the column's cross-axis stretch
+            // (`self_start`): a bare Kit Button under the page's
+            // v_flex, or one under a Block wrapper, lays the whole
+            // page wide, its label centered. `wrapped` alone would
+            // name the button for the test platform and keep the
+            // stretch.
+            ask = ask.child(
+                h_flex()
+                    .self_start()
+                    .debug_selector(|| "onboarding-open-keyboard".to_string())
+                    .child(small_button(
+                        "onboarding-open-keyboard",
+                        "Open keyboard settings",
+                        |_, _| {
+                            if let Err(err) = std::process::Command::new("cosmic-settings")
+                                .arg("keyboard")
+                                .spawn()
+                            {
+                                eprintln!("dropterm: cosmic-settings spawn failed: {err}");
+                            }
+                        },
+                    )),
+            );
             // The store is COSMIC's live seam; off-COSMIC the check
             // could never find anything, so the button stays a real
             // control. "I've set the key" stands beside it, in one

@@ -31,6 +31,8 @@ only to correlate events.
 
 - the terminal event `child-exit` - a command finished, `{ tab, code }`
 - the terminal event `exit` - the shell exited, `{ tab }`
+- `dropterm.on` - registering both handlers
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Reading further
 
