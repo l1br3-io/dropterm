@@ -17,16 +17,16 @@ use std::path::{Path, PathBuf};
 
 use crate::core::config::store::{self, SETTINGS_FILE};
 use crate::core::config::{
-    DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer,
-    MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
-    ProfilesSection, ThemePreference,
+    DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer, NewTabCwd,
+    ProfilesSection, ThemePreference, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT,
+    MIN_WIDTH_PERCENT,
 };
 use crate::core::keybinds;
 use crate::core::plugins_manifest::DeclaredProfile;
-use crate::core::profile::Profile;
 use crate::core::profile::command_line_parts;
+use crate::core::profile::Profile;
 use crate::core::theme_files::UserScheme;
-use crate::core::theme_source::{SchemePreview, merged_scheme_names, merged_scheme_previews};
+use crate::core::theme_source::{merged_scheme_names, merged_scheme_previews, SchemePreview};
 
 /// The write kind a config change came from, deciding echo handling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,7 +252,8 @@ pub enum ConfigKey {
     /// deferred; `inline=0` renders nothing whatever the key says.
     ImagesEnabled,
     /// The shell-integration kill switch (shell-integration spec) —
-    /// the Terminal card's toggle: on, spawned bash/zsh/fish carry
+    /// the Terminal card's toggle: on, spawned bash/zsh/fish — and
+    /// PowerShell, on Windows — carry
     /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd);
     /// `false` spawns every shell untouched. Read once per spawn.
     ShellIntegration,
@@ -2708,7 +2709,8 @@ pub fn shell_dropdown_options() -> Vec<String> {
 /// the chain's order, the first directory of `dirs` holding it, as
 /// its full path; a missing directory contributes nothing; with
 /// nothing found the two literals `powershell.exe` and `cmd.exe`, so
-/// the dropdown is never empty.
+/// the dropdown is never empty. The PowerShell entries carry the
+/// extras, cmd does not (windows-powershell).
 #[cfg_attr(
     all(not(target_os = "windows"), not(test)),
     expect(

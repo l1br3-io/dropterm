@@ -11,7 +11,7 @@ DropTerm reopens your tab layout on every launch: one fresh shell per saved tab,
 
 What is saved - deliberately the same scope Guake and Yakuake settle on:
 
-- The tab list in tab-bar order: per-tab `title`, a user rename (`title_override`) if any, the `shell` recorded when the tab was spawned, the tab's `cwd` at save time, the `profile` id a tab launched under (if any), and whether the tab is pinned (`pinned`)
+- The tab list in tab-bar order: per-tab `title`, a user rename (`title_override`) if any, the `shell` recorded when the tab was spawned, the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, today's degrade), the `profile` id a tab launched under (if any), and whether the tab is pinned (`pinned`)
 - The focused tab
 - A schema `version`
 

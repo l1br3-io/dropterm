@@ -113,6 +113,163 @@ fn an_osc7_report_arrives_as_a_current_directory_event() {
     );
 }
 
+// --- the PowerShell live harness (windows-powershell, P35) ---
+//
+// One test under the real Windows PTY: the add-on and the engine
+// together, the shell's own marks arriving as events. Ignored on
+// Linux with its reason, the shape windows-tests gives its skips —
+// the CI job's plain `cargo test --locked` runs it, so no CI line
+// changes. Its red cannot be seen here; its first execution is the
+// owner's CI run.
+
+/// The harness's poll helper for the prompt's `A` mark, 60 s
+/// deadline — a cold PowerShell start on CI is slow. The `PromptExit`
+/// a cold start's first `133;D` emits before the first prompt is
+/// skipped, never asserted.
+fn poll_until_prompt_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::PromptStart = event {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the prompt start: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The harness's poll helper for the folder report: the url's path,
+/// in Windows form, must name the working folder.
+fn poll_until_cwd_is(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: &Path, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::CurrentDirectory(url) = event {
+                let report = ReportedCwd::parse(&url).expect("a report the parser accepts");
+                assert_eq!(
+                    ReportedCwd::windows_form(&report.path),
+                    want.to_string_lossy().as_ref(),
+                    "{what}"
+                );
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the folder report: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The harness's poll helper for the command's `C` mark.
+fn poll_until_command_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::CommandStart = event {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the command start: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The harness's poll helper for the finished command's `D` mark and
+/// its code.
+fn poll_until_prompt_exit(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: u32, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::PromptExit(code) = event {
+                assert_eq!(code, want, "{what}");
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the prompt exit {want}: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg_attr(
+    not(target_os = "windows"),
+    ignore = "windows-tests: windows-powershell's live harness runs on Windows only (P35)"
+)]
+#[test]
+fn powershell_reports_its_marks_under_the_windows_pty() {
+    use crate::core::shell_integration::{Injection, decide_against_seat, materialize_into};
+    use crate::core::spawn::{SpawnCommand, SpawnParts};
+    use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
+
+    // The temp seat: the scripts stand here and nowhere else — never
+    // the user's own seat.
+    let seat = std::env::temp_dir().join(format!("dropterm-ps1-harness-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seat);
+    std::fs::create_dir_all(&seat).expect("the temp seat dir");
+    materialize_into(&seat);
+
+    // The shell line through the decision, never by hand: the plain
+    // spawn of the name every Windows has.
+    let command = SpawnCommand::Shell("powershell.exe".to_owned());
+    let parts = SpawnParts {
+        program: "powershell.exe".to_owned(),
+        trailing: Vec::new(),
+        profile_id: None,
+        env: HashMap::new(),
+    };
+    let Injection::Injected(integrated) = decide_against_seat(&command, &parts, &seat) else {
+        panic!("a plain PowerShell spawn integrates");
+    };
+
+    // The working folder: the report must name it, in Windows form.
+    let cwd = std::env::temp_dir().join(format!("dropterm-ps1-harness-cwd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cwd);
+    std::fs::create_dir_all(&cwd).expect("the temp working dir");
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let terminal = Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new(integrated.program, integrated.trailing)),
+            working_directory: Some(cwd.clone()),
+            drain_on_exit: true,
+            // The production spawn's own field (view.rs's P77 note):
+            // the escaper quotes the raw dot-source word on Windows.
+            #[cfg(target_os = "windows")]
+            escape_args: true,
+            ..Options::default()
+        },
+        &isolated_options(),
+        &Colors::default(),
+    )
+    .expect("spawn the PowerShell harness terminal");
+
+    poll_until_prompt_start(&mut rx, "the first prompt's A mark");
+    poll_until_cwd_is(&mut rx, &cwd, "the folder report names the temp folder");
+    terminal.input_no_scroll(&b"echo hi\r"[..]);
+    poll_until_command_start(&mut rx, "the command's C mark");
+    poll_until_prompt_exit(&mut rx, 0, "echo exits clean");
+
+    drop(terminal);
+    let _ = std::fs::remove_dir_all(&seat);
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
 #[test]
 fn read_sorted_entries_lists_the_directorys_own_entries_only() {
     // A listing is the directory's own entries, sorted
@@ -2280,6 +2437,27 @@ fn the_history_seed_silences_on_unknown_shell_no_home_or_missing_file() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+#[test]
+fn a_powershell_history_file_is_never_read_under_home() {
+    // The PSReadLine file lives under %APPDATA% on Windows
+    // (windows-powershell, P42), never under the spawn-time HOME: a
+    // PowerShell 7 file standing under HOME seeds nothing, here and
+    // on every non-Windows system.
+    let home = catalog_fixture("ps-histfile");
+    let ps7 = home.join("Microsoft/PowerShell/PSReadLine");
+    std::fs::create_dir_all(&ps7).expect("fixture PSReadLine dir");
+    std::fs::write(
+        ps7.join("ConsoleHost_history.txt"),
+        "Get-Date\nGet-Location\n",
+    )
+    .expect("fixture history");
+    assert!(
+        shell_history_seed("pwsh.exe", Some(home.to_string_lossy().as_ref())).is_empty(),
+        "the PowerShell file is not a HOME file"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 // --- the scrolled-back getter (status-scrolled spec) ---
 //
 // The band's chip reads `display_offset` — state only the grid
@@ -2880,6 +3058,88 @@ fn an_internal_write_never_masquerades_as_a_touch() {
     terminal.note_missed_activity();
     terminal.input_no_scroll(&b"\x1b[6n"[..]);
     assert!(terminal.missed_activity());
+}
+
+// --- the PowerShell zone and folder rules (windows-powershell) ---
+//
+// Two pure rules, pinned here so their pins run on Linux; the
+// Windows arms of `foreground_child_running` and `working_directory`
+// read them (P39, P40, P44). The method-level proof is the
+// cfg(windows) pin that follows — CI's first run is its green of
+// record.
+
+#[test]
+fn in_command_is_the_only_running_zone() {
+    // "A command is running" on Windows is the prompt zone
+    // (windows-powershell, P39): `InCommand` alone. `InPrompt` and
+    // the unfed shell never read as running (P12).
+    assert!(zone_is_running(PromptZone::InCommand));
+    assert!(!zone_is_running(PromptZone::InPrompt));
+    assert!(!zone_is_running(PromptZone::Unfed));
+}
+
+#[test]
+fn a_drive_report_takes_its_windows_form_and_every_other_path_stays() {
+    // The folder is the report, in Windows form (windows-powershell,
+    // P44): a `/X:` head loses its slash and gains backslashes; a
+    // Linux path, a slash without the colon, and the empty path are
+    // returned as they are.
+    assert_eq!(ReportedCwd::windows_form("/C:/Users/x"), r"C:\Users\x");
+    assert_eq!(ReportedCwd::windows_form("/c:/Users/a b"), r"c:\Users\a b");
+    assert_eq!(ReportedCwd::windows_form("/home/u"), "/home/u");
+    assert_eq!(ReportedCwd::windows_form("/C/x"), "/C/x");
+    assert_eq!(ReportedCwd::windows_form(""), "");
+}
+
+/// A PowerShell terminal for the Windows-arms pin — the same shape
+/// as [`latch_terminal`], the shell every Windows has.
+#[cfg(target_os = "windows")]
+fn powershell_zone_terminal() -> Terminal {
+    use alacritty_terminal::tty::Shell as PtyShell;
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new("powershell.exe".to_owned(), Vec::new())),
+            drain_on_exit: true,
+            ..Options::default()
+        },
+        &isolated_options(),
+        &Colors::default(),
+    )
+    .expect("spawn a PowerShell zone test terminal")
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn the_windows_arms_read_the_zone_and_the_report() {
+    // The method-level proof, on Windows only (windows-powershell,
+    // P39/P40): after `note_command_start` the terminal reads
+    // running, after `note_prompt_start` it does not; a fed drive
+    // report answers `working_directory` in Windows form; a fresh
+    // terminal reads `None`.
+    let mut terminal = powershell_zone_terminal();
+    terminal.note_command_start();
+    assert!(
+        terminal.foreground_child_running(),
+        "InCommand reads as running"
+    );
+    terminal.note_prompt_start();
+    assert!(
+        !terminal.foreground_child_running(),
+        "InPrompt reads as not running"
+    );
+    terminal.note_current_directory("file://HOST/C:/Users/x");
+    assert_eq!(
+        terminal.working_directory(),
+        Some(PathBuf::from(r"C:\Users\x"))
+    );
+    let fresh = powershell_zone_terminal();
+    assert_eq!(fresh.working_directory(), None);
 }
 
 /// A `/bin/sh` terminal for the OSC 7 seat pins — the same shape as
