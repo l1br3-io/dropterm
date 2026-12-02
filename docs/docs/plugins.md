@@ -88,7 +88,7 @@ Installing is copying the dir into `plugins/`: that copy is the plugin's
 first execution, as you and unsandboxed, so an agent hands you the one
 command rather than running it; hot reload takes it from there. An agent
 harness can load the loop as a skill:
-`npx skills add https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/plugin-authoring -y`,
+`npx skills add https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/dropterm-plugin-authoring -y`,
 or copy that dir into the harness's skills dir. Both verbs the loop uses
 are offline and work headless: no display server, no running instance,
 which is where an authoring agent usually lives.

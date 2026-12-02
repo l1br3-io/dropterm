@@ -15,7 +15,7 @@ display server, no running DropTerm, no bus.
 | `examples/` | the gallery: one concept per dir, each README walking its files |
 | `examples/corpus.md` | the whole gallery in one file, generated from the dirs |
 | `coverage.md` | every name in the plugin contract, mapped to the example that demonstrates it, or the reason none does |
-| `skills/plugin-authoring/SKILL.md` | the same loop as a skill an agent harness loads on its own |
+| `skills/dropterm-plugin-authoring/SKILL.md` | the same loop as a skill an agent harness loads on its own |
 
 ## The loop
 
