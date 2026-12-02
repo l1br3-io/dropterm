@@ -1,5 +1,5 @@
 ---
-name: plugin-authoring
+name: dropterm-plugin-authoring
 description: >-
   Write a DropTerm plugin (a new one, or a new surface for an existing one) or
   fix one that misses the bar (`dropterm plugin validate` exits 0 with 0
