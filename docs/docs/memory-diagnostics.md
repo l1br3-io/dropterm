@@ -36,8 +36,8 @@ release's files.
 **Rotation:** two-file A/B with a hard 2 048-row cap per file (tens
 of KB — 86 KB for a full slot as measured). When the active file
 reaches its cap, the next row opens the *other* file fresh (truncating
-it), so the oldest quarter of the window is what gets dropped —
-never the fresh sample. On startup the sampler keeps the newer file
+it), so the oldest quarter of the window is dropped — never
+the fresh sample. On startup the sampler keeps the newer file
 and opens the older one, so the previous session's tail survives
 restarts. The window is therefore 2 048–4 096 rows ≈ 34–68 minutes
 of wall clock at 1 Hz.
@@ -76,8 +76,8 @@ The four `pss_*` columns ride every 30th sample (~30 s): the
 rollup read is the kernel's cheap aggregate, and RSS overcounts
 shared pages — when `vm_rss_kb` and `pss_kb` disagree, PSS is the
 fairer number. A missing row means the sample was skipped
-(failure-safe), not that time stopped; read gaps as "unreadable
-that second", nothing more.
+(failure-safe); read gaps as "unreadable that second", nothing
+more.
 
 ## Reading it — one-liners
 
@@ -136,7 +136,7 @@ tools named; all are process-level, no compositor interaction):
    /tmp/heaptrack.dropterm.*.gz` for the flame graph and
    cost-over-time, or `heaptrack_print` for a text top-10. Install:
    `apt install heaptrack heaptrack-gui`. Note: heaptrack's dump is
-   written at exit — an OOM SIGKILL loses it, which is exactly why
+   written at exit — an OOM SIGKILL loses it, which is why
    the sampler's log (which survives everything) runs first.
 4. **If it died by OOM** — the kernel's own account:
    `journalctl -k --since today` and read the

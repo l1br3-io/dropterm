@@ -9,7 +9,7 @@ One search box over every app verb: press `Ctrl+Shift+P`, type a fragment, press
 
 ## What it lists
 
-The catalog composes fresh at every open, so it always matches the session as it is right now:
+The catalog composes fresh at every open, so it always matches the session as it stands:
 
 - **Every keybindable action** - the whole registry the [keybindings](keybindings.md) table documents, grouped under its four groups, each row showing its effective chord beside the label (your rebinds included)
 - **Close Other Tabs** and **Close Tabs to the Right** - the per-tab menu's verbs, acting on the active tab
@@ -24,13 +24,13 @@ With an empty query the rows show under their section headers in registry order.
 
 ## Searching
 
-The match is fuzzy, multi-word, and case-insensitive - the same matcher WezTerm, Zed, and Helix converged on: `scroll clear` finds Clear scrollback, `drac` finds Dracula, and a dropped letter (`scrllback`) still finds its row. Every keystroke re-scores the whole catalog: the top match is selected, Down/Up move, Enter or a click runs the selected row. Clearing the query returns the sectioned catalog with nothing selected, exactly as it opened.
+The match is fuzzy, multi-word, and case-insensitive - the same matcher WezTerm, Zed, and Helix converged on: `scroll clear` finds Clear scrollback, `drac` finds Dracula, and a dropped letter (`scrllback`) still finds its row. Every keystroke re-scores the whole catalog: the top match is selected, Down/Up move, Enter or a click runs the selected row. Clearing the query returns the sectioned catalog with nothing selected, as it opened.
 
 ## Dismissal and the chord
 
 Four ways out: Escape, a click on the scrim outside the panel, the keyboard leaving the palette (a click on the terminal), or the open chord again - `Ctrl+Shift+P` is a toggle. The palette always closes before a picked action runs; nothing executes under the modal.
 
-While the palette holds the keyboard, other app chords wait - typing filters, it never reaches the terminal. The chord is a normal bindable action (`command_palette`): rebind it in the [keybindings editor](keybindings.md#customizing) like any other, and the palette answers the chord your config holds, not the default. The default is the peers' `P`; the images panel rides `Ctrl+Shift+O`, and one chord is one action.
+While the palette holds the keyboard, other app chords wait - typing filters, never reaching the terminal. The chord is a normal bindable action (`command_palette`): rebind it in the [keybindings editor](keybindings.md#customizing) like any other, and the palette answers the chord your config holds, not the default. The default is the peers' `P`; the images panel rides `Ctrl+Shift+O`, and one chord is one action.
 
 ## Not in it (yet)
 
