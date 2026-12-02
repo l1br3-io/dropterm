@@ -26,7 +26,7 @@ The handler receives `{ tab, title }`, and two more keys when the tab has them:
 
 - `tab` - the tab's id as an opaque number: stable for the tab's life, the same id the [terminal events](plugins.md#terminal-events) carry, meaningful only to correlate;
 - `title` - the raw OSC 0/2 report, the empty string when the tab has none (the provider decides what an empty title means);
-- `cwd` - the tab's working directory, when the engine reported one;
+- `cwd` - the tab's working directory, when the engine reported one (on Windows, the shell's own folder report - a silent shell leaves the key absent);
 - `profile` - the profile's name (a profile's name is its id), when the tab launched under one.
 
 It returns a string - the tab's new title, the empty string honored verbatim - or `nil`, no opinion: the tab falls back to its `Terminal N` default. A handler that raises costs one log line and the tab keeps the title it already had.
