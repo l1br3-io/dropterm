@@ -1411,4 +1411,116 @@ mod tests {
             "unicode-properties must resolve once, at 0.1.3"
         );
     }
+
+    // --- the Windows exe's resource (windows-release Task 1) ---
+    //
+    // The exe's icon and version info ride a build script and an
+    // .ico built once from the tray PNGs (P70). The pins hold the
+    // artifacts to the spec's own words, so a rebuilt icon or a
+    // misplaced table fails the gate instead of shipping.
+
+    /// The packed icon: two entries, the tray PNGs' own bytes.
+    #[test]
+    fn the_windows_icon_is_an_ico_of_the_tray_pngs() {
+        // P70/P68: the .ico is built once from the two PNGs the tray
+        // rasterizes, packed not re-encoded — each directory entry
+        // carries the PNG file's own bytes, so the taskbar and the
+        // Alt-Tab list draw exactly what the notification area does.
+        let icon_path = format!("{}/../res/icons/dropterm.ico", env!("CARGO_MANIFEST_DIR"));
+        let icon = std::fs::read(&icon_path).unwrap_or_else(|err| panic!("{icon_path}: {err}"));
+        assert!(icon.len() >= 6, "the .ico holds an ICONDIR: {icon_path}");
+        let u16_at = |offset: usize| u16::from_le_bytes([icon[offset], icon[offset + 1]]);
+        assert_eq!(u16_at(0), 0, "the ICONDIR's reserved field is zero");
+        assert_eq!(u16_at(2), 1, "the ICONDIR's type field is icon (1)");
+        assert_eq!(u16_at(4), 2, "the .ico holds two entries, 16 and 32");
+        for (entry, (png_name, side)) in [
+            (0usize, ("dropterm-16.png", 16u8)),
+            (1, ("dropterm-32.png", 32u8)),
+        ] {
+            let base = 6 + entry * 16;
+            assert_eq!(icon[base], side, "entry {entry}'s width byte is {side}");
+            assert_eq!(
+                icon[base + 1],
+                side,
+                "entry {entry}'s height byte is {side}"
+            );
+            assert_eq!(
+                icon[base + 2],
+                0,
+                "entry {entry} is a PNG entry: no palette count"
+            );
+            assert_eq!(icon[base + 3], 0, "entry {entry}'s reserved byte is zero");
+            let bytes_in_res =
+                u32::from_le_bytes(icon[base + 8..base + 12].try_into().expect("16-byte entry"));
+            let image_offset = u32::from_le_bytes(
+                icon[base + 12..base + 16]
+                    .try_into()
+                    .expect("16-byte entry"),
+            ) as usize;
+            let png_path = format!("{}/../res/icons/{png_name}", env!("CARGO_MANIFEST_DIR"));
+            let png = std::fs::read(&png_path).unwrap_or_else(|err| panic!("{png_path}: {err}"));
+            assert_eq!(
+                bytes_in_res as usize,
+                png.len(),
+                "entry {entry} carries {png_name}'s own byte count"
+            );
+            let end = image_offset + bytes_in_res as usize;
+            assert!(
+                icon.len() >= end,
+                "entry {entry}'s image lies inside the file"
+            );
+            assert_eq!(
+                &icon[image_offset..end],
+                png.as_slice(),
+                "entry {entry}'s bytes are {png_name}'s own, not a re-encoding"
+            );
+        }
+    }
+
+    /// The resource step is the Windows target's alone, through the
+    /// named build dependency.
+    #[test]
+    fn embed_resource_builds_the_windows_target_alone() {
+        // P70: the build dependency is the one resource mechanism,
+        // declared once under `[build-dependencies]` — the toolkit's
+        // own shape (`gpui-pre-0.3.12` declares it ungated and gates
+        // the call), since cargo compiles build scripts with the
+        // host's cfg and a target-gated table can never feed a cross
+        // build. The call itself sits behind the runtime target
+        // check, so the Linux build runs no resource step; no
+        // target-gated build-dependencies table declares it twice.
+        let path = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let manifest = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let start = manifest
+            .lines()
+            .position(|line| line.trim() == "[build-dependencies]")
+            .expect("the manifest names a [build-dependencies] table");
+        let table: Vec<&str> = manifest
+            .lines()
+            .skip(start + 1)
+            .take_while(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('[')
+            })
+            .collect();
+        assert!(
+            table
+                .iter()
+                .any(|line| line.trim() == "embed-resource = \"3\""),
+            "the [build-dependencies] table names embed-resource = \"3\": {table:?}"
+        );
+        let target_gated: Vec<&str> = manifest
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim();
+                trimmed.starts_with('[')
+                    && trimmed.ends_with(']')
+                    && trimmed.contains(".build-dependencies]")
+            })
+            .collect();
+        assert!(
+            target_gated.is_empty(),
+            "no target-gated build-dependencies table beside the one: {target_gated:?}"
+        );
+    }
 }
