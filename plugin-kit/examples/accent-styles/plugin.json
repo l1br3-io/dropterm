@@ -1,0 +1,12 @@
+{
+  "name": "Accent styles",
+  "styles": [
+    { "selector": "tab.active", "declarations": { "color": "accent", "font-weight": "bold" } },
+    { "selector": "chip.scrolled", "declarations": { "color": "bright_yellow", "icon": "↑" } }
+  ],
+  "commands": [
+    { "id": "style-red", "description": "Restyle the active tab red from script" },
+    { "id": "style-restore", "description": "Restore the manifest look" }
+  ],
+  "activation": []
+}
