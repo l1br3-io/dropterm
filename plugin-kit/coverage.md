@@ -29,7 +29,7 @@ appears below covered, waived, or a gap.
 | `settings` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `profiles` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `bands` | **gap** — no example declares a custom band |
-| `panels` | **gap** — no example declares a panel (see the panel keys below) |
+| `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 | `menu` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
 | `permissions` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `styles` | **gap** — no example restyles anything (see the style-rule keys below) |
@@ -96,16 +96,16 @@ appears below covered, waived, or a gap.
 
 | Surface | Demonstrated by |
 |---|---|
-| `id` | **gap** — shared: a declared-panel example (with the `panels` module below) |
-| `title` | **gap** — shared: see `id` |
-| `on_summon` | **gap** — shared: see `id` |
+| `id` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
+| `title` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
+| `on_summon` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 
 ## Summon words
 
 | Surface | Demonstrated by |
 |---|---|
-| `reveal` | **gap** — shared: the declared-panel example |
-| `float` | **gap** — shared: the declared-panel example |
+| `reveal` | waived — incidental: the same `on_summon` key's other value (and the default when the key is absent); deploy-panel teaches the key |
+| `float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 
 ## Menu-row keys
 
@@ -181,7 +181,7 @@ appears below covered, waived, or a gap.
 | `progress` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `tabs` | **gap** — scripted tab management |
 | `clipboard` | [clipboard-history](examples/clipboard-history/README.md) (`clipboard.write`, `plugin.lua`) |
-| `panels` | **gap** — declared panels driven from script |
+| `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 
 ## Nested calls
 
@@ -199,9 +199,9 @@ appears below covered, waived, or a gap.
 | `tabs.duplicate` | **gap** — shared: see `tabs.new` |
 | `tabs.move` | **gap** — shared: see `tabs.new` |
 | `tabs.pin` | **gap** — shared: see `tabs.new` |
-| `panels.open` | **gap** — shared: the declared-panel example |
-| `panels.float` | **gap** — shared: see `panels.open` |
-| `panels.dock` | **gap** — shared: see `panels.open` |
+| `panels.open` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
+| `panels.float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
+| `panels.dock` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `clipboard.read` | waived — incidental: clipboard-history demonstrates the module and its permission; read is the same surface's other verb |
 | `clipboard.write` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
 | `output.line` | **gap** — shared: the output-channel example |
@@ -245,21 +245,18 @@ before Task 4); any gap may instead be waived there.
 
 1. **A custom band** — manifest `bands`, band keys, edge words: a
    bottom (or free) band view.
-2. **A declared panel** — manifest `panels`, panel keys, summon words,
-   `panels` module, `panels.open`/`float`/`dock`: a manifest-declared
-   floatable panel.
-3. **Styling** — manifest `styles`, style-rule keys, `dropterm.styles`:
+2. **Styling** — manifest `styles`, style-rule keys, `dropterm.styles`:
    restyling what a plugin paints.
-4. **Tab management** — `tabs`, all seven `tabs.*` calls: scripted tab
+3. **Tab management** — `tabs`, all seven `tabs.*` calls: scripted tab
    layout.
-5. **An output channel** — `output`, `output.line`/`output.clear`: a
+4. **An output channel** — `output`, `output.line`/`output.clear`: a
    background job streaming lines.
-6. **Settings beyond the number row** — `boolean`, `enum` kind, the
+5. **Settings beyond the number row** — `boolean`, `enum` kind, the
    `enum` setting-row key: a toggle and a choose-one row (two small
    examples or one, owner's call against decision 7).
-7. **The exit events** — `exit`, `child-exit`: the job-done doorbell's
+6. **The exit events** — `exit`, `child-exit`: the job-done doorbell's
    other half.
-8. **The `pick` dialog** — a choose-from-list dialog.
+7. **The `pick` dialog** — a choose-from-list dialog.
 
 Structured settings values (`array`, `object`) are named gaps likely
 to waive at the pick.
