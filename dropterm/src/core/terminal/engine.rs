@@ -441,6 +441,18 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
     }
 }
 
+/// Whether the shell's own marks say a command is running
+/// (windows-powershell, P39): the prompt zone, `InCommand` alone —
+/// the zone the marks set is the only "is a command running"
+/// Windows has, so the arm reads it and never a process. A shell
+/// that never reported is `Unfed` and never running (P12). Exists
+/// for Linux test builds too: the pure pin runs here; the Windows
+/// arm of [`Terminal::foreground_child_running`] reads it there.
+#[cfg(any(target_os = "windows", test))]
+fn zone_is_running(zone: PromptZone) -> bool {
+    zone == PromptZone::InCommand
+}
+
 /// The foreground process group's name — the per-OS comm read
 /// (`/proc/<fg-pgid>/comm` on Linux, `proc_pidpath`'s basename on
 /// macOS) — for the status band's process segment (status-bar
@@ -1735,19 +1747,37 @@ fn run_under_deadline(mut command: std::process::Command, deadline: Duration) ->
 }
 
 /// The history seed's one-time read (history-seed spec): the shell's
-/// own persistent history file under the spawn-time HOME — the
-/// per-shell default location, read once at spawn and never written,
-/// any IO failure degrading to an empty seed (silence, never a
-/// guess). The allowlist is implicit in the file mapping: a program
-/// with no standard history file seeds nothing.
+/// own persistent history file under its base — the Linux files under
+/// the spawn-time HOME, the `PSReadLine` files under %APPDATA% on
+/// Windows and read nowhere else (windows-powershell, P42) — read
+/// once at spawn and never written, any IO failure degrading to an
+/// empty seed (silence, never a guess). The allowlist is implicit in
+/// the file mapping: a program with no standard history file seeds
+/// nothing.
 fn shell_history_seed(program: &str, home: Option<&str>) -> Vec<String> {
     let Some(file) = suggest::shell_history_file(program) else {
         return Vec::new();
     };
-    let Some(home) = home else {
+    // The base follows the file: a `Microsoft/`-headed path is
+    // PSReadLine's, joined to %APPDATA% (`dirs::config_dir()`) on
+    // Windows alone; every other mapped file joins the spawn-time
+    // HOME as today.
+    let base = if file
+        .to_str()
+        .is_some_and(|path| path.starts_with("Microsoft/"))
+    {
+        if cfg!(windows) {
+            dirs::config_dir()
+        } else {
+            None
+        }
+    } else {
+        home.map(PathBuf::from)
+    };
+    let Some(base) = base else {
         return Vec::new();
     };
-    fs::read_to_string(Path::new(home).join(file))
+    fs::read_to_string(base.join(file))
         .map(|contents| suggest::parse_shell_history(program, &contents))
         .unwrap_or_default()
 }
@@ -2350,7 +2380,18 @@ impl Terminal {
                 .map(PathBuf::from)
         }
 
-        #[cfg(not(unix))]
+        // The folder on Windows is the report, in Windows form
+        // (windows-powershell, P40): the shell's own OSC 7 through
+        // [`ReportedCwd::windows_form`]. Nothing reported is `None`
+        // (P12), as on every other non-unix system below.
+        #[cfg(target_os = "windows")]
+        {
+            self.reported_cwd
+                .as_ref()
+                .map(|report| PathBuf::from(ReportedCwd::windows_form(&report.path)))
+        }
+
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             None
         }
@@ -2360,9 +2401,20 @@ impl Terminal {
     /// the PTY foreground (close-confirm criterion 2) — the "a process
     /// is running" signal, read lazily off the dup'd master handle and
     /// the recorded shell pid. Fails open (criterion 7): a missing
-    /// handle or unreadable state reads as "no process".
+    /// handle or unreadable state reads as "no process". Windows
+    /// answers the shell's own marks through the prompt zone instead
+    /// (windows-powershell, P39) — the zone rule is the only "a
+    /// command is running" Windows has, and never a process read.
     pub fn foreground_child_running(&self) -> bool {
-        foreground_child_running(self.master_fd.as_ref(), self.shell_pid)
+        #[cfg(target_os = "windows")]
+        {
+            zone_is_running(self.prompt_zone)
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            foreground_child_running(self.master_fd.as_ref(), self.shell_pid)
+        }
     }
 
     /// The shell this terminal's PTY was spawned as (the pid recorded
@@ -5115,6 +5167,28 @@ impl ReportedCwd {
             (None, _) => false,
             (Some(host), Some(ours)) => !host.eq_ignore_ascii_case(ours),
             (Some(_), None) => true,
+        }
+    }
+
+    /// The Windows form of a reported path (windows-powershell, P44):
+    /// a report that starts with `/`, a drive letter, and a colon
+    /// drops its slash and writes the rest with backslashes
+    /// (`/C:/Users/x` becomes `C:\Users\x`); every other path is
+    /// returned as it is, so a WSL tab's Linux path survives for its
+    /// module. Exists for Linux test builds too: the pure pin runs
+    /// here; the Windows arm of [`Terminal::working_directory`] reads
+    /// it there.
+    #[cfg(any(target_os = "windows", test))]
+    fn windows_form(path: &str) -> String {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            format!("{}{}", &path[1..2], path[2..].replace('/', "\\"))
+        } else {
+            path.to_owned()
         }
     }
 }

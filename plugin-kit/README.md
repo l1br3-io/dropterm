@@ -65,10 +65,10 @@ no display server, no running DropTerm, no bus.
   [coverage.md](coverage.md) maps each name to the example that
   demonstrates it.
 - **The runtime, the manifest, the trust model** —
-  [../docs/plugins.md](../docs/docs/plugins.md). Read the trust section
+  [../docs/docs/plugins.md](../docs/docs/plugins.md). Read the trust section
   before installing anything: a plugin is your own config executing
   as you, unsandboxed.
-- **The verbs' reference** — [../docs/cli.md](../docs/docs/cli.md):
+- **The verbs' reference** — [../docs/docs/cli.md](../docs/docs/cli.md):
   `dropterm plugin validate`, `dropterm plugin docs`, and the rest.
 
 ## Bounds, stated plainly
