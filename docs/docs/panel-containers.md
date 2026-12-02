@@ -19,7 +19,7 @@ dock into - never a plugin surface themselves. Four kinds:
   list, `panel_rail_sections` and `left_rail_sections`
   ([configuration](configuration.md#panel-rail)): unset, the views
   stand in registration order and, on the right, the channels below
-  them; set, exactly the listed sections that stand show, in list
+  them; set, only the listed sections show, in list
   order. A gate off changes nothing in the composition; on, that rail
   stands beside the drawer's column at 280 px, the right rail after the
   column and the left before it, and both may stand at once, the column

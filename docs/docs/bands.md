@@ -5,9 +5,9 @@ redirect_from:
 
 # Bands and chips
 
-Bands are the slim strips at the top and bottom edges of the drop-down's column. They are panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, and the missed-activity mark. They are one Lua plugin embedded in the binary (`core-chips`), and everything it does is shown on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, and act on them.
+Bands are the slim strips at the top and bottom edges of the drop-down's column. They are panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, and the missed-activity mark. They are one Lua plugin embedded in the binary (`core-chips`); everything it does is on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, and act on them.
 
-The [plugins page](plugins.md) covers the runtime these scripts run on: the host, hot reload, timeouts, and the trust model stated plainly. Every log line this page quotes follows the log's `dropterm: plugins: ` prefix. The Lua examples assume `local dropterm = require('dropterm')` at the top of the script ([the runtime](plugins.md#the-runtime)).
+The [plugins page](plugins.md) covers the runtime these scripts run on: the host, hot reload, timeouts, and the trust model. Every log line this page quotes follows the log's `dropterm: plugins: ` prefix. The Lua examples assume `local dropterm = require('dropterm')` at the top of the script ([the runtime](plugins.md#the-runtime)).
 
 ## Declaring a band
 
@@ -67,7 +67,7 @@ A chip is a panel row carrying the key `chip`. It has seven keys, a closed set:
 | `copy` | optional: clicking copies this value to the clipboard |
 | `action` | optional: clicking runs one host action. The closed set holds one word today, `scroll_to_bottom` |
 
-`copy` and `action` never stand together: a click does one thing. A wrong shape costs the answer one line and rejects the whole answer, so the view keeps its prior content: a key outside the seven, a key of the wrong type, `text` and `spans` both or neither, `copy` and `action` both, an `action` word outside the set, an empty `chip`, or two chips of one view sharing an id.
+`copy` and `action` never stand together: a click does one thing. A wrong shape costs the answer one line and rejects it, so the view keeps its prior content: a key outside the seven, a key of the wrong type, `text` and `spans` both or neither, `copy` and `action` both, an `action` word outside the set, an empty `chip`, or two chips of one view sharing an id.
 
 Two of the embedded plugin's views, the core clock with its copy value and the scrolled chip:
 
@@ -99,7 +99,7 @@ end)
 | `action` | the shell runs it: `scroll_to_bottom` jumps the active terminal to its bottom. Nothing reaches Lua |
 | neither | the shell sends the owning plugin's handler a `slot-event` of kind `chip:press`, and nobody else's: exactly the four keys `{ surface = 'panel', slot = <the view id>, element_id = <the chip id>, kind = 'chip:press' }` |
 
-A view docked in the strip band lays a widget beside the tabs the same way. This one's chip has no verb, so its click is the plugin's own:
+A view docked in the strip band lays a widget beside the tabs the same way; this one's chip has no verb, so its click is the plugin's own:
 
 ```lua
 local busy = false
@@ -230,4 +230,4 @@ end)
 
 ## Retired: `dropterm.status_segment`
 
-`dropterm.status_segment` is retired: a plugin calling it costs one line naming the retirement and nothing renders, and a status chip is a panel view in the `chips` band, as this page shows.
+`dropterm.status_segment` is retired: a plugin calling it costs one line naming the retirement and nothing renders, and a status chip is a panel view in the `chips` band.
