@@ -30,7 +30,10 @@ use std::path::Path;
 use mlua::Lua;
 
 use crate::core::plugins_manifest::{self, PluginScan, SCRIPT_FILE_NAME};
-use crate::core::plugins_vocabulary::{self, VocabPin};
+use crate::core::plugins_vocabulary::{self, VocabGroup, VocabPin};
+
+// The reference renderer's `write!` target is a `String`: infallible.
+use std::fmt::Write as _;
 
 /// How severe one finding is (the chunk's two classes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +267,60 @@ fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
         logs: scan.logs,
         plugins: scan.plugins.len(),
     }
+}
+
+/// The `plugin docs` verb's payload: the vocabulary reference —
+/// every group of the table in declaration order, every row named,
+/// pinned and advisory marked, advisory rows carrying their why and
+/// every row carrying its note. Rendered from the table alone;
+/// nothing here invents a name.
+pub fn vocabulary_reference() -> String {
+    let groups = [
+        (VocabGroup::ManifestKey, "manifest keys"),
+        (VocabGroup::CommandKey, "command keys"),
+        (VocabGroup::SettingRowKey, "setting-row keys"),
+        (VocabGroup::SettingKind, "setting kinds"),
+        (VocabGroup::ProfileKey, "profile keys"),
+        (VocabGroup::BandKey, "band keys"),
+        (VocabGroup::EdgeWord, "edge words"),
+        (VocabGroup::PanelKey, "panel keys"),
+        (VocabGroup::SummonWord, "summon words"),
+        (VocabGroup::MenuRowKey, "menu-row keys"),
+        (VocabGroup::WhenWord, "when words"),
+        (VocabGroup::PermissionSlug, "permission slugs"),
+        (VocabGroup::ActivationToken, "activation tokens"),
+        (VocabGroup::StyleRuleKey, "style-rule keys"),
+        (VocabGroup::TerminalEvent, "terminal events"),
+        (VocabGroup::BusEvent, "other bus events"),
+        (VocabGroup::ModuleName, "module names"),
+        (VocabGroup::NestedCall, "nested calls"),
+        (VocabGroup::ContainerWord, "container words"),
+        (VocabGroup::IdGrammar, "id grammar"),
+    ];
+    let mut out = String::from(
+        "dropterm plugin vocabulary — the contract's closed names\n\
+         docs/plugins.md is the contract; advisory names warn, never fail\n",
+    );
+    for (group, title) in groups {
+        let count = plugins_vocabulary::rows_in(group).count();
+        writeln!(out, "\n{title} ({count}):").expect("write to a String never fails");
+        for row in plugins_vocabulary::rows_in(group) {
+            match row.pin {
+                VocabPin::Pinned { .. } => {
+                    write!(out, "  {} — pinned", row.name).expect("write to a String never fails");
+                }
+                VocabPin::Advisory { reason } => {
+                    write!(out, "  {} — advisory: {reason}", row.name)
+                        .expect("write to a String never fails");
+                }
+            }
+            if let Some(note) = row.note {
+                write!(out, " — {note}").expect("write to a String never fails");
+            }
+            out.push('\n');
+        }
+    }
+    out
 }
 
 #[cfg(test)]
