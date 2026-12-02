@@ -198,69 +198,306 @@
 ---"Panel views").
 
 -- ── The shapes the handlers receive and answer ──────────────────────
--- Declared here so the signatures above resolve; their fields carry
--- the next slice (the chunk's Task 2).
+-- Field names are the same words the host's shape validators use on
+-- a wrong shape (`core/slots.rs`, `core/tabs.rs`, and the asks in
+-- `lua_host.rs`); each class's doc names where it is pinned. A key
+-- outside a class's keyset costs the answer its one log line — the
+-- closed-set rule every shape here follows.
 
----@class dropterm.SettingsCtx
 ---The settings carry the second handler argument wraps: the
----dispatching plugin's declared rows, every one present, filled with
----the stored value or the row's default.
+---dispatching plugin's declared rows (docs/plugins.md, "Settings in
+---ctx"; `settings_object` in `lua_host.rs`). Every declared row
+---appears, filled with the stored value or the row's default — never
+---missing, an empty table for a plugin with no rows. The value's type
+---follows the declared kind: a `boolean` row carries a boolean, a
+---`string` row a string, a `number` row a number, an `enum` row the
+---chosen word (a string), an `array` row an array, an `object` row a
+---table.
+---@class dropterm.SettingsCtx
+---@field settings table<string, any>
 
+---A command run's ctx (docs/script-commands.md; `run_command` in
+---`lua_host.rs`): the chord run gives `tab` and `settings`; a menu
+---run (docs/plugins.md, "Menu rows") adds the three pointer keys
+---beside them, each present only when the pane has the fact — an
+---absent key, a real nil in the handler.
 ---@class dropterm.CommandCtx
----A command run's ctx: the invoking pane's id and the settings
----carry; a menu run adds the three pointer keys beside them.
+---@field tab integer
+---@field settings table<string, any>
+---@field selection? string
+---@field word? string
+---@field cwd? string
 
+---One tab-title ask (docs/tab-titles.md, "The provider contract";
+---`query_tab_titles` in `lua_host.rs`): the raw OSC 0/2 report (the
+---empty string when the tab has none), the settings carry, and the
+---tab's facts, each present only when the tab has it.
 ---@class dropterm.TabTitleCtx
----One tab ask: the raw OSC 0/2 report and the tab's facts.
+---@field tab integer
+---@field title string
+---@field settings table<string, any>
+---@field cwd? string
+---@field profile? string
 
+---One row of the tab-chips ask's list (docs/bands.md, "Decorating
+---tabs"; `query_tab_chips` in `lua_host.rs`).
 ---@class dropterm.TabInfo
----One row of the tab chips ask's list.
+---@field id integer
+---@field title string
+---@field cwd? string
+---@field profile? string
 
+---One tab's decoration (docs/bands.md; `tabs::parse_tab_decoration`):
+---a badge, a class, a tip — never the label. An entry carrying no
+---key, or any other key (`text` among them), costs one line and the
+---tab keeps its prior decoration.
 ---@class dropterm.TabDecoration
----One tab's decoration: a badge, a class, a tip — never the label.
+---@field badge? string
+---@field class? string
+---@field tip? string
 
+---A panel ask's ctx (docs/plugins.md, "Panel views"; docs/bands.md,
+---"The band view's ctx"; `query_panel_views` and `status_ctx` in
+---`lua_host.rs`). A rail view receives `settings` alone; a view
+---seated in a band — the tab-strip band too — receives the status
+---mirror flattened beside it. The mirror is what the tick already
+---gathered: `shell`, `zoom_adj`, `zoom_step_mul_100`, and
+---`missed_activity` are always there; the rest stand only when the
+---terminal has the fact, an absent key for an absent fact.
 ---@class dropterm.PanelViewCtx
----A panel ask's ctx: the settings carry; a band view receives the
----status mirror flattened beside it.
+---@field settings table<string, any>
+---@field home? string
+---@field cwd? string
+---@field reported_cwd? dropterm.ReportedCwd
+---@field hostname? string
+---@field shell string
+---@field profile_name? string
+---@field zoom_adj integer
+---@field zoom_step_mul_100 integer
+---@field foreground? string
+---@field branch? string
+---@field grid? dropterm.Grid
+---@field spawn_grid? dropterm.Grid
+---@field tab_position? dropterm.TabPosition
+---@field clock? string
+---@field running_elapsed? number
+---@field frozen? dropterm.FrozenCommand
+---@field exit_status? integer
+---@field scrolled_back? integer
+---@field pasted? integer
+---@field progress? dropterm.ReportedProgress
+---@field program_status? dropterm.ReportedProgramStatus
+---@field ssh_destination? string
+---@field missed_activity boolean
 
+---The shell's own cwd report (OSC 7): the remote pair.
+---@class dropterm.ReportedCwd
+---@field host string
+---@field path string
+
+---The terminal's cell dimensions.
+---@class dropterm.Grid
+---@field cols integer
+---@field rows integer
+
+---The active tab's position in the strip.
+---@class dropterm.TabPosition
+---@field index integer
+---@field total integer
+
+---The last finished command: the name the host last sampled running,
+---its duration in seconds.
+---@class dropterm.FrozenCommand
+---@field name string
+---@field duration_seconds number
+
+---The running command's own progress report (OSC 9;4): the state
+---word is one of `in_progress`, `error`, `indeterminate`, `paused`.
+---@class dropterm.ReportedProgress
+---@field state string
+---@field value number
+
+---The program's own status report (OSC 7501): the state word is one
+---of `idle`, `working`, `done`, `blocked`, `error`.
+---@class dropterm.ReportedProgramStatus
+---@field state string
+---@field progress number
+
+---The registration config (docs/plugins.md, "Panel views"; the
+---port's own validation in `lua_host.rs`).
 ---@class dropterm.PanelViewConfig
----The registration config: where the view seats and what it titles.
+---The container word: 'right-rail', 'left-rail', and 'chips' are the advisory container words (decision 9 — any standing band id joins them, so the legal set is open and the lint warns, never errors); 'tab-strip' and the id of any band a manifest declares are legal too.
+---@field container string
+---The section's title; a missing or empty title is refused.
+---@field title string
+---The Panel the view joins: a Panel's id, a slug. Membership rides a
+---rail view alone — a band or strip view joins no Panel whatever its
+---`panel` says, at one line while the seat stands.
+---@field panel? string
 
+---The channel factory's options (docs/plugins.md, "Panels" —
+---membership; `output_panel` in `lua_host.rs`): the one-key table.
+---An absent table is a channel of the plugin's auto-Panel.
 ---@class dropterm.OutputOptions
----The channel factory's options: the one-key `{ panel }` table.
+---@field panel? string
 
+---One rule of a runtime style sheet (docs/plugins.md, "Typed
+---answers"; the style-rule keys the vocabulary carries;
+---`style_engine::parse_rule_object`). One call replaces the caller's
+---whole sheet.
 ---@class dropterm.StyleRule
----One rule of a runtime style sheet.
+---@field selector string
+---@field declarations table<string, string>
 
+---The dialog spec is one kind per dialog (docs/plugins.md, "Dialogs"
+---and "Input and pick kinds"; `slots::parse_dialog`): the button row
+---(a table with no `kind` word), a text field, or a single-select
+---list. `title`, `body`, and `request_id` are common to all three;
+---each kind's other keys are its own closed keyset — a key of
+---another kind is an unknown key there.
 ---@alias dropterm.DialogSpec dropterm.ButtonDialog|dropterm.InputDialog|dropterm.PickDialog
----The dialog spec is one kind per dialog: the button row (a table
----with no `kind` word), a text field, or a single-select list — each
----kind its own closed keyset.
 
+---The button dialog: one to three buttons with unique non-empty ids;
+---a dialog with zero or four opens nothing. Escape, the scrim's
+---press, and a focus escape each emit the dismiss kind.
 ---@class dropterm.ButtonDialog
----The button dialog: one to three buttons, unique non-empty ids.
+---@field title string
+---@field body? dropterm.Span[]
+---@field request_id? string
+---@field buttons dropterm.DialogButton[]
 
+---The input dialog: one single-line text field. Enter submits (the
+---`input:submit` answer carries `value`); Escape, the scrim, Cancel,
+---and a focus escape dismiss. Takes no `buttons` — the host's own OK
+---and Cancel serve the pointer.
 ---@class dropterm.InputDialog
----The input dialog: one single-line text field, Enter submits.
+---@field kind 'input'
+---@field title string
+---@field body? dropterm.Span[]
+---@field request_id? string
+---@field placeholder? string
+---@field value? string
 
+---The pick dialog: a single-select list, one to fifty items in the
+---order they list. Up and Down move the highlight; Enter or a click
+---selects, the chosen row's id riding the `pick:select` answer.
 ---@class dropterm.PickDialog
----The pick dialog: a single-select list, one to fifty items.
+---@field kind 'pick'
+---@field title string
+---@field body? dropterm.Span[]
+---@field request_id? string
+---@field items dropterm.DialogItem[]
 
+---One dialog button: the id doubles as the style hook's `#id` and is
+---the press answer's element id.
+---@class dropterm.DialogButton
+---@field id string
+---@field label string
+---@field class? string
+---@field style? dropterm.StyleTable
+
+---One pick item: the id doubles as the style hook's `#id` and rides
+---a pick back as the answer's element id.
+---@class dropterm.DialogItem
+---@field id string
+---@field label string
+---@field class? string
+---@field style? dropterm.StyleTable
+
+---A panel answer: a flat answer paints as one row, the `rows` shape
+---one row per entry (docs/plugins.md, "Panel views";
+---`slots::parse_panel_content`).
 ---@alias dropterm.PanelAnswer string|dropterm.SpannedAnswer|dropterm.RowsAnswer
----A flat answer (a string or styled spans) paints as one row; the
----`rows` shape paints one row per entry.
 
+---The styled flat answer: the typed-answers shape, an ordered flat
+---span list, no nesting. `kind` must be `'styled'` when present.
 ---@class dropterm.SpannedAnswer
----The styled flat answer: an ordered flat span list, no nesting.
+---@field kind? 'styled'
+---@field spans dropterm.Span[]
 
----@class dropterm.RowsAnswer
 ---The rows answer: one entry per row — text rows, fields, chips.
+---`kind` is tolerated (the docs' `'panel'` word) and read by nothing.
+---@class dropterm.RowsAnswer
+---@field kind? string
+---@field rows dropterm.PanelItem[]
 
+---@alias dropterm.PanelItem dropterm.PanelRow|dropterm.PanelField|dropterm.PanelChip
+
+---One text row: the span keys directly on the row (one span) or a
+---`spans` array for many. The numeric `id` is the press answer's
+---element id, the positional index (0, the first row) standing in
+---when absent; a field first takes its place in the numbering.
+---@class dropterm.PanelRow
+---@field text? string
+---@field spans? dropterm.Span[]
+---@field id? integer
+---@field class? string
+---@field style? dropterm.StyleTable
+
+---One field row: a single-line input painted in row order among the
+---rows. A field is no press target; its `input:change` and
+---`input:submit` answers carry `field` as the element id. `value`
+---travels with `set` — one without the other costs the answer its
+---line; a changed `set` applies `value`, the same `set` never
+---replacing what the user typed.
+---@class dropterm.PanelField
+---@field field string
+---@field placeholder? string
+---@field value? string
+---@field set? integer
+
+---One chip (docs/bands.md, "Chips"): a drawn status item. `text` and
+---`spans` — exactly one of the two — are the label; `copy` and
+---`action` never stand together, a click does one thing. A chip
+---carrying neither sends the owning plugin's handler the press.
+---@class dropterm.PanelChip
+---@field chip string
+---@field text? string
+---@field spans? dropterm.Span[]
+---@field badge? string
+---@field tip? string
+---@field class? string
+---@field copy? string
+---@field action? 'scroll_to_bottom'
+
+---The span: the typed-answers shape (docs/plugins.md; the four keys
+---`slots::parse_span` admits). The removed `color`/`icon` span keys
+---cost one line each — the `style` hook replaces them.
+---@class dropterm.Span
+---@field text string
+---@field class? string
+---@field id? string
+---@field style? dropterm.StyleTable
+
+---The inline declarations: one kebab-case property with one value,
+---the style engine's closed vocabulary — `color`, `background`,
+---`font-weight`, `font-style`, `text-decoration`, `icon`. The words
+---resolve against the chips band's palette (`accent`, `attention`,
+---`fg`, `bg`, the ANSI names and their bright forms); a `#rrggbb`
+---literal paints directly.
+---@alias dropterm.StyleTable table<string, string>
+
+---The clipboard calls' one-key options (docs/plugins.md,
+---"Clipboard"; `clipboard_options` in `lua_host.rs`). `true`
+---addresses the primary selection instead of the clipboard.
 ---@class dropterm.ClipboardOptions
----The clipboard calls' one-key options table.
+---@field primary? boolean
 
+---The progress item's options: a closed set of three
+---(docs/plugins.md, "Progress"; `progress_options` in
+---`lua_host.rs`). `title` defaults to the id; a missing `total`
+---shows `…`; `cancellable` defaults to `false`.
 ---@class dropterm.ProgressOptions
----The progress item's options: a closed set of three.
+---@field title? string
+---@field total? integer
+---@field cancellable? boolean
 
+---A Panel's first-open suggestion (docs/plugins.md, "Panels"; the
+---bounds parse in `lua_host.rs`): four pixel numbers, all four
+---required. A first-open default only — the user's drag and resize
+---win from then on, and the clamp is the shell's.
 ---@class dropterm.PanelBounds
----A Panel's first-open suggestion: four pixel numbers.
+---@field x number
+---@field y number
+---@field width number
+---@field height number
