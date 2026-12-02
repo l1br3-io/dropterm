@@ -1,0 +1,63 @@
+# DropTerm
+
+> A native, Yakuake/Guake-style drop-down terminal for every platform:
+> COSMIC, GNOME, X11, macOS, and Windows. Written in Rust on GPUI.
+> Extensible with Lua 5.4 plugins that run as your own config.
+
+This file indexes DropTerm's documentation for agents and crawlers.
+The site is the `docs/` directory built by Jekyll under
+`https://l1br3-io.github.io/dropterm/`.
+
+## Docs
+
+- [Common tasks](https://l1br3-io.github.io/dropterm/docs/howto/): the task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail
+- [CLI reference](https://l1br3-io.github.io/dropterm/docs/cli/): every verb and flag, with full semantics — including the offline `plugin validate` and `plugin docs` verbs
+- [Configuration](https://l1br3-io.github.io/dropterm/docs/configuration/): all 55 config keys, profiles, and direct editing
+- [Keybindings](https://l1br3-io.github.io/dropterm/docs/keybindings/): every default chord and how to rebind
+- [Command palette](https://l1br3-io.github.io/dropterm/docs/command-palette/): `Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away
+- [Rich input](https://l1br3-io.github.io/dropterm/docs/rich-input/): the suggestions over your shell's own line behind `input_mode`
+- [Shell integration](https://l1br3-io.github.io/dropterm/docs/shell-integration/): DropTerm's own emitter scripts for bash, zsh, and fish, injected at spawn
+- [Settings](https://l1br3-io.github.io/dropterm/docs/settings/): the eleven pages and when each edit applies
+- [Session persistence](https://l1br3-io.github.io/dropterm/docs/sessions/): what is saved, when, and how restore behaves
+- [Slide animation](https://l1br3-io.github.io/dropterm/docs/animation/): the 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME
+- [Bell notifications](https://l1br3-io.github.io/dropterm/docs/bell/): hidden-terminal bells and the per-tab latch
+- [Autosuggestions](https://l1br3-io.github.io/dropterm/docs/autosuggestions/): fish-style ghost text from the tab's own history
+- [Inline images](https://l1br3-io.github.io/dropterm/docs/images/): `imgcat` and OSC 1337: images render in the terminal and scroll away with the output
+- [Architecture](https://l1br3-io.github.io/dropterm/docs/architecture/): the module map and the load-bearing seams
+- [Development](https://l1br3-io.github.io/dropterm/docs/development/): the dev loop and running without a shortcut
+- [Testing](https://l1br3-io.github.io/dropterm/docs/testing/): the manual test checklist every change answers to
+- [Release notes](https://l1br3-io.github.io/dropterm/docs/releases/): what each tagged release changed, curated and linked
+- [FAQ](https://l1br3-io.github.io/dropterm/docs/faq/): the recurring questions, answered directly
+- [Known issues](https://l1br3-io.github.io/dropterm/docs/known-issues/): the rough edges, with upstream links
+- [Memory diagnostics](https://l1br3-io.github.io/dropterm/docs/memory-diagnostics/): the always-on RAM log: where it lives, how to read the curve, and the capture ladder
+- [Theming](https://l1br3-io.github.io/dropterm/docs/theming/): the Application theme pin, the 12 built-in color schemes, and your own scheme files
+- [Plugins](https://l1br3-io.github.io/dropterm/docs/plugins/): the plugin contract: your own Lua 5.4 scripts under `plugins/`, the `dropterm.on`/`emit` event bus, hot reload, timeouts, and the full-trust model stated plainly
+- [Authoring a plugin with the kit](https://l1br3-io.github.io/dropterm/docs/plugins/#authoring-a-plugin-with-the-kit): the section pointing at the kit, the loop, and the offline verbs
+- [Bands and chips](https://l1br3-io.github.io/dropterm/docs/bands/): the chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, `dropterm.tab_chips`
+- [Panel containers](https://l1br3-io.github.io/dropterm/docs/panel-containers/): the shell side of the rails and bands a plugin's views seat into
+- [Script tab titles](https://l1br3-io.github.io/dropterm/docs/tab-titles/): plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder
+- [Script commands](https://l1br3-io.github.io/dropterm/docs/script-commands/): plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`
+- [Styling](https://l1br3-io.github.io/dropterm/docs/styling/): the CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources
+- [Status bar](https://l1br3-io.github.io/dropterm/docs/status-bar/): the strip beside the tabs
+- [Status segments](https://l1br3-io.github.io/dropterm/docs/status-segments/): the segments the status bar carries
+- [The D-Bus contract](https://l1br3-io.github.io/dropterm/docs/dbus/): the V1 surface for integrators: the address, both interfaces' members, and the stability promise
+
+## The plugin kit (GitHub, not served by this site)
+
+The authoring kit is in the repository; the Pages site does not carry
+it.
+
+- [plugin-kit/README.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md): the single entry point — the kit's map and the whole authoring loop
+- [plugin-kit/examples/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md): the gallery: one concept per dir, few-shot material
+- [plugin-kit/examples/corpus.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/corpus.md): the whole gallery in one file, generated from the dirs
+
+## About this file's links
+
+Every link above is either an HTML page this site serves or a GitHub
+URL. There are deliberately no `.md`-on-site links: the Jekyll build
+sets `optional_front_matter.remove_originals: true`
+(`docs/_config.yml`), which drops the raw markdown copies from the
+output — a `.md` link would rot. The kit is not served here at all
+(serving it would mean a Jekyll config change — a decision that has
+not been made); its GitHub links name `main`, and they resolve when
+this file itself is served, because both ship in the same merge.

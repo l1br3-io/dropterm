@@ -1,0 +1,77 @@
+# ssh-profiles - offer shell profiles without any code
+
+A plugin does not need a script. This folder is one `plugin.json` that
+offers three shell profiles - hosts to ssh into - and DropTerm lists
+the offers on Settings' Plugins page. Nothing runs until you add a
+profile to your own; after that the hosts sit in every tab folder,
+palette, and profile switcher, like profiles you made by hand.
+
+**What it teaches:** the manifest's `profiles` list - an offer-only,
+zero-Lua surface - and what a manifest-only plugin directory is.
+
+## Install
+
+```sh
+mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
+cp -r plugin-kit/examples/ssh-profiles ~/.config/io.github.l1br3_io.dropterm/plugins/
+```
+
+## Try it
+
+1. Open Settings → Plugins. Three cards stand under **SSH hosts**,
+   each showing the command it would run - read it; it runs as you.
+2. Pick **Add to profiles** on `web-prod`. The card reads **Added**.
+3. The profile is yours now: it shows in the tab strip's `+` folder,
+   the palette's **Switch Profile**, and the Profiles page - editable,
+   removable, makeable default, like any profile of your own.
+4. Edit `plugin.json` (say, change the host) and the card flips to
+   **Update**, offering to replace your copy. Decline and nothing
+   touches it - your profile went its own way the moment it was added.
+
+## How it works
+
+Each row of `profiles[]` is one offer:
+
+```json
+{
+  "id": "web-prod",
+  "name": "web-prod",
+  "command": "ssh web-prod.example.com",
+  "env": { "TERM": "xterm-256color" }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | the offer's slug on the Plugins page; never written to your profiles |
+| `name` | the profile's name once added - its identity in the `+` folder, the palette, the switcher |
+| `command` | the command line, split on whitespace, no quoting |
+| `env`, `cwd`, `color-scheme`, `font-size`, `scrollback-lines` | optional extras, applied as the profile form's own fields |
+
+The host checks shape at the scan (a wrong row costs one log line and
+the row) and everything else - whether the name is free, whether the
+scheme exists - when it lists the offer, with the profile form's own
+reasons. **Adding is a snapshot**: the declared values copy into your
+profiles through the same write the form's Save makes, and the plugin's
+later changes never touch them.
+
+There is no script here, and none is needed: a manifest advertises
+without running anything, and a directory with a manifest but no
+`plugin.lua` loads all the same. The trust model still applies - read
+the command on the card before you add it.
+
+## Customize
+
+- Replace the hosts with your own; the `-J bastion` row shows the
+  ProxyJump shape, the `env` row shows extra environment.
+- Keep the folder as your private "profile library" across machines:
+  copy it into `plugins/` anywhere, add selectively.
+- Pair it with a script - one command per host calling
+  `dropterm.tabs.new('<profile>')` opens a host in a new tab - and you
+  have the full tour. That is [script commands](../../../docs/docs/script-commands.md)
+  territory.
+
+## Details
+
+- [Profiles](../../../docs/docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
+- [The Plugins page](../../../docs/docs/settings.md#plugins-page) - where offers and settings live

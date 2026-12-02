@@ -123,8 +123,9 @@ The details live in the `docs/` directory:
 - [Bands and chips](docs/docs/bands.md) - the chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, and `dropterm.tab_chips`
 - [Session persistence](docs/docs/sessions.md) - what is saved, when, and how restore behaves
 - [Theming](docs/docs/theming.md) - the Application theme pin, the 12 built-in color schemes, and your own scheme files under `~/.config/io.github.l1br3_io.dropterm/themes/`
+- [Plugin authoring kit](plugin-kit/README.md) - the one path to hand an authoring agent: the loop (start from an example, edit against the schema and the stub, `plugin validate` to exit 0, install by copying), the offline verbs, and the examples gallery with its generated corpus
 - [Plugins](docs/docs/plugins.md) - your own Lua 5.4 scripts under `~/.config/io.github.l1br3_io.dropterm/plugins/`: the `dropterm.on`/`emit` event bus, hot reload, timeouts, and the full-trust model stated plainly
-- [Plugin examples](examples/README.md) - a folder of copy-paste starter plugins, one per surface: commands, menu rows, events, chips, panels, dialogs, progress, tab titles, and profiles, each with a README that walks its files
+- [Plugin examples](plugin-kit/examples/README.md) - a folder of copy-paste starter plugins, one per surface: commands, menu rows, events, chips, panels, dialogs, progress, tab titles, and profiles, each with a README that walks its files
 - [Script tab titles](docs/docs/tab-titles.md) - plugins deriving the tabs' names: `dropterm.tab_title`, the `{ tab, title }` ctx, the change-gated asks, and the stale ladder; a manual rename still wins in every mode
 - [Script commands](docs/docs/script-commands.md) - plugins registering keybindable commands: `dropterm.command` rows beside the built-ins in the Keybindings editor, fire-and-forget dispatch with `{ tab }`, and `dropterm.send_text` as v1's one host verb
 - [Styling](docs/docs/styling.md) - the CSS-convention style engine: quoted-kebab declarations, compound selectors, the specificity cascade over the whole surface, and the two sources (manifest `styles`, the `dropterm.styles` verb)
