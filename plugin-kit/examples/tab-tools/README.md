@@ -41,10 +41,10 @@ at one log line, nothing raises.
 
 ## Reading further
 
-- [Acting on tabs](../../../docs/bands.md#acting-on-tabs-droptermtabs) -
+- [Acting on tabs](../../../docs/docs/bands.md#acting-on-tabs-droptermtabs) -
   the seven verbs, the checks, the refusals
-- [Decorating tabs](../../../docs/bands.md#decorating-tabs-droptermtab_chips) -
+- [Decorating tabs](../../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) -
   the hook this example borrows its list from
-- [Panel views](../../../docs/plugins.md#panel-views) - the seating verb
-- [Input and pick kinds](../../../docs/plugins.md#input-and-pick-kinds) -
+- [Panel views](../../../docs/docs/plugins.md#panel-views) - the seating verb
+- [Input and pick kinds](../../../docs/docs/plugins.md#input-and-pick-kinds) -
   the rename dialog

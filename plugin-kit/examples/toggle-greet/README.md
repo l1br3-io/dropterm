@@ -39,9 +39,9 @@ chord ran on.
 
 ## Reading further
 
-- [Settings rows](../../../docs/plugins.md#settings-rows) - the six
+- [Settings rows](../../../docs/docs/plugins.md#settings-rows) - the six
   kinds, the editors, the row errors
-- [Settings in ctx](../../../docs/plugins.md#settings-in-ctx) - how the
+- [Settings in ctx](../../../docs/docs/plugins.md#settings-in-ctx) - how the
   values ride the dispatch
-- [Script commands](../../../docs/script-commands.md) - binding and
+- [Script commands](../../../docs/docs/script-commands.md) - binding and
   dispatch

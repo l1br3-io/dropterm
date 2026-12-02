@@ -34,8 +34,8 @@ only to correlate events.
 
 ## Reading further
 
-- [Terminal events](../../../docs/plugins.md#terminal-events) - the seven
+- [Terminal events](../../../docs/docs/plugins.md#terminal-events) - the seven
   events and their payloads
-- [Activation](../../../docs/plugins.md#activation) - lazy, `on_startup`,
+- [Activation](../../../docs/docs/plugins.md#activation) - lazy, `on_startup`,
   `on_startup_finished`
-- [Bell](../../../docs/bell.md) - the doorbell's first half
+- [Bell](../../../docs/docs/bell.md) - the doorbell's first half
