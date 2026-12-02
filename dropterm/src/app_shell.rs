@@ -2430,6 +2430,12 @@ impl Shell {
         // beside the verbs.
         #[cfg(target_os = "macos")]
         self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
+        // The tray's polled events (windows-desktop, P69): the
+        // crate's two channels drain into the shell's own tray
+        // channel here, one line beside the mac hotkey's, so their
+        // actions ride `drain_tray_actions`'s one funnel below.
+        #[cfg(target_os = "windows")]
+        crate::tray::poll_windows();
         // The tray's activations (tray Task T3), drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the

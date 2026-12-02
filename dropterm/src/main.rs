@@ -595,7 +595,7 @@ fn windows_boot_frontend(args: cli::Args) {
         dropterm::core::dbus_state::Placement::default(),
     ));
     let (_verbs_tx, verbs) = std::sync::mpsc::channel::<cli::Action>();
-    let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
+    let (tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
     let exit_after =
         app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
     gpui_platform::application()
@@ -610,6 +610,12 @@ fn windows_boot_frontend(args: cli::Args) {
             // missing-glyph log rides the app's lifetime.
             fonts::register_bundled_fonts(cx);
             std::mem::forget(fonts::wire_missing_glyph_log(cx));
+            // The tray (windows-desktop, P69): the crate wants the
+            // thread that runs the message loop, and GPUI owns that
+            // thread, so the icon is created inside the run callback
+            // and its events are drained by the shell's pump, never
+            // by a window.
+            tray::spawn_windows(tray_tx);
             app_shell::boot(
                 cx,
                 exit_after,
