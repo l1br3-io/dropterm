@@ -11,12 +11,13 @@
 //! safe-stdlib state, and the loaded function is dropped uncalled.
 //!
 //! The classification contract (the chunk's): a **fault** is a plugin
-//! skipped or a script that does not compile; a **warning** is
-//! unknown keys, row-level faults, or advisory-name usage. Warnings
-//! never change the exit code — exit 0 means every dir scans as a
-//! plugin and every script byte-compiles, exit 1 means any fault. An
-//! agent's green means "it will load and run", with the warnings
-//! telling it what got dropped.
+//! skipped or a script that does not compile; a **warning** is unknown
+//! keys or row-level faults the scan skips; an **advisory note** is
+//! advisory-name usage, legal and dropping nothing. Only a fault
+//! changes the exit code — exit 0 means every dir scans as a plugin
+//! and every script byte-compiles, exit 1 means any fault. An author's
+//! bar is exit 0 with `0 warning(s)`: the advisory notes are counted
+//! apart, so one summary line states the bar.
 //!
 //! The input is either a plugins root (the scan walks it one level,
 //! the `examples/` shape) or a single plugin dir carrying
@@ -35,14 +36,28 @@ use crate::core::plugins_vocabulary::{self, VocabGroup, VocabPin};
 // The reference renderer's `write!` target is a `String`: infallible.
 use std::fmt::Write as _;
 
-/// How severe one finding is (the chunk's two classes).
+/// How severe one finding is: the three classes the verb prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindingClass {
     /// A plugin skipped, or a script that does not compile: exit 1.
     Fault,
-    /// Unknown keys, row-level faults, advisory-name usage: printed,
+    /// Unknown keys and row-level faults the scan skips: printed,
     /// never fatal.
     Warning,
+    /// An advisory vocabulary word used: legal, nothing dropped.
+    /// Counted apart from the warnings so `0 warning(s)` is the bar.
+    Advisory,
+}
+
+impl FindingClass {
+    /// The verb's `[...]` line prefix for the class.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fault => "fault",
+            Self::Warning => "warning",
+            Self::Advisory => "advisory",
+        }
+    }
 }
 
 /// One classified finding. A scan-derived finding's message is that
@@ -85,6 +100,14 @@ impl PluginVerdict {
         self.findings
             .iter()
             .filter(|f| f.class == FindingClass::Warning)
+            .count()
+    }
+
+    /// How many advisory notes the verdict carries.
+    pub fn advisory_count(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.class == FindingClass::Advisory)
             .count()
     }
 }
@@ -201,23 +224,23 @@ fn script_findings(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) ->
     findings
 }
 
-/// The vocabulary lint (decision 9): the table's advisory rows warn,
-/// never fault. It reads each plugin's script text and warns once per
-/// advisory row used whole-word — the advisory rows are the runtime
-/// container words, whose legal set is open, so usage is a nudge and
-/// the word stands. `on(<event>)` arguments are never findings: the
-/// lint searches advisory names alone, and custom event names are
-/// legal.
+/// The vocabulary lint (decision 9): the table's advisory rows are
+/// noted, never faulted. It reads each plugin's script text and notes
+/// once per advisory row used whole-word — the advisory rows are the
+/// runtime container words, whose legal set is open, so usage is a
+/// note and the word stands. `on(<event>)` arguments are never
+/// findings: the lint searches advisory names alone, and custom event
+/// names are legal.
 fn lint_script(plugin_id: &str, script: &str) -> Vec<Finding> {
     plugins_vocabulary::rows()
         .iter()
         .filter(|row| matches!(row.pin, VocabPin::Advisory { .. }))
         .filter(|row| whole_word_used(script, row.name))
         .map(|row| Finding {
-            class: FindingClass::Warning,
+            class: FindingClass::Advisory,
             message: format!(
                 "{plugin_id}: advisory vocabulary word '{}' used in \
-                 {SCRIPT_FILE_NAME} — advisory names warn, never fail; \
+                 {SCRIPT_FILE_NAME} - advisory names are noted, never fail; \
                  the word is legal",
                 row.name
             ),
@@ -299,7 +322,7 @@ pub fn vocabulary_reference() -> String {
     ];
     let mut out = String::from(
         "dropterm plugin vocabulary — the contract's closed names\n\
-         docs/docs/plugins.md is the contract; advisory names warn, never fail\n",
+         docs/docs/plugins.md is the contract; advisory names are noted, never fail\n",
     );
     for (group, title) in groups {
         let count = plugins_vocabulary::rows_in(group).count();
@@ -602,14 +625,14 @@ mod tests {
         );
     }
 
-    // ── the vocabulary lint (decision 9: advisory warns, never
+    // ── the vocabulary lint (decision 9: advisory notes, never
     // faults; on(<event>) is never flagged) ──
 
-    /// Advisory usage warns and names the row: the warning carries
-    /// the plugin id, the word, and its file, and is the verdict's
-    /// only finding.
+    /// Advisory usage is the advisory class and names the row: the
+    /// note carries the plugin id, the word, and its file, is the
+    /// verdict's only finding, and counts as no warning.
     #[test]
-    fn plugins_check_lint_advisory_usage_warns_and_names_the_row() {
+    fn plugins_check_lint_advisory_usage_is_advisory_and_names_the_row() {
         let root = fixture_root("lint-advisory");
         write_plugin(
             &root,
@@ -618,29 +641,20 @@ mod tests {
             Some("dropterm.panel_view({ id = 'rail', container = 'right-rail' })\n"),
         );
         let verdict = check(&root);
-        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.advisory_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.warning_count(), 0, "{:?}", verdict.findings);
         assert_eq!(verdict.fault_count(), 0, "{:?}", verdict.findings);
         let finding = &verdict.findings[0];
-        assert_eq!(finding.class, FindingClass::Warning);
-        assert!(
-            finding.message.starts_with("railed: "),
-            "the warning names its plugin: {:?}",
-            finding.message
-        );
-        assert!(
-            finding.message.contains("'right-rail'"),
-            "the warning names the advisory row: {:?}",
-            finding.message
-        );
-        assert!(
-            finding.message.contains(SCRIPT_FILE_NAME),
-            "the warning names where the word is used: {:?}",
-            finding.message
+        assert_eq!(finding.class, FindingClass::Advisory);
+        assert_eq!(
+            finding.message,
+            "railed: advisory vocabulary word 'right-rail' used in plugin.lua - \
+             advisory names are noted, never fail; the word is legal"
         );
     }
 
-    /// A plugin using only advisory names — all three container
-    /// words, nothing else — exits 0: warnings never fail.
+    /// A plugin using only advisory names, all three container words,
+    /// exits 0 with one advisory note per word and no warning.
     #[test]
     fn plugins_check_lint_a_plugin_using_only_advisory_names_exits_zero() {
         let root = fixture_root("lint-advisory-only");
@@ -659,8 +673,14 @@ mod tests {
         assert_eq!(verdict.fault_count(), 0);
         assert_eq!(
             verdict.warning_count(),
+            0,
+            "an advisory note is no warning: {:?}",
+            verdict.findings
+        );
+        assert_eq!(
+            verdict.advisory_count(),
             3,
-            "one warning per advisory row used: {:?}",
+            "one note per advisory row used: {:?}",
             verdict.findings
         );
     }
