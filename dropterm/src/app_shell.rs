@@ -4815,8 +4815,8 @@ impl Shell {
     /// input seeds from the tab's current title, selects its value,
     /// and takes the keyboard (the pane's cooperative claim defers);
     /// Enter commits, Escape cancels, a blur cancels (the reference
-    /// bar's own routing). Below two tabs there is no row to host
-    /// the input (panel-bands ruling 23): a swallowed no-op.
+    /// bar's own routing). With no tab there is no row to host
+    /// the input: a swallowed no-op.
     fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::panels::strip_shows_chrome(self.tabs.records().len()) {
             return;
@@ -4885,7 +4885,7 @@ impl Shell {
 
     /// Ends the open rename when its input can no longer be shown
     /// (the reference bar's prune rule): the renamed tab is gone, or
-    /// the row vanished with a single tab left. Runs on the tick's
+    /// the strip lays no rows at all. Runs on the tick's
     /// tab-state pass.
     fn prune_rename(&mut self, cx: &mut Context<Self>) {
         let hosted = self.rename.as_ref().is_some_and(|edit| {
@@ -6451,9 +6451,10 @@ impl Shell {
 
     /// The bands the column lays (panel-bands): the set's bands that
     /// stand, each at its resolved edge. A band stands on content:
-    /// the strip band by its own rule, two tabs or one docked view
-    /// (decision 2); the chips band on the shell's own chips or a
-    /// seated view (decision 8); every other band on a seated view.
+    /// the strip band by its own rule, any tab or one docked view
+    /// (decision 2, superseded 2026-12-02 at the owner's call); the
+    /// chips band on the shell's own chips or a seated view (decision
+    /// 8); every other band on a seated view.
     /// A band the user hid stands in no list.
     fn standing(
         &self,
@@ -13150,7 +13151,7 @@ mod tests {
         dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::X11Window);
     }
 
-    /// The live reload's law (`docs/configuration.md`, "How edits
+    /// The live reload's law (`docs/docs/configuration.md`, "How edits
     /// apply"): a section file that does not parse right now changes
     /// nothing while the app runs. The last good values stay in
     /// effect, the file stays where the editor left it, and nothing
@@ -18416,8 +18417,9 @@ deploy:line('deploy started')";
     /// A first launch, headless (panel-bands, the spec's success
     /// criterion 2): over the boot host the chips band stands at the
     /// free edge with the core chips under their own selectors in the
-    /// script's order, no strip stands at one tab, the activity chip
-    /// is absent without a mark, and a fresh tab reads `Terminal 1`.
+    /// script's order, the strip band stands beside it at one tab
+    /// with its row and corner, the activity chip is absent without a
+    /// mark, and a fresh tab reads `Terminal 1`.
     #[gpui::test]
     fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -18434,8 +18436,11 @@ deploy:line('deploy started')";
             .collect();
         assert_eq!(
             standing,
-            [("chips".to_owned(), crate::panels::BandEdge::Bottom)],
-            "the free edge of a top-anchored drawer, and no strip at one tab"
+            [
+                ("tab-strip".to_owned(), crate::panels::BandEdge::Bottom),
+                ("chips".to_owned(), crate::panels::BandEdge::Bottom)
+            ],
+            "the free edge of a top-anchored drawer, the strip beside the chips at one tab"
         );
         assert_eq!(
             cx.update(|cx| { shell.read(cx).tabs.records()[0].title.clone() }),
@@ -18443,10 +18448,16 @@ deploy:line('deploy started')";
             "a tab no plugin has named"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
-        for selector in ["band-tab-strip", "strip-plus", "strip-gear"] {
+        for selector in [
+            "band-tab-strip",
+            "strip-section",
+            "tab-row-0",
+            "strip-plus",
+            "strip-gear",
+        ] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "one tab: no strip band, no `+`, no gear (ruling 23): {selector}"
+                visual.debug_bounds(selector).is_some(),
+                "one tab: the strip band, its row, and its corner paint: {selector}"
             );
         }
         let band = visual.debug_bounds("band-chips").expect("the band painted");
@@ -18893,14 +18904,14 @@ deploy:line('deploy started')";
 
     /// New Tab is the strip's `+` door: the pick spawns a tab, which
     /// boots a real pane. Ignored, as every pin that boots a pane is:
-    /// the class `docs/research/pty-test-gate.md` diagnoses, a live
+    /// the class `docs/docs/research/pty-test-gate.md` diagnoses, a live
     /// PTY reader's wake landing inside a poll window, which trips the
     /// test scheduler's thread-affinity gate under load. For this pin
     /// that red was not seen: green in isolation and in one parallel
     /// suite run before it was ignored. The gate is a timing flake, so
     /// one run is no proof. Read the stdout, not the exit code
     /// (`just test a_menu_pick_new_tab -- --ignored`).
-    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records. Green in isolation and in one parallel suite run before it was ignored, and never seen red: the gate is a timing flake, and one run is no proof — read the stdout, not the exit code (just test a_menu_pick_new_tab -- --ignored)"]
+    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records. Green in isolation and in one parallel suite run before it was ignored, and never seen red: the gate is a timing flake, and one run is no proof — read the stdout, not the exit code (just test a_menu_pick_new_tab -- --ignored)"]
     #[gpui::test]
     fn a_menu_pick_new_tab_spawns_a_tab_through_the_strip_s_door(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -19069,16 +19080,21 @@ deploy:line('deploy started')";
     }
 
     /// The strip band's stand rule in the shell (panel-bands decision
-    /// 2 and ruling 23): one tab and nothing docked lays no strip, and
-    /// no `+` or gear with it; the second tab stands the band with its
-    /// two rows, the `+`, and the gear; closing back to one tab lays
-    /// none again.
+    /// 2 and ruling 23, both superseded 2026-12-02 at the owner's
+    /// call): one tab stands the band with its row, the `+`, and the
+    /// gear; the second tab adds only its row, at the same height;
+    /// closing back to one tab keeps the band and drops only the row.
     #[gpui::test]
-    fn a_second_tab_stands_the_strip_band_and_closing_back_to_one_tab_lays_none(
+    fn one_tab_stands_the_strip_band_and_the_second_tab_adds_its_row(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
         let shell = shell_with_tabs(cx, "strip-stand", 1);
+        assert_eq!(
+            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
+            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            "one tab stands the strip band at the free edge, at its default height"
+        );
         let mut visual = draw_band_probe(&shell, None, cx);
         for selector in [
             "band-tab-strip",
@@ -19088,23 +19104,18 @@ deploy:line('deploy started')";
             "strip-gear",
         ] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "one tab: {selector} lays nothing"
+                visual.debug_bounds(selector).is_some(),
+                "one tab: {selector} paints"
             );
         }
         close_probe(visual);
-        assert_eq!(
-            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
-            Vec::<(String, crate::panels::BandEdge, u32)>::new(),
-            "one tab and nothing docked: no band stands"
-        );
 
         // The second tab.
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
         assert_eq!(
             cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
             [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
-            "the second tab stands the strip band at the free edge, at its default height"
+            "the second tab adds only a row: the band keeps its height"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
         for selector in [
@@ -19129,24 +19140,30 @@ deploy:line('deploy started')";
         for selector in [
             "band-tab-strip",
             "strip-section",
-            "tab-row-1",
             "strip-plus",
             "strip-gear",
         ] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "back at one tab: {selector} lays nothing"
+                visual.debug_bounds(selector).is_some(),
+                "back at one tab: {selector} still paints"
             );
         }
+        assert!(
+            visual.debug_bounds("tab-row-1").is_some(),
+            "the surviving tab's row paints"
+        );
+        assert!(
+            visual.debug_bounds("tab-row-0").is_none(),
+            "the closed tab's row is gone"
+        );
     }
 
-    /// One tab and a docked view stands the strip band with the view
-    /// alone (panel-bands decision 12 and ruling 23): the view's chip
-    /// paints in the band, and no tab row, `+`, or gear does.
+    /// One tab and a docked view stand the strip band together
+    /// (panel-bands decision 12; ruling 23 superseded 2026-12-02 at
+    /// the owner's call): the view's chip lays after the tab row, and
+    /// the row, `+`, and gear lay beside it.
     #[gpui::test]
-    fn one_tab_and_a_docked_view_stands_the_strip_band_with_the_view_alone(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn one_tab_and_a_docked_view_stand_the_strip_band_together(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let shell = shell_with_a_docked_view(cx, "strip-docked-one");
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
@@ -19174,8 +19191,8 @@ deploy:line('deploy started')";
         );
         for selector in ["tab-row-0", "strip-plus", "strip-gear"] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "the view alone: {selector} lays nothing at one tab"
+                visual.debug_bounds(selector).is_some(),
+                "the view lays beside the strip's chrome: {selector}"
             );
         }
     }
@@ -19336,11 +19353,11 @@ deploy:line('deploy started')";
 
     /// The shell's column keeps today's order on both anchors and
     /// both band edges (panel-bands decision 4), read through the
-    /// shell's own stand rule: at one tab the strip lays no row; from
-    /// the second, all free is `(Top, Auto)`, the pane then the strip
-    /// then the bands, and its mirror on a bottom anchor; a band the
-    /// user moved takes its edge over the anchor's, and a hidden
-    /// strip lays no row.
+    /// shell's own stand rule: from one tab the strip lays its row;
+    /// all free is `(Top, Auto)`, the pane then the strip then the
+    /// bands, and its mirror on a bottom anchor; a band the user
+    /// moved takes its edge over the anchor's, and a hidden strip
+    /// lays no row.
     #[gpui::test]
     fn the_shell_s_column_keeps_today_s_order_on_both_anchors_and_band_edges(
         cx: &mut gpui::TestAppContext,
@@ -19369,16 +19386,17 @@ deploy:line('deploy started')";
         for shell in [&free, &pinned] {
             cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
         }
-        // One tab: the strip lays no row, and the bands keep theirs.
+        // One tab stands the strip row like two tabs do (ruling 23
+        // superseded 2026-12-02 at the owner's call).
         assert_eq!(
             column_of(&free, cx, Edge::Top),
-            ["pane", "chips"],
-            "one tab: the pane, then the bands"
+            ["pane", "strip", "chips"],
+            "one tab: the pane, the strip beside it, the bands beyond"
         );
         assert_eq!(
             column_of(&pinned, cx, Edge::Top),
-            ["chips", "pane"],
-            "one tab: a moved band keeps its edge"
+            ["chips", "pane", "strip"],
+            "one tab: a moved band keeps its edge, the strip the free one"
         );
         for shell in [&free, &pinned] {
             cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
@@ -21537,10 +21555,10 @@ deploy:line('deploy started')";
 
     /// `new` is the `+`'s door: the verb spawns a tab, which boots a
     /// real pane. Ignored, as every pin that boots a pane is: the
-    /// class docs/research/pty-test-gate.md diagnoses, a live PTY
+    /// class docs/docs/research/pty-test-gate.md diagnoses, a live PTY
     /// reader tripping the test scheduler's thread-affinity gate under
     /// load. Read the stdout, not the exit code.
-    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_new -- --ignored)"]
+    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_new -- --ignored)"]
     #[gpui::test]
     fn a_tab_verb_new_spawns_a_tab_through_the_plus_s_door(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -21554,7 +21572,7 @@ deploy:line('deploy started')";
 
     /// `duplicate` is the menu row's door: the verb spawns a copy of
     /// its tab after the active one. Ignored as the pin above is.
-    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_duplicate -- --ignored)"]
+    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_duplicate -- --ignored)"]
     #[gpui::test]
     fn a_tab_verb_duplicate_spawns_a_copy_after_the_active_tab(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -28024,7 +28042,7 @@ end)";
 
     // --- the offered profiles on the Plugins page (profile-contrib PR3) ---
 
-    /// The docs' example manifest (docs/plugins.md, "Profiles"):
+    /// The docs' example manifest (docs/docs/plugins.md, "Profiles"):
     /// `Ops helpers` offering `web-prod`.
     const OFFER_MANIFEST: &str = r#"{ "name": "Ops helpers", "profiles": [
         { "id": "web-prod", "name": "web-prod", "command": "ssh web-prod",

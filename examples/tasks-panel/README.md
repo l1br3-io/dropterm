@@ -86,7 +86,7 @@ restart.
 
 ## Details
 
-- [Panel views](../../docs/plugins.md#panel-views) - seats, asks, rows, presses
-- [Panel fields](../../docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
-- [Input and pick kinds](../../docs/plugins.md#input-and-pick-kinds) - the dialog that asks
-- [State](../../docs/plugins.md#state) - what a value may be, the caps
+- [Panel views](../../docs/docs/plugins.md#panel-views) - seats, asks, rows, presses
+- [Panel fields](../../docs/docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
+- [Input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) - the dialog that asks
+- [State](../../docs/docs/plugins.md#state) - what a value may be, the caps

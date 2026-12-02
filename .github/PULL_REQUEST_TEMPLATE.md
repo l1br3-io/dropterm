@@ -21,7 +21,7 @@ Bug fixes, docs, and small enhancements: no issue needed.
 - [ ] Covered by tests that fail without this change and pass with it; no regressions
 - [ ] `just check` green (fmt-check, clippy, tests, the extension gate, docs links)
 - [ ] One logical change; no unrelated refactors
-- [ ] Shipped behavior documented where applicable: a `docs/` page or section linked from README, new config keys in `docs/configuration.md`
+- [ ] Shipped behavior documented where applicable: a `docs/` page or section linked from README, new config keys in `docs/docs/configuration.md`
 - [ ] I understand every line of this change and can explain it in review
 
 ## AI disclosure

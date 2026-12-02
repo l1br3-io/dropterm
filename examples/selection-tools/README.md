@@ -67,5 +67,5 @@ end)
 
 ## Details
 
-- [Menu rows](../../docs/plugins.md#menu-rows) - the row keys and the shape checks
-- [Script commands](../../docs/script-commands.md) - the dispatch both surfaces share
+- [Menu rows](../../docs/docs/plugins.md#menu-rows) - the row keys and the shape checks
+- [Script commands](../../docs/docs/script-commands.md) - the dispatch both surfaces share

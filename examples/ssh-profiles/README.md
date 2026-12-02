@@ -68,10 +68,10 @@ the command on the card before you add it.
   copy it into `plugins/` anywhere, add selectively.
 - Pair it with a script - one command per host calling
   `dropterm.tabs.new('<profile>')` opens a host in a new tab - and you
-  have the full tour. That is [script commands](../../docs/script-commands.md)
+  have the full tour. That is [script commands](../../docs/docs/script-commands.md)
   territory.
 
 ## Details
 
-- [Profiles](../../docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
-- [The Plugins page](../../docs/settings.md#plugins-page) - where offers and settings live
+- [Profiles](../../docs/docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
+- [The Plugins page](../../docs/docs/settings.md#plugins-page) - where offers and settings live

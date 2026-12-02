@@ -136,6 +136,30 @@ fn read_smaps_rollup() -> Option<RollupSample> {
     None
 }
 
+/// The Windows arm: neither `/proc` nor libproc exists there — the
+/// sample skips and the rollup degrades to dashes, the same
+/// failure-safe `None` the module documents (windows-build's
+/// merged-tree cross-check; `windows-boot` replaces it if a Windows
+/// memory read ever lands).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_status() -> Option<StatusSample> {
+    None
+}
+
+/// The Windows arm: no smaps equivalent exists — always `None`, the
+/// rollup columns' dashed degrade.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_smaps_rollup() -> Option<RollupSample> {
+    None
+}
+
+/// The Windows arm: no resident read exists — a tracked child
+/// contributes nothing, the unreadable-pid degrade.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn child_rss_kb(_pid: u32) -> Option<u64> {
+    None
+}
+
 /// One pid's resident size (kB) via `PROC_PIDTASKINFO` — the macOS
 /// memory read, own process and tracked children alike; `None` for
 /// any unreadable or dead pid.

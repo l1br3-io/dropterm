@@ -32,7 +32,7 @@ This project uses the [addyosmani/agent-skills](https://github.com/addyosmani/ag
 - Security-sensitive input, auth, secrets, dependencies → `security-and-hardening`
 - Performance requirements or suspected regressions → `performance-optimization`
 - Cutting a release / publishing a version → `dropterm-release` (or `/release`) — the project's release ritual; it supersedes the pack's generic `release-orchestration` here
-- A **walk** — proof a headless run cannot give: a runtime check on a live session (`docs/testing.md` rows, `just vm-*` validation-VM walks, portability sessions, a keyboard or hardware check), or a script written to exercise a feature (a Lua walk fixture and its pins) — → **ask the owner first** (owner ruling, 2026-11-29): at `/spec`, `/plan`, and `/build` alike, one structured question before any walk is written or built — a walk row, a walk fixture, an owner-walk checkpoint — and until the answer is yes the spec and the plan carry none. An approved walk is owner-run (owner ruling, 2026-11-14): the agent never runs or dispatches it; it hands over one concise instruction — the rows to walk, the build to install, the harness and snapshot, the evidence each clause needs — and records only the owner's reported result
+- A **walk** — proof a headless run cannot give: a runtime check on a live session (`docs/docs/testing.md` rows, `just vm-*` validation-VM walks, portability sessions, a keyboard or hardware check), or a script written to exercise a feature (a Lua walk fixture and its pins) — → **ask the owner first** (owner ruling, 2026-11-29): at `/spec`, `/plan`, and `/build` alike, one structured question before any walk is written or built — a walk row, a walk fixture, an owner-walk checkpoint — and until the answer is yes the spec and the plan carry none. An approved walk is owner-run (owner ruling, 2026-11-14): the agent never runs or dispatches it; it hands over one concise instruction — the rows to walk, the build to install, the harness and snapshot, the evidence each clause needs — and records only the owner's reported result
 - Making a change (always) → `git-workflow-and-versioning`
 
 ## Slash commands
@@ -46,15 +46,15 @@ This project uses the [addyosmani/agent-skills](https://github.com/addyosmani/ag
 ## Docs
 
 - A shipped feature ships its user doc: a `docs/` page or section, linked from README's Documentation index.
-- A feature with a research record gets (or updates) its row in `docs/research/README.md` — status lives in the index; the records themselves are never edited after the fact.
-- Two gates hold the docs to the code: `cargo test` pins every serialized `DropTermConfig` key to `docs/configuration.md` (`every_config_key_is_documented`), and `just docs-check` (part of `just check`) verifies every internal markdown link resolves.
+- A feature with a research record gets (or updates) its row in `docs/docs/research/README.md` — status lives in the index; the records themselves are never edited after the fact.
+- Two gates hold the docs to the code: `cargo test` pins every serialized `DropTermConfig` key to `docs/docs/configuration.md` (`every_config_key_is_documented`), and `just docs-check` (part of `just check`) verifies every internal markdown link resolves.
 - Committed docs stay self-contained: the `SPEC*.md`/`tasks/` set is gitignored local working state, never linked from docs, and no docs page depends on it for its meaning.
 
 ## Rust project notes
 
 - Run every gate through the just recipes, never raw cargo: `just check` (fmt-check, clippy, test, docs-check) before a change counts as done; `just test` / `just clippy` / `just fmt` for a single gate. The recipes run cargo under the justfile's `quietly` wrapper — output is captured and printed only on failure — so a green run is silent. Raw `cargo test` / `cargo clippy` prints on success and is never invoked directly.
 - Unit tests live inline in `#[cfg(test)] mod tests`. When a test module outgrows ~500 lines, move it to a sibling `tests.rs` (e.g. `src/app/tests.rs`) declared as `#[cfg(test)] mod tests;` — it stays a child module, keeping private access and cfg gating while keeping whole-file reads cheap for agents. Never move unit tests to a top-level `tests/` dir; that is integration-test territory and loses private access.
-- This is a GPUI app (the gpui-component Kit) presenting COSMIC Wayland layer surfaces: runtime behavior is only testable on real COSMIC hardware (see the manual test checklist in `docs/testing.md`); unit tests cover what can be tested headless. Runtime rows are walks (the intent → skill mapping above): asked for first, then run by the owner in a validation VM or a platform session (`docs/research/portability-plan.md`); the agent never marks a runtime row green.
+- This is a GPUI app (the gpui-component Kit) presenting COSMIC Wayland layer surfaces: runtime behavior is only testable on real COSMIC hardware (see the manual test checklist in `docs/docs/testing.md`); unit tests cover what can be tested headless. Runtime rows are walks (the intent → skill mapping above): asked for first, then run by the owner in a validation VM or a platform session (`docs/docs/research/portability-plan.md`); the agent never marks a runtime row green.
 
 ## Spec & task artifacts (local, gitignored)
 
@@ -75,7 +75,7 @@ This project uses the [addyosmani/agent-skills](https://github.com/addyosmani/ag
   is not in-tree, so reviewers cannot follow links into it.
 - Worktrees: a lane edits only its own modules' spec and chunk (plus the
   shared `SPEC.md` status lines and `tasks/todo.md` rows). The committed plan
-  (`docs/research/portability-plan.md`) remains the durable record of
+  (`docs/docs/research/portability-plan.md`) remains the durable record of
   merge Status, updated on main.
 
 

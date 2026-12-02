@@ -784,7 +784,7 @@ fn the_open_rename_banks_caret_and_selection_in_the_row_slot(cx: &mut gpui::Test
     // activates first — the compositor's keyboard-grab analog.
     // Glyphs are not banked here: the headless text system paints no
     // sprites at all, so the visible-draft half stays an owner-walk
-    // row (docs/testing.md).
+    // row (docs/docs/testing.md).
     cx.update(gpui_component::init);
     let (strip, fg) = strip_pair(None);
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -1229,18 +1229,16 @@ fn the_section_shows_its_rows_and_corner_buttons_from_two_tabs(cx: &mut gpui::Te
     assert!(paints(&mut visual, "strip-gear"), "the gear");
 }
 
-/// At one tab the section lays no row and no corner button (panel-
-/// bands ruling 23), and a docked view stands alone in it.
+/// At one tab the section lays its row and corner buttons (panel-
+/// bands ruling 23 as superseded 2026-12-02 at the owner's call),
+/// and a docked view lays beside them.
 #[gpui::test]
-fn at_one_tab_the_section_lays_no_row_and_no_corner_button(cx: &mut gpui::TestAppContext) {
+fn at_one_tab_the_section_lays_its_row_and_corner_buttons(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let mut visual = open_section(cx, 1, 0);
     assert!(paints(&mut visual, "strip-section"), "the section lays");
     for selector in ["tab-row-1", "strip-plus", "strip-gear"] {
-        assert!(
-            !paints(&mut visual, selector),
-            "{selector} lays nothing at one tab"
-        );
+        assert!(paints(&mut visual, selector), "{selector} lays at one tab");
     }
     let mut visual = open_section(cx, 1, 1);
     assert!(
@@ -1249,8 +1247,8 @@ fn at_one_tab_the_section_lays_no_row_and_no_corner_button(cx: &mut gpui::TestAp
     );
     for selector in ["tab-row-1", "strip-plus", "strip-gear"] {
         assert!(
-            !paints(&mut visual, selector),
-            "{selector} still lays nothing beside it"
+            paints(&mut visual, selector),
+            "{selector} lays beside the docked view"
         );
     }
 }
@@ -1498,7 +1496,7 @@ fn the_hide_buttons_icon_follows_the_edge() {
 }
 
 /// The hide button sits between the `+` and the gear (close-button
-/// R1), left to right, from two tabs on like the corner it joins.
+/// R1), left to right, whenever the corner stands.
 #[gpui::test]
 fn the_hide_button_sits_left_of_the_gear(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);

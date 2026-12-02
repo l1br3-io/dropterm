@@ -46,7 +46,7 @@ vte = { path = "carried/vte" }
 # handling — shrink_columns' immortal rebuild row (the 2026-11-17
 # 47.1 GB kernel OOM) and input's spacer write past the last column.
 # Both bugs are still in alacritty master today; the upstream ask
-# (PR draft in docs/research/ram-leak.md) is the owner's outward
+# (PR draft in docs/docs/research/ram-leak.md) is the owner's outward
 # action, and the released upstream fix is this carry's retirement.
 # The pre-carry pin, for the retirement's re-pin:
 #   alacritty_terminal = { git = "https://github.com/l1br3-io/alacritty", rev = "1185ffd98e1c16345230188fb02682a44bdefa3e" }
@@ -60,8 +60,8 @@ alacritty_terminal = { path = "carried/alacritty-terminal" }
 # single change zeroes the Linux `SHADOW_SIZE` const — never a public
 # fork. The upgrade ritual and the verification every bump re-runs
 # (the C2b kill check + a flush-edges screenshot, both compositors)
-# live in docs/development.md's carried-patches section; the durable
-# record is docs/research/kit-root-border.md. Retirement: an upstream
+# live in docs/docs/development.md's carried-patches section; the durable
+# record is docs/docs/research/kit-root-border.md. Retirement: an upstream
 # per-window border opt-out (the ask stays the owner's outward action).
 gpui-component = { path = "carried/gpui-component" }
 # The TouchBar crash carry (macos-tbfix): the owner's mac walks died
