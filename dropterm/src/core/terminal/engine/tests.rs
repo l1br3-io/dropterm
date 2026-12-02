@@ -2280,6 +2280,27 @@ fn the_history_seed_silences_on_unknown_shell_no_home_or_missing_file() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+#[test]
+fn a_powershell_history_file_is_never_read_under_home() {
+    // The PSReadLine file lives under %APPDATA% on Windows
+    // (windows-powershell, P42), never under the spawn-time HOME: a
+    // PowerShell 7 file standing under HOME seeds nothing, here and
+    // on every non-Windows system.
+    let home = catalog_fixture("ps-histfile");
+    let ps7 = home.join("Microsoft/PowerShell/PSReadLine");
+    std::fs::create_dir_all(&ps7).expect("fixture PSReadLine dir");
+    std::fs::write(
+        ps7.join("ConsoleHost_history.txt"),
+        "Get-Date\nGet-Location\n",
+    )
+    .expect("fixture history");
+    assert!(
+        shell_history_seed("pwsh.exe", Some(home.to_string_lossy().as_ref())).is_empty(),
+        "the PowerShell file is not a HOME file"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 // --- the scrolled-back getter (status-scrolled spec) ---
 //
 // The band's chip reads `display_offset` — state only the grid

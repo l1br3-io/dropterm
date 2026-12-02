@@ -1747,19 +1747,37 @@ fn run_under_deadline(mut command: std::process::Command, deadline: Duration) ->
 }
 
 /// The history seed's one-time read (history-seed spec): the shell's
-/// own persistent history file under the spawn-time HOME — the
-/// per-shell default location, read once at spawn and never written,
-/// any IO failure degrading to an empty seed (silence, never a
-/// guess). The allowlist is implicit in the file mapping: a program
-/// with no standard history file seeds nothing.
+/// own persistent history file under its base — the Linux files under
+/// the spawn-time HOME, the `PSReadLine` files under %APPDATA% on
+/// Windows and read nowhere else (windows-powershell, P42) — read
+/// once at spawn and never written, any IO failure degrading to an
+/// empty seed (silence, never a guess). The allowlist is implicit in
+/// the file mapping: a program with no standard history file seeds
+/// nothing.
 fn shell_history_seed(program: &str, home: Option<&str>) -> Vec<String> {
     let Some(file) = suggest::shell_history_file(program) else {
         return Vec::new();
     };
-    let Some(home) = home else {
+    // The base follows the file: a `Microsoft/`-headed path is
+    // PSReadLine's, joined to %APPDATA% (`dirs::config_dir()`) on
+    // Windows alone; every other mapped file joins the spawn-time
+    // HOME as today.
+    let base = if file
+        .to_str()
+        .is_some_and(|path| path.starts_with("Microsoft/"))
+    {
+        if cfg!(windows) {
+            dirs::config_dir()
+        } else {
+            None
+        }
+    } else {
+        home.map(PathBuf::from)
+    };
+    let Some(base) = base else {
         return Vec::new();
     };
-    fs::read_to_string(Path::new(home).join(file))
+    fs::read_to_string(base.join(file))
         .map(|contents| suggest::parse_shell_history(program, &contents))
         .unwrap_or_default()
 }
