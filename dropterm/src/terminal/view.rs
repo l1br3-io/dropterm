@@ -1900,7 +1900,11 @@ impl TerminalPane {
     /// bytes (SGR wheel codes, or the arrow fallback when it did not
     /// ask for SGR); the alt screen has no scrollback so it gets the
     /// arrow keys; otherwise the wheel drives the scrollback by
-    /// whole lines.
+    /// whole lines. The delta arrives with the desktop's
+    /// natural-scrolling choice already applied (libinput inside the
+    /// Wayland compositor, `AppKit`, the Windows wheel message), so all
+    /// three paths take its sign as GPUI defines it, positive up, and
+    /// never invert it themselves.
     fn on_wheel(
         &mut self,
         delta: gpui::ScrollDelta,
@@ -1989,7 +1993,7 @@ impl TerminalPane {
         )]
         let consumed = lines as f32;
         self.scroll_lines -= consumed;
-        let scroll = dropterm::core::terminal::TerminalScroll::Delta(-lines);
+        let scroll = dropterm::core::terminal::TerminalScroll::Delta(lines);
         let terminal = self.terminal.lock().expect("engine lock");
         terminal.scroll(scroll);
         cx.notify();

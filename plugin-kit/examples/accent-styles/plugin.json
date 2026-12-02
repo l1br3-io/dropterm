@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Accent styles",
   "styles": [
     { "selector": "tab.active", "declarations": { "color": "accent", "font-weight": "bold" } },

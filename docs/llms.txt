@@ -50,6 +50,7 @@ it.
 - [plugin-kit/README.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md): the single entry point — the kit's map and the whole authoring loop
 - [plugin-kit/examples/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md): the gallery: one concept per dir, few-shot material
 - [plugin-kit/examples/corpus.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/corpus.md): the whole gallery in one file, generated from the dirs
+- [plugin-kit/skills/dropterm-plugin-authoring/SKILL.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/skills/dropterm-plugin-authoring/SKILL.md): the authoring loop as a skill an agent harness loads on its own
 
 ## About this file's links
 
@@ -57,7 +58,7 @@ Every link above is either an HTML page this site serves or a GitHub
 URL. There are deliberately no `.md`-on-site links: the Jekyll build
 sets `optional_front_matter.remove_originals: true`
 (`docs/_config.yml`), which drops the raw markdown copies from the
-output — a `.md` link would rot. The kit is not served here at all
-(serving it would mean a Jekyll config change — a decision that has
-not been made); its GitHub links name `main`, and they resolve when
-this file itself is served, because both ship in the same merge.
+output — a `.md` link would rot. The kit is not served here at all:
+the site builds from `docs/` alone. Its GitHub links name `main`, and
+they resolve when this file itself is served, because both ship in the
+same merge.

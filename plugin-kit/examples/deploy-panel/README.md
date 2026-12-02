@@ -42,6 +42,9 @@ because closing a panel is docking it).
   each answering `true`/`false`
 - the summon words - `float` declared; `reveal` is the same key's
   other value (the default when the key is absent)
+- `dropterm.panel_view` - the view seated in the `right-rail` container that joins the Panel, so it has a member to float
+- `dropterm.command` - `deploy-float`, `deploy-open` and `deploy-dock`
+- the manifest's `name` key; `commands` - `deploy-float`, `deploy-open`, `deploy-dock`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 

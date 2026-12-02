@@ -2452,6 +2452,12 @@ impl Shell {
         // beside the verbs.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
+        // The tray's polled events (windows-desktop, P69): the
+        // crate's two channels drain into the shell's own tray
+        // channel here, one line beside the mac hotkey's, so their
+        // actions ride `drain_tray_actions`'s one funnel below.
+        #[cfg(target_os = "windows")]
+        crate::tray::poll_windows();
         // The tray's activations (tray Task T3), drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the
@@ -3752,7 +3758,7 @@ fn open_shaped_window(
         // through the snapshot's appearance subscription. Every
         // (re)open re-arms, so a recreated window cannot hold a
         // stale mode.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         dropterm::core::system_mode::arm_window_feeder(window);
         // The slide's canvas rule: the Kit styles the window root with
         // the theme background (WindowState's root styling) — a
@@ -6696,6 +6702,25 @@ impl Shell {
             .values()
             .filter_map(|pane| pane.read(cx).shell_pid())
             .collect();
+        // The RAM figure stays dashed on Windows (windows-desktop, P67):
+        // no Windows reader is written — the sampler finds no `/proc`,
+        // every sample answers false, and no memory.log row is ever
+        // written. One line says so, the first time only; the known
+        // issues and the memory-diagnostics pages carry the row.
+        #[cfg(target_os = "windows")]
+        {
+            static MEM_GAP_LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !self.mem.sample(&children)
+                && !MEM_GAP_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                println!(
+                    "dropterm: the memory log is not written on Windows — the RAM figure \
+                     stays dashed"
+                );
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
         self.mem.sample(&children);
     }
 
@@ -7412,7 +7437,16 @@ impl Shell {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
             }
             PanelVerb::CopyImage(path) => {
+                // The backend's own road (windows-desktop, P15): the
+                // data-control write on Linux, GPUI on Windows. No road
+                // on mac yet — the binding drops, silent like the
+                // module's other absent roads.
+                #[cfg(target_os = "linux")]
                 crate::terminal::clipboard::copy_image_file(path);
+                #[cfg(target_os = "windows")]
+                crate::terminal::clipboard::copy_image_file(path, cx);
+                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                let _ = path;
             }
             PanelVerb::Repaste(path) => {
                 // The same channel a text paste uses — bracketed
@@ -10810,6 +10844,14 @@ pub(crate) fn boot(
     tray_actions: Receiver<crate::tray::TrayAction>,
 ) {
     let boot = Instant::now();
+    // The toast's identity (windows-desktop, P65): the toolkit
+    // registers the app id before any window opens — the order the
+    // bell's toasts need to say DropTerm.
+    #[cfg(target_os = "windows")]
+    {
+        let (id, name) = crate::notify::toast_identity();
+        cx.set_app_identity(id, name);
+    }
     let config_dir = dropterm::core::config::store::store_dir();
     let config = DropTermConfig::load_from(&config_dir);
     let inputs = SurfaceInputs::from_config(&config);
@@ -10874,7 +10916,7 @@ pub(crate) fn boot(
     // spawns the portal watch here; macOS arms against the window at
     // its open (`open_shaped_window`), reading the appearance once
     // and following the snapshot's subscription.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     dropterm::core::system_mode::spawn_watch();
     // The user schemes load before the boot theme apply (theme-files
     // F2): a stored user-scheme name resolves from the first frame.
@@ -16129,6 +16171,44 @@ mod tests {
         draw_a_frame(&mut page);
         page.debug_bounds("settings-rail-switch")
             .expect("the rail's switch card painted");
+    }
+
+    /// The Side panel page's switch cards inset their row (rail-settings
+    /// spec): the label, its description, and the control clear the
+    /// card's border by the group pages' own row padding, as the
+    /// sections' card's rows do. The regression: the switch row sat
+    /// flush against the card's border, its words touching the line.
+    #[gpui::test]
+    fn the_side_panel_page_s_switch_cards_inset_their_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let mut page = side_panel_page_over(&shell, cx);
+        for (card_hook, toggle_hook) in [
+            ("settings-rail-switch", "settings-toggle-panel_rail_enabled"),
+            (
+                "settings-left-rail-switch",
+                "settings-toggle-left_rail_enabled",
+            ),
+        ] {
+            let card = page
+                .debug_bounds(card_hook)
+                .unwrap_or_else(|| panic!("{card_hook} painted no card"));
+            let toggle = page
+                .debug_bounds(toggle_hook)
+                .unwrap_or_else(|| panic!("{toggle_hook} painted no switch"));
+            let right_inset =
+                card.origin.x + card.size.width - (toggle.origin.x + toggle.size.width);
+            let bottom_inset =
+                card.origin.y + card.size.height - (toggle.origin.y + toggle.size.height);
+            assert!(
+                right_inset >= gpui::px(16.0),
+                "{card_hook}'s switch clears the card's right border by the row's px_4, got {right_inset}"
+            );
+            assert!(
+                bottom_inset >= gpui::px(12.0),
+                "{card_hook}'s switch clears the card's bottom border by the row's py_3, got {bottom_inset}"
+            );
+        }
     }
 
     /// The Side panel page carries the left rail's switch below the
@@ -24091,6 +24171,47 @@ end)";
         );
     }
 
+    /// The Global group's verbs hug their labels (global-toggle-guidance
+    /// spec): "Open keyboard settings", the revert, and "Set up the
+    /// summon key…" stand as wide as their words, like the keybind
+    /// rows' chips. The regression: a Kit Button under a `v_flex`
+    /// stretches, and a bare verb once laid the whole group wide.
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn the_summon_group_s_verbs_hug_their_labels(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::global_shortcut::Environment;
+        cx.update(gpui_component::init);
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        cx.update(|cx| {
+            rig.shell.update(cx, |shell, _| {
+                shell.settings.summon.environment = Environment::Cosmic;
+                shell.settings.summon.marker = true;
+            });
+        });
+        let mut settings = settings_rig_over(
+            &rig.shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Keybindings,
+        );
+        let page = settings
+            .debug_bounds("settings-keybind-search")
+            .expect("the keybindings page laid");
+        for hook in [
+            "summon-open-keyboard",
+            "summon-remove-marker",
+            "summon-open-onboarding",
+        ] {
+            let bounds = settings
+                .debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} painted no button"));
+            assert!(
+                bounds.size.width < page.size.width,
+                "{hook} fills the page's width ({}) instead of hugging its label",
+                bounds.size.width
+            );
+        }
+    }
+
     /// "Set up the summon key…" opens the summon page alone over
     /// Settings (onboarding-popup spec, criterion 5, R5): pressed in
     /// the Global group with Settings open, it shows the wizard over
@@ -28706,6 +28827,28 @@ end)";
         page.debug_bounds("plugin-offer-ops-web-prod")
             .expect("the card");
         assert_no_hook(&mut page, &["plugins-empty"], "a plugin with only offers");
+    }
+
+    #[gpui::test]
+    fn the_empty_state_alone_carries_the_open_folder_button(cx: &mut gpui::TestAppContext) {
+        // The empty page's one action: the button that opens the
+        // plugins folder in the system's file manager. Any card makes
+        // the page not-empty, and a not-empty page carries no button.
+        let (_shell, mut page) = plugins_page_over(cx, vec![], vec![]);
+        page.debug_bounds("plugins-empty").expect("the empty state");
+        page.debug_bounds("plugins-empty-open-folder")
+            .expect("the open-folder button");
+
+        let (_shell, mut page) = plugins_page_over(
+            cx,
+            scan_of_plugins("pr-folder", &[("ops", OFFER_MANIFEST)]),
+            vec![],
+        );
+        assert_no_hook(
+            &mut page,
+            &["plugins-empty-open-folder"],
+            "a page with a card is not the empty state",
+        );
     }
 
     #[gpui::test]

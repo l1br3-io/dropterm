@@ -20,21 +20,21 @@ launcher that always runs the current debug build instead:
 just dev-install
 ```
 
-That builds the debug profile and installs `~/.local/bin/dropterm-dev` — a
-small launcher script that starts the dev image
+That builds the debug profile and installs `~/.local/bin/dropterm-dev` - a
+launcher script that starts the dev image
 `target/debug/dropterm-dev-image` (a copy of the dev-identity build that only
 the `just dev*` recipes ever rewrite) under the memory fence below. Set the
 development shortcut's Command to `dropterm-dev` once and leave it.
 The `-dev` suffix keeps an installed release (from `sudo just install` or a
 release tarball) separate: plain `dropterm` on PATH is always the
-installed copy, and the two never shadow each other.
+installed copy.
 
 The dev build also carries its own runtime identity —
 `io.github.l1br3_io.dropterm.Dev`, selected by the `dev-identity`
 cargo feature the dev recipes build with: its own single-instance slot, bus
 name, config file, state directory, and wayland namespace. A dev instance and
-an installed release run at the same time without seeing each other —
-launching one while the other runs never forwards to it, and each answers
+an installed release run at the same time: launching one while the other
+runs never forwards to it, and each answers
 only its own launcher and keybind. `just dev` (via `dev-reload`) kills only
 the dev instance before starting the new build; an installed release keeps
 running untouched, and `just act` / `just toggle` always drive the dev

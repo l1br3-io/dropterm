@@ -5,7 +5,7 @@ redirect_from:
 
 # Rich input
 
-DropTerm can finish your command line the way [Warp](https://docs.warp.dev/terminal/editor) does - the rest of the command as dim ghost text, and a completion menu over the line - behind one setting, and without taking the line away from your shell. The default is `native`: the bare shell, every keystroke forwarded verbatim, no ghost, no menu.
+DropTerm can finish your command line the way [Warp](https://docs.warp.dev/terminal/editor) does - the rest of the command as dim ghost text, and a completion menu over the line - behind one setting, without taking the line away from your shell. The default is `native`: the bare shell, every keystroke forwarded verbatim, no ghost, no menu.
 
 This page covers the two modes, where and when the suggestions show, the keys the menu claims, the menu's layout, and the settings. What gets suggested, and from where, is [Autosuggestions'](autosuggestions.md) page.
 
@@ -14,7 +14,7 @@ This page covers the two modes, where and when the suggestions show, the keys th
 `input_mode` in [Configuration](configuration.md#auto-complete) (globally, or per profile through the profile field of the same name):
 
 - **`native` (the default)** - the bare shell. Every keystroke reaches the PTY verbatim; nothing suggests and nothing is drawn.
-- **`rich`** - your shell's own line with the suggestions over it. Every keystroke still reaches the shell exactly as in `native`, so the shell's editing, history, and key bindings are yours; DropTerm reads the typed text off the screen and draws two overlays after it: the ghost and the completion menu.
+- **`rich`** - your shell's own line with the suggestions over it. Every keystroke still reaches the shell as in `native`, so the shell's editing, history, and key bindings are yours; DropTerm reads the typed text off the screen and draws two overlays after it: the ghost and the completion menu.
 
 There is one input on screen either way - the shell's, with the shell's caret - and the shell keeps its line discipline, echo, and history. No shell integration is required.
 
@@ -56,8 +56,8 @@ The menu is a panel over the prompt row, never a second input:
 DropTerm reads your line off the screen, which sets these limits:
 
 - Suggestions work only on a prompt row that has not wrapped and whose text starts with the prompt. The honest-silence rules in [Autosuggestions](autosuggestions.md) apply where the shell's prompt cannot be recognized.
-- A row completes the typed text only when its label starts with that text exactly, case included. A row matched loosely still lists, but inserts nothing; Enter on it closes the menu.
-- DropTerm's view of the line is the shell's echo of it. In the instant between a keystroke and its echo, a menu key can act on the line as it was before the keystroke.
+- A row completes the typed text only when its label starts with that text, case included. A row matched loosely still lists, but inserts nothing; Enter on it closes the menu.
+- DropTerm's view of the line is the shell's echo of it. In the instant between a keystroke and its echo, a menu key can act on the line as it was.
 - The prompt is read again whenever a prompt is due: when the shell reports one starting ([shell integration](shell-integration.md), default on) and when an external command finishes. A prompt that changes while nothing runs - `cd` under a prompt that shows the directory, a venv's `activate`, a branch in the prompt - is picked up at its own prompt. Without the marks, only a finishing command re-reads the prompt, so a `cd` on `sh` leaves the suggestions keyed to the old one until the next external command finishes.
 
 ## The settings

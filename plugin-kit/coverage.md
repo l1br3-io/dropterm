@@ -1,100 +1,101 @@
-# Coverage map — the gallery against the vocabulary
+# Coverage map: every name, and the example that shows it
 
-Every surface in the vocabulary table
-(`dropterm/src/core/plugins_vocabulary.rs`, the contract's single
-source of names) against the gallery at
-[`examples/`](examples/README.md), one row per name, nothing silently
-absent. A row is one of three things:
+Start here when you know the name and want the example. Each row is one
+name of the plugin contract's vocabulary, the set `dropterm plugin docs`
+prints, and the example that demonstrates it, or the reason none does.
+A pin keeps every row true to the files: a cited example really uses
+the name, an example that uses the name is cited, and a waived name is
+used nowhere.
 
-- **Covered** — the demonstrating example dir(s) and file(s) name it.
-- **Waived** — no example carries it, with the reason. A waiver is a
-  ruling, not an omission: the surface is retired, reserved,
-  incidental to an already-demonstrated shape, or has no honest
-  one-concept example (decision 7: one concept per directory).
-- **Gap** — no example carries it and none of the waiver reasons
-  holds. Gaps are the input to the owner's gap pick
-  (`tasks/plugin-examples.md`, the checkpoint before Task 4); the
-  candidate examples are listed at the bottom.
+A row is one of three things:
 
-State of the gallery: ten dirs, read at HEAD `df81c997`, 2026-12-02.
-The measured baseline (`SPEC.md`) named the sparse surfaces; each
-appears below covered, waived, or a gap.
+- **Covered**: the demonstrating example dir(s), and the file the name
+  lives in: `plugin.json` for manifest keys and words, `plugin.lua`
+  for calls and events.
+- **Waived**: no example carries it, and the reason says why. The
+  surface is retired, reserved, or a one-value variant of a key an
+  example already teaches; no example is promised.
+- **Gap**: no example carries it and no waiver reason holds. None is
+  named today.
+
+To reach an example's walkthrough, follow its link; each README names
+the surfaces its files demonstrate.
 
 ## Manifest keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `name` | every example (`plugin.json`) |
-| `commands` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md) (`plugin.json`) |
-| `settings` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
+| `commands` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `settings` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 | `profiles` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `bands` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 | `menu` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
 | `permissions` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `styles` | [accent-styles](examples/accent-styles/README.md) (`plugin.json`) |
-| `activation` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.json`) |
+| `activation` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [bell-notify](examples/bell-notify/README.md), [bottom-band](examples/bottom-band/README.md), [clipboard-history](examples/clipboard-history/README.md), [job-exit](examples/job-exit/README.md), [remote-chip](examples/remote-chip/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.json`) |
 
 ## Command keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `id` | [paste-uptime](examples/paste-uptime/README.md) and every commands example (`plugin.json`) |
-| `description` | [paste-uptime](examples/paste-uptime/README.md) and every commands example (`plugin.json`) |
+| `id` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `description` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 
 ## Setting-row keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `key` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `type` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `label` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `default` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `description` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
+| `key` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `type` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `label` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `default` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `description` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 | `enum` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 
 ## Setting kinds
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `number` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `boolean` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
-| `string` | waived — incidental: the row shape is clipboard-history's; only the type word changes |
+| `string` | waived: the row shape is clipboard-history's number row; only the type word changes |
 | `enum` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
-| `array` | **gap** — a structured settings value; likely a waive at the pick (no honest one-concept plugin centers on it) |
-| `object` | **gap** — a structured settings value; likely a waive at the pick |
+| `array` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
+| `object` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 
 ## Profile keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `id` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `name` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `command` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `cwd` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `env` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
-| `color-scheme` | waived — incidental: a one-key variant of ssh-profiles' demonstrated row shape |
-| `font-size` | waived — incidental: a one-key variant of ssh-profiles' demonstrated row shape |
+| `color-scheme` | waived: a one-key variant of the row ssh-profiles teaches |
+| `font-size` | waived: a one-key variant of the row ssh-profiles teaches |
 | `scrollback-lines` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 
 ## Band keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `id` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 | `edge` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 
 ## Edge words
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `top` | waived — incidental: the same `edge` key's other value; bottom-band teaches the key |
+| `top` | waived: the other value of the `edge` key bottom-band teaches |
 | `bottom` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
-| `free` | waived — incidental: the same `edge` key's other value; bottom-band teaches the key |
+| `free` | waived: the other value of the `edge` key bottom-band teaches |
 
 ## Panel keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `id` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 | `title` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
@@ -102,14 +103,14 @@ appears below covered, waived, or a gap.
 
 ## Summon words
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `reveal` | waived — incidental: the same `on_summon` key's other value (and the default when the key is absent); deploy-panel teaches the key |
+| `reveal` | waived: the `on_summon` default when the key is absent; deploy-panel teaches the key with its other value |
 | `float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 
 ## Menu-row keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `label` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
 | `command` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
@@ -117,78 +118,79 @@ appears below covered, waived, or a gap.
 
 ## When words
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `selection` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
-| `word` | waived — incidental: one value of the same `when` key; selection-tools teaches the key |
+| `word` | waived: the other value of the `when` key selection-tools teaches |
 
 ## Permission slugs
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `clipboard-watch` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 
 ## Activation tokens
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.json`) |
-| `on_startup_finished` | waived — incidental: a load-timing variant of `on_startup` (docs/docs/plugins.md: the first-frame rule); no honest one-concept plugin centers on it |
-| `on_command:<id>` | [paste-uptime](examples/paste-uptime/README.md) — implicit: every declared command derives it (docs/docs/plugins.md, Activation) |
+| `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [bottom-band](examples/bottom-band/README.md), [job-exit](examples/job-exit/README.md) (`plugin.json`) |
+| `on_startup_finished` | waived: a load-timing variant of `on_startup`; bell-notify teaches loading at startup |
+| `on_command:<id>` | [paste-uptime](examples/paste-uptime/README.md) and every example declaring `commands` (`plugin.json`): each declared command derives one |
 
 ## Style-rule keys
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `selector` | [accent-styles](examples/accent-styles/README.md) (`plugin.json`, `plugin.lua`) |
 | `declarations` | [accent-styles](examples/accent-styles/README.md) (`plugin.json`, `plugin.lua`) |
 
 ## Terminal events
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `bell` | [bell-notify](examples/bell-notify/README.md) (`plugin.lua`) |
 | `exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
 | `child-exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
-| `title` | waived — the provider side of titles is [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`tab_title`); the event side adds no concept beyond bell-notify's registration pattern |
-| `title-reset` | waived — same: see `title` |
-| `focus-gained` | waived — the registration pattern is bell-notify's; no honest one-concept plugin centers on focus |
-| `focus-lost` | waived — same: see `focus-gained` |
+| `title` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
+| `title-reset` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
+| `focus-gained` | waived: the registration pattern is bell-notify's |
+| `focus-lost` | waived: the registration pattern is bell-notify's |
 
 ## Other bus events
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `clipboard-change` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
-| `status-refresh` | [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
+| `status-refresh` | [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`): the one reserved emit word, emitted and never listened for |
+| `slot-event` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 
 ## Module names
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `on` | [bell-notify](examples/bell-notify/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
+| `on` | [bell-notify](examples/bell-notify/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-where](examples/deploy-where/README.md), [job-exit](examples/job-exit/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `emit` | [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
-| `styles` | **gap** — shared with the `styles` manifest key |
-| `status_segment` | waived — retired 2026-11-29 (panel-bands): a status chip in the `chips` band replaces it; the table carries the retirement on the row; never documented as live |
+| `styles` | [accent-styles](examples/accent-styles/README.md) (`plugin.lua`) |
+| `status_segment` | waived: retired; a status chip in the `chips` band replaces it, as [remote-chip](examples/remote-chip/README.md) shows |
 | `tab_title` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.lua`) |
-| `tab_chips` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.lua`) |
-| `command` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
-| `send_text` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md) (`plugin.lua`) |
-| `dialog` | [pomodoro](examples/pomodoro/README.md), [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
-| `panel_view` | [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
+| `tab_chips` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `command` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.lua`) |
+| `send_text` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.lua`) |
+| `dialog` | [pomodoro](examples/pomodoro/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `panel_view` | [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [bottom-band](examples/bottom-band/README.md), [deploy-panel](examples/deploy-panel/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `output` | [build-log](examples/build-log/README.md) (`plugin.lua`) |
 | `state` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `tabs` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
-| `clipboard` | [clipboard-history](examples/clipboard-history/README.md) (`clipboard.write`, `plugin.lua`) |
+| `clipboard` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 
 ## Nested calls
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `state.get` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
-| `state.set` | same four examples as `state.get` (`plugin.lua`) |
+| `state.set` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress.open` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress.advance` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress.finish` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
@@ -202,48 +204,36 @@ appears below covered, waived, or a gap.
 | `panels.open` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.dock` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
-| `clipboard.read` | waived — incidental: clipboard-history demonstrates the module and its permission; read is the same surface's other verb |
+| `clipboard.read` | waived: the other verb of the module clipboard-history teaches, which writes |
 | `clipboard.write` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
-| `output.line` | [build-log](examples/build-log/README.md) (`plugin.lua`) |
-| `output.clear` | [build-log](examples/build-log/README.md) (`plugin.lua`) |
+| `output.line` | [build-log](examples/build-log/README.md) (`plugin.lua`: a call on the handle `dropterm.output` returns) |
+| `output.clear` | [build-log](examples/build-log/README.md) (`plugin.lua`: a call on the handle `dropterm.output` returns) |
 
 ## Container words
 
-Advisory rows (decision 9): a container may name any standing band id,
-so the lint warns and never errors. The examples use the words
-legally; the warnings on `dropterm plugin validate` are the advisory
-lint, not faults.
+A container names a standing band by its id. The words below are the
+ones the shell ships; the referee notes their use as advisory, never a
+fault.
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
 | `chips` | [remote-chip](examples/remote-chip/README.md), [pomodoro](examples/pomodoro/README.md) (`plugin.lua`) |
-| `right-rail` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
-| `left-rail` | waived — incidental: the mirror of the demonstrated `right-rail` |
+| `right-rail` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-panel](examples/deploy-panel/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `left-rail` | waived: the mirror of the rail the five right-rail examples teach |
 
 ## Id grammar
 
-| Surface | Demonstrated by |
+| Name | Demonstrated by |
 |---|---|
-| `lowercase-slug` | every example — the dir names, command ids, profile ids, and view ids all follow it |
-| `tab-strip` | waived — reserved: the shell's own band id (`plugins_manifest::SHELL_BAND_ID`); a manifest band may not take it, so nothing may demonstrate it |
+| `lowercase-slug` | every example: the dir names, command ids, profile ids and view ids all follow it |
+| `tab-strip` | waived: reserved for the shell's own band; a manifest band may not take it, so nothing may demonstrate it |
 
-## Outside the vocabulary table (from the measured baseline)
+## Dialog kinds
 
-Dialog kinds are not vocabulary rows; the baseline counted three.
+Dialog kinds are not vocabulary rows; the gallery covers all three.
 
-| Surface | Demonstrated by |
+| Kind | Demonstrated by |
 |---|---|
 | plain dialog (`body` + `buttons`) | [pomodoro](examples/pomodoro/README.md) (`plugin.lua`) |
 | `input` dialog | [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
 | `pick` dialog | [deploy-where](examples/deploy-where/README.md) (`plugin.lua`) |
-
-## The gap list (the checkpoint's outcome)
-
-The checkpoint of 2026-12-02 picked all eight candidates; each landed
-as its example (deploy-panel, tab-tools, build-log, job-exit,
-accent-styles, bottom-band, toggle-greet, deploy-where) and its rows
-flipped above. What remains a named gap:
-
-- **Structured settings values** — the `array` and `object` kinds: no
-  honest one-concept plugin centers on them. Waive or example at a
-  future pass, owner's call.

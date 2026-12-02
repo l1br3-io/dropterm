@@ -38,6 +38,14 @@ at one log line, nothing raises.
 - the `tabs` module - `dropterm.tabs`
 - all seven calls - `tabs.new`, `tabs.select`, `tabs.close`,
   `tabs.rename`, `tabs.duplicate`, `tabs.move`, `tabs.pin`
+- `dropterm.tab_chips` - the switcher's badge on the current tab
+- `dropterm.panel_view` seated in the `right-rail` container - the
+  switcher view listing the tabs
+- `dropterm.dialog` - the input dialog `tab-rename` opens, its
+  `input:submit` carrying the name
+- `dropterm.command` - the six chords
+- the `slot-event` answer - the rename dialog's `input:submit`
+- the manifest's `name` key; `commands` - `tab-new`, `tab-close-this`, `tab-pin-this`, `tab-duplicate-this`, `tab-move-first`, `tab-rename`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 

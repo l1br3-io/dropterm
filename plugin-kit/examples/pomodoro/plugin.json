@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Pomodoro",
   "commands": [
     { "id": "pomodoro-start", "description": "Start a 25-minute focus timer" },

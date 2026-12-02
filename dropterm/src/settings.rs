@@ -988,6 +988,7 @@ impl SettingsWindow {
             &user_schemes,
         );
         if groups.is_empty() {
+            let plugins_dir = self.shell.read(cx).plugins_dir().to_path_buf();
             return v_flex()
                 .gap_2()
                 .child(
@@ -1006,6 +1007,14 @@ impl SettingsWindow {
                         .child(
                             "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
                         ),
+                )
+                .child(
+                    small_button(
+                        "plugins-empty-open-folder",
+                        "Open plugins folder",
+                        move |_, _| open_plugins_dir(&plugins_dir),
+                    )
+                    .debug_selector(|| "plugins-empty-open-folder".to_string()),
                 )
                 .into_any_element();
         }
@@ -1819,22 +1828,30 @@ impl SettingsWindow {
             .gap_4()
             .min_w_0()
             .child(
-                side_panel_card(cx, "settings-rail-switch").child(self.control_row(
-                    ConfigKey::PanelRailEnabled,
-                    config,
-                    window,
-                    cx,
-                )),
+                // The row's inset: `control_row`'s card carries no
+                // padding of its own, and the group pages' rows take
+                // px_4 py_3 inside their card, so the words and the
+                // switch clear the border. `rail_sections`' rows take
+                // theirs at each row, which is why the card stays bare
+                // here too.
+                side_panel_card(cx, "settings-rail-switch").child(
+                    gpui::div().px_4().py_3().child(self.control_row(
+                        ConfigKey::PanelRailEnabled,
+                        config,
+                        window,
+                        cx,
+                    )),
+                ),
             )
             .child(rail_sections(&self.shell, PanelSeat::RightRail, &rows, cx))
-            .child(
-                side_panel_card(cx, "settings-left-rail-switch").child(self.control_row(
+            .child(side_panel_card(cx, "settings-left-rail-switch").child(
+                gpui::div().px_4().py_3().child(self.control_row(
                     ConfigKey::LeftRailEnabled,
                     config,
                     window,
                     cx,
                 )),
-            )
+            ))
             .child(rail_sections(
                 &self.shell,
                 PanelSeat::LeftRail,
@@ -2259,6 +2276,18 @@ fn small_button(
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
 }
 
+/// A verb standing on its own row under a column group: the wrapper
+/// opts out of the column's cross-axis stretch (`self_start`), so the
+/// button hugs its label the way the rows' chips do. The hook names
+/// the verb for the test platform, because the Kit's Button puts no
+/// selector of its own on the frame.
+fn standalone_button(selector: &'static str, button: Button) -> gpui::Div {
+    h_flex()
+        .self_start()
+        .debug_selector(move || selector.to_string())
+        .child(button)
+}
+
 /// `small_button` in the primary style — a page's one standard verb.
 fn primary_button(
     id: impl Into<gpui::ElementId>,
@@ -2284,6 +2313,26 @@ fn danger_button(
         .small()
         .danger()
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
+}
+
+/// The Plugins page's empty-state button verb: the plugins folder in
+/// the system's file manager. The folder is made first — a missing
+/// dir is the boot posture's first-run norm, which is exactly the
+/// empty state's usual case, and every platform's opener refuses a
+/// missing path — so the press opens the folder it names. `open`
+/// picks each platform's opener (the `OpenHyperlink` precedent: one
+/// warn on refusal, nothing opened).
+fn open_plugins_dir(dir: &std::path::Path) {
+    if let Err(err) = std::fs::create_dir_all(dir) {
+        println!(
+            "dropterm: plugins: the folder would not be created ({}): {err}",
+            dir.display()
+        );
+        return;
+    }
+    if let Err(err) = open::that_detached(dir) {
+        println!("dropterm: plugins: failed to open {}: {err}", dir.display());
+    }
 }
 
 /// One labeled field row with its control and, when a Save rejected
@@ -3079,10 +3128,9 @@ impl SettingsWindow {
             );
         }
         if summon.environment == dropterm::core::global_shortcut::Environment::Cosmic {
-            group = group.child(small_button(
+            group = group.child(standalone_button(
                 "summon-open-keyboard",
-                "Open keyboard settings",
-                |_, _| {
+                small_button("summon-open-keyboard", "Open keyboard settings", |_, _| {
                     // The COSMIC deep link: the keyboard page the walk
                     // describes. A detached spawn — the settings app
                     // outlives DropTerm as a matter of course, and a
@@ -3093,7 +3141,7 @@ impl SettingsWindow {
                     {
                         eprintln!("dropterm: cosmic-settings spawn failed: {err}");
                     }
-                },
+                }),
             ));
         }
         if summon.marker {
@@ -3110,21 +3158,20 @@ impl SettingsWindow {
         // Global group's chord through the snapshot this popup already
         // reads.
         let shell = self.shell.clone();
-        group = group.child(
-            gpui::div()
-                .debug_selector(|| "summon-open-onboarding".to_string())
-                .child(small_button(
-                    "summon-open-onboarding",
-                    "Set up the summon key…",
-                    move |_, cx| {
-                        crate::onboarding::open_onboarding(
-                            cx,
-                            &shell,
-                            crate::onboarding::Origin::SummonKey,
-                        );
-                    },
-                )),
-        );
+        group = group.child(standalone_button(
+            "summon-open-onboarding",
+            small_button(
+                "summon-open-onboarding",
+                "Set up the summon key…",
+                move |_, cx| {
+                    crate::onboarding::open_onboarding(
+                        cx,
+                        &shell,
+                        crate::onboarding::Origin::SummonKey,
+                    );
+                },
+            ),
+        ));
         group.into_any_element()
     }
 
@@ -3136,29 +3183,32 @@ impl SettingsWindow {
     #[cfg(target_os = "linux")]
     fn summon_revert_button(&self) -> gpui::AnyElement {
         let shell = self.shell.clone();
-        small_button(
+        standalone_button(
             "summon-remove-marker",
-            "Remove the key DropTerm set",
-            move |_, cx| {
-                let Some(stem) = dropterm::core::global_shortcut::own_exe_stem() else {
-                    return;
-                };
-                let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-                    return;
-                };
-                let path = dropterm::core::global_shortcut::custom_shortcuts_path(&home);
-                match dropterm::core::global_shortcut::write_custom(&path, |custom| {
-                    dropterm::core::global_shortcut::revert_plan(custom, &stem)
-                }) {
-                    dropterm::core::global_shortcut::WriteOutcome::Written(_) => {
-                        let snapshot = crate::app_shell::load_summon_snapshot();
-                        shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+            small_button(
+                "summon-remove-marker",
+                "Remove the key DropTerm set",
+                move |_, cx| {
+                    let Some(stem) = dropterm::core::global_shortcut::own_exe_stem() else {
+                        return;
+                    };
+                    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+                        return;
+                    };
+                    let path = dropterm::core::global_shortcut::custom_shortcuts_path(&home);
+                    match dropterm::core::global_shortcut::write_custom(&path, |custom| {
+                        dropterm::core::global_shortcut::revert_plan(custom, &stem)
+                    }) {
+                        dropterm::core::global_shortcut::WriteOutcome::Written(_) => {
+                            let snapshot = crate::app_shell::load_summon_snapshot();
+                            shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+                        }
+                        outcome => {
+                            eprintln!("dropterm: summon revert refused or failed: {outcome:?}");
+                        }
                     }
-                    outcome => {
-                        eprintln!("dropterm: summon revert refused or failed: {outcome:?}");
-                    }
-                }
-            },
+                },
+            ),
         )
         .into_any_element()
     }
@@ -4152,6 +4202,37 @@ mod tests {
             PLUGINS_EMPTY_LEAD,
             "No plugin declares settings, profiles, or permissions yet."
         );
+    }
+
+    /// The empty state's button hands the folder to the system's
+    /// opener (`open::that_detached`), and the folder stands before
+    /// the open: the fresh install's absent folder is the empty
+    /// state's normal case, and every platform's opener refuses a
+    /// missing path. A press cannot run headless (it would open a
+    /// file manager), so the wiring is read from the source — the
+    /// production half alone, so the pin cannot match its own text.
+    #[test]
+    fn the_empty_state_button_makes_the_folder_before_the_system_open() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+                .expect("the window's source beside the crate root");
+        let production = source
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the window's test module closes the file");
+        let start = production
+            .find("fn open_plugins_dir(")
+            .expect("the verb beside its doc");
+        let end = start
+            + production[start..]
+                .find("\n}\n")
+                .expect("the verb's closing brace");
+        let body = &production[start..end];
+        let made = body.find("create_dir_all").expect("the folder is made");
+        let opened = body
+            .find("open::that_detached")
+            .expect("the open is the system's");
+        assert!(made < opened, "the folder is made before the open:\n{body}");
     }
 
     /// The Side panel page's copy (rail-settings RT3) is part of what
