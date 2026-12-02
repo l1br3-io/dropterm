@@ -270,6 +270,128 @@ fn powershell_reports_its_marks_under_the_windows_pty() {
     let _ = std::fs::remove_dir_all(&cwd);
 }
 
+// --- the WSL live harness (windows-wsl, task 7) ---
+//
+// One test under the real Windows PTY: the add-on and the engine
+// together inside a distribution, the shell's own marks arriving as
+// events. Ignored everywhere WSL is not — the shape windows-tests
+// gives its skips — the CI job's plain `cargo test --locked` runs it,
+// so no CI line changes. Its red cannot be seen here; its first
+// execution is the owner's CI run.
+
+/// The WSL harness's poll helper for the prompt's `A` mark, 30 s —
+/// the chunk's deadline for a cold distribution start.
+fn poll_until_wsl_prompt(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::PromptStart = event {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the prompt start: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The WSL harness's poll helper for the folder report: the url's
+/// path, in the distribution's own Linux form, must root at `/`.
+fn poll_until_linux_folder(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::CurrentDirectory(url) = event {
+                let report = ReportedCwd::parse(&url).expect("a report the parser accepts");
+                assert!(
+                    report.path.starts_with('/'),
+                    "the folder report is a Linux path: {what}"
+                );
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the folder report: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg_attr(
+    not(target_os = "windows"),
+    ignore = "windows-tests: windows-wsl's live harness needs WSL and runs on Windows only (task 7)"
+)]
+#[test]
+fn wsl_harness_reports_a_prompt_and_a_linux_folder() {
+    use crate::core::config::DropTermConfig;
+    use crate::core::spawn::SpawnCommand;
+    use alacritty_terminal::tty::Shell as PtyShell;
+
+    // The list read; no distribution installed is the harness's own
+    // silence, named for the run's log.
+    crate::core::wsl::refresh_list();
+    let Some(name) = crate::core::wsl::listed().into_iter().next() else {
+        println!("wsl harness: no distribution installed; nothing to spawn");
+        return;
+    };
+    // The distribution's facts name the inner shell; one the add-on
+    // does not integrate stops before any spawn.
+    let Some(facts) = crate::core::wsl::facts(&name) else {
+        println!("wsl harness: {name} answered no facts in time; nothing to spawn");
+        return;
+    };
+    println!("wsl harness: {name}'s inner shell is {:?}", facts.inner);
+    if facts.inner == crate::core::wsl::InnerShell::Other {
+        println!("wsl harness: {name}'s default shell takes no add-on; stopping before the spawn");
+        return;
+    }
+
+    // The line through the spawn resolution and the decision, never
+    // by hand: the tab's folder rides `--cd`, the PTY gets none.
+    let config = DropTermConfig {
+        shell: Some(format!("wsl.exe -d {name}")),
+        ..DropTermConfig::default()
+    };
+    let command = SpawnCommand::Shell(config.shell.clone().expect("the configured value"));
+    let decision = crate::core::shell_integration::decide_in(
+        &command,
+        &crate::core::spawn::spawn_parts(&command, &config),
+        &config,
+        Some(std::path::PathBuf::from("/tmp")),
+    );
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let terminal = Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new(
+                decision.parts.program,
+                decision.parts.trailing,
+            )),
+            drain_on_exit: true,
+            // The production spawn's own field (view.rs's P77 note):
+            // the escaper quotes the raw words on Windows.
+            #[cfg(target_os = "windows")]
+            escape_args: true,
+            ..Options::default()
+        },
+        &isolated_options(),
+        &Colors::default(),
+    )
+    .expect("spawn the WSL harness terminal");
+
+    poll_until_wsl_prompt(&mut rx, "the first prompt's A mark");
+    poll_until_linux_folder(&mut rx, "the folder report is the distribution's /tmp");
+
+    drop(terminal);
+}
+
 #[test]
 fn read_sorted_entries_lists_the_directorys_own_entries_only() {
     // A listing is the directory's own entries, sorted
@@ -1210,6 +1332,72 @@ fn autosuggest_records_a_run_command_and_suggests_its_prefix() {
         &mut terminal,
         |t| t.suggestion() == Some("p 30"),
         "the prefix suggests the remainder",
+    );
+}
+
+#[test]
+fn an_other_inner_shell_spawns_no_seed_thread() {
+    // The bare shells read nothing (the seed's own gate) — the
+    // thread is never started for one (the review's fix): no wasted
+    // read, nothing waits.
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut options = isolated_options();
+    options.spawn_wsl = Some(crate::core::wsl::WslTab {
+        distro: "Ubuntu".to_string(),
+        inner: crate::core::wsl::InnerShell::Other,
+    });
+    let terminal = Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(alacritty_terminal::tty::Shell::new(
+                "/bin/sh".to_owned(),
+                Vec::new(),
+            )),
+            drain_on_exit: true,
+            env: std::collections::HashMap::new(),
+            ..Options::default()
+        },
+        &options,
+        &Colors::default(),
+    )
+    .expect("spawn the test terminal");
+    assert!(
+        terminal.wsl_history_seed.is_none(),
+        "a bare inner shell starts no thread"
+    );
+}
+
+#[test]
+fn the_wsl_history_seed_drains_once_its_thread_finishes() {
+    // P62's drain: nothing waits on a cold distribution — a finished
+    // seed thread's line enters the ring at the update that finds it,
+    // and a typed prefix suggests from it.
+    let mut terminal = autosuggest_terminal();
+    terminal.wsl_history_seed = Some(std::thread::spawn(|| vec!["sleep 30".to_string()]));
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors at the top of the empty grid",
+    );
+    poll_update_until(
+        &mut terminal,
+        |t| t.wsl_history_seed.is_none(),
+        "the finished seed drained and its handle retired",
+    );
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("p 30"),
+        "the drained seed suggests",
+    );
+    assert!(
+        terminal.wsl_history_seed.is_none(),
+        "the drained handle retires"
     );
 }
 

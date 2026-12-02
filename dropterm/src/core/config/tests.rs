@@ -929,6 +929,91 @@ fn the_windows_shell_chain_prefers_the_configured_then_pwsh_then_powershell() {
 }
 
 #[test]
+fn a_configured_wsl_value_stays_whole_when_its_loader_runs() {
+    // The keep-whole guard's table (windows-wsl): the value kept as
+    // it is when the fixture's runnable holds the loader word, and
+    // the chain's business again when it does not.
+    fn holds<'a>(held: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |program: &str| held.contains(&program)
+    }
+    assert_eq!(
+        windows_shell_chain(
+            "wsl.exe -d Ubuntu",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["wsl.exe"]),
+        ),
+        "wsl.exe -d Ubuntu"
+    );
+    // No loader on the fixture path: the value falls to the chain.
+    assert_eq!(
+        windows_shell_chain(
+            "wsl.exe -d Ubuntu",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["pwsh.exe"]),
+        ),
+        "pwsh.exe"
+    );
+}
+
+#[test]
+fn a_wsl_value_whose_grammar_refuses_falls_to_the_chain() {
+    // `wsl.exe --user root` is not kept, whatever runs: the value
+    // grammar's refusal is the chain's signal — the fixture holds no
+    // candidate, so the fall lands on the literal.
+    fn holds<'a>(held: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |program: &str| held.contains(&program)
+    }
+    assert_eq!(
+        windows_shell_chain(
+            "wsl.exe --user root",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["wsl.exe"]),
+        ),
+        "powershell.exe"
+    );
+}
+
+/// One fixture for the keep-whole guard's real-`runnable` pin: a
+/// scratch `wsl.exe` carrying the execute bit on Unix, its path
+/// checked directly (never a `PATH` search).
+fn wsl_loader_fixture() -> (TempDir, PathBuf) {
+    let dir = TempDir::new("wsl-loader");
+    let loader = dir.join("wsl.exe");
+    std::fs::write(&loader, b"#!/bin/sh\n").expect("write the fixture loader");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755))
+            .expect("the loader carries the execute bit");
+    }
+    (dir, loader)
+}
+
+#[test]
+fn the_keep_whole_guard_holds_a_runnable_loader_and_falls_without_one() {
+    // The Linux arm's own expression, over the real
+    // `program_is_runnable`: the loader checked as the direct path
+    // it is.
+    let (dir, loader) = wsl_loader_fixture();
+    let value = format!("{} -d Ubuntu", loader.display());
+    assert_eq!(
+        wsl_value_kept(&value, program_is_runnable),
+        Some(value.clone())
+    );
+    // A loader this machine does not carry: the value falls to the
+    // chain.
+    let missing = format!(
+        "{} -d Ubuntu",
+        dir.join("missing").join("wsl.exe").display()
+    );
+    assert_eq!(wsl_value_kept(&missing, program_is_runnable), None);
+    // The grammar's refusal stands even beside a runnable loader.
+    let refused = format!("{} --user root", loader.display());
+    assert_eq!(wsl_value_kept(&refused, program_is_runnable), None);
+}
+
+#[test]
 fn program_is_runnable_checks_a_path_directly() {
     // `/bin/sh` is POSIX-guaranteed present and executable.
     assert!(program_is_runnable("/bin/sh"));

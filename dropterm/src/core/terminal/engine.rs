@@ -223,6 +223,14 @@ pub struct TerminalOptions {
     pub input_icons: bool,
     pub input_argument_hint: bool,
     pub input_compact_rows: bool,
+    /// The WSL tab's seed facts (windows-wsl, P62): the distribution
+    /// its `-d` pair named and the inner shell the reads answered.
+    /// Spawn truth, never rewritten by `set_config` (a respawn is a
+    /// fresh terminal): the history seed's thread starts at
+    /// construction when autosuggestions are on, and the ring takes
+    /// its answer at the first update that finds the thread finished
+    /// — nothing waits on a cold distribution.
+    pub spawn_wsl: Option<crate::core::wsl::WslTab>,
 }
 
 impl Default for TerminalOptions {
@@ -259,6 +267,7 @@ impl Default for TerminalOptions {
             input_compact_rows: false,
             autosuggestions_menu_fuzzy: true,
             spawn_env_names: Arc::from(Vec::new()),
+            spawn_wsl: None,
         }
     }
 }
@@ -949,6 +958,12 @@ pub struct Terminal {
     /// truth fixed for the terminal's life; the path provider's
     /// allowlist gate reads it at every observation build.
     spawned_program: String,
+    /// The WSL history seed's thread (windows-wsl, P62): started at
+    /// construction when autosuggestions are on and the spawn names a
+    /// distribution, drained by [`Terminal::update`] at the first
+    /// update that finds it finished — nothing waits on a cold
+    /// distribution.
+    wsl_history_seed: Option<std::thread::JoinHandle<Vec<String>>>,
     /// The spawn-time HOME (path-suggest spec) — the `~` root, read
     /// from spawn-resolved truth at every listing refresh.
     spawn_home: Option<String>,
@@ -2021,6 +2036,19 @@ impl Terminal {
             suggest_last_before_cursor: String::new(),
             suggest_last_anchor: None,
             spawned_program: options.spawned_program.clone(),
+            wsl_history_seed: options
+                .spawn_wsl
+                .as_ref()
+                .filter(|_| options.autosuggestions_enabled)
+                // A bare inner shell's seed stays silent at the read —
+                // the thread is never started for one (the review's
+                // fix): no wasted read.
+                .filter(|tab| tab.inner != crate::core::wsl::InnerShell::Other)
+                .map(|tab| {
+                    let distro = tab.distro.clone();
+                    let inner = tab.inner;
+                    std::thread::spawn(move || crate::core::wsl::wsl_history_read(&distro, inner))
+                }),
             spawn_home: options.spawn_home.clone(),
             command_catalog: command_catalog_from_path(options.spawn_path.as_deref()),
             path_cache: PathListingCache::default(),
@@ -4058,6 +4086,22 @@ impl Terminal {
         const LRI: char = '\u{2066}';
 
         let instant = Instant::now();
+
+        // The WSL history seed's drain (windows-wsl, P62): the
+        // distribution's read ran on its own thread — once it is
+        // finished, the ring takes its commands and the handle
+        // retires. Nothing waits: an unfinished thread drains at a
+        // later update.
+        let seed_ready = self
+            .wsl_history_seed
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished);
+        if seed_ready
+            && let Some(handle) = self.wsl_history_seed.take()
+            && let Ok(entries) = handle.join()
+        {
+            self.suggest.seed_history(entries);
+        }
 
         // The autosuggest cycle (autosuggest spec): the kernel's
         // foreground truth read once per update, before the term

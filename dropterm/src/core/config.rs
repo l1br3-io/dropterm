@@ -677,18 +677,23 @@ impl DropTermConfig {
     /// Resolve the shell to run: the configured shell, else `$SHELL`,
     /// else `/bin/sh` — each leg kept only if its program can exec
     /// today, so a stale or hand-edited value degrades down the chain
-    /// instead of arming every spawn to fail. The skip itself is
-    /// silent: resolution feeds placeholder text as well as spawns,
-    /// and the spawn-side degradation carries the warning. On Windows
-    /// the chain is the configured shell, else the first of
-    /// `pwsh.exe` and `powershell.exe` on `PATH`, else the literal
-    /// (windows-boot, P46).
+    /// instead of arming every spawn to fail. A configured value
+    /// naming WSL stays whole under the same guard's WSL leg
+    /// (windows-wsl): [`wsl_value_kept`] holds it when the loader
+    /// word runs. The skip itself is silent: resolution feeds
+    /// placeholder text as well as spawns, and the spawn-side
+    /// degradation carries the warning. On Windows the chain is the
+    /// configured shell, else the first of `pwsh.exe` and
+    /// `powershell.exe` on `PATH`, else the literal (windows-boot,
+    /// P46).
     pub fn resolved_shell(&self) -> String {
         #[cfg(not(target_os = "windows"))]
         {
             self.shell
                 .clone()
-                .filter(|s| program_is_runnable(s))
+                .filter(|s| {
+                    program_is_runnable(s) || wsl_value_kept(s, program_is_runnable).is_some()
+                })
                 .or_else(|| {
                     std::env::var("SHELL")
                         .ok()
@@ -765,6 +770,16 @@ impl DropTermConfig {
             custom_key_binds: self.custom_key_binds.clone(),
         }
     }
+}
+
+/// The WSL keep-whole rule's pure core (windows-wsl), every input
+/// explicit so the rules are table-testable (`windows_shell_chain`'s
+/// shape): a configured value kept whole when `wsl::split` accepts it
+/// and `runnable` holds its program word, else `None` — the chain's
+/// business.
+fn wsl_value_kept(value: &str, runnable: impl Fn(&str) -> bool) -> Option<String> {
+    let (program, _) = crate::core::wsl::split(value)?;
+    runnable(&program).then(|| value.to_owned())
 }
 
 /// The store's profiles section (`profiles.ron`, the profile
@@ -882,9 +897,11 @@ pub(crate) fn program_is_runnable_with(
 
 /// The Windows chain's pure core (windows-boot, P46), every input
 /// explicit so the rules are table-testable: the configured shell
-/// when `runnable` holds it, else the first of `candidates` it holds,
-/// else the literal `powershell.exe` — the carried PTY's own Windows
-/// default — so the chain always names a shell.
+/// when `runnable` holds it — or when it names WSL and `runnable`
+/// holds its loader word (windows-wsl) — else the first of
+/// `candidates` it holds, else the literal `powershell.exe` — the
+/// carried PTY's own Windows default — so the chain always names a
+/// shell.
 #[cfg_attr(
     all(not(target_os = "windows"), not(test)),
     expect(
@@ -897,7 +914,7 @@ fn windows_shell_chain(
     candidates: &[&str],
     runnable: impl Fn(&str) -> bool,
 ) -> String {
-    if runnable(configured) {
+    if runnable(configured) || wsl_value_kept(configured, &runnable).is_some() {
         return configured.to_string();
     }
     if let Some(found) = candidates.iter().find(|candidate| runnable(candidate)) {
