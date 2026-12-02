@@ -185,6 +185,7 @@ is re-asserting, not erasing.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Accent styles",
   "styles": [
     { "selector": "tab.active", "declarations": { "color": "accent", "font-weight": "bold" } },
@@ -318,6 +319,7 @@ trust model applies, this is your own config executing.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Bell notify",
   "activation": ["on_startup"]
 }
@@ -407,6 +409,7 @@ missing fact hides the chip for that round.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Bottom band",
   "bands": [
     { "id": "dock", "edge": "bottom" }
@@ -503,6 +506,7 @@ newest 200 lines (the oldest leave first), 4,096 bytes per line.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Build log",
   "commands": [
     { "id": "log-run", "description": "Run the demo job and stream its log" },
@@ -666,6 +670,7 @@ plain JSON under your config dir; nothing here protects a secret.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Clipboard history",
   "permissions": ["clipboard-watch"],
   "settings": [
@@ -827,6 +832,7 @@ because closing a panel is docking it).
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Deploy panel",
   "panels": [
     { "id": "deploy", "title": "Deploy", "on_summon": "float" }
@@ -1001,6 +1007,7 @@ cleared on finish.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Deploy progress",
   "commands": [
     { "id": "deploy-run", "description": "Start a 10-step demo deploy" }
@@ -1143,6 +1150,7 @@ pane to write to). `pick:dismiss` adds nothing.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Deploy where",
   "commands": [
     { "id": "deploy-ask", "description": "Ask where to deploy, then type the line" }
@@ -1250,6 +1258,7 @@ only to correlate events.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Job exit",
   "activation": ["on_startup"]
 }
@@ -1371,6 +1380,7 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Paste uptime",
   "commands": [
     { "id": "paste-uptime", "description": "Paste the system uptime into the pane" }
@@ -1498,6 +1508,7 @@ exactly; a restart mid-timer resumes from the wall clock.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Pomodoro",
   "commands": [
     { "id": "pomodoro-start", "description": "Start a 25-minute focus timer" },
@@ -1683,6 +1694,7 @@ paints.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Remote chip",
   "activation": ["on_startup"]
 }
@@ -1797,6 +1809,7 @@ end)
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Selection tools",
   "commands": [
     { "id": "selection-upper", "description": "Paste the selection in upper case" },
@@ -1931,6 +1944,7 @@ the command on the card before you add it.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "SSH hosts",
   "profiles": [
     {
@@ -2054,6 +2068,7 @@ registrations in place at launch.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Tab titles by directory",
   "activation": ["on_startup"]
 }
@@ -2168,6 +2183,7 @@ at one log line, nothing raises.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Tab tools",
   "commands": [
     { "id": "tab-new", "description": "Open a new tab" },
@@ -2383,6 +2399,7 @@ restart.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Tasks",
   "commands": [
     { "id": "tasks-add", "description": "Add a task in a dialog" },
@@ -2574,6 +2591,7 @@ chord ran on.
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Toggle greet",
   "settings": [
     { "key": "loud", "type": "boolean", "label": "Loud greetings", "default": false,
