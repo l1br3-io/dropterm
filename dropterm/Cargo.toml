@@ -281,6 +281,13 @@ windows-sys = { version = "0.59", features = [
 # version the lock already carries through gpui-component, so the
 # declaration adds no package.
 raw-window-handle = "0.6"
+# The summon shell's Windows half (windows-hotkey, P60): the same
+# binding crate the mac shell converts onto, plus the registry
+# reader for the Start-with-Windows entry (the Run key, task 7).
+# Versions match the mac table's and the spec's named lines; the
+# lock's entries are matched to the Mac branch's.
+global-hotkey = "0.10"
+winreg = "0.56"
 # The tray (windows-desktop, P68, P69): the notification-area icon and
 # its menu, created on the message loop's thread and polled by the
 # shell's pump. Licenses (W16), read at the pinned sources: `MIT OR

@@ -176,7 +176,9 @@ fn the_exactly_once_count_is_42() {
     // hotkey row (macos-hotkey mh-4) adds the one more.
     #[cfg(target_os = "macos")]
     assert_eq!(section_keys().len(), 43);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    assert_eq!(section_keys().len(), 44);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(section_keys().len(), 42);
 }
 
@@ -246,9 +248,14 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::ColorSchemeDark(String::new()),
         PlannedWrite::ColorSchemeLight(String::new()),
         PlannedWrite::ThemePreference(ThemePreference::System),
-        // The summon hotkey's write (macos-hotkey mh-4, mac only).
-        #[cfg(target_os = "macos")]
+        // The summon hotkey's write (macos-hotkey mh-4; Windows's
+        // twin is windows-hotkey task 4's).
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         PlannedWrite::Hotkey(String::new()),
+        // The login entry's write (windows-hotkey P58): the seat is
+        // Windows-only, so the twin gates the same way.
+        #[cfg(target_os = "windows")]
+        PlannedWrite::StartAtLogin(false),
     ];
     let keys = section_keys();
     assert_eq!(keys.len(), writers.len());
@@ -352,6 +359,11 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::PanelRailSections, "panel_rail_sections"),
         (ConfigKey::LeftRailEnabled, "left_rail_enabled"),
         (ConfigKey::LeftRailSections, "left_rail_sections"),
+        (ConfigKey::StartAtLogin, "start_at_login"),
+        (
+            ConfigKey::OnboardingStartAtLoginSettled,
+            "onboarding_start_at_login_settled",
+        ),
     ];
     for (key, name) in expected {
         assert_eq!(key.key_name(), name);
@@ -1033,7 +1045,19 @@ fn the_dropdown_card_hosts_the_dropdown_mechanics() {
             ConfigKey::Hotkey
         ]
     );
-    #[cfg(not(target_os = "macos"))]
+    // The Windows card carries the login entry's switch after the
+    // summon hotkey's row (windows-hotkey P58, W10).
+    #[cfg(target_os = "windows")]
+    assert_eq!(
+        Section::Dropdown.keys(),
+        &[
+            ConfigKey::HideOnFocusLoss,
+            ConfigKey::SlideAnimationEnabled,
+            ConfigKey::Hotkey,
+            ConfigKey::StartAtLogin
+        ]
+    );
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(
         Section::Dropdown.keys(),
         &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled]
@@ -3278,6 +3302,35 @@ fn onboarding_autocomplete_settled_rides_the_live_pass() {
 }
 
 #[test]
+fn start_at_login_writes_round_trip_through_the_section() {
+    // The login entry's flag persists through the one write path
+    // (windows-hotkey P58): the wizard's answer or the Drop-down
+    // card's switch writes the key, a reload reads it back, and the
+    // entry follows (task 7's echo applies it).
+    let dir = TempDir::new("start-at-login-write");
+
+    PlannedWrite::StartAtLogin(true)
+        .persist(&dir.0, &DropTermConfig::default())
+        .expect("persist the flag");
+
+    let loaded = DropTermConfig::load_from(&dir.0);
+    assert!(loaded.start_at_login);
+}
+
+#[test]
+fn start_at_login_rides_the_live_pass() {
+    // The pair rides the same live pass as the other settled flags
+    // (windows-hotkey P58): the switch's answer persists at once —
+    // the entry follows on the echo — and the landing re-reads the
+    // settled flag at the next cold boot.
+    assert_eq!(apply_timing(ConfigKey::StartAtLogin), ApplyTiming::Live);
+    assert_eq!(
+        apply_timing(ConfigKey::OnboardingStartAtLoginSettled),
+        ApplyTiming::Live
+    );
+}
+
+#[test]
 fn onboarding_plugins_settled_writes_round_trip_through_the_section() {
     // The plugins page's settled flag persists through the one write
     // path (onboarding-plugins R5): the footer's forward button
@@ -3946,7 +3999,7 @@ fn an_offers_write_lands_on_the_profile_file_and_replans_as_added() {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
 fn the_hotkey_draft_refuses_through_the_parsers_own_verdict() {
     // The field's refusal (macos-hotkey mh-4): submit_write runs the

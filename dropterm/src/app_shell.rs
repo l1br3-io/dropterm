@@ -781,9 +781,9 @@ pub(crate) struct Shell {
     /// test scaffolds run without a registrar, and Linux compiles
     /// none of it (the compositor's external binding stays the
     /// summon path).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
     /// The display list's live re-read (windows-surface task 9, fact
     /// 9): the subscription `observe_displays` returns, held so it
@@ -794,10 +794,16 @@ pub(crate) struct Shell {
     _display_events: Option<gpui::Subscription>,
     /// The registration verdict the drawer's field reads (mh-4's
     /// honest state) — pub(crate) for the settings window's row.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) hotkey_state: dropterm::core::hotkey::RegistrationState,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_applied: Option<String>,
+    /// The login entry's standing answer at the last echo
+    /// (windows-hotkey task 7): seeded from the config at
+    /// construction — a boot writes nothing — and a change applies
+    /// on the echo, logging the outcome.
+    #[cfg(target_os = "windows")]
+    start_at_login_applied: bool,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
     /// (each pane renders into whatever surface the executor maps it
@@ -1478,16 +1484,18 @@ impl Shell {
             machine,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             mode,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_registrar: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_events: None,
             #[cfg(target_os = "windows")]
             _display_events: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_applied: None,
+            #[cfg(target_os = "windows")]
+            start_at_login_applied: config.start_at_login,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             executor,
             inputs,
@@ -1777,6 +1785,15 @@ impl Shell {
             // onboarding-plugins R2, R4 (2026-12-01): the flag alone
             // decides the page, read shell-side so the model stays pure.
             plugins_settled: self.config.onboarding_plugins_settled,
+            // windows-hotkey P58: the settled flag read shell-side.
+            start_at_login_settled: self.config.onboarding_start_at_login_settled,
+            // The platform's word (the spec's Amendments, 4): the
+            // page is owed where the entry can exist and nowhere
+            // else.
+            #[cfg(target_os = "windows")]
+            start_at_login_askable: true,
+            #[cfg(not(target_os = "windows"))]
+            start_at_login_askable: false,
         }
     }
 
@@ -2357,7 +2374,7 @@ impl Shell {
     /// same dispatch funnel the forwarded verb uses — no parallel
     /// show/hide path exists to drift. Each press toggles, so a
     /// fast double-press hides again exactly as the user means it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn hotkey_fire_tick(
         &mut self,
         cx: &mut Context<Self>,
@@ -2428,7 +2445,7 @@ impl Shell {
         }
         // The summon key's fired events (macos-hotkey mh-3), drained
         // beside the verbs.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
         // The tray's polled events (windows-desktop, P69): the
         // crate's two channels drain into the shell's own tray
@@ -2795,7 +2812,7 @@ impl Shell {
     /// outcome in the drawer's state, and both sides of the verdict
     /// log loudly. Boot's first registration and every echo-driven
     /// re-registration ride this one path.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn reregister_hotkey(&mut self, spec: &str) {
         let Some(registrar) = &self.hotkey_registrar else {
             return;
@@ -2847,10 +2864,37 @@ impl Shell {
         // registers the new one before the echo's other stages run.
         // A refusal (the key taken, a parse miss) surfaces in the
         // drawer's field; the CLI verbs keep working regardless.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
             let spec = config.hotkey.clone();
             self.reregister_hotkey(&spec);
+        }
+        // The login entry follows the setting on the same echo
+        // (windows-hotkey task 7): a change applies at once over the
+        // binary's own path and logs the outcome; the seed makes a
+        // boot write nothing.
+        #[cfg(target_os = "windows")]
+        if self.start_at_login_applied != config.start_at_login {
+            let outcome = std::env::current_exe()
+                .map_err(|err| {
+                    format!("the login entry skipped, the binary's path unreadable: {err}")
+                })
+                .and_then(|exe| {
+                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
+                });
+            match outcome {
+                Ok(()) => {
+                    println!(
+                        "dropterm: login entry {}",
+                        if config.start_at_login { "on" } else { "off" }
+                    );
+                    // The seed moves only on success: a failed write
+                    // leaves the echo's answer standing, so the next
+                    // change's echo retries (windows-hotkey review).
+                    self.start_at_login_applied = config.start_at_login;
+                }
+                Err(reason) => eprintln!("dropterm: {reason}"),
+            }
         }
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
@@ -11096,6 +11140,25 @@ pub(crate) fn boot(
                 let areas = crate::executor::popup::display_areas(cx);
                 shell.update(cx, |shell, _| shell.executor.set_displays(areas));
             }));
+        });
+    }
+    // The summon key's boot arm (windows-hotkey task 3): the mac
+    // arm's four steps, on the run callback's main thread before the
+    // first frame — the manager's RegisterHotKey lands on the
+    // message loop GPUI's Windows backend services, the fired-key
+    // handler feeds the pump's queue, and the config's chord
+    // registers before the first frame. Refusals surface in the
+    // drawer's field; the verbs keep working regardless.
+    #[cfg(target_os = "windows")]
+    {
+        let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
+        crate::hotkey::install_event_handler(hotkey_wake);
+        let registrar = Arc::new(std::sync::Mutex::new(crate::hotkey::HotkeyRegistrar::boot()));
+        shell.update(cx, |shell, _| {
+            shell.hotkey_registrar = Some(Arc::clone(&registrar));
+            shell.hotkey_events = Some(hotkey_events);
+            let spec = shell.config.hotkey.clone();
+            shell.reregister_hotkey(&spec);
         });
     }
     // Window mode's retained output: display metadata stands in for
