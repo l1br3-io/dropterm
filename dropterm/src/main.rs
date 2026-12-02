@@ -197,7 +197,7 @@ fn setup_pane_env() {
 /// prints its own platform line instead — mac's verdict is an inert
 /// thread (macos-surface ms-3), so `boot_line` would name the wrong
 /// surface there.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn boot_line(verdict: transport::Verdict) -> String {
     format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
 }
@@ -620,6 +620,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn the_boot_line_names_the_verdict_the_launch_boots_under() {
         // The launch's first log line says which surface strategy this
         // launch runs, on every desktop, because it is printed once
@@ -668,9 +669,10 @@ mod tests {
     #[test]
     fn the_ci_windows_job_builds_lints_and_hands_the_exe_to_the_walks() {
         // The Windows gate (windows-build, P21) as text: the job
-        // builds, lints both ways, and uploads the exe the owner's
-        // walks use. Its test step is `windows-tests`'s to add, so
-        // none may ride in before it.
+        // builds, lints both ways, runs the tests, and uploads the
+        // exe the owner's walks use. The test step is `windows-tests`'s
+        // (P31); the owner ruled at its Task 1 (2026-12-02) that this
+        // pin flips from forbidding the step to requiring it.
         let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
         let ci = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
         let lines: Vec<&str> = ci.lines().map(str::trim_end).collect();
@@ -687,6 +689,7 @@ mod tests {
         let job = &lines[start..end];
         for command in [
             "cargo build --locked",
+            "cargo test --locked",
             "cargo clippy --all-targets --workspace --locked -- -D warnings",
             "cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings",
         ] {
@@ -696,15 +699,6 @@ mod tests {
                 "the windows job lacks `{step}`"
             );
         }
-        let tests: Vec<&str> = job
-            .iter()
-            .copied()
-            .filter(|line| !line.trim_start().starts_with('#') && line.contains("cargo test"))
-            .collect();
-        assert!(
-            tests.is_empty(),
-            "the test step is `windows-tests`'s: {tests:?}"
-        );
         assert!(
             job.iter()
                 .any(|line| line.trim().starts_with("uses: actions/upload-artifact@")),

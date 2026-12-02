@@ -170,9 +170,10 @@ mod tests {
     // Core's wording is platform-independent; the module-level
     // `transport` import is Linux-only (the mac probe arm never
     // formats it), so the tests carry their own path. The glob serves
-    // the pins that read this module's arms: the mac pin and the
-    // Windows refusal pin; Linux reads nothing of this module here.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    // the mac pin, the one reader of this module's arms here; Linux
+    // reads nothing of this module, and the Windows refusal has no
+    // pin — the exit is not testable headless.
+    #[cfg(target_os = "macos")]
     use super::*;
     use dropterm::core::transport;
 
