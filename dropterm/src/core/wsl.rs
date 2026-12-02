@@ -1,0 +1,637 @@
+//! WSL distributions as shells (windows-wsl spec, P61-P64): the pure
+//! half. The list `wsl.exe --list --quiet` prints decodes here (UTF-16
+//! behind its byte-order mark); the launch line per inner shell, the
+//! per-distribution reads, and the `\\wsl$` history path build here.
+//! The runner (the `wsl.exe` calls, the deadline, the session caches)
+//! lives in this module's spawn half, behind these functions.
+//!
+//! Every word built here stands raw: the carried Windows PTY's escaper
+//! quotes the arguments at join time (`escape_args: true`, P77) and
+//! the quoting is its job alone (windows-powershell task 3's ruling).
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the pure half stands first: its callers land with the \
+                  decision arm (task 2), the list read (task 3), and the \
+                  history seed (task 6); the expect fails itself off once \
+                  every item has one"
+    )
+)]
+
+use crate::core::terminal::suggest::shell_history_file;
+use std::path::{Path, PathBuf};
+
+/// The distributions `wsl.exe --list --quiet` names: UTF-16LE text
+/// behind the byte-order mark `FF FE`, one name per line, CRLF or LF,
+/// blank lines dropped. No mark, an odd byte length, empty bytes, or
+/// an undecodable answer the empty list — absent WSL is silence
+/// (P64), never a message.
+pub(crate) fn parse_list(bytes: &[u8]) -> Vec<String> {
+    let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) else {
+        return Vec::new();
+    };
+    let (pairs, tail) = rest.as_chunks::<2>();
+    if !tail.is_empty() {
+        return Vec::new();
+    }
+    let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    let Ok(text) = String::from_utf16(&units) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The inner shells the add-on integrates inside a distribution — the
+/// Linux three, `Other` for everything else (the bare line, as on
+/// Linux).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InnerShell {
+    Bash,
+    Zsh,
+    Fish,
+    Other,
+}
+
+impl InnerShell {
+    /// The basename discrimination — spawn truth, the path's own file
+    /// name, never a running-process guess (`Shell::of`'s mechanism).
+    pub(crate) fn of(path: &str) -> Self {
+        match Path::new(path).file_name().and_then(|name| name.to_str()) {
+            Some("bash") => Self::Bash,
+            Some("zsh") => Self::Zsh,
+            Some("fish") => Self::Fish,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The launch line per inner shell (P61): `wsl.exe` head, the `-d`
+/// pair for a named distribution (an empty `distro` is the default and
+/// leaves the pair out), the tab's Linux folder on `--cd`, and the
+/// add-on on the `--exec` line — bash's `--rcfile`, zsh's `env`
+/// wrapper carrying `ZDOTDIR` and the distribution's own `ZDOTDIR` or
+/// home as `DROPTERM_ZDOTDIR`, fish's `-C` source. `Other` launches
+/// bare: no `--exec`, no add-on words. Linux paths join as text with
+/// `/`, never `Path::join` — the words cross into the distribution.
+/// The user's own args ride behind, appended by the caller.
+pub(crate) fn wsl_launch(
+    shell: InnerShell,
+    distro: &str,
+    seat_in_distro: &str,
+    zdotdir: &str,
+    cwd: Option<&str>,
+) -> Vec<String> {
+    let mut line = vec!["wsl.exe".to_owned()];
+    if !distro.is_empty() {
+        line.push("-d".to_owned());
+        line.push(distro.to_owned());
+    }
+    if let Some(cwd) = cwd {
+        line.push("--cd".to_owned());
+        line.push(cwd.to_owned());
+    }
+    match shell {
+        InnerShell::Bash => {
+            line.extend([
+                "--exec".to_owned(),
+                "bash".to_owned(),
+                "--rcfile".to_owned(),
+                format!("{seat_in_distro}/dropterm.bash"),
+            ]);
+        }
+        InnerShell::Zsh => {
+            line.extend([
+                "--exec".to_owned(),
+                "env".to_owned(),
+                format!("ZDOTDIR={seat_in_distro}/zsh"),
+                format!("DROPTERM_ZDOTDIR={zdotdir}"),
+                "zsh".to_owned(),
+            ]);
+        }
+        InnerShell::Fish => {
+            line.extend([
+                "--exec".to_owned(),
+                "fish".to_owned(),
+                "-C".to_owned(),
+                format!("source {seat_in_distro}/dropterm.fish"),
+            ]);
+        }
+        InnerShell::Other => {}
+    }
+    line
+}
+
+/// The `-d` pair's head for a named distribution; an empty `distro`
+/// names the default and takes no pair.
+fn distribution_head(distro: &str) -> Vec<String> {
+    if distro.is_empty() {
+        Vec::new()
+    } else {
+        vec!["-d".to_owned(), distro.to_owned()]
+    }
+}
+
+/// A read's argv: the distribution head, `--exec`, then the words —
+/// the shape every request shares.
+fn exec_read(distro: &str, words: &[&str]) -> Vec<String> {
+    let mut argv = distribution_head(distro);
+    argv.push("--exec".to_owned());
+    argv.extend(words.iter().map(|word| (*word).to_owned()));
+    argv
+}
+
+/// The inner-shell read, as argv for `Command::args` (the `wsl.exe`
+/// program word excluded): the distribution's default shell from its
+/// own `$SHELL`. The spec's single quotes are notation — std quotes
+/// each argv word.
+pub(crate) fn inner_shell_request(distro: &str) -> Vec<String> {
+    exec_read(distro, &["sh", "-c", r#"printf %s "${SHELL:-/bin/bash}""#])
+}
+
+/// The seat translation, as argv for `Command::args`: `wslpath -a`
+/// turns the Windows seat into its `/mnt` form.
+pub(crate) fn seat_request(distro: &str, seat: &str) -> Vec<String> {
+    let mut argv = exec_read(distro, &["wslpath", "-a"]);
+    argv.push(seat.to_owned());
+    argv
+}
+
+/// The distribution user's home, as argv for `Command::args`: the
+/// history base and zsh's `DROPTERM_ZDOTDIR` fallback.
+pub(crate) fn home_request(distro: &str) -> Vec<String> {
+    exec_read(distro, &["sh", "-c", r#"printf %s "$HOME""#])
+}
+
+/// The distribution's own `ZDOTDIR` (else its home), as argv for
+/// `Command::args` — the zsh launch's `DROPTERM_ZDOTDIR` word.
+pub(crate) fn zdotdir_request(distro: &str) -> Vec<String> {
+    exec_read(distro, &["sh", "-c", r#"printf %s "${ZDOTDIR:-$HOME}""#])
+}
+
+/// The distribution's history file through the path Windows exposes
+/// (P62): the UNC shape `\\wsl$\<distro>\<home minus its leading
+/// slash>\<history file>`, the file being what `shell_history_file`
+/// gives the inner shell. `Other`, a home not starting with `/`, or
+/// an empty distro (the default distribution names no share) answers
+/// `None` — the seed stays silent.
+pub(crate) fn history_path(distro: &str, home: &str, shell: InnerShell) -> Option<PathBuf> {
+    if distro.is_empty() {
+        return None;
+    }
+    let file = match shell {
+        InnerShell::Bash => shell_history_file("bash"),
+        InnerShell::Zsh => shell_history_file("zsh"),
+        InnerShell::Fish => shell_history_file("fish"),
+        InnerShell::Other => return None,
+    }?;
+    let home_rest = home.strip_prefix('/')?;
+    Some(PathBuf::from(format!(
+        r"\\wsl$\{distro}\{home_rest}\{}",
+        file.display()
+    )))
+}
+
+/// Whether a spawn line names WSL: its first whitespace-delimited
+/// word's basename is `wsl` or `wsl.exe`.
+pub(crate) fn names_wsl(value: &str) -> bool {
+    value
+        .split_whitespace()
+        .next()
+        .and_then(|word| Path::new(word).file_name())
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| matches!(name, "wsl" | "wsl.exe"))
+}
+
+/// A spawn that names WSL: the distribution its `-d` pair names
+/// (`None` — the default), and the words that ride past the pair
+/// (the user's own args, to the inner shell after the add-on). The
+/// first `-d` pair in any spelling wins — `-d <name>`, `-d=<name>`,
+/// `--distribution <name>`, `--distribution=<name>`; further `-d`
+/// words stay in the args (the decision's conflict scan reads them
+/// there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WslShell {
+    pub(crate) distro: Option<String>,
+    pub(crate) args: Vec<String>,
+}
+
+/// One trailing word's `-d`-pair shape: the pair word that takes the
+/// name from the next word, the spelled word carrying its value, or a
+/// plain word.
+enum PairWord<'a> {
+    TakesNext,
+    Inline(&'a str),
+    Plain,
+}
+
+fn classify(word: &str) -> PairWord<'_> {
+    if word == "-d" || word == "--distribution" {
+        PairWord::TakesNext
+    } else if let Some(value) = word
+        .strip_prefix("-d=")
+        .or_else(|| word.strip_prefix("--distribution="))
+        .filter(|value| !value.is_empty())
+    {
+        PairWord::Inline(value)
+    } else {
+        PairWord::Plain
+    }
+}
+
+/// The spawn-side discriminator: `Some` when the program word's
+/// basename is `wsl` or `wsl.exe`, with the trailing's `-d` pair
+/// carved out; `None` for any other program.
+pub(crate) fn wsl_shell(program: &str, trailing: &[String]) -> Option<WslShell> {
+    let base = Path::new(program).file_name()?.to_str()?;
+    if !matches!(base, "wsl" | "wsl.exe") {
+        return None;
+    }
+    let mut distro: Option<String> = None;
+    let mut args = Vec::with_capacity(trailing.len());
+    let mut consumed_next = false;
+    for (idx, word) in trailing.iter().enumerate() {
+        if consumed_next {
+            consumed_next = false;
+            continue;
+        }
+        match classify(word) {
+            PairWord::Plain => args.push(word.clone()),
+            PairWord::Inline(value) => {
+                if distro.is_none() {
+                    distro = Some(value.to_owned());
+                } else {
+                    args.push(word.clone());
+                }
+            }
+            PairWord::TakesNext => match distro {
+                Some(_) => args.push(word.clone()),
+                None => match trailing.get(idx + 1) {
+                    Some(value) => {
+                        distro = Some(value.clone());
+                        consumed_next = true;
+                    }
+                    None => args.push(word.clone()),
+                },
+            },
+        }
+    }
+    Some(WslShell { distro, args })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::terminal::suggest::{is_allowlisted_shell, shell_history_file};
+
+    /// UTF-16LE bytes behind the `FF FE` mark — `wsl.exe --list`'s
+    /// documented shape.
+    fn marked(text: &str) -> Vec<u8> {
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    }
+
+    #[test]
+    fn of_reads_the_bare_file_name() {
+        // Spawn truth, the path's own file name: a full path's last
+        // component decides, as `Shell::of` discriminates.
+        assert_eq!(InnerShell::of("/bin/bash"), InnerShell::Bash);
+        assert_eq!(InnerShell::of("/usr/bin/zsh"), InnerShell::Zsh);
+        assert_eq!(InnerShell::of("fish"), InnerShell::Fish);
+    }
+
+    #[test]
+    fn of_answers_other_off_the_three() {
+        // Everything the add-on does not integrate — `sh` (the plain
+        // fallback), PowerShell's names, an empty word, a bare name
+        // that is none of the three — is `Other`, the bare line.
+        assert_eq!(InnerShell::of("sh"), InnerShell::Other);
+        assert_eq!(InnerShell::of("pwsh.exe"), InnerShell::Other);
+        assert_eq!(InnerShell::of(""), InnerShell::Other);
+        assert_eq!(InnerShell::of("/opt/nu/bin/nu"), InnerShell::Other);
+    }
+
+    #[test]
+    fn a_marked_crlf_list_parses_one_name_per_line() {
+        assert_eq!(
+            parse_list(&marked("Ubuntu\r\nDebian\r\n")),
+            ["Ubuntu", "Debian"]
+        );
+    }
+
+    #[test]
+    fn a_marked_lf_list_parses_one_name_per_line() {
+        assert_eq!(
+            parse_list(&marked("Ubuntu\nDebian\n")),
+            ["Ubuntu", "Debian"]
+        );
+    }
+
+    #[test]
+    fn blank_lines_dont_name_distributions() {
+        assert_eq!(
+            parse_list(&marked("Ubuntu\r\n\r\nDebian\r\n")),
+            ["Ubuntu", "Debian"]
+        );
+    }
+
+    #[test]
+    fn bytes_without_the_mark_answer_no_list() {
+        assert!(parse_list("Ubuntu\r\n".as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn an_odd_byte_length_answers_no_list() {
+        let mut bytes = marked("Ubuntu");
+        bytes.push(0x41); // one stray byte: the units no longer pair
+        assert!(parse_list(&bytes).is_empty());
+    }
+
+    #[test]
+    fn empty_bytes_answer_no_list() {
+        assert!(parse_list(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_bare_mark_answers_no_list() {
+        assert!(parse_list(&[0xFF, 0xFE]).is_empty());
+    }
+
+    #[test]
+    fn the_bash_launch_carries_the_rcfile_addon() {
+        let line = wsl_launch(InnerShell::Bash, "Ubuntu", "/mnt/c/seat", "", Some("/tmp"));
+        assert_eq!(
+            line,
+            [
+                "wsl.exe",
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/tmp",
+                "--exec",
+                "bash",
+                "--rcfile",
+                "/mnt/c/seat/dropterm.bash",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_zsh_launch_wraps_env_around_the_shell() {
+        let line = wsl_launch(InnerShell::Zsh, "Ubuntu", "/mnt/c/seat", "/home/u", None);
+        assert_eq!(
+            line,
+            [
+                "wsl.exe",
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "env",
+                "ZDOTDIR=/mnt/c/seat/zsh",
+                "DROPTERM_ZDOTDIR=/home/u",
+                "zsh",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_fish_launch_sources_the_emitter() {
+        let line = wsl_launch(InnerShell::Fish, "Ubuntu", "/mnt/c/seat", "", Some("/tmp"));
+        assert_eq!(
+            line,
+            [
+                "wsl.exe",
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/tmp",
+                "--exec",
+                "fish",
+                "-C",
+                "source /mnt/c/seat/dropterm.fish",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_distro_launches_the_default_distribution() {
+        let line = wsl_launch(InnerShell::Bash, "", "/mnt/c/seat", "", None);
+        assert_eq!(
+            line,
+            [
+                "wsl.exe",
+                "--exec",
+                "bash",
+                "--rcfile",
+                "/mnt/c/seat/dropterm.bash",
+            ]
+        );
+    }
+
+    #[test]
+    fn another_inner_shell_spawns_bare() {
+        let line = wsl_launch(InnerShell::Other, "Ubuntu", "/mnt/c/seat", "", None);
+        assert_eq!(line, ["wsl.exe", "-d", "Ubuntu"]);
+    }
+
+    #[test]
+    fn the_inner_shell_request_reads_the_shells_env() {
+        assert_eq!(
+            inner_shell_request("Ubuntu"),
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "sh",
+                "-c",
+                r#"printf %s "${SHELL:-/bin/bash}""#,
+            ]
+        );
+    }
+
+    #[test]
+    fn requests_for_the_default_distro_leave_the_pair_out() {
+        assert_eq!(
+            home_request(""),
+            ["--exec", "sh", "-c", r#"printf %s "$HOME""#]
+        );
+    }
+
+    #[test]
+    fn the_seat_request_translates_through_wslpath() {
+        assert_eq!(
+            seat_request("Ubuntu", "/mnt/c/seat"),
+            ["-d", "Ubuntu", "--exec", "wslpath", "-a", "/mnt/c/seat",]
+        );
+    }
+
+    #[test]
+    fn the_home_request_prints_home() {
+        assert_eq!(
+            home_request("Ubuntu"),
+            ["-d", "Ubuntu", "--exec", "sh", "-c", r#"printf %s "$HOME""#,]
+        );
+    }
+
+    #[test]
+    fn the_zdotdir_request_prints_zdotdir_else_home() {
+        assert_eq!(
+            zdotdir_request("Ubuntu"),
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "sh",
+                "-c",
+                r#"printf %s "${ZDOTDIR:-$HOME}""#,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_history_path_reads_through_the_wsl_share() {
+        // The chunk's shape, literal: only the home's leading slash
+        // comes off — its own separators and the file's stand as
+        // given, and Win32 normalizes the tail.
+        assert_eq!(
+            history_path("Ubuntu", "/home/u", InnerShell::Bash),
+            Some(PathBuf::from(r"\\wsl$\Ubuntu\home/u\.bash_history"))
+        );
+    }
+
+    #[test]
+    fn the_fish_history_reaches_its_subtree() {
+        assert_eq!(
+            history_path("Ubuntu", "/home/u", InnerShell::Fish),
+            Some(PathBuf::from(
+                r"\\wsl$\Ubuntu\home/u\.local/share/fish/fish_history"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_home_without_a_leading_slash_has_no_history_path() {
+        assert_eq!(history_path("Ubuntu", "home/u", InnerShell::Bash), None);
+    }
+
+    #[test]
+    fn another_inner_shell_has_no_history_path() {
+        assert_eq!(history_path("Ubuntu", "/home/u", InnerShell::Other), None);
+    }
+
+    #[test]
+    fn the_default_distribution_names_no_share() {
+        assert_eq!(history_path("", "/home/u", InnerShell::Bash), None);
+    }
+
+    #[test]
+    fn the_loader_names_wsl() {
+        assert!(names_wsl("wsl"));
+        assert!(names_wsl("wsl.exe"));
+        assert!(names_wsl("/usr/bin/wsl.exe"));
+    }
+
+    #[test]
+    fn other_programs_name_no_wsl() {
+        assert!(!names_wsl("bash"));
+        assert!(!names_wsl("pwsh.exe"));
+        assert!(!names_wsl(""));
+    }
+
+    #[test]
+    fn the_first_word_decides() {
+        assert!(names_wsl("wsl.exe -d Ubuntu -- bash"));
+        assert!(!names_wsl("-d Ubuntu wsl.exe"));
+    }
+
+    #[test]
+    fn a_bare_loader_takes_the_default_distribution() {
+        let shell = wsl_shell("wsl.exe", &[]).expect("wsl.exe names a wsl shell");
+        assert_eq!(shell.distro, None);
+        assert!(shell.args.is_empty());
+    }
+
+    #[test]
+    fn a_dash_d_pair_names_the_distribution() {
+        let trailing = vec!["-d".to_owned(), "Ubuntu".to_owned()];
+        let shell = wsl_shell("wsl.exe", &trailing).expect("the pair names a distribution");
+        assert_eq!(shell.distro.as_deref(), Some("Ubuntu"));
+        assert!(shell.args.is_empty());
+    }
+
+    #[test]
+    fn the_distribution_word_names_it_too() {
+        let trailing = vec!["--distribution".to_owned(), "Debian".to_owned()];
+        let shell = wsl_shell("wsl.exe", &trailing).expect("the word names a distribution");
+        assert_eq!(shell.distro.as_deref(), Some("Debian"));
+        assert!(shell.args.is_empty());
+    }
+
+    #[test]
+    fn the_equals_spellings_carry_the_value() {
+        for word in ["-d=Debian", "--distribution=Debian"] {
+            let trailing = vec![word.to_owned()];
+            let shell = wsl_shell("wsl.exe", &trailing).expect("the spelled value names one");
+            assert_eq!(shell.distro.as_deref(), Some("Debian"));
+            assert!(shell.args.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_other_words_are_the_rest() {
+        let trailing = vec![
+            "-d".to_owned(),
+            "Ubuntu".to_owned(),
+            "--cd".to_owned(),
+            "/tmp".to_owned(),
+        ];
+        let shell = wsl_shell("wsl.exe", &trailing).expect("the pair names a distribution");
+        assert_eq!(shell.distro.as_deref(), Some("Ubuntu"));
+        assert_eq!(shell.args, ["--cd", "/tmp"]);
+    }
+
+    #[test]
+    fn a_second_pair_rides_the_args() {
+        let trailing = vec![
+            "-d".to_owned(),
+            "Ubuntu".to_owned(),
+            "-d".to_owned(),
+            "Debian".to_owned(),
+        ];
+        let shell = wsl_shell("wsl.exe", &trailing).expect("the first pair names a distribution");
+        assert_eq!(shell.distro.as_deref(), Some("Ubuntu"));
+        assert_eq!(shell.args, ["-d", "Debian"]);
+    }
+
+    #[test]
+    fn a_dangling_pair_word_is_an_arg() {
+        let trailing = vec!["-d".to_owned()];
+        let shell = wsl_shell("wsl.exe", &trailing).expect("wsl.exe names a wsl shell");
+        assert_eq!(shell.distro, None);
+        assert_eq!(shell.args, ["-d"]);
+    }
+
+    #[test]
+    fn a_non_loader_answers_none() {
+        assert!(wsl_shell("bash", &[]).is_none());
+        assert!(wsl_shell("pwsh.exe", &[]).is_none());
+    }
+
+    #[test]
+    fn wsl_maps_to_no_allowlisted_shell_nor_history_file() {
+        // P63: the generators' allowlist and the history file map
+        // never name the loader — a WSL tab suggests from the
+        // distribution's own history alone. A guard, green when
+        // written: it pins the two existing answers this module
+        // stands on.
+        assert!(!is_allowlisted_shell("wsl.exe"));
+        assert!(!is_allowlisted_shell("wsl"));
+        assert!(shell_history_file("wsl.exe").is_none());
+        assert!(shell_history_file("wsl").is_none());
+    }
+}
