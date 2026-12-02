@@ -511,12 +511,12 @@ async fn serve_socket(
 /// The bound address's path for the service-up line — `SocketAddr`
 /// carries no `Display`, and a pathname-less address (an abstract
 /// namespace, which this socket never is) still deserves a word.
-#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
+#[cfg(target_os = "macos")]
 fn as_path_string(addr: &tokio::net::unix::SocketAddr) -> Option<String> {
     addr.as_pathname().map(|path| path.display().to_string())
 }
 
-/// The Windows twin: the accepted address is uds_windows's, whose
+/// The Windows twin: the accepted address is `uds_windows`'s, whose
 /// `as_pathname` mirrors the std one (windows-transport, W20).
 #[cfg(all(target_os = "windows", test))]
 fn as_path_string(addr: &uds_windows::SocketAddr) -> Option<String> {
