@@ -14,7 +14,7 @@ behind all of it.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/tasks-panel ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/tasks-panel ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 ## Try it
@@ -86,7 +86,7 @@ restart.
 
 ## Details
 
-- [Panel views](../../docs/plugins.md#panel-views) - seats, asks, rows, presses
-- [Panel fields](../../docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
-- [Input and pick kinds](../../docs/plugins.md#input-and-pick-kinds) - the dialog that asks
-- [State](../../docs/plugins.md#state) - what a value may be, the caps
+- [Panel views](../../../docs/plugins.md#panel-views) - seats, asks, rows, presses
+- [Panel fields](../../../docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
+- [Input and pick kinds](../../../docs/plugins.md#input-and-pick-kinds) - the dialog that asks
+- [State](../../../docs/plugins.md#state) - what a value may be, the caps

@@ -3,7 +3,7 @@
 A set of small, complete DropTerm plugins, each one folder, each
 copy-paste runnable: drop it into your plugins dir and it works. Each
 folder's README says what you should see, file by file, and which part
-of the [plugin API](../docs/plugins.md) it is demonstrating - read the
+of the [plugin API](../../docs/plugins.md) it is demonstrating - read the
 set and you have read the API once, one surface per plugin.
 
 | Folder | What you get | Surfaces it demonstrates |
@@ -31,7 +31,7 @@ mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
 cp -r paste-uptime ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
-(From a checkout, prefix the folder with `examples/`.) The layout is
+(From a checkout, prefix the folder with `plugin-kit/examples/`.) The layout is
 the format: a folder whose name is the plugin's id - a lowercase slug -
 carrying `plugin.lua` (what runs) and `plugin.json` (what the host
 advertises without running anything). DropTerm hot-reloads `plugins/`:
@@ -65,8 +65,8 @@ processes, and block. Treat a plugin the way you treat a shell rc file
 
 ## Reading further
 
-- [Plugins](../docs/plugins.md) - the runtime, the manifest, the trust model
-- [Script commands](../docs/script-commands.md) - binding and dispatch
-- [Bands and chips](../docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
-- [Script tab titles](../docs/tab-titles.md) - the naming provider
-- [Styling](../docs/styling.md) - restyling what plugins paint, from the manifest
+- [Plugins](../../docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../../docs/script-commands.md) - binding and dispatch
+- [Bands and chips](../../docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
+- [Script tab titles](../../docs/tab-titles.md) - the naming provider
+- [Styling](../../docs/styling.md) - restyling what plugins paint, from the manifest
