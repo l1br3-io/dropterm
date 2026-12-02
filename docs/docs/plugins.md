@@ -721,7 +721,7 @@ end)
 ```
 
 The answer's shapes are the typed-answers contract's, additive: a
-flat answer (a string or styled spans) paints as one row; the `rows`
+flat answer (styled spans) paints as one row; the `rows`
 shape paints one row per entry - either the spec example's span keys
 directly on the row, or a `spans` array for many. Rows may carry an
 optional numeric `id` key; presses carry it as the event's

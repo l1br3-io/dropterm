@@ -5569,6 +5569,54 @@ mod tests {
         );
     }
 
+    /// A panel view's answer is a table. A plain string is refused
+    /// with one `a panel view raised` line and its view is omitted
+    /// from the reply, exactly as a raising handler is: the stub and
+    /// the docs may say so because the host does.
+    #[test]
+    fn a_flat_string_panel_answer_is_refused_and_its_view_omitted() {
+        let dir = TempDir::new("flat-answer");
+        script(
+            &dir,
+            "flat-answer.lua",
+            &format!(
+                "{PORT}\n\
+                 d.panel_view('fine', {{ container = 'right-rail', title = 'F' }}, function()\n\
+                   return {{ rows = {{ {{ text = 'fine' }} }} }}\n\
+                 end)\n\
+                 d.panel_view('flat', {{ container = 'right-rail', title = 'S' }}, function()\n\
+                   return 'a flat answer'\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        let events = ask(&host, 1, &["fine", "flat"], serde_json::Value::Null);
+        let Some(HostEvent::PanelAnswer {
+            token: 1, values, ..
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}");
+        };
+        let carried: Vec<(&str, bool)> = values
+            .iter()
+            .map(|row| (row.id.as_str(), row.content.is_some()))
+            .collect();
+        assert_eq!(
+            carried,
+            [("fine", true)],
+            "the string answer omits its view: {events:?}"
+        );
+        let lines = log_lines(&events);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("a panel view raised"))
+                .count(),
+            1,
+            "the string answer costs exactly one line: {lines:?}"
+        );
+    }
+
     /// A nil answer is carried as the hide-this-round decision. A
     /// raising handler is omitted from the reply, and a raising trip
     /// costs one line (the panel ask's own rule). An unusable answer is

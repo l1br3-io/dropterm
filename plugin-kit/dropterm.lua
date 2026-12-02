@@ -420,10 +420,12 @@
 ---@field class? string
 ---@field style? dropterm.StyleTable
 
----A panel answer: a flat answer paints as one row, the `rows` shape
----one row per entry (docs/plugins.md, "Panel views";
----`slots::parse_panel_content`).
----@alias dropterm.PanelAnswer string|dropterm.SpannedAnswer|dropterm.RowsAnswer
+---A panel answer is a table: the styled flat answer paints as one
+---row, the `rows` shape one row per entry (docs/plugins.md, "Typed
+---answers"). The host reads a table; any other type costs one log
+---line and the view keeps its prior content (the panel ask in
+---`dropterm/src/core/lua_host.rs`).
+---@alias dropterm.PanelAnswer dropterm.SpannedAnswer|dropterm.RowsAnswer
 
 ---The styled flat answer: the typed-answers shape, an ordered flat
 ---span list, no nesting. `kind` must be `'styled'` when present.
