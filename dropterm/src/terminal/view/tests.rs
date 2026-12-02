@@ -50,6 +50,63 @@ fn for_command_routes_every_spawn_through_the_injection_decision() {
     assert!(request.env.is_empty());
 }
 
+// --- the folder goes to --cd, the PTY gets none (windows-wsl, P61) ---
+
+/// One fixture for the WSL request pin: a scratch `wsl.exe` carrying
+/// the execute bit on Unix, its path checked directly (never a
+/// `PATH` search). Returns the value spelling the pair.
+fn wsl_request_value() -> String {
+    let dir = std::env::temp_dir().join(format!("dropterm-wsl-request-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the fixture's scratch dir");
+    let loader = dir.join("wsl.exe");
+    std::fs::write(&loader, b"#!/bin/sh\n").expect("write the fixture loader");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755))
+            .expect("the loader carries the execute bit");
+    }
+    format!("{} -d Ubuntu", loader.display())
+}
+
+#[test]
+fn a_wsl_spawn_hands_the_folder_to_cd_and_the_pty_none() {
+    // P61: the tab's Linux folder rides the line's `--cd`, and the
+    // PTY gets no working directory — a Linux path there is invalid.
+    // The kill switch is on: the pin rides the WSL arm's first row,
+    // the bare line — no seat work, no read, no fs touch.
+    let config = request_config();
+    let request = PaneRequest::for_command(
+        &dropterm::core::spawn::SpawnCommand::Shell(wsl_request_value()),
+        Some(std::path::PathBuf::from("/tmp")),
+        &config,
+        &[],
+    );
+    assert_eq!(request.program, "wsl.exe");
+    assert_eq!(request.cwd, None, "the folder rides the line, not the PTY");
+    let at = request
+        .args
+        .iter()
+        .position(|word| word == "--cd")
+        .expect("the folder rides --cd");
+    assert_eq!(request.args.get(at + 1).map(String::as_str), Some("/tmp"));
+}
+
+#[test]
+fn a_bash_spawn_keeps_its_folder() {
+    // The plain arm untouched: the folder is the PTY's own, as
+    // today.
+    let config = request_config();
+    let request = PaneRequest::for_command(
+        &dropterm::core::spawn::SpawnCommand::Shell("/bin/bash".to_string()),
+        Some(std::path::PathBuf::from("/tmp")),
+        &config,
+        &[],
+    );
+    assert_eq!(request.cwd, Some(std::path::PathBuf::from("/tmp")));
+}
+
 fn profile_command(name: &str, command: &str) -> dropterm::core::spawn::SpawnCommand {
     dropterm::core::spawn::SpawnCommand::Profile {
         name: name.to_string(),

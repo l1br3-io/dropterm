@@ -391,13 +391,14 @@ fn clone_parts(parts: &SpawnParts) -> SpawnParts {
 }
 
 /// The decision with the folder in hand (windows-wsl, P61): the
-/// plain arm for any spawn that names no WSL, the WSL arm for one
-/// that does.
+/// plain arm for any spawn that names no WSL — the folder returned
+/// untouched — the WSL arm for one that does, every WSL row answering
+/// the PTY no working directory.
 pub fn decide_in(
     command: &SpawnCommand,
     parts: &SpawnParts,
     config: &DropTermConfig,
-    cwd: Option<&Path>,
+    cwd: Option<PathBuf>,
 ) -> Decision {
     let Some(wsl) = wsl_shell(&parts.program, &parts.trailing) else {
         let injection = decide(command, parts, config);
@@ -408,10 +409,10 @@ pub fn decide_in(
         return Decision {
             injection,
             parts: spawned,
-            cwd: cwd.map(Path::to_path_buf),
+            cwd,
         };
     };
-    decide_wsl(command, parts, config, &wsl, cwd)
+    decide_wsl(command, parts, config, &wsl, cwd.as_deref())
 }
 
 /// The WSL arm (windows-wsl, P61): the kill switch first, before any
@@ -1482,7 +1483,7 @@ mod tests {
             &shell_command("wsl.exe"),
             &parts("wsl.exe", &["-d", "Ubuntu"]),
             &config,
-            Some(Path::new("/tmp")),
+            Some(PathBuf::from("/tmp")),
         );
         match verdict.injection {
             Injection::Skipped(SkipReason::KillSwitch) => {}
