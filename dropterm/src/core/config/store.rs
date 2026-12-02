@@ -378,8 +378,8 @@ mod tests {
             "the native base seats the store"
         );
         assert_eq!(
-            store_dir_with(os("/custom/config"), Some(roaming.clone())),
-            PathBuf::from("/custom/config").join(&app),
+            store_dir_with(os("C:\\custom\\config"), Some(roaming.clone())),
+            PathBuf::from("C:\\custom\\config").join(&app),
             "an absolute XDG_CONFIG_HOME still wins"
         );
         assert_eq!(
