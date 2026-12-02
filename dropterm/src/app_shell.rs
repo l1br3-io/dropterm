@@ -61,7 +61,7 @@ use crate::cli;
 // queues below stay shared; only the executor's construction and
 // the apply split by target.
 #[cfg(target_os = "macos")]
-use crate::executor::macos::{Action, PopUpExecutor as ShellExecutor};
+use crate::executor::popup::{Action, PopUpExecutor as ShellExecutor};
 #[cfg(target_os = "linux")]
 use crate::executor::{Action, GpuiExecutor as ShellExecutor};
 use crate::panels::{
@@ -10753,7 +10753,7 @@ pub(crate) fn boot(
     #[cfg(target_os = "linux")]
     let executor = ShellExecutor::with_mode(surface_mode);
     #[cfg(target_os = "macos")]
-    let mac_displays = crate::executor::macos::display_areas(cx);
+    let mac_displays = crate::executor::popup::display_areas(cx);
     #[cfg(target_os = "macos")]
     let executor = ShellExecutor::new(mac_displays.clone());
     let shell = cx.new(|cx| {
@@ -31277,7 +31277,7 @@ mod drag_tests {
         // seeds the PopUp translation with one 1512×982 display, Linux
         // threads the layer-shell verdict.
         #[cfg(target_os = "macos")]
-        let executor = ShellExecutor::new(vec![crate::executor::macos::DisplayArea {
+        let executor = ShellExecutor::new(vec![crate::executor::popup::DisplayArea {
             id: gpui::DisplayId::new(1),
             usable: dropterm::core::geometry::UsableArea {
                 origin: (0, 0),
@@ -31499,7 +31499,7 @@ mod drag_tests {
         });
         let [
             Action::SwapWindow {
-                reason: crate::executor::macos::SwapReason::AnchorEdit,
+                reason: crate::executor::popup::SwapReason::AnchorEdit,
                 ..
             },
         ] = actions.as_slice()

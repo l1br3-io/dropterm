@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The `PopUp` executor (macos-surface spec): turns each surface
+//! The `PopUp` executor (windows-surface's shared core, lifted from
+//! the macos-surface executor): turns each surface
 //! intent into GPUI window actions against a `WindowKind::PopUp`
 //! panel — the `NSPanel` with `NonactivatingPanel` styling the pinned
 //! mac backend builds for that kind (`NSPopUpWindowLevel`,
@@ -157,8 +158,9 @@ pub(crate) fn display_areas(cx: &gpui::App) -> Vec<DisplayArea> {
 /// The display an intent's retained output names: the first whose
 /// usable area matches its size, else the first display. The shell
 /// seeds the list primary-first at boot, so the fallback is the
-/// primary.
-fn display_for(displays: &[DisplayArea], output: (u32, u32)) -> DisplayArea {
+/// primary. `pub(crate)`: the Windows rule (windows-surface task 8,
+/// another file) reconciles through it.
+pub(crate) fn display_for(displays: &[DisplayArea], output: (u32, u32)) -> DisplayArea {
     displays
         .iter()
         .find(|display| display.usable.size == output)
@@ -173,12 +175,13 @@ fn display_for(displays: &[DisplayArea], output: (u32, u32)) -> DisplayArea {
 
 /// The height in pixels a shape language resolves to against a
 /// display's usable height: percent quantized, live drag pixels
-/// as-is — the layer-shell `sized` twin.
+/// as-is — the layer-shell `sized` twin. `pub(crate)`: the Windows
+/// rule (windows-surface task 8, another file) maps through it.
 #[expect(
     clippy::cast_precision_loss,
     reason = "display px are < 2^24, exact in f32"
 )]
-fn height_px(geometry: Geometry, usable_h: u32, height: ShapeHeight) -> u32 {
+pub(crate) fn height_px(geometry: Geometry, usable_h: u32, height: ShapeHeight) -> u32 {
     match height {
         ShapeHeight::Percent => geometry::surface_height(usable_h as f32, geometry.height_percent),
         ShapeHeight::Pixels(px) => px,
