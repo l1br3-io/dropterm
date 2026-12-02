@@ -56,10 +56,12 @@ fn example_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The ruled verdict over the gallery: zero faults — every dir scans
-/// as a plugin, every script byte-compiles, warnings allowed. The
-/// standing count derives from the dir itself, so every example dir
-/// standing up is the pin and a new example rides it unchanged.
+/// The ruled verdict over the gallery: the pinned line, zero faults,
+/// zero warnings, nine advisory notes. Every dir scans as a plugin,
+/// every script byte-compiles, and no script-side lint finds anything
+/// to say about a shipped example. The standing count derives from the
+/// dir itself, so every example dir standing up is the pin and a new
+/// example rides it unchanged.
 #[test]
 fn examples_pin_the_gallery_checks_green_through_the_check_function() {
     let dir = examples_dir();
@@ -78,6 +80,18 @@ fn examples_pin_the_gallery_checks_green_through_the_check_function() {
         verdict.fault_count(),
         0,
         "zero faults over the gallery: {:?}",
+        verdict.findings
+    );
+    assert_eq!(
+        verdict.warning_count(),
+        0,
+        "zero warnings over the gallery: {:?}",
+        verdict.findings
+    );
+    assert_eq!(
+        verdict.advisory_count(),
+        9,
+        "the gallery's advisory notes, all container words: {:?}",
         verdict.findings
     );
     assert_eq!(verdict.exit_code(), 0, "{:?}", verdict.findings);

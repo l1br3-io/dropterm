@@ -80,11 +80,13 @@ Findings come in three classes:
 - **warning** - something the plugin wrote was dropped: an unknown key, a wrong-typed row the scan skips. Each line names what was dropped.
 - **advisory** - an advisory vocabulary word was used. The word is legal and nothing was dropped; the note is information.
 
-The script-side warnings read `plugin.lua` itself. Comments and string literals are dropped first, so a name inside either is never read as code, and names are read in the `dropterm.` spelling and behind every alias the script binds with `local NAME = require('dropterm')`.
+The script-side warnings read `plugin.lua` itself, once it byte-compiles. Comments and string literals are dropped first, so a name inside either is never read as code, and names are read in the `dropterm.` spelling and behind every alias the script binds with `local NAME = require('dropterm')`.
 
 - **unknown name** - the script names `dropterm.X`, and `X` is neither a module the runtime installs nor, under its module, a call it carries. The runtime has no such name, so the call raises the first time it runs.
+- **command cross-check** - a command `plugin.json` declares that the script never registers with `dropterm.command('id', ...)` dispatches to nobody; a command the script registers that the manifest never declares can be neither bound nor shown. Each side warns once by its id.
+- **listener nothing can wake** - the script registers a `dropterm.on` listener while the manifest declares neither `on_startup` nor `on_startup_finished` nor any command. Nothing ever loads the script. A lazy plugin with a command loads on its first press, so its listener is left alone.
 
-These lints read literal spellings. A name built at run time is invisible to them, and a field the plugin itself adds to the `dropterm` table reads as unknown.
+These lints read literal spellings. A name built at run time is invisible to them, a registration whose name is built at run time hides the declared side of the cross-check, and a field the plugin itself adds to the `dropterm` table reads as unknown.
 
 The bar is exit 0 with `0 warning(s)`: every dir scans as a plugin, every script byte-compiles, and nothing was dropped. Warnings and advisory notes both leave the exit code at 0, so the exit code alone is the pass/fail line and the warning count says whether anything was lost on the way.
 
