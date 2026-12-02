@@ -698,6 +698,10 @@ mod tests {
             super::boot_line(Verdict::X11Window),
             "dropterm: booting on the gpui-pre 0.3.12 pin (X11Window)"
         );
+        assert_eq!(
+            super::boot_line(Verdict::Windows),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (Windows)"
+        );
     }
 
     // It names the two harness scenarios: Linux's (windows-build, W8).
