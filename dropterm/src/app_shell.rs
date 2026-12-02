@@ -1706,6 +1706,9 @@ impl Shell {
     #[cfg(target_os = "linux")]
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
+            // Never false on Linux: the Windows arm of this fact
+            // lives where `mode` lives (windows-boot P47 — the Linux
+            // fn cannot see a Windows verdict).
             summon_askable: !matches!(self.mode, Verdict::Windows),
             #[cfg(target_os = "linux")]
             summon_bound: !self.settings.summon.display.is_empty(),
