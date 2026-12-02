@@ -4047,17 +4047,24 @@ fn set_bounds_in_place(
         // SAFETY: `hwnd` is the live window's own handle, read above
         // from the window this update owns; the call moves and sizes
         // that window and touches nothing else, with the z-order and
-        // activation flags left unchanged.
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                device.origin.x.0,
-                device.origin.y.0,
-                device.size.width.0,
-                device.size.height.0,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+        // activation flags left unchanged. GetLastError is read
+        // before anything else can run on the thread.
+        let applied = unsafe { SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            device.origin.x.0,
+            device.origin.y.0,
+            device.size.width.0,
+            device.size.height.0,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        ) };
+        if applied == 0 {
+            // The walk's evidence hinges on `bounds set to` lines
+            // naming what landed: a failed call says so, with the
+            // error code, instead of letting the successor record and
+            // the log claim a move that never happened.
+            let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+            println!("dropterm: bounds apply failed (SetWindowPos error {error})");
         }
     });
 }
