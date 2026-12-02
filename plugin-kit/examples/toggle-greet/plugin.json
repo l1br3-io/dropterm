@@ -1,0 +1,14 @@
+{
+  "name": "Toggle greet",
+  "settings": [
+    { "key": "loud", "type": "boolean", "label": "Loud greetings", "default": false,
+      "description": "SHOUT the greeting" },
+    { "key": "flavor", "type": "enum", "label": "Flavor", "default": "formal",
+      "enum": ["formal", "casual", "kernely"],
+      "description": "How the greeting greets" }
+  ],
+  "commands": [
+    { "id": "greet", "description": "Greet the pane" }
+  ],
+  "activation": []
+}

@@ -5237,6 +5237,38 @@ fn the_mac_data_local_root_layers_the_hatch_over_dirs() {
     );
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn the_windows_data_local_root_layers_the_hatch_over_dirs() {
+    // The Windows twin of the mac pin (windows-boot, P49): the same
+    // hatch layered over `dirs`' data-local seat (`%LOCALAPPDATA%`)
+    // — an absolute `XDG_DATA_HOME` wins, a relative one never
+    // steers, and no home is "not installed" for the data-local
+    // seat. First run: the Windows CI job.
+    let native = PathBuf::from("C:\\Users\\u\\AppData\\Local");
+    let os = |value: &str| Some(std::ffi::OsString::from(value));
+    assert_eq!(
+        mac_data_local_root(os("C:\\custom\\data"), Some(native.clone())),
+        Some(PathBuf::from("C:\\custom\\data")),
+        "an absolute XDG_DATA_HOME still wins"
+    );
+    assert_eq!(
+        mac_data_local_root(os("relative\\x"), Some(native.clone())),
+        Some(native.clone()),
+        "a relative XDG_DATA_HOME is ignored"
+    );
+    assert_eq!(
+        mac_data_local_root(None, Some(native.clone())),
+        Some(native),
+        "the native data-local base answers otherwise"
+    );
+    assert_eq!(
+        mac_data_local_root(None, None),
+        None,
+        "no home: no data-local seat"
+    );
+}
+
 #[test]
 fn an_installed_extended_file_adds_beside_the_floor() {
     // The three-layer merge's middle (suggest-embed spec): the

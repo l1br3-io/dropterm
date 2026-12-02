@@ -1,0 +1,81 @@
+# pomodoro - a timer in the chips band
+
+Bind a chord, press it, and a `◐ 25:00` chip appears in the chips band,
+counting down beside the clock. At zero a dialog tells you to take a
+break. Click the chip to stop early.
+
+**What it teaches:** seating a view in the **chips band**, chip presses
+(`chip:press`), a dialog raised from a view handler, `dropterm.state` as
+the timer's memory, and computing time from the wall clock instead of
+ticking.
+
+## Install
+
+```sh
+mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
+cp -r plugin-kit/examples/pomodoro ~/.config/io.github.l1br3_io.dropterm/plugins/
+```
+
+## Try it
+
+1. Bind **pomodoro-start** (Keybindings page → Script commands) - or
+   pick it from the palette.
+2. The chip appears: `◐ 24:59`, ticking down while the drop-down is
+   shown. Click it any time to stop - the chip disappears.
+3. Let it run to zero. The dialog lands: **25 minutes are up.** Press
+   **Take a break** (or Escape) - the session ends and the chip leaves.
+4. Start a timer and quit DropTerm. Relaunch, summon, and the chip is
+   still counting down the original 25 minutes - the start time is in
+   `state`, the rest is arithmetic.
+
+## How it works
+
+**No timers.** Lua here has no background threads, and the plugin never
+needs one: the chip's handler computes what is left from
+`os.time()` minus the stored start. The chips band asks its views at
+each show of the drop-down and once a second while it stands, so the
+countdown repaints while you can see it - and the time-up dialog fires
+at the first ask past zero, however long the terminal stayed hidden.
+
+**The chip.** One row carrying the `chip` key, seated in the `chips`
+band - the band DropTerm's own clock and cwd chips live in:
+
+```lua
+dropterm.panel_view(VIEW_ID, { container = 'chips', title = 'Pomodoro' }, function()
+  local left = remaining()
+  if not left then return nil end   -- a nil answer hides the view this round
+  return { rows = { { chip = 'pomodoro', text = '◐ 24:59',
+                      tip = 'Focus timer. Click to stop' } } }
+end)
+```
+
+A chip with neither `copy` nor `action` reports its click as a
+`slot-event` of kind `chip:press` - to the owning plugin alone. That is
+the stop button.
+
+**The latch.** The band asks once a second; without a guard the dialog
+would reopen every second past zero. `rang` in `state` is the latch:
+set when the dialog opens, cleared when the session ends. The dialog's
+events echo its `request_id`, so the handler answers this dialog and no
+other plugin's.
+
+**The state.** Two keys - `started-at` (an integer, `os.time()` at
+start) and `rang`. Values are JSON, so integers store and read back
+exactly; a restart mid-timer resumes from the wall clock.
+
+## Customize
+
+- A break timer: on the dialog's press, start a 5-minute timer with a
+  different chip id and a second state key.
+- Read the length from a settings row (`settings[]` in the manifest)
+  instead of the constant.
+- Swap the countdown for `dropterm.progress`'s own leading chip -
+  `progress.open('focus', { title = 'Focus', total = 25 })` - and see
+  the [progress section](../../../docs/docs/plugins.md#progress) for the
+  cancel intent.
+
+## Details
+
+- [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, its click
+- [Dialogs](../../../docs/docs/plugins.md#dialogs) - the one live seat, presses and dismisses
+- [State](../../../docs/docs/plugins.md#state) - what a value may be, when a write lands

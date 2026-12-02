@@ -2638,16 +2638,72 @@ pub fn etc_shells_content() -> Option<String> {
     std::fs::read_to_string("/etc/shells").ok()
 }
 
+/// The shell dropdown's options, per view (windows-boot, P46): the
+/// Linux arm reads `/etc/shells` — the same expression as before the
+/// seam — and the Windows arm walks `PATH` for the shells Windows
+/// runs, never offering a Unix path.
+pub fn shell_dropdown_options() -> Vec<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        shell_picker_options(etc_shells_content().as_deref())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .as_deref()
+            .map(std::env::split_paths)
+            .map(|paths| paths.collect())
+            .unwrap_or_default();
+        windows_shell_options_from(
+            &dirs,
+            &["pwsh.exe", "powershell.exe", "cmd.exe"],
+            crate::core::config::program_is_runnable,
+        )
+    }
+}
+
+/// The Windows dropdown's pure core (windows-boot, P46), every input
+/// explicit so the rules are table-testable: for each of `names` in
+/// the chain's order, the first directory of `dirs` holding it, as
+/// its full path; a missing directory contributes nothing; with
+/// nothing found the two literals `powershell.exe` and `cmd.exe`, so
+/// the dropdown is never empty.
+#[cfg_attr(
+    all(not(target_os = "windows"), not(test)),
+    expect(
+        dead_code,
+        reason = "only the Windows arm calls it; its pin runs everywhere"
+    )
+)]
+fn windows_shell_options_from(
+    dirs: &[PathBuf],
+    names: &[&str],
+    runnable: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut options: Vec<String> = Vec::new();
+    for name in names {
+        let found = dirs.iter().find_map(|dir| {
+            let spelled = dir.join(name).to_string_lossy().into_owned();
+            runnable(&spelled).then_some(spelled)
+        });
+        if let Some(spelled) = found {
+            options.push(spelled);
+        }
+    }
+    if options.is_empty() {
+        options.push("powershell.exe".to_string());
+        options.push("cmd.exe".to_string());
+    }
+    options
+}
+
 /// The update-path half of a shell-picker pick: rebuild the per-view
 /// options from `/etc/shells` and map the row through
 /// [`shell_dropdown_write`]. The rebuild is the point — a stale index
 /// against a changed file rejects instead of writing the wrong
 /// shell.
 pub fn shell_pick_write(index: usize) -> Option<PlannedWrite> {
-    shell_dropdown_write(
-        &shell_picker_options(etc_shells_content().as_deref()),
-        index,
-    )
+    shell_dropdown_write(&shell_dropdown_options(), index)
 }
 
 // --- the font picker's planner trio: the shell dropdown's
