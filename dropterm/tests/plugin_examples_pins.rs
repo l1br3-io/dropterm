@@ -24,12 +24,18 @@ fn examples_dir() -> PathBuf {
         .join("examples")
 }
 
-/// The gallery's READMEs: the index at the top, then one per example
-/// dir, in dir order.
+/// The gallery's READMEs: the kit's own entry point, the index at the
+/// top of the gallery, then one per example dir, in dir order. The
+/// kit README rides the same structural check (plugin-authoring-guide
+/// chunk, the open question 4 boundary) until docs-check learns
+/// `plugin-kit/`.
 fn kit_readmes() -> Vec<PathBuf> {
-    let root = examples_dir();
-    let mut readmes = vec![root.join("README.md")];
-    let mut dirs: Vec<PathBuf> = fs::read_dir(&root)
+    let kit_readme = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("plugin-kit")
+        .join("README.md");
+    let mut readmes = vec![kit_readme, examples_dir().join("README.md")];
+    let mut dirs: Vec<PathBuf> = fs::read_dir(examples_dir())
         .expect("read the examples dir")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.is_dir())
