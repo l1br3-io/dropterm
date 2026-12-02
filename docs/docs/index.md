@@ -19,7 +19,7 @@ sessions, DropTerm starts in an experimental window mode: the same shortcut
 summons a normal window, without the drop-down's anchoring and always-on-top.
 On GNOME, the tarball's GNOME Shell extension (experimental)
 gives that window both back, and slides it in from its edge and back out.
-macOS and Windows are planned
+macOS is planned
 ([the portability plan](research/portability-plan.md)). It follows the
 desktop's theme preference, ships twelve built-in color schemes, and honors
 the panel and dock unless you tell it not to ([theming](theming.md)).
