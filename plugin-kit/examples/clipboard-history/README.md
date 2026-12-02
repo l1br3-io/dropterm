@@ -1,21 +1,13 @@
-# clipboard-history - the clipboard as a panel
+# Clipboard history
 
 Every text copy, from any application, lands in a **Clipboard** section
 in the right side panel. Click a row to put that clip back on the
-clipboard. The history survives restarts.
+clipboard. The history survives restarts. It demonstrates a declared
+permission, the `clipboard-change` event, `dropterm.state` persistence,
+a `panel_view` in the right rail with clickable rows, a settings row,
+and `dropterm.clipboard.write`.
 
-**What it teaches:** a declared permission, the `clipboard-change`
-event, `dropterm.state` persistence, a `panel_view` in the right rail
-with clickable rows, a settings row, and `dropterm.clipboard.write`.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/clipboard-history ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Turn on the right side panel: Settings → Side Panel → **Show the
    right side panel** (the `panel_rail_enabled` key, off by default).
@@ -30,23 +22,26 @@ cp -r plugin-kit/examples/clipboard-history ~/.config/io.github.l1br3_io.dropter
 The panel needs the rail to paint, but the history is always recorded -
 switch the rail off and back on and the clips are still there.
 
-## How it works
+## The files, one by one
 
-**The permission.** `clipboard-change` reaches only plugins that
-declare `clipboard-watch`:
+**`plugin.json`** - the manifest declares the permission that gates the
+event, and the activation a watcher needs:
 
 ```json
 "permissions": ["clipboard-watch"],
 "activation": ["on_startup"]
 ```
 
+`clipboard-change` reaches only plugins that declare `clipboard-watch`.
 `on_startup` is required: an event never activates a lazy plugin, so a
-watcher must be loaded at host start to hear anything. The permission
-is a declaration you see on the plugin's card - it gates the event, not
-the script; the trust model is the same either way.
+watcher must be loaded at host start to hear anything. The permission is
+a declaration you see on the plugin's card - it gates the event, not the
+script; the trust model is the same either way. One `number` settings
+row, **Entries to keep**, caps the list.
 
-**The event.** The handler receives `{ text }` - what the clipboard
-holds now - with the plugin's settings riding the second argument:
+**`plugin.lua`** - the script. The handler receives `{ text }` - what
+the clipboard holds now - with the plugin's settings riding the second
+argument:
 
 ```lua
 dropterm.on('clipboard-change', function(p, s)
@@ -60,7 +55,7 @@ make two events of one copy - this plugin ignores a text equal to the
 newest clip, which also stops the write-back loop (clicking a row
 writes to the clipboard, which fires the event again).
 
-**The panel.** A right-rail view paints one row per clip:
+A right-rail view paints one row per clip:
 
 ```lua
 dropterm.panel_view(VIEW_ID, { container = 'right-rail', title = 'Clipboard' },
@@ -74,10 +69,23 @@ it stands. A row's numeric `id` comes back on its press as the
 `slot-event`'s `element_id`; the handler stores the clip back with
 `dropterm.clipboard.write`.
 
-**The memory.** `dropterm.state` is JSON under the plugin's own keys,
-kept by the host in `plugins-state.json` - reloads and restarts keep it.
-One clip is cut at 1,000 characters, so the store stays well under the
-64 KiB per-value cap.
+`dropterm.state` is JSON under the plugin's own keys, kept by the host
+in `plugins-state.json` - reloads and restarts keep it. One clip is cut
+at 1,000 characters, so the store stays well under the 64 KiB per-value
+cap.
+
+## Surfaces this demonstrates
+
+- the `permissions` manifest key with `clipboard-watch` - the slug that
+  lets the event through
+- the `activation` manifest key with `on_startup`
+- a `settings` row of the `number` kind - `key`, `type`, `label`,
+  `default`, `description`
+- the `clipboard-change` bus event and its `{ text }` payload
+- `dropterm.on`, `dropterm.state.get` and `dropterm.state.set`
+- `dropterm.panel_view` seated in the `right-rail` container, with rows
+  whose presses come back as `slot-event`
+- `dropterm.clipboard.write`
 
 ## Privacy, stated plainly
 
@@ -86,7 +94,7 @@ application - a password manager's copy included. That is what the
 permission declares, and what its settings card says. The clips sit in
 plain JSON under your config dir; nothing here protects a secret.
 
-## Details
+## Reading further
 
 - [Clipboard change](../../../docs/docs/plugins.md#clipboard-change) - the event and its caps
 - [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, rows, presses

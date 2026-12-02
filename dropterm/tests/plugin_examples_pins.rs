@@ -580,6 +580,54 @@ fn examples_pin_the_map_is_true_in_both_directions() {
     );
 }
 
+/// Every example README carries the one section set, in order: the
+/// bold **What you should see** lead-in, the files walkthrough, the
+/// surfaces list, an optional Customize, and Reading further. A section
+/// of a README's own may stand between the surfaces and the reading.
+/// No README carries its own install steps: the index holds the single
+/// copy.
+#[test]
+fn examples_pin_every_readme_carries_the_section_set() {
+    let mut bad: Vec<String> = Vec::new();
+    for dir in example_dirs() {
+        let name = dir
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .expect("example dir names are UTF-8");
+        let readme = fs::read_to_string(dir.join("README.md"))
+            .unwrap_or_else(|err| panic!("read {}: {err}", dir.display()));
+        let headings: Vec<&str> = readme
+            .lines()
+            .filter(|line| line.starts_with("## "))
+            .collect();
+        let position = |heading: &str| headings.iter().position(|found| *found == heading);
+        let (Some(files), Some(surfaces), Some(reading)) = (
+            position("## The files, one by one"),
+            position("## Surfaces this demonstrates"),
+            position("## Reading further"),
+        ) else {
+            bad.push(format!(
+                "{name}: the section set's headings, found {headings:?}"
+            ));
+            continue;
+        };
+        if !(files < surfaces && surfaces < reading) {
+            bad.push(format!("{name}: the sections out of order: {headings:?}"));
+        }
+        if !readme.contains("**What you should see:**") {
+            bad.push(format!("{name}: no **What you should see** lead-in"));
+        }
+        if headings.contains(&"## Install") {
+            bad.push(format!("{name}: carries its own install steps"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "the example READMEs do not share the section set:\n  {}",
+        bad.join("\n  ")
+    );
+}
+
 /// One fenced block of the corpus: a heading, then the file's text
 /// behind a fence long enough to out-run any fence run inside it.
 fn corpus_block(title: &str, language: &str, text: &str) -> String {

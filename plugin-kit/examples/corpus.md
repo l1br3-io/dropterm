@@ -243,28 +243,17 @@ end)
 ### README.md
 
 ````markdown
-# bell-notify - react to a terminal event
+# Bell notify
 
 When a pane rings the terminal bell, this plugin raises a desktop
 notification. A long build that ends with `printf '\a'` reaches you even
 when the drop-down is hidden - the doorbell pattern every terminal
-notifier is built on.
+notifier is built on. It demonstrates the manifest's `activation` list
+and the terminal event bus, here the `bell` event.
 
-**What it teaches:** the manifest's `activation` list and the terminal
-event bus - here the `bell` event.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/bell-notify ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-Needs `notify-send` (libnotify) on PATH - the usual desktop
-notification tool. Without it the call fails quietly and nothing else
-changes.
-
-## Try it
+**What you should see:** the plugin needs `notify-send` (libnotify) on
+PATH, the usual desktop notification tool; without it the call fails
+quietly and nothing else changes.
 
 1. In any pane, run `printf '\a'`. A notification lands: **Tab 3 rang
    the bell** (your tab's id).
@@ -273,20 +262,20 @@ changes.
 3. Many shells ring the bell on tab-completion failures; that shows up
    here too.
 
-## How it works
+## The files, one by one
 
-The one subtlety is in the manifest:
+**`plugin.json`** - the manifest, and the one subtlety of this example:
 
 ```json
 "activation": ["on_startup"]
 ```
 
-An event never activates a lazy plugin - only a command press does -
-so a plugin that wants to hear events declares `on_startup` and its
-script loads at host start. Without it, no handler is registered when
-the bell rings, and nothing happens, silently.
+An event never activates a lazy plugin - only a command press does - so
+a plugin that wants to hear events declares `on_startup` and its script
+loads at host start. Without it, no handler is registered when the bell
+rings, and nothing happens, silently.
 
-The script registers for the event:
+**`plugin.lua`** - the script registers for the event:
 
 ```lua
 dropterm.on('bell', function(p)
@@ -299,6 +288,13 @@ number every terminal event carries. A handler that raises costs one
 log line and never stops its siblings. `os.execute` runs as you - the
 trust model applies, this is your own config executing.
 
+## Surfaces this demonstrates
+
+- the `activation` manifest key with `on_startup` - loading at host
+  start so an event can be heard
+- the `bell` terminal event and its `{ tab }` payload
+- `dropterm.on` - registering a handler on the event bus
+
 ## Customize
 
 - Only want the notification while the terminal is hidden? Watch
@@ -308,7 +304,7 @@ trust model applies, this is your own config executing.
 - Ring on `child-exit` instead (`{ tab, code }`) to be told of every
   finished command, not only bells.
 
-## Details
+## Reading further
 
 - [Terminal events](../../../docs/docs/plugins.md#terminal-events) - the seven events and their payloads
 - [Activation](../../../docs/docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
@@ -570,24 +566,16 @@ end)
 ### README.md
 
 ````markdown
-# clipboard-history - the clipboard as a panel
+# Clipboard history
 
 Every text copy, from any application, lands in a **Clipboard** section
 in the right side panel. Click a row to put that clip back on the
-clipboard. The history survives restarts.
+clipboard. The history survives restarts. It demonstrates a declared
+permission, the `clipboard-change` event, `dropterm.state` persistence,
+a `panel_view` in the right rail with clickable rows, a settings row,
+and `dropterm.clipboard.write`.
 
-**What it teaches:** a declared permission, the `clipboard-change`
-event, `dropterm.state` persistence, a `panel_view` in the right rail
-with clickable rows, a settings row, and `dropterm.clipboard.write`.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/clipboard-history ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Turn on the right side panel: Settings → Side Panel → **Show the
    right side panel** (the `panel_rail_enabled` key, off by default).
@@ -602,23 +590,26 @@ cp -r plugin-kit/examples/clipboard-history ~/.config/io.github.l1br3_io.dropter
 The panel needs the rail to paint, but the history is always recorded -
 switch the rail off and back on and the clips are still there.
 
-## How it works
+## The files, one by one
 
-**The permission.** `clipboard-change` reaches only plugins that
-declare `clipboard-watch`:
+**`plugin.json`** - the manifest declares the permission that gates the
+event, and the activation a watcher needs:
 
 ```json
 "permissions": ["clipboard-watch"],
 "activation": ["on_startup"]
 ```
 
+`clipboard-change` reaches only plugins that declare `clipboard-watch`.
 `on_startup` is required: an event never activates a lazy plugin, so a
-watcher must be loaded at host start to hear anything. The permission
-is a declaration you see on the plugin's card - it gates the event, not
-the script; the trust model is the same either way.
+watcher must be loaded at host start to hear anything. The permission is
+a declaration you see on the plugin's card - it gates the event, not the
+script; the trust model is the same either way. One `number` settings
+row, **Entries to keep**, caps the list.
 
-**The event.** The handler receives `{ text }` - what the clipboard
-holds now - with the plugin's settings riding the second argument:
+**`plugin.lua`** - the script. The handler receives `{ text }` - what
+the clipboard holds now - with the plugin's settings riding the second
+argument:
 
 ```lua
 dropterm.on('clipboard-change', function(p, s)
@@ -632,7 +623,7 @@ make two events of one copy - this plugin ignores a text equal to the
 newest clip, which also stops the write-back loop (clicking a row
 writes to the clipboard, which fires the event again).
 
-**The panel.** A right-rail view paints one row per clip:
+A right-rail view paints one row per clip:
 
 ```lua
 dropterm.panel_view(VIEW_ID, { container = 'right-rail', title = 'Clipboard' },
@@ -646,10 +637,23 @@ it stands. A row's numeric `id` comes back on its press as the
 `slot-event`'s `element_id`; the handler stores the clip back with
 `dropterm.clipboard.write`.
 
-**The memory.** `dropterm.state` is JSON under the plugin's own keys,
-kept by the host in `plugins-state.json` - reloads and restarts keep it.
-One clip is cut at 1,000 characters, so the store stays well under the
-64 KiB per-value cap.
+`dropterm.state` is JSON under the plugin's own keys, kept by the host
+in `plugins-state.json` - reloads and restarts keep it. One clip is cut
+at 1,000 characters, so the store stays well under the 64 KiB per-value
+cap.
+
+## Surfaces this demonstrates
+
+- the `permissions` manifest key with `clipboard-watch` - the slug that
+  lets the event through
+- the `activation` manifest key with `on_startup`
+- a `settings` row of the `number` kind - `key`, `type`, `label`,
+  `default`, `description`
+- the `clipboard-change` bus event and its `{ text }` payload
+- `dropterm.on`, `dropterm.state.get` and `dropterm.state.set`
+- `dropterm.panel_view` seated in the `right-rail` container, with rows
+  whose presses come back as `slot-event`
+- `dropterm.clipboard.write`
 
 ## Privacy, stated plainly
 
@@ -658,7 +662,7 @@ application - a password manager's copy included. That is what the
 permission declares, and what its settings card says. The clips sit in
 plain JSON under your config dir; nothing here protects a secret.
 
-## Details
+## Reading further
 
 - [Clipboard change](../../../docs/docs/plugins.md#clipboard-change) - the event and its caps
 - [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, rows, presses
@@ -914,28 +918,19 @@ end)
 ### README.md
 
 ````markdown
-# deploy-progress - report a job's progress
+# Deploy progress
 
 Run **deploy-run** and a chip takes the lead of the chips band:
 `◐ Deploying 30%`. A small **Deploy** section in the right panel names
 the current step. At step 10 the chip leaves and the section reports
-**Deployed**. Click the chip mid-run to cancel.
+**Deployed**. Click the chip mid-run to cancel. It demonstrates
+`dropterm.progress` - the open/advance/finish calls, the chip they
+paint, the cancel intent - and the honest answer to "how does a plugin
+without threads know time passed?"
 
-**What it teaches:** `dropterm.progress` - the open/advance/finish
-calls, the chip they paint, the cancel intent - and the honest answer
-to "how does a plugin without threads know time passed?"
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/deploy-progress ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-The rail section needs the right side panel on (Settings → Side Panel →
-**Show the right side panel**); the chip works either way.
-
-## Try it
+**What you should see:** the rail section needs the right side panel on
+(Settings → Side Panel → **Show the right side panel**); the chip works
+either way.
 
 1. Run **Start a 10-step demo deploy** from the palette (or bind
    `deploy-run` to a chord). The `◐ Deploying 10%` chip leads the
@@ -952,10 +947,13 @@ host's ask of the rail view: once a second while the drop-down stands.
 Hide the terminal mid-run and the remaining steps land in a burst at
 the next show.
 
-## How it works
+## The files, one by one
 
-**Three calls, one id.** The id (`deploy`) addresses one live item
-across all of them:
+**`plugin.json`** - the manifest declares the one command, `deploy-run`,
+the script wakes on.
+
+**`plugin.lua`** - the script. Three calls, one id: the id (`deploy`)
+addresses one live item across all of them.
 
 ```lua
 dropterm.progress.open('deploy', { title = 'Deploying', total = 10, cancellable = true })
@@ -968,24 +966,37 @@ title or total - the open set them. Reaching the total does **not**
 finish the item (wrap-up work is still work); the script finishes it,
 which is why the done line and the chip's exit are deliberate moments.
 
-**The clock.** A panel view's handler is asked at each show and once a
+The clock. A panel view's handler is asked at each show and once a
 second while shown, and each ask is a dispatch - so the rail section
 doubles as the driver: every ask advances one step. A real plugin
 advances from wherever its job reports instead: each line of a build's
 output, a poll of a log, each step's `child-exit`. The chip follows
 whatever the script reports, wherever that comes from.
 
-**The cancel.** `cancellable = true` makes the chip's click emit a
+The cancel. `cancellable = true` makes the chip's click emit a
 `slot-event` - `{ kind = 'cancel', element_id = 'deploy' }` - and the
 chip stays put: the script decides what stopping means and calls
 `finish` when the work has stopped. This demo has nothing to wind down,
 so it finishes at once. A chip without `cancellable` would copy its
 text on click, like every other segment.
 
-**One item at a time.** A second `open` naming the standing id costs a
+One item at a time. A second `open` naming the standing id costs a
 log line and changes nothing, so `deploy-run` checks its own `open`
 latch first. The latch lives in `state` alongside the step counter,
 cleared on finish.
+
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `deploy-run`, registered by the script
+- `dropterm.progress.open`, `dropterm.progress.advance` and
+  `dropterm.progress.finish`
+- the progress chip's cancel intent, arriving as a `slot-event` of kind
+  `cancel`
+- `dropterm.panel_view` seated in the `right-rail` container, its ask
+  cadence driving the job
+- `dropterm.state.get` and `dropterm.state.set` - the open latch and
+  the step counter
+- `dropterm.on` - the cancel listener
 
 ## Customize
 
@@ -996,7 +1007,7 @@ cleared on finish.
 - Give the job a second command that pauses it - `state` is where the
   pause latch lives.
 
-## Details
+## Reading further
 
 - [Progress](../../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
 - [Panel views](../../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo
@@ -1310,36 +1321,28 @@ end)
 ### README.md
 
 ````markdown
-# paste-uptime - the minimal plugin
+# Paste uptime
 
 One command that types the system uptime into the pane. Copy this folder
-into your plugins dir and it works, no other steps required.
+into your plugins dir and it works, no other steps required. It
+demonstrates the plugin API's smallest complete loop: a manifest
+declaring a command, a runtime command registration, and
+`dropterm.send_text`.
 
-**What it teaches:** a manifest declaring a command, a runtime command
-registration, and `dropterm.send_text` - the plugin API's smallest
-complete loop.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/paste-uptime ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-DropTerm hot-reloads `plugins/`: the command appears without a restart.
-
-## Try it
+**What you should see:** the command ships unbound - only you bind it.
 
 1. Open Settings → Keybindings, find **paste-uptime** under **Script
-   commands**, and bind it to a chord (it ships unbound - only you bind).
+   commands**, and bind it to a chord.
 2. Press the chord anywhere in the terminal. The uptime lands in the pane
    as if you typed it, and the command runs.
 3. Or press `Ctrl+Shift+P` and pick **paste-uptime** from the palette's
    Script commands section.
 
-## How it works
+## The files, one by one
 
-`plugin.json` declares the command:
+**`plugin.json`** - the manifest declares the command, so its row shows
+on the Keybindings page and in the command palette before the script has
+ever run:
 
 ```json
 "commands": [
@@ -1347,8 +1350,7 @@ DropTerm hot-reloads `plugins/`: the command appears without a restart.
 ]
 ```
 
-A declared command renders bindable and palette-searchable from launch,
-with no script running. `plugin.lua` registers the handler that a press
+**`plugin.lua`** - the script registers the handler that a press
 dispatches to:
 
 ```lua
@@ -1362,6 +1364,12 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 `send_text` writes there as raw input, exactly the typed-key path: the
 `\n` is part of the text, not added for you.
 
+## Surfaces this demonstrates
+
+- the `commands` manifest key - a row's `id` and `description`
+- `dropterm.command` - the registration a declared row dispatches to
+- `dropterm.send_text` - typing into the pane the chord ran on
+
 ## Customize
 
 - Replace `uptime -p` with any quick command whose first line is worth
@@ -1370,7 +1378,7 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 - Declare a [menu row](../../../docs/docs/plugins.md#menu-rows) to reach the same
   command from the terminal's context menu.
 
-## Details
+## Reading further
 
 - [Plugins](../../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
 - [Script commands](../../../docs/docs/script-commands.md) - binding, dispatch, `send_text`
@@ -1421,25 +1429,17 @@ end)
 ### README.md
 
 ````markdown
-# pomodoro - a timer in the chips band
+# Pomodoro
 
 Bind a chord, press it, and a `◐ 25:00` chip appears in the chips band,
 counting down beside the clock. At zero a dialog tells you to take a
-break. Click the chip to stop early.
+break. Click the chip to stop early, or bind **pomodoro-stop** for a
+chord that stops it. It demonstrates seating a view in the **chips
+band**, chip presses (`chip:press`), a dialog raised from a view
+handler, `dropterm.state` as the timer's memory, and computing time
+from the wall clock instead of ticking.
 
-**What it teaches:** seating a view in the **chips band**, chip presses
-(`chip:press`), a dialog raised from a view handler, `dropterm.state` as
-the timer's memory, and computing time from the wall clock instead of
-ticking.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/pomodoro ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Bind **pomodoro-start** (Keybindings page → Script commands) - or
    pick it from the palette.
@@ -1451,17 +1451,21 @@ cp -r plugin-kit/examples/pomodoro ~/.config/io.github.l1br3_io.dropterm/plugins
    still counting down the original 25 minutes - the start time is in
    `state`, the rest is arithmetic.
 
-## How it works
+## The files, one by one
 
-**No timers.** Lua here has no background threads, and the plugin never
-needs one: the chip's handler computes what is left from
-`os.time()` minus the stored start. The chips band asks its views at
-each show of the drop-down and once a second while it stands, so the
-countdown repaints while you can see it - and the time-up dialog fires
-at the first ask past zero, however long the terminal stayed hidden.
+**`plugin.json`** - the manifest declares the two commands, `pomodoro-start`
+and `pomodoro-stop`, both registered by the script.
 
-**The chip.** One row carrying the `chip` key, seated in the `chips`
-band - the band DropTerm's own clock and cwd chips live in:
+**`plugin.lua`** - the script. No timers. Lua here has no background
+threads, and the plugin never needs one: the chip's handler computes what
+is left from `os.time()` minus the stored start. The chips band asks its
+views at each show of the drop-down and once a second while it stands,
+so the countdown repaints while you can see it - and the time-up dialog
+fires at the first ask past zero, however long the terminal stayed
+hidden.
+
+The chip. One row carrying the `chip` key, seated in the `chips` band -
+the band DropTerm's own clock and cwd chips live in:
 
 ```lua
 dropterm.panel_view(VIEW_ID, { container = 'chips', title = 'Pomodoro' }, function()
@@ -1476,15 +1480,27 @@ A chip with neither `copy` nor `action` reports its click as a
 `slot-event` of kind `chip:press` - to the owning plugin alone. That is
 the stop button.
 
-**The latch.** The band asks once a second; without a guard the dialog
+The latch. The band asks once a second; without a guard the dialog
 would reopen every second past zero. `rang` in `state` is the latch:
 set when the dialog opens, cleared when the session ends. The dialog's
 events echo its `request_id`, so the handler answers this dialog and no
 other plugin's.
 
-**The state.** Two keys - `started-at` (an integer, `os.time()` at
+The state. Two keys - `started-at` (an integer, `os.time()` at
 start) and `rang`. Values are JSON, so integers store and read back
 exactly; a restart mid-timer resumes from the wall clock.
+
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `pomodoro-start` and `pomodoro-stop`,
+  both registered by the script
+- `dropterm.panel_view` seated in the `chips` container, answering a
+  chip row
+- the `chip:press` answer, arriving as a `slot-event`
+- `dropterm.dialog` - the done dialog, its events echoing `request_id`
+- `dropterm.state.get` and `dropterm.state.set` - the start time and the
+  latch
+- `dropterm.on` - the press and dialog listener
 
 ## Customize
 
@@ -1497,7 +1513,7 @@ exactly; a restart mid-timer resumes from the wall clock.
   the [progress section](../../../docs/docs/plugins.md#progress) for the
   cancel intent.
 
-## Details
+## Reading further
 
 - [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, its click
 - [Dialogs](../../../docs/docs/plugins.md#dialogs) - the one live seat, presses and dismisses
@@ -1615,25 +1631,16 @@ end)
 ### README.md
 
 ````markdown
-# remote-chip - read what the terminal knows
+# Remote chip
 
 A chip in the chips band - beside the clock and the git branch - that
 shows the ssh session the pane is in, and disappears when there is
-none. Click it to copy the destination.
+none. Click it to copy the destination. It demonstrates the band view's
+**ctx** - the status mirror the host already gathers (cwd, branch,
+foreground process, ssh destination, clock, and more) - and the nil
+answer that hides a chip when its fact is absent.
 
-**What it teaches:** the band view's **ctx** - the status mirror the
-host already gathers (cwd, branch, foreground process, ssh destination,
-clock, and more) - and the nil answer that hides a chip when its fact is
-absent.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/remote-chip ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Summon the drop-down. No new chip - you are local.
 2. Run `ssh somewhere` (any host that answers). The `⇅ somewhere` chip
@@ -1644,10 +1651,15 @@ The chip paints in the same band as DropTerm's own chips, updates on
 the band's ask cadence (at each show, once a second while shown), and
 never changes the terminal's behavior.
 
-## How it works
+## The files, one by one
 
-A view seated in a band receives the status mirror flattened into its
-ctx beside `settings`. The plugin reads one key of it:
+**`plugin.json`** - the manifest carries `activation: ["on_startup"]`
+on purpose: a lazy plugin with no commands never loads, and a view
+nothing asks never paints.
+
+**`plugin.lua`** - the script. A view seated in a band receives the
+status mirror flattened into its ctx beside `settings`. The plugin reads
+one key of it:
 
 ```lua
 dropterm.panel_view('remote', { container = 'chips', title = 'Remote' }, function(ctx)
@@ -1668,9 +1680,13 @@ end)
 - The chip sets `copy`, so a click copies the value - the one-click
   verb every chip shares, needing no handler of your own.
 
-The manifest carries `activation: ["on_startup"]` on purpose: a lazy
-plugin with no commands never loads, and a view nothing asks never
-paints.
+## Surfaces this demonstrates
+
+- the `activation` manifest key with `on_startup`
+- `dropterm.panel_view` seated in the `chips` container
+- the band view's ctx mirror - reading `ssh_destination`, and the nil
+  answer that hides the chip
+- the chip's `copy` click
 
 ## Customize
 
@@ -1684,7 +1700,7 @@ paints.
 - Use `spans` instead of `text` for a multi-colored label, or `badge`
   for a trailing count.
 
-## Details
+## Reading further
 
 - [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
 - [Typed answers](../../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary
@@ -1732,22 +1748,14 @@ end)
 ### README.md
 
 ````markdown
-# selection-tools - commands on the context menu
+# Selection tools
 
 Select text in the terminal, right-click, and two rows - **Upper case**
-and **Lower case** - retype it in the pane in that case.
+and **Lower case** - retype it in the pane in that case. It demonstrates
+a manifest's `menu` rows, the `when: 'selection'` gating, and the extra
+handler keys a menu run carries.
 
-**What it teaches:** a manifest's `menu` rows, the `when: 'selection'`
-gating, and the extra handler keys a menu run carries.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/selection-tools ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Select some text in the terminal - a path, an identifier, anything.
 2. Right-click the selection. The two rows stand above **Settings…**
@@ -1760,10 +1768,10 @@ the Keybindings page like any plugin command. On a chord press the
 handler still runs; it just has no selection to work on and does
 nothing.
 
-## How it works
+## The files, one by one
 
-The manifest does the advertising - two commands, two menu rows naming
-them, each gated with `when: 'selection'`:
+**`plugin.json`** - the manifest does the advertising - two commands, two
+menu rows naming them, each gated with `when: 'selection'`:
 
 ```json
 "menu": [
@@ -1776,8 +1784,9 @@ word under the click), or nothing (always). The menu rows' shape is
 checked at the manifest scan; a wrong row costs one log line and the
 row, never the plugin.
 
-The script registers the handlers. A menu run's handler receives the
-keys a chord run gives it (`{ tab }`) and three more beside them:
+**`plugin.lua`** - the script registers the handlers. A menu run's handler
+receives the keys a chord run gives it (`{ tab }`) and three more beside
+them:
 
 ```lua
 dropterm.command('selection-upper', '...', function(p)
@@ -1791,6 +1800,13 @@ end)
 - `p.word` - the run of non-blank characters under the clicked cell
 - `p.cwd` - the pane's working directory
 
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `selection-upper` and `selection-lower`
+- the `menu` manifest key - a row's `label`, `command` and `when`, with
+  the `selection` word
+- `dropterm.command` and `dropterm.send_text`
+
 ## Customize
 
 - Add a **Title case** row, or one that wraps the selection in quotes.
@@ -1799,7 +1815,7 @@ end)
 - Which of a plugin's menu rows show, and in what order, is the user's
   say, through `context_menu_rows` in the configuration.
 
-## Details
+## Reading further
 
 - [Menu rows](../../../docs/docs/plugins.md#menu-rows) - the row keys and the shape checks
 - [Script commands](../../../docs/docs/script-commands.md) - the dispatch both surfaces share
@@ -1861,25 +1877,17 @@ end)
 ### README.md
 
 ````markdown
-# ssh-profiles - offer shell profiles without any code
+# SSH profiles
 
 A plugin does not need a script. This folder is one `plugin.json` that
 offers three shell profiles - hosts to ssh into - and DropTerm lists
 the offers on Settings' Plugins page. Nothing runs until you add a
 profile to your own; after that the hosts sit in every tab folder,
-palette, and profile switcher, like profiles you made by hand.
+palette, and profile switcher, like profiles you made by hand. It
+demonstrates the manifest's `profiles` list - an offer-only, zero-Lua
+surface - and what a manifest-only plugin directory is.
 
-**What it teaches:** the manifest's `profiles` list - an offer-only,
-zero-Lua surface - and what a manifest-only plugin directory is.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/ssh-profiles ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Open Settings → Plugins. Three cards stand under **SSH hosts**,
    each showing the command it would run - read it; it runs as you.
@@ -1891,9 +1899,10 @@ cp -r plugin-kit/examples/ssh-profiles ~/.config/io.github.l1br3_io.dropterm/plu
    **Update**, offering to replace your copy. Decline and nothing
    touches it - your profile went its own way the moment it was added.
 
-## How it works
+## The files, one by one
 
-Each row of `profiles[]` is one offer:
+**`plugin.json`** - the whole plugin, and the only file. Each row of
+`profiles[]` is one offer:
 
 ```json
 {
@@ -1918,10 +1927,16 @@ reasons. **Adding is a snapshot**: the declared values copy into your
 profiles through the same write the form's Save makes, and the plugin's
 later changes never touch them.
 
-There is no script here, and none is needed: a manifest advertises
+There is no `plugin.lua` here, and none is needed: a manifest advertises
 without running anything, and a directory with a manifest but no
 `plugin.lua` loads all the same. The trust model still applies - read
 the command on the card before you add it.
+
+## Surfaces this demonstrates
+
+- the `profiles` manifest key - the `id`, `name`, `command`, `env`,
+  `cwd` and `scrollback-lines` row keys
+- a manifest-only plugin: no `plugin.lua`, nothing to load but the offers
 
 ## Customize
 
@@ -1934,7 +1949,7 @@ the command on the card before you add it.
   have the full tour. That is [script commands](../../../docs/docs/script-commands.md)
   territory.
 
-## Details
+## Reading further
 
 - [Profiles](../../../docs/docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
 - [The Plugins page](../../../docs/docs/settings.md#plugins-page) - where offers and settings live
@@ -1975,25 +1990,16 @@ the command on the card before you add it.
 ### README.md
 
 ````markdown
-# tab-titles-by-dir - name and decorate the tabs
+# Tab titles by directory
 
 Tabs stop reading `Terminal 1` and take the name of the directory they
 work in - `ced`, `docs`, `deploy` - and any tab running under a profile
 wears the profile's name as a badge. Rename a tab by hand and your name
-wins until you clear it.
+wins until you clear it. It demonstrates the tab strip's two plugin
+seats - `tab_title`, the one naming provider, and `tab_chips`, the
+decoration source - and how the asks are gated.
 
-**What it teaches:** the tab strip's two plugin seats - `tab_title`,
-the one naming provider, and `tab_chips`, the decoration source - and
-how the asks are gated.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/tab-titles-by-dir ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Open a few tabs and `cd` around. Each tab's name follows the
    directory: `projects`, `deploy`, `tmp`.
@@ -2005,10 +2011,16 @@ cp -r plugin-kit/examples/tab-titles-by-dir ~/.config/io.github.l1br3_io.dropter
 4. The strip keeps its titles across the drop-down's hide and show,
    and a `cd` in a hidden tab renames it in the background too.
 
-## How it works
+## The files, one by one
 
-**The naming provider.** One seat, globally: the handler derives every
-tab's title from what the tab offers it.
+**`plugin.json`** - the manifest says `on_startup`, and that is the
+point: the provider's arrival is what asks every tab once, in one
+batched dispatch - and a lazy plugin with no commands never loads.
+`activation: ["on_startup"]` puts both registrations in place at launch.
+
+**`plugin.lua`** - the script takes both seats. The naming provider: one
+seat, globally; the handler derives every tab's title from what the tab
+offers it.
 
 ```lua
 dropterm.tab_title(function(tab)
@@ -2027,7 +2039,7 @@ when it spawns - never per tick. A raise or a slow answer costs one log
 line and the tab keeps the title it had: the strip never blocks on a
 script.
 
-**The decoration source.** `tab_chips` receives the whole tab list and
+The decoration source: `tab_chips` receives the whole tab list and
 answers a badge, a class, and a tip per tab id - the label is never
 its to change:
 
@@ -2043,10 +2055,12 @@ dropterm.tab_chips(function(tabs)
 end)
 ```
 
-**Why the manifest says `on_startup`.** The provider's arrival is what
-asks every tab once, in one batched dispatch - and a lazy plugin with
-no commands never loads. `activation: ["on_startup"]` puts both
-registrations in place at launch.
+## Surfaces this demonstrates
+
+- the `activation` manifest key with `on_startup`
+- `dropterm.tab_title` - the naming provider, its ctx and its nil answer
+- `dropterm.tab_chips` - the decoration source, a badge and a tip per
+  tab
 
 ## Customize
 
@@ -2058,7 +2072,7 @@ registrations in place at launch.
 - Pin titles per directory in `dropterm.state` and the names follow
   the folder, not the tab.
 
-## Details
+## Reading further
 
 - [Script tab titles](../../../docs/docs/tab-titles.md) - the provider contract, the asks, the stale ladder
 - [Decorating tabs](../../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys
@@ -2301,26 +2315,17 @@ end)
 ### README.md
 
 ````markdown
-# tasks-panel - a panel view that does things
+# Tasks panel
 
 A small task list in the right side panel: type in the filter field to
 narrow the list, click a task to mark it done (or reopen it), add tasks
 from a dialog, clear the done ones with a command. The list survives
-reloads and restarts.
+reloads and restarts. It demonstrates a `panel_view` with a text
+**field** (the filter), row presses that carry an id back to the
+script, an input **dialog** with a `request_id`, two commands, and
+`dropterm.state` as the store behind all of it.
 
-**What it teaches:** a `panel_view` with a text **field** (the filter),
-row presses that carry an id back to the script, an input **dialog**
-with a `request_id`, two commands, and `dropterm.state` as the store
-behind all of it.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/tasks-panel ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Turn on the right side panel if it is not on: Settings → Side Panel
    → **Show the right side panel**.
@@ -2335,11 +2340,15 @@ cp -r plugin-kit/examples/tasks-panel ~/.config/io.github.l1br3_io.dropterm/plug
 Both commands show on the Keybindings page under **Script commands**,
 so `tasks-add` can live on a chord.
 
-## How it works
+## The files, one by one
 
-**The view.** The answer paints a field row first, then one row per
-task. The field is a real single-line input in the rail: a click gives
-it the keyboard, Enter submits, Escape returns it to the terminal.
+**`plugin.json`** - the manifest declares the two commands, `tasks-add`
+and `tasks-clear-done`, both registered by the script.
+
+**`plugin.lua`** - the script. The view. The answer paints a field row
+first, then one row per task. The field is a real single-line input in
+the rail: a click gives it the keyboard, Enter submits, Escape returns
+it to the terminal.
 
 ```lua
 dropterm.panel_view(VIEW_ID, { container = 'right-rail', title = 'Tasks' },
@@ -2357,7 +2366,7 @@ plugin never does, so the typed filter stays. Done tasks carry their
 own `style` (`color = 'green'`, an `icon`) under the typed-answers
 rules.
 
-**The events.** Every slot answer arrives as one `slot-event`, and the
+The events. Every slot answer arrives as one `slot-event`, and the
 handler sorts by what it is:
 
 | Event | The keys that matter | What the script does |
@@ -2365,6 +2374,10 @@ handler sorts by what it is:
 | `input:change` | `slot`, `value` | keeps the filter text, pulls a repaint |
 | `press` | `slot`, `element_id` | toggles the task at that index |
 | `input:submit` | `surface = 'dialog'`, `request_id`, `value` | adds the task |
+
+Pulling a repaint is the one `emit` in the gallery:
+`dropterm.emit('status-refresh')`, the reserved word the host turns
+into a fresh ask of the views.
 
 Two details worth copying:
 
@@ -2374,10 +2387,21 @@ Two details worth copying:
   branch answers this dialog alone; the panel field's own
   `input:submit` carries no `request_id` and cannot land there.
 
-**The store.** The list is an array of `{ text, done }` objects under
+The store. The list is an array of `{ text, done }` objects under
 one `state` key - one of the JSON shapes state accepts. The host keeps
 it in `plugins-state.json`, so tasks outlive a hot reload and a
 restart.
+
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `tasks-add` and `tasks-clear-done`
+- `dropterm.panel_view` seated in the `right-rail` container, with a
+  field row and pressable task rows
+- the `slot-event` answer - `input:change`, `press` and `input:submit`
+- `dropterm.dialog` - the input dialog, its events echoing `request_id`
+- `dropterm.emit` with the reserved `status-refresh` word
+- `dropterm.state.get` and `dropterm.state.set` - the task list
+- `dropterm.on` - the slot-event listener
 
 ## Customize
 
@@ -2387,7 +2411,7 @@ restart.
 - Move the view to `container = 'left-rail'` - the same view, the left
   gate's rules.
 
-## Details
+## Reading further
 
 - [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, asks, rows, presses
 - [Panel fields](../../../docs/docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
