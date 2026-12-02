@@ -1,0 +1,7 @@
+{
+  "name": "Bottom band",
+  "bands": [
+    { "id": "dock", "edge": "bottom" }
+  ],
+  "activation": ["on_startup"]
+}
