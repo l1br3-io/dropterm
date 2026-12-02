@@ -28,11 +28,11 @@ appears below covered, waived, or a gap.
 | `commands` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md) (`plugin.json`) |
 | `settings` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `profiles` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
-| `bands` | **gap** — no example declares a custom band |
+| `bands` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 | `menu` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
 | `permissions` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `styles` | **gap** — no example restyles anything (see the style-rule keys below) |
+| `styles` | [accent-styles](examples/accent-styles/README.md) (`plugin.json`) |
 | `activation` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.json`) |
 
 ## Command keys
@@ -51,16 +51,16 @@ appears below covered, waived, or a gap.
 | `label` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `default` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `description` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `enum` | **gap** — the choices list of an enum row; one example covers it with the `enum` kind below |
+| `enum` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 
 ## Setting kinds
 
 | Surface | Demonstrated by |
 |---|---|
 | `number` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
-| `boolean` | **gap** — a toggle row driving behavior |
+| `boolean` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 | `string` | waived — incidental: the row shape is clipboard-history's; only the type word changes |
-| `enum` | **gap** — a choose-one row; covers the `enum` setting-row key with it |
+| `enum` | [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 | `array` | **gap** — a structured settings value; likely a waive at the pick (no honest one-concept plugin centers on it) |
 | `object` | **gap** — a structured settings value; likely a waive at the pick |
 
@@ -81,16 +81,16 @@ appears below covered, waived, or a gap.
 
 | Surface | Demonstrated by |
 |---|---|
-| `id` | **gap** — shared with the `bands` manifest key |
-| `edge` | **gap** — shared with the `bands` manifest key |
+| `id` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
+| `edge` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 
 ## Edge words
 
 | Surface | Demonstrated by |
 |---|---|
-| `top` | **gap** — shared: a custom-band example demonstrates whichever edge it picks; the others are the same `edge` key's other values |
-| `bottom` | **gap** — shared: see `top` |
-| `free` | **gap** — shared: see `top` |
+| `top` | waived — incidental: the same `edge` key's other value; bottom-band teaches the key |
+| `bottom` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
+| `free` | waived — incidental: the same `edge` key's other value; bottom-band teaches the key |
 
 ## Panel keys
 
@@ -140,16 +140,16 @@ appears below covered, waived, or a gap.
 
 | Surface | Demonstrated by |
 |---|---|
-| `selector` | **gap** — shared with the `styles` manifest key and the `styles` module |
-| `declarations` | **gap** — shared: see `selector` |
+| `selector` | [accent-styles](examples/accent-styles/README.md) (`plugin.json`, `plugin.lua`) |
+| `declarations` | [accent-styles](examples/accent-styles/README.md) (`plugin.json`, `plugin.lua`) |
 
 ## Terminal events
 
 | Surface | Demonstrated by |
 |---|---|
 | `bell` | [bell-notify](examples/bell-notify/README.md) (`plugin.lua`) |
-| `exit` | **gap** — the pane's own process ending |
-| `child-exit` | **gap** — a child job ending; the job-done doorbell's other half |
+| `exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
+| `child-exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
 | `title` | waived — the provider side of titles is [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`tab_title`); the event side adds no concept beyond bell-notify's registration pattern |
 | `title-reset` | waived — same: see `title` |
 | `focus-gained` | waived — the registration pattern is bell-notify's; no honest one-concept plugin centers on focus |
@@ -176,10 +176,10 @@ appears below covered, waived, or a gap.
 | `send_text` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md) (`plugin.lua`) |
 | `dialog` | [pomodoro](examples/pomodoro/README.md), [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
 | `panel_view` | [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
-| `output` | **gap** — the output channel: a background job streaming lines |
+| `output` | [build-log](examples/build-log/README.md) (`plugin.lua`) |
 | `state` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
-| `tabs` | **gap** — scripted tab management |
+| `tabs` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `clipboard` | [clipboard-history](examples/clipboard-history/README.md) (`clipboard.write`, `plugin.lua`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 
@@ -192,20 +192,20 @@ appears below covered, waived, or a gap.
 | `progress.open` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress.advance` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
 | `progress.finish` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
-| `tabs.new` | **gap** — shared: the tab-management example |
-| `tabs.select` | **gap** — shared: see `tabs.new` |
-| `tabs.close` | **gap** — shared: see `tabs.new` |
-| `tabs.rename` | **gap** — shared: see `tabs.new` |
-| `tabs.duplicate` | **gap** — shared: see `tabs.new` |
-| `tabs.move` | **gap** — shared: see `tabs.new` |
-| `tabs.pin` | **gap** — shared: see `tabs.new` |
+| `tabs.new` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.select` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.close` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.rename` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.duplicate` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.move` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.pin` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `panels.open` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.dock` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `clipboard.read` | waived — incidental: clipboard-history demonstrates the module and its permission; read is the same surface's other verb |
 | `clipboard.write` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
-| `output.line` | **gap** — shared: the output-channel example |
-| `output.clear` | **gap** — shared: see `output.line` |
+| `output.line` | [build-log](examples/build-log/README.md) (`plugin.lua`) |
+| `output.clear` | [build-log](examples/build-log/README.md) (`plugin.lua`) |
 
 ## Container words
 
@@ -235,28 +235,15 @@ Dialog kinds are not vocabulary rows; the baseline counted three.
 |---|---|
 | plain dialog (`body` + `buttons`) | [pomodoro](examples/pomodoro/README.md) (`plugin.lua`) |
 | `input` dialog | [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
-| `pick` dialog | **gap** — a choose-from-list dialog |
+| `pick` dialog | [deploy-where](examples/deploy-where/README.md) (`plugin.lua`) |
 
-## The gap list (the checkpoint's input)
+## The gap list (the checkpoint's outcome)
 
-The named gaps, with the candidate example each suggests. The owner
-picks the ones worth one (`tasks/plugin-examples.md`, the checkpoint
-before Task 4); any gap may instead be waived there.
+The checkpoint of 2026-12-02 picked all eight candidates; each landed
+as its example (deploy-panel, tab-tools, build-log, job-exit,
+accent-styles, bottom-band, toggle-greet, deploy-where) and its rows
+flipped above. What remains a named gap:
 
-1. **A custom band** — manifest `bands`, band keys, edge words: a
-   bottom (or free) band view.
-2. **Styling** — manifest `styles`, style-rule keys, `dropterm.styles`:
-   restyling what a plugin paints.
-3. **Tab management** — `tabs`, all seven `tabs.*` calls: scripted tab
-   layout.
-4. **An output channel** — `output`, `output.line`/`output.clear`: a
-   background job streaming lines.
-5. **Settings beyond the number row** — `boolean`, `enum` kind, the
-   `enum` setting-row key: a toggle and a choose-one row (two small
-   examples or one, owner's call against decision 7).
-6. **The exit events** — `exit`, `child-exit`: the job-done doorbell's
-   other half.
-7. **The `pick` dialog** — a choose-from-list dialog.
-
-Structured settings values (`array`, `object`) are named gaps likely
-to waive at the pick.
+- **Structured settings values** — the `array` and `object` kinds: no
+  honest one-concept plugin centers on them. Waive or example at a
+  future pass, owner's call.
