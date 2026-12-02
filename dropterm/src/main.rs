@@ -233,6 +233,17 @@ fn main() {
         println!("{visible}");
         std::process::exit(i32::from(code));
     }
+    // The offline plugin verbs (plugin-verbs chunk): they exit here,
+    // beside the `--is-visible` query — before `surface_mode_or_exit()`
+    // and before any bus-name attempt, so they run unchanged in a
+    // session with no display server, where agents usually run. They
+    // construct no surfaces and never enter the forward path; their
+    // exit code is the check's contract, not the launch's.
+    if let Some(cli::Action::Plugin { command }) = args.action.as_ref() {
+        let (output, code) = run_plugin_verb(command);
+        print!("{output}");
+        std::process::exit(code);
+    }
     // The startup dispatch, before any GPUI initialization — the
     // probe takes its connection from the environment before the
     // platform reads it, and a session that names no display server,
@@ -259,6 +270,55 @@ fn main() {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = startup::surface_mode_or_exit();
+    }
+}
+
+/// The offline plugin verbs' run (plugin-verbs chunk): the verb's
+/// output text and its exit code — no surfaces, no bus, no boot.
+/// `validate` prints each finding (the scan's lines verbatim, the
+/// `dropterm: plugins:` namespace prefixed) and a one-line summary;
+/// `docs` prints the vocabulary reference. Exit 0 means every dir
+/// scans as a plugin and every script byte-compiles; warnings never
+/// change the code.
+fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
+    // The renderer's `write!` target is a `String`: infallible.
+    use std::fmt::Write as _;
+    match command {
+        cli::PluginCommand::Validate { dir } => {
+            // No DIR: the config dir's `plugins/` — the live host's
+            // own plugins dir, so validate sees what the running
+            // instance loads.
+            let root = dir
+                .clone()
+                .unwrap_or_else(|| dropterm::core::config::store::store_dir().join("plugins"));
+            let verdict = dropterm::core::plugins_check::check(&root);
+            let mut output = String::new();
+            for finding in &verdict.findings {
+                let class = match finding.class {
+                    dropterm::core::plugins_check::FindingClass::Fault => "fault",
+                    dropterm::core::plugins_check::FindingClass::Warning => "warning",
+                };
+                writeln!(output, "dropterm: plugins: [{class}] {}", finding.message)
+                    .expect("write to a String never fails");
+            }
+            writeln!(
+                output,
+                "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s)",
+                verdict.plugins,
+                root.display(),
+                verdict.fault_count(),
+                verdict.warning_count()
+            )
+            .expect("write to a String never fails");
+            (output, verdict.exit_code())
+        }
+        cli::PluginCommand::Docs => (
+            format!(
+                "{}\n",
+                dropterm::core::plugins_check::vocabulary_reference()
+            ),
+            0,
+        ),
     }
 }
 
@@ -637,6 +697,10 @@ mod tests {
         assert_eq!(
             super::boot_line(Verdict::X11Window),
             "dropterm: booting on the gpui-pre 0.3.12 pin (X11Window)"
+        );
+        assert_eq!(
+            super::boot_line(Verdict::Windows),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (Windows)"
         );
     }
 

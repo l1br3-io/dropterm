@@ -163,6 +163,27 @@ fn primary_output(cx: &App) -> Option<(u32, u32)> {
 #[derive(Debug, PartialEq, Eq)]
 struct NoDisplay;
 
+/// The machine's name, read once at boot, feeding the status band and
+/// the is-this-folder-on-another-machine check. Linux reads the
+/// kernel's `/proc/sys/kernel/hostname`; Windows reads
+/// `COMPUTERNAME`, which every Windows sets (windows-boot, P48).
+/// Trailing whitespace is the file's line ending or the env's own;
+/// `None` when the read or the lookup fails.
+fn hostname() -> Option<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .ok()
+            .map(|host| host.trim().to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .map(|host| host.trim().to_string())
+    }
+}
+
 /// Window mode's retained output, seeded at boot from display
 /// metadata: no measuring surface exists for a toplevel, so the
 /// machine's retained-output arm turns every show into the
@@ -1551,9 +1572,7 @@ impl Shell {
             tabs_mirror: Vec::new(),
             panels_mirror: Vec::new(),
             script_commands,
-            hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
-                .ok()
-                .map(|host| host.trim().to_string()),
+            hostname: hostname(),
             exit_at: exit_after.map(|after| boot + after),
             quit_at: None,
             tray_actions,
@@ -1687,6 +1706,10 @@ impl Shell {
     #[cfg(target_os = "linux")]
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
+            // Never false on Linux: the Windows arm of this fact
+            // lives where `mode` lives (windows-boot P47 — the Linux
+            // fn cannot see a Windows verdict).
+            summon_askable: !matches!(self.mode, Verdict::Windows),
             #[cfg(target_os = "linux")]
             summon_bound: !self.settings.summon.display.is_empty(),
             // No summon key exists off Linux (windows-build, W8): the

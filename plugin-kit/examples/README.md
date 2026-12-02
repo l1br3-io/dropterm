@@ -1,0 +1,114 @@
+# Plugin examples
+
+A set of small, complete DropTerm plugins, each one folder, each
+copy-paste runnable: drop it into your plugins dir and it works. Each
+folder's README says what you should see, file by file, and which part
+of the [plugin API](../../docs/docs/plugins.md) it is demonstrating. Scan
+the index below by what you want; read the set and you have read the
+API once, one surface per plugin.
+
+The whole gallery in one shot: [corpus.md](corpus.md) is generated
+from these dirs - every README and every file's text in one document.
+The complete surface map - every closed name in the plugin contract,
+each covered or explicitly waived - is [the coverage
+map](../coverage.md).
+
+## The index
+
+| I want | Example | The surface's docs |
+|---|---|---|
+| a chord that types into the pane | [paste-uptime](paste-uptime/README.md) | [commands and send_text](../../docs/docs/plugins.md#commands-and-send_text) |
+| a context-menu row | [selection-tools](selection-tools/README.md) | [menu rows](../../docs/docs/plugins.md#menu-rows) |
+| a chip in the chips band | [remote-chip](remote-chip/README.md) | [the band view's ctx](../../docs/docs/bands.md#the-band-views-ctx) |
+| a chip with a click, and a dialog | [pomodoro](pomodoro/README.md) | [dialogs](../../docs/docs/plugins.md#dialogs) |
+| a side-panel view with rows | [clipboard-history](clipboard-history/README.md) | [panel views](../../docs/docs/plugins.md#panel-views) |
+| a filter field and row presses | [tasks-panel](tasks-panel/README.md) | [panel fields](../../docs/docs/plugins.md#panel-fields) |
+| a declared Panel that floats | [deploy-panel](deploy-panel/README.md) | [panels](../../docs/docs/plugins.md#panels) |
+| a progress item with a cancel | [deploy-progress](deploy-progress/README.md) | [progress](../../docs/docs/plugins.md#progress) |
+| the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/docs/plugins.md#output-channels) |
+| a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
+| to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
+| a settings row that flips behavior | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
+| tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
+| to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
+| a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
+| to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
+| a pick-one dialog | [deploy-where](deploy-where/README.md) | [input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) |
+| clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/docs/plugins.md#clipboard-change) |
+| `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
+| offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
+
+## Every example
+
+| Folder | What you get | Surfaces it demonstrates |
+|---|---|---|
+| [paste-uptime](paste-uptime/README.md) | a chord that types the uptime | manifest commands, `dropterm.command`, `send_text` |
+| [selection-tools](selection-tools/README.md) | Upper/Lower case on the context menu | `menu` rows, the `selection`/`word` ctx |
+| [bell-notify](bell-notify/README.md) | a desktop notification per bell | terminal events, `activation` |
+| [remote-chip](remote-chip/README.md) | a chip showing the pane's ssh host | the chips band, the ctx mirror, `copy` clicks |
+| [clipboard-history](clipboard-history/README.md) | a clipboard history in the side panel | `clipboard-watch`, `clipboard-change`, `state`, a rail `panel_view`, a settings row |
+| [tasks-panel](tasks-panel/README.md) | a task list in the side panel | panel fields, row presses, an input dialog, `state` |
+| [pomodoro](pomodoro/README.md) | a 25-minute chip, a done-dialog | a chip with a click, dialogs, `state`, wall-clock time |
+| [deploy-progress](deploy-progress/README.md) | a job chip with a percentage and cancel | `dropterm.progress`, the cancel intent |
+| [tab-titles-by-dir](tab-titles-by-dir/README.md) | tabs named after their directory | `tab_title`, `tab_chips` |
+| [ssh-profiles](ssh-profiles/README.md) | offered shell profiles, no code | manifest `profiles`, a manifest-only plugin |
+| [deploy-panel](deploy-panel/README.md) | a declared Panel that floats and docks | manifest `panels`, the `panels` module, its three calls |
+| [tab-tools](tab-tools/README.md) | every `tabs` verb from chords and a switcher | the `tabs` module, all seven `tabs.*` calls |
+| [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
+| [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
+| [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
+| [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
+| [toggle-greet](toggle-greet/README.md) | a toggle and a choice strip that steer a command | the `boolean` and `enum` setting kinds, the `enum` row key |
+| [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
+
+Start with paste-uptime - it is the whole loop (declare, register,
+dispatch) at its smallest - and the rest each add one surface.
+
+## Installing any example
+
+A plugin lives in the config dir's `plugins/`, as its own folder:
+
+```sh
+mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
+cp -r paste-uptime ~/.config/io.github.l1br3_io.dropterm/plugins/
+```
+
+(From a checkout, prefix the folder with `plugin-kit/examples/`.) The layout is
+the format: a folder whose name is the plugin's id - a lowercase slug -
+carrying `plugin.lua` (what runs) and `plugin.json` (what the host
+advertises without running anything). DropTerm hot-reloads `plugins/`:
+an example appears the moment you copy it, and edits to it reload in
+place. Remove the folder and it is gone.
+
+The dev build uses its own config dir; the setup wizard's plugins page
+prints the folder your build reads.
+
+## What to expect after copying
+
+- A plugin with **commands** ships them unbound: bind chords on
+  Settings' Keybindings page under **Script commands**, or pick the
+  commands from the palette (`Ctrl+Shift+P`).
+- A plugin that seats a view in a **side panel** needs the rail:
+  Settings → Side Panel → **Show the right side panel**. The history
+  and the tasks record either way.
+- A plugin that **hears events** declares `on_startup` for you - do
+  not strip it from the manifest, or the script sleeps and hears
+  nothing.
+- A plugin that declares **profiles** runs nothing on install: its
+  offers stand on Settings' Plugins page until you add them.
+
+## The one rule, stated plainly
+
+A plugin is your own config executing as you, with the complete Lua
+5.4 standard library - `io`, `os`, everything. There is no sandbox and
+none is claimed: a plugin can read and write your files, spawn
+processes, and block. Treat a plugin the way you treat a shell rc file
+- these examples included; read them before you paste them.
+
+## Reading further
+
+- [Plugins](../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../../docs/docs/script-commands.md) - binding and dispatch
+- [Bands and chips](../../docs/docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
+- [Script tab titles](../../docs/docs/tab-titles.md) - the naming provider
+- [Styling](../../docs/docs/styling.md) - restyling what plugins paint, from the manifest
