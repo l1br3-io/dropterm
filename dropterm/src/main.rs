@@ -19,6 +19,15 @@
 // un-gating — so dead-code stays allowed there instead of a per-module
 // attr on every view file. Removed with the stub.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// A GUI program in release builds (windows-release, P71): no console
+// window follows the terminal, the tray, or the login entry. Debug
+// builds keep theirs. A verb attaches to the parent's console at
+// the top of main, before the first print, so the CLI keeps its
+// output and its exit codes.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 //! `dropterm` — `DropTerm`'s GPUI frontend (gpui-scaffold spec).
 //!
@@ -211,6 +220,24 @@ fn main() {
     pin_malloc_trim_threshold();
     setup_pane_env();
     let args = cli::Args::parse();
+    // P71: a launch that wants to print claims the parent's console
+    // first — under the GUI subsystem a verb's stdout and exit code
+    // would otherwise go nowhere. The gate is pure and ungated; only
+    // the FFI call is Windows's, and on a GUI-subsystem debug build
+    // (console kept) the attach is simply redundant, never wrong.
+    if cli::wants_parent_console(&args) {
+        #[cfg(target_os = "windows")]
+        // SAFETY: `AttachConsole` attaches the process to its
+        // parent's console; `ATTACH_PARENT_PROCESS` is the pseudo-id
+        // for that parent. The call allocates nothing and fails
+        // harmlessly (returns zero) when there is no parent console —
+        // a GUI launch from the tray or the login entry — which the
+        // verb path treats as "print nowhere", its honest answer.
+        unsafe {
+            use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
     // The query path exits before any bus-name attempt and before the
     // dispatch reads the environment: it creates no surfaces, and its
     // not-running answer is truthful because the dispatch keeps an
@@ -650,6 +677,7 @@ mod tests {
     // The one pin it feeds is Linux's (windows-build, W8).
     #[cfg(target_os = "linux")]
     use super::check_mode_from_env;
+    use super::cli;
     use super::setup_pane_env;
     #[cfg(target_os = "linux")]
     use std::process::Command;
@@ -1522,5 +1550,160 @@ mod tests {
             target_gated.is_empty(),
             "no target-gated build-dependencies table beside the one: {target_gated:?}"
         );
+    }
+
+    // --- the Windows exe's console (windows-release Task 2) ---
+    //
+    // P71: one dropterm.exe, a GUI program in release builds that
+    // attaches to the parent's console for a verb. The pins hold the
+    // two halves to the spec's words: the gate over the CLI's fields,
+    // and the one crate-level attribute, conditioned so no Linux or
+    // debug build compiles it.
+
+    /// A verb or the visibility query attaches to the parent console.
+    #[test]
+    fn a_verb_or_the_visibility_query_attaches_to_the_parent_console() {
+        // P71's gate: the bare launch (double-click, the tray, the
+        // login entry) must stay console-free — only a launch that
+        // wants to print (`--is-visible`, or any verb) may claim the
+        // parent's console.
+        let bare = cli::Args {
+            is_visible: false,
+            action: None,
+        };
+        let query = cli::Args {
+            is_visible: true,
+            action: None,
+        };
+        let verb = cli::Args {
+            is_visible: false,
+            action: Some(cli::Action::Toggle),
+        };
+        assert!(
+            !cli::wants_parent_console(&bare),
+            "the bare launch stays console-free"
+        );
+        assert!(
+            cli::wants_parent_console(&query),
+            "`--is-visible` attaches to the parent console"
+        );
+        assert!(
+            cli::wants_parent_console(&verb),
+            "a verb attaches to the parent console"
+        );
+    }
+
+    /// The Windows release build is a GUI program.
+    #[test]
+    fn the_windows_release_build_is_a_gui_program() {
+        // P71: the subsystem attribute is the one crate-level line,
+        // conditioned on the windows release build — no Linux or
+        // debug build compiles it, so a debug run keeps its console
+        // and the Linux binary never hears of the subsystem. The
+        // read stops at the test module, whose own text names the
+        // attribute; `cargo fmt` may split the attribute over lines,
+        // so the shape is checked on the block, not the line.
+        let path = format!("{}/src/main.rs", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let source = source.split("mod tests").next().expect("main.rs's items");
+        let all: Vec<&str> = source.lines().collect();
+        let value_lines: Vec<usize> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains("windows_subsystem"))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            value_lines.len(),
+            1,
+            "main.rs sets the windows_subsystem attribute exactly once: {value_lines:?}"
+        );
+        let value = value_lines[0];
+        let opener = all[..value]
+            .iter()
+            .rposition(|line| line.trim_start().starts_with("#![cfg_attr("))
+            .unwrap_or_else(|| {
+                panic!("the attribute is a cfg_attr, so a non-matching build compiles nothing")
+            });
+        let block = all[opener..=value].join("\n");
+        assert!(
+            block.contains("all(target_os = \"windows\", not(debug_assertions))"),
+            "only the windows release build compiles the attribute: {block}"
+        );
+        assert!(
+            all[value].contains("windows_subsystem = \"windows\""),
+            "the subsystem is \"windows\", the GUI program: {}",
+            all[value]
+        );
+        assert!(
+            all[value].trim().ends_with(")]")
+                || all.get(value + 1).is_some_and(|line| line.trim() == ")]"),
+            "the attribute closes: {}",
+            all.get(value + 1).copied().unwrap_or(all[value])
+        );
+    }
+
+    // --- the Windows installer's words (windows-release Task 3) ---
+    //
+    // P73, P74: Inno Setup 6, per user, no login question, the Run
+    // value removed on uninstall, the extended completions written
+    // where the binary reads them. The script is not unit-testable;
+    // its inputs are pinned instead, in the order the spec reads
+    // them, so the dry run assembles what the pin read.
+
+    /// The installer is per user and removes its own entries.
+    #[test]
+    fn the_windows_installer_is_per_user_and_removes_its_own_entries() {
+        let path = format!(
+            "{}/../res/packaging/windows/dropterm.iss",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let script = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let at = |needle: &str| {
+            script
+                .find(needle)
+                .unwrap_or_else(|| panic!("the installer script names {needle}"))
+        };
+        // The spec's read, in order: per user; into the user's
+        // Programs folder; the workflow's version token in the output
+        // name; the Start-menu entry; the Run value removed on
+        // uninstall; the completions file carried to where the
+        // binary reads it.
+        let mut order = Vec::new();
+        order.push(at("PrivilegesRequired=lowest"));
+        order.push(at("{localappdata}\\Programs\\DropTerm"));
+        order.push(at("DropTerm-Setup-"));
+        assert!(
+            script.contains("{#DropTermVersion}"),
+            "the version is the workflow's preprocessor token"
+        );
+        order.push(at("{group}"));
+        order.push(at("Software\\Microsoft\\Windows\\CurrentVersion\\Run"));
+        assert!(
+            script.contains("ValueName: \"DropTerm\""),
+            "the login entry's value is DropTerm, the name windows-hotkey writes"
+        );
+        assert!(
+            script.contains("uninsdeletevalue"),
+            "the Run value is removed on uninstall"
+        );
+        order.push(at("completions-extended.toml"));
+        order.push(at("{localappdata}\\io.github.l1br3_io.dropterm"));
+        assert!(
+            order.windows(2).all(|pair| pair[0] < pair[1]),
+            "the script reads in the spec's order: {order:?}"
+        );
+        // It removes the files it wrote and nothing else: no
+        // UninstallDelete section, no flag that wipes trees.
+        assert!(
+            !script.contains("[UninstallDelete]"),
+            "no [UninstallDelete] section: the settings and the session stay"
+        );
+        for flag in ["uninsdeletekey", "uninsdeleteifempty", "recursedelete"] {
+            assert!(
+                !script.contains(flag),
+                "no {flag} flag: the uninstaller removes its own entries only"
+            );
+        }
     }
 }
