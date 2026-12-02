@@ -2607,12 +2607,50 @@ const SHELL_FALLBACK: &[&str] = &["/bin/bash", "/bin/zsh", "/bin/fish", "/bin/sh
 
 /// A picker row's label: the path's basename (`zsh`), the whole path
 /// when it has no final component. Basenames only, no suffixes —
-/// OQ-1's default ruling.
+/// OQ-1's default ruling. A value naming WSL labels the
+/// distribution instead (windows-wsl, P10): `WSL: <name>` for a
+/// `wsl.exe -d <name>` value, `WSL` for a bare one.
 pub fn shell_label(path: &str) -> String {
+    if crate::core::wsl::names_wsl(path) {
+        return wsl_value_label(path);
+    }
     Path::new(path).file_name().map_or_else(
         || path.to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// The WSL value's label (windows-wsl, P10): the `-d` pair's value as
+/// the rest of the line — a distribution name may carry spaces — the
+/// `=` spellings taking their value to the word's end, `WSL` when no
+/// pair names one. The first pair answers; the dropdown only ever
+/// writes one.
+fn wsl_value_label(path: &str) -> String {
+    let Some((_, rest)) = path.split_once(char::is_whitespace) else {
+        return "WSL".to_owned();
+    };
+    let mut rest = rest.trim_start();
+    while !rest.is_empty() {
+        let (word, tail) = match rest.split_once(char::is_whitespace) {
+            Some((word, tail)) => (word, tail.trim_start()),
+            None => (rest, ""),
+        };
+        if let Some(value) = word
+            .strip_prefix("-d=")
+            .or_else(|| word.strip_prefix("--distribution="))
+        {
+            return format!("WSL: {value}");
+        }
+        if word == "-d" || word == "--distribution" {
+            return if tail.is_empty() {
+                "WSL".to_owned()
+            } else {
+                format!("WSL: {tail}")
+            };
+        }
+        rest = tail;
+    }
+    "WSL".to_owned()
 }
 
 /// The shell picker's options from `/etc/shells` content (`None` =
@@ -2683,11 +2721,16 @@ pub fn etc_shells_content() -> Option<String> {
 /// The shell dropdown's options, per view (windows-boot, P46): the
 /// Linux arm reads `/etc/shells` — the same expression as before the
 /// seam — and the Windows arm walks `PATH` for the shells Windows
-/// runs, never offering a Unix path.
+/// runs, never offering a Unix path. The WSL rows follow (windows-wsl,
+/// P64): one row per distribution [`crate::core::wsl::listed`] holds,
+/// in list order.
 pub fn shell_dropdown_options() -> Vec<String> {
     #[cfg(not(target_os = "windows"))]
     {
-        shell_picker_options(etc_shells_content().as_deref())
+        with_wsl_rows(
+            shell_picker_options(etc_shells_content().as_deref()),
+            &crate::core::wsl::listed(),
+        )
     }
     #[cfg(target_os = "windows")]
     {
@@ -2696,12 +2739,32 @@ pub fn shell_dropdown_options() -> Vec<String> {
             .map(std::env::split_paths)
             .map(|paths| paths.collect())
             .unwrap_or_default();
-        windows_shell_options_from(
-            &dirs,
-            &["pwsh.exe", "powershell.exe", "cmd.exe"],
-            crate::core::config::program_is_runnable,
+        with_wsl_rows(
+            windows_shell_options_from(
+                &dirs,
+                &["pwsh.exe", "powershell.exe", "cmd.exe"],
+                crate::core::config::program_is_runnable,
+            ),
+            &crate::core::wsl::listed(),
         )
     }
+}
+
+/// The dropdown's WSL rows (windows-wsl, P64, P10): one
+/// `wsl.exe -d <name>` per distribution, in list order, after the
+/// shells. No names, no rows, no message — absent WSL is silence. A
+/// name carrying whitespace lists no row: the value grammar spells
+/// the pair in words, so such a row could not round-trip a pick (the
+/// review's fix; the gap rides the known-issues page).
+fn with_wsl_rows(options: Vec<String>, names: &[String]) -> Vec<String> {
+    let mut rows = options;
+    rows.extend(
+        names
+            .iter()
+            .filter(|name| !name.chars().any(char::is_whitespace))
+            .map(|name| format!("wsl.exe -d {name}")),
+    );
+    rows
 }
 
 /// The Windows dropdown's pure core (windows-boot, P46), every input

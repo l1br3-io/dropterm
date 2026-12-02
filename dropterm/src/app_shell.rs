@@ -1473,6 +1473,11 @@ impl Shell {
             .flat_map(|plugin| plugin.styles.clone())
             .collect();
         let (images_panel, rail, panel_rail) = plugin_surfaces();
+        // The WSL list's boot read (windows-wsl, P64): its own
+        // thread beside the hostname read — a distribution slower
+        // than the deadline never holds the boot, and off Windows
+        // the read answers at once.
+        std::thread::spawn(dropterm::core::wsl::refresh_list);
         Self {
             boot,
             show_open: boot,
