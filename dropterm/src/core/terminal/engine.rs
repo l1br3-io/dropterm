@@ -5418,9 +5418,10 @@ impl ImageStore {
 /// `ssh host -W %h:%p` all yield their host token, because the
 /// value-taking options' arguments are skipped and a bare `--`
 /// ends the option walk. `None` when nothing survives: the local
-/// path stands, never a wrong host. Linux's with its one caller
-/// ([`read_ssh_destination`] reads `/proc`; windows-build).
-#[cfg(target_os = "linux")]
+/// path stands, never a wrong host. Pure argv parsing, shared by
+/// every platform's [`read_ssh_destination`] arm (Linux reads
+/// `/proc/<pid>/cmdline`, macOS reads `KERN_PROCARGS2`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn ssh_destination(argv: &[&str]) -> Option<String> {
     /// The short options whose *separate* next argument is a value,
     /// not an operand — ssh(1)'s own consuming set (the 9.6 usage
