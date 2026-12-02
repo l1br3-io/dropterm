@@ -441,6 +441,18 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
     }
 }
 
+/// Whether the shell's own marks say a command is running
+/// (windows-powershell, P39): the prompt zone, `InCommand` alone —
+/// the zone the marks set is the only "is a command running"
+/// Windows has, so the arm reads it and never a process. A shell
+/// that never reported is `Unfed` and never running (P12). Exists
+/// for Linux test builds too: the pure pin runs here; the Windows
+/// arm of [`Terminal::foreground_child_running`] reads it there.
+#[cfg(any(target_os = "windows", test))]
+fn zone_is_running(zone: PromptZone) -> bool {
+    zone == PromptZone::InCommand
+}
+
 /// The foreground process group's name — the per-OS comm read
 /// (`/proc/<fg-pgid>/comm` on Linux, `proc_pidpath`'s basename on
 /// macOS) — for the status band's process segment (status-bar
@@ -2350,7 +2362,18 @@ impl Terminal {
                 .map(PathBuf::from)
         }
 
-        #[cfg(not(unix))]
+        // The folder on Windows is the report, in Windows form
+        // (windows-powershell, P40): the shell's own OSC 7 through
+        // [`ReportedCwd::windows_form`]. Nothing reported is `None`
+        // (P12), as on every other non-unix system below.
+        #[cfg(target_os = "windows")]
+        {
+            self.reported_cwd
+                .as_ref()
+                .map(|report| PathBuf::from(ReportedCwd::windows_form(&report.path)))
+        }
+
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             None
         }
@@ -2360,9 +2383,20 @@ impl Terminal {
     /// the PTY foreground (close-confirm criterion 2) — the "a process
     /// is running" signal, read lazily off the dup'd master handle and
     /// the recorded shell pid. Fails open (criterion 7): a missing
-    /// handle or unreadable state reads as "no process".
+    /// handle or unreadable state reads as "no process". Windows
+    /// answers the shell's own marks through the prompt zone instead
+    /// (windows-powershell, P39) — the zone rule is the only "a
+    /// command is running" Windows has, and never a process read.
     pub fn foreground_child_running(&self) -> bool {
-        foreground_child_running(self.master_fd.as_ref(), self.shell_pid)
+        #[cfg(target_os = "windows")]
+        {
+            zone_is_running(self.prompt_zone)
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            foreground_child_running(self.master_fd.as_ref(), self.shell_pid)
+        }
     }
 
     /// The shell this terminal's PTY was spawned as (the pid recorded
@@ -5115,6 +5149,28 @@ impl ReportedCwd {
             (None, _) => false,
             (Some(host), Some(ours)) => !host.eq_ignore_ascii_case(ours),
             (Some(_), None) => true,
+        }
+    }
+
+    /// The Windows form of a reported path (windows-powershell, P44):
+    /// a report that starts with `/`, a drive letter, and a colon
+    /// drops its slash and writes the rest with backslashes
+    /// (`/C:/Users/x` becomes `C:\Users\x`); every other path is
+    /// returned as it is, so a WSL tab's Linux path survives for its
+    /// module. Exists for Linux test builds too: the pure pin runs
+    /// here; the Windows arm of [`Terminal::working_directory`] reads
+    /// it there.
+    #[cfg(any(target_os = "windows", test))]
+    fn windows_form(path: &str) -> String {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            format!("{}{}", &path[1..2], path[2..].replace('/', "\\"))
+        } else {
+            path.to_owned()
         }
     }
 }

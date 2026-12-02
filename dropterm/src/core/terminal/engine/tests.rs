@@ -2882,6 +2882,88 @@ fn an_internal_write_never_masquerades_as_a_touch() {
     assert!(terminal.missed_activity());
 }
 
+// --- the PowerShell zone and folder rules (windows-powershell) ---
+//
+// Two pure rules, pinned here so their pins run on Linux; the
+// Windows arms of `foreground_child_running` and `working_directory`
+// read them (P39, P40, P44). The method-level proof is the
+// cfg(windows) pin that follows — CI's first run is its green of
+// record.
+
+#[test]
+fn in_command_is_the_only_running_zone() {
+    // "A command is running" on Windows is the prompt zone
+    // (windows-powershell, P39): `InCommand` alone. `InPrompt` and
+    // the unfed shell never read as running (P12).
+    assert!(zone_is_running(PromptZone::InCommand));
+    assert!(!zone_is_running(PromptZone::InPrompt));
+    assert!(!zone_is_running(PromptZone::Unfed));
+}
+
+#[test]
+fn a_drive_report_takes_its_windows_form_and_every_other_path_stays() {
+    // The folder is the report, in Windows form (windows-powershell,
+    // P44): a `/X:` head loses its slash and gains backslashes; a
+    // Linux path, a slash without the colon, and the empty path are
+    // returned as they are.
+    assert_eq!(ReportedCwd::windows_form("/C:/Users/x"), r"C:\Users\x");
+    assert_eq!(ReportedCwd::windows_form("/c:/Users/a b"), r"c:\Users\a b");
+    assert_eq!(ReportedCwd::windows_form("/home/u"), "/home/u");
+    assert_eq!(ReportedCwd::windows_form("/C/x"), "/C/x");
+    assert_eq!(ReportedCwd::windows_form(""), "");
+}
+
+/// A PowerShell terminal for the Windows-arms pin — the same shape
+/// as [`latch_terminal`], the shell every Windows has.
+#[cfg(target_os = "windows")]
+fn powershell_zone_terminal() -> Terminal {
+    use alacritty_terminal::tty::Shell as PtyShell;
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new("powershell.exe".to_owned(), Vec::new())),
+            drain_on_exit: true,
+            ..Options::default()
+        },
+        &isolated_options(),
+        &Colors::default(),
+    )
+    .expect("spawn a PowerShell zone test terminal")
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn the_windows_arms_read_the_zone_and_the_report() {
+    // The method-level proof, on Windows only (windows-powershell,
+    // P39/P40): after `note_command_start` the terminal reads
+    // running, after `note_prompt_start` it does not; a fed drive
+    // report answers `working_directory` in Windows form; a fresh
+    // terminal reads `None`.
+    let mut terminal = powershell_zone_terminal();
+    terminal.note_command_start();
+    assert!(
+        terminal.foreground_child_running(),
+        "InCommand reads as running"
+    );
+    terminal.note_prompt_start();
+    assert!(
+        !terminal.foreground_child_running(),
+        "InPrompt reads as not running"
+    );
+    terminal.note_current_directory("file://HOST/C:/Users/x");
+    assert_eq!(
+        terminal.working_directory(),
+        Some(PathBuf::from(r"C:\Users\x"))
+    );
+    let fresh = powershell_zone_terminal();
+    assert_eq!(fresh.working_directory(), None);
+}
+
 /// A `/bin/sh` terminal for the OSC 7 seat pins — the same shape as
 /// [`latch_terminal`]: the report dies with the terminal that owns
 /// it, so a respawn starts clean by construction.
