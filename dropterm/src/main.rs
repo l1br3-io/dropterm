@@ -1891,4 +1891,36 @@ mod tests {
             }
         }
     }
+
+    // --- the parity pass's marks (windows-release Task 7) ---
+    //
+    // Every checklist row carries its Windows mark, so a Windows
+    // walker reads the page as a work list and nothing promises what
+    // the port has not. The pin scopes to the quick pass first and
+    // widens to the whole file before the commit.
+
+    /// Every testing row carries its Windows mark.
+    #[test]
+    fn every_testing_row_carries_its_windows_mark() {
+        let path = format!("{}/../docs/docs/testing.md", env!("CARGO_MANIFEST_DIR"));
+        let page = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        // The quick pass first (the chunk's staging); the whole file
+        // before the commit.
+        let unmarked: Vec<String> = page
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.trim_start().starts_with("- ["))
+            .filter(|(_, line)| {
+                !(line.contains("[Windows: applies]")
+                    || line.contains("[Windows: not applicable]")
+                    || line.contains("[Windows: known gap: "))
+            })
+            .map(|(index, line)| format!("line {}: {line}", index + 1))
+            .collect();
+        assert!(
+            unmarked.is_empty(),
+            "rows without a Windows mark: {}",
+            unmarked.join(" | ")
+        );
+    }
 }
