@@ -491,6 +491,7 @@ fn profile_keys_round_trip_through_the_config_store() {
                 font_size: None,
                 scrollback_lines: None,
                 input_mode: None,
+                plugins: None,
             },
             Profile {
                 name: "top".to_string(),
@@ -501,6 +502,7 @@ fn profile_keys_round_trip_through_the_config_store() {
                 font_size: None,
                 scrollback_lines: None,
                 input_mode: None,
+                plugins: None,
             },
         ],
         default_profile: Some("web-prod".to_string()),
@@ -529,6 +531,7 @@ fn profile_color_scheme_round_trips_through_the_config_store() {
                 font_size: None,
                 scrollback_lines: None,
                 input_mode: None,
+                plugins: None,
             },
             Profile {
                 name: "top".to_string(),
@@ -539,6 +542,7 @@ fn profile_color_scheme_round_trips_through_the_config_store() {
                 font_size: None,
                 scrollback_lines: None,
                 input_mode: None,
+                plugins: None,
             },
         ],
         ..DropTermConfig::default()
@@ -569,6 +573,7 @@ fn profile_env_round_trips_through_the_config_store() {
                 font_size: None,
                 scrollback_lines: None,
                 input_mode: None,
+                plugins: None,
             },
             Profile {
                 name: "top".to_string(),
@@ -579,6 +584,7 @@ fn profile_env_round_trips_through_the_config_store() {
                 font_size: None,
                 scrollback_lines: None,
                 input_mode: None,
+                plugins: None,
             },
         ],
         ..DropTermConfig::default()
