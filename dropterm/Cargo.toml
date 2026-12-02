@@ -258,6 +258,20 @@ wl-clipboard-rs = "0.9"
 [target.'cfg(target_os = "windows")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 uds_windows = "1.1"
+# The drop-down's three platform calls (windows-surface, P56): the
+# move-and-size `SetWindowPos` and the mouse's screen position
+# `GetCursorPos` (Win32_UI_WindowsAndMessaging) and the monitor a
+# point is on `MonitorFromPoint` (Win32_Graphics_Gdi) — read at
+# 0.59.0, the version the lock already carries through
+# alacritty_terminal, so the declaration moves nothing. Nothing uses
+# it until the Windows rule (task 8) and the display under the mouse
+# (task 9); the table lands here so the walked build carries the
+# module's final dependency list.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+] }
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
