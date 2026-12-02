@@ -32,9 +32,9 @@ use dropterm::core::settings::{
     self, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX, FONT_SIZE_MIN, H_ALIGN_OPTIONS,
     INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS, NAV_GROUPS, NEW_TAB_CWD_OPTIONS,
     ProfileField, SearchRow, SettingsBuffer, SettingsPage, THEME_PREFERENCE_OPTIONS, TextField,
-    blur_decision, command_search_rows, drawer_description, dropdown_selected, etc_shells_content,
-    page_section, page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
-    shell_dropdown_selected, shell_label, shell_picker_options, toggle_write,
+    blur_decision, command_search_rows, drawer_description, dropdown_selected, page_section,
+    page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
+    shell_dropdown_options, shell_dropdown_selected, shell_label, toggle_write,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -773,7 +773,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> ShellControl {
-        let shell_rows = shell_picker_options(etc_shells_content().as_deref());
+        let shell_rows = shell_dropdown_options();
         let shell_options: Vec<SharedString> = shell_rows
             .iter()
             .map(|path| SharedString::from(shell_label(path)))
@@ -793,7 +793,7 @@ impl SettingsWindow {
                   event: &SelectEvent<Vec<SharedString>>,
                   cx| {
                 if let SelectEvent::Confirm(Some(label)) = event {
-                    let options = shell_picker_options(etc_shells_content().as_deref());
+                    let options = shell_dropdown_options();
                     if let Some(row) = options
                         .iter()
                         .position(|path| shell_label(path) == label.as_ref())
