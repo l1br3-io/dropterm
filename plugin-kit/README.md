@@ -86,6 +86,12 @@ display server, no running DropTerm, no bus.
    `dropterm: plugins:` log lines narrate every load. Done when the
    user has the command and the expectations.
 
+No harness? The same loop runs over plain chat: the plugins page's
+[Authoring with a chat model](../docs/docs/plugins.md#authoring-with-a-chat-model)
+carries a sample prompt to paste into any chat model - DeepSeek Chat
+included - with the user running the validator and carrying its
+output back.
+
 ## What green does not cover
 
 The referee reads the files. It cannot see the runtime, where a
