@@ -56,7 +56,7 @@
 //! rescanned at once.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,6 +121,13 @@ pub const STATUS_REFRESH_EVENT: &str = "status-refresh";
 /// `clipboard-watch` alone. Not reserved: a scripted `emit` of the
 /// name is an ordinary bus emit under the documented rule.
 pub const CLIPBOARD_CHANGE_EVENT: &str = "clipboard-change";
+
+/// The per-tab plugin scopes (plugin-audience): for each scoped tab,
+/// the ids of the plugins allowed to reach it. A tab absent from the
+/// map is on the bus. The shell computes the map and pushes it whole
+/// through [`HostCommand::SetTabScopes`]; the host only honors it, at
+/// every per-tab dispatch.
+pub type TabScopes = BTreeMap<u32, BTreeSet<String>>;
 
 /// One item of work for the host thread. The UI never blocks on the
 /// answer: a dispatch is fire-and-forget, and a future query
@@ -262,6 +269,18 @@ pub enum HostCommand {
     PanelsSync {
         /// The Panel ids, in the registry's row order.
         panels: Vec<String>,
+    },
+    /// The shell's per-tab plugin scope push (plugin-audience): for
+    /// each tab it lists, the only plugins whose handlers, commands,
+    /// and title or chips seat may reach that tab. The whole map
+    /// replaces (the shell sends the whole truth, never a per-tab
+    /// merge); a tab absent from it stands on the bus. Passive as
+    /// [`HostCommand::TabsSync`]: no load rides it, and every later
+    /// per-tab dispatch resolves against it. It is host-thread state,
+    /// not interpreter state, so a `Reload` keeps it.
+    SetTabScopes {
+        /// Each scoped tab's allowed plugin ids.
+        scopes: TabScopes,
     },
     /// One rail field's event (panel-controls spec), delivered to the
     /// view's owning plugin alone. A change sends a wake with
@@ -1052,6 +1071,13 @@ type SharedTabs = std::rc::Rc<std::cell::RefCell<Vec<u32>>>;
 /// thread and every generation's port closures the tab mirror's way.
 type SharedPanels = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
+/// The per-tab plugin scopes (plugin-audience): the map as the shell
+/// last pushed it, shared between the host thread (whose arms gate on
+/// it) and every generation's port closures (a scripted `emit`
+/// resolves its audience the way the host-driven `Emit` does). It
+/// lives outside every generation, so a reload keeps it.
+type SharedTabScopes = std::rc::Rc<std::cell::RefCell<TabScopes>>;
+
 /// The channels this generation opened (panel-verbs spec): each as
 /// the `(plugin, panel)` its open named, written by the `output` port
 /// beside its event and read by the `panels` port. It dies with the
@@ -1313,6 +1339,10 @@ fn host_thread(
     // carry: the shell pushes it, every generation's port reads it,
     // and it starts empty, before the first registry crosses.
     let panel_mirror: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The tab scopes (plugin-audience) are host-thread state: born
+    // empty before the first generation and replaced whole by the
+    // shell's pushes, never by a load, so no recreation touches them.
+    let tab_scopes: SharedTabScopes = Rc::new(std::cell::RefCell::new(TabScopes::new()));
     // The resident state (plugin-storage spec): loaded once, before
     // the first generation, its lines sent out here and never again —
     // every generation's port closures share this one cell, so no
@@ -1359,6 +1389,7 @@ fn host_thread(
             &shared_state,
             &tab_mirror,
             &panel_mirror,
+            &tab_scopes,
         ) else {
             return;
         };
@@ -1475,6 +1506,12 @@ fn host_thread(
                             {
                                 frame.ctx_tab.set(Some(tab));
                             }
+                            // The audience resolves after the ctx tab is
+                            // set and before the dispatch: resolved any
+                            // earlier it would read the tab `begin`
+                            // cleared, and a scoped tab would reach the
+                            // bus.
+                            let scopes = tab_scopes.borrow();
                             dispatch(
                                 &generation.lua,
                                 events,
@@ -1484,7 +1521,7 @@ fn host_thread(
                                 &frame,
                                 &generation.settings,
                                 &generation.manifests,
-                                Audience::Bus,
+                                Audience::under_ctx_tab(&scopes, &frame),
                             );
                         }
                         Err(err) => log(
@@ -1634,6 +1671,12 @@ fn host_thread(
                 HostCommand::PanelsSync { panels } => {
                     // Passive data, the tab mirror's push again.
                     *panel_mirror.borrow_mut() = panels;
+                }
+                HostCommand::SetTabScopes { scopes } => {
+                    // Passive data, the mirrors' push again: the whole
+                    // map replaces, and the next per-tab dispatch
+                    // resolves against it.
+                    *tab_scopes.borrow_mut() = scopes;
                 }
                 HostCommand::StartupMark { elapsed_ms } => {
                     if elapsed_ms <= STARTUP_WINDOW_MS {
@@ -1877,11 +1920,11 @@ fn host_thread(
                             // A command press, a rail field's event, a
                             // chip's press, a startup mark, a Panel's
                             // wake, or a passive push (either mirror's,
-                            // or the settings') riding a reload burst
-                            // is held the same way — served on the
-                            // reloaded generation, whose registry is the
-                            // truth about who answers and whose carry the
-                            // push replaces.
+                            // the settings', or the tab scopes') riding
+                            // a reload burst is held the same way —
+                            // served on the reloaded generation, whose
+                            // registry is the truth about who answers
+                            // and whose carry the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::RunMenuCommand { .. }
@@ -1891,7 +1934,8 @@ fn host_thread(
                                 | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
                                 | HostCommand::TabsSync { .. }
-                                | HostCommand::PanelsSync { .. }),
+                                | HostCommand::PanelsSync { .. }
+                                | HostCommand::SetTabScopes { .. }),
                             ) => {
                                 held = Some(run);
                                 break;
@@ -2059,7 +2103,7 @@ impl Generation {
     /// the host thread.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, and the two mirrors"
+        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, and the tab scopes"
     )]
     fn build(
         events: &Sender<HostEvent>,
@@ -2070,6 +2114,7 @@ impl Generation {
         state: &SharedState,
         tabs: &SharedTabs,
         panels: &SharedPanels,
+        tab_scopes: &SharedTabScopes,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
         // That is the spec's ratified trust model (assumption 2):
@@ -2090,6 +2135,7 @@ impl Generation {
             state,
             tabs,
             panels,
+            tab_scopes,
             &progress,
         ) {
             Ok(registries) => registries,
@@ -2197,7 +2243,7 @@ fn install_bounds(
 /// `dropterm.panels` (panel-verbs spec) by [`install_panels`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "three params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
+    reason = "four params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
 )]
 fn install_port(
     lua: &Lua,
@@ -2209,6 +2255,7 @@ fn install_port(
     state: &SharedState,
     tabs: &SharedTabs,
     panels: &SharedPanels,
+    tab_scopes: &SharedTabScopes,
     progress: &SharedProgress,
 ) -> mlua::Result<(Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
@@ -2239,6 +2286,7 @@ fn install_port(
     let emit_frame = frame.clone();
     let emit_settings = Rc::clone(settings);
     let emit_manifests = Rc::clone(manifests);
+    let emit_scopes = Rc::clone(tab_scopes);
     let emit = lua.create_function(move |lua, (event, payload): (String, Value)| {
         if event == STATUS_REFRESH_EVENT {
             // The reserved name is translated, not dispatched: the
@@ -2247,6 +2295,7 @@ fn install_port(
             let _ = emit_events.send(HostEvent::SegmentsDirty);
             return Ok(());
         }
+        let scopes = emit_scopes.borrow();
         dispatch(
             lua,
             &emit_events,
@@ -2256,7 +2305,7 @@ fn install_port(
             &emit_frame,
             &emit_settings,
             &emit_manifests,
-            Audience::Bus,
+            Audience::under_ctx_tab(&scopes, &emit_frame),
         );
         Ok(())
     })?;
@@ -3986,6 +4035,30 @@ enum Audience<'a> {
     Bus,
     /// Only the handlers whose entry carries one of these plugins.
     Plugins(&'a BTreeSet<String>),
+}
+
+impl<'a> Audience<'a> {
+    /// Who a dispatch under the frame's ctx tab reaches
+    /// (plugin-audience): the tab's scope when the tab is scoped, the
+    /// bus otherwise. The host-driven `Emit` and a scripted `emit`
+    /// both resolve through here, which is what makes a nested emit
+    /// inherit its enclosing dispatch's scope: it never begins a unit,
+    /// so the ctx tab it reads is the enclosing dispatch's.
+    fn under_ctx_tab(scopes: &'a TabScopes, frame: &TimeoutFrame) -> Self {
+        match tab_audience(scopes, frame) {
+            Some(allowed) => Self::Plugins(allowed),
+            None => Self::Bus,
+        }
+    }
+}
+
+/// The scope the dispatch on the frame is under (plugin-audience): the
+/// allowed set for the frame's ctx tab, or `None` when the dispatch
+/// carries no tab or the map does not list it. The one lookup every
+/// per-tab dispatch resolves through, so the rule (a tab absent from
+/// the map is the bus) cannot fork between the dispatch sites.
+fn tab_audience<'a>(scopes: &'a TabScopes, frame: &TimeoutFrame) -> Option<&'a BTreeSet<String>> {
+    frame.ctx_tab.get().and_then(|tab| scopes.get(&tab))
 }
 
 #[expect(
@@ -8418,6 +8491,218 @@ end)"
         );
     }
 
+    // --- the per-tab plugin scope (plugin-audience) ---
+
+    /// Scope `tab` to `plugins` alone: one whole-map push.
+    fn scope(host: &LuaHost, tab: u32, plugins: &[&str]) {
+        host.send(HostCommand::SetTabScopes {
+            scopes: TabScopes::from([(
+                tab,
+                plugins.iter().map(|plugin| (*plugin).to_owned()).collect(),
+            )]),
+        });
+    }
+
+    /// Emit `event` for `tab`, the engine events' payload shape.
+    fn emit_tab(host: &LuaHost, event: &str, tab: u32) {
+        host.send(HostCommand::Emit {
+            event: event.to_owned(),
+            payload: serde_json::json!({ "tab": tab }),
+        });
+    }
+
+    /// Two plugins, `a` and `b`, each printing when it hears `evt`.
+    fn two_listeners(dir: &TempDir) {
+        script(
+            dir,
+            "a.lua",
+            &format!("{PORT}\nd.on('evt', function() print('a', 'saw') end)"),
+        );
+        script(
+            dir,
+            "b.lua",
+            &format!("{PORT}\nd.on('evt', function() print('b', 'saw') end)"),
+        );
+    }
+
+    #[test]
+    fn an_emit_for_a_scoped_tab_reaches_only_the_allowed_plugins() {
+        let dir = TempDir::new("scope-emit");
+        two_listeners(&dir);
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "tab 7 is scoped to a, so b's handler is left out"
+        );
+        emit_tab(&host, "evt", 8);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned(), "b\tsaw".to_owned()],
+            "tab 8 is absent from the map: the bus, in registration order"
+        );
+    }
+
+    #[test]
+    fn an_emit_with_no_tab_or_no_scope_is_the_bus() {
+        let dir = TempDir::new("scope-bus");
+        two_listeners(&dir);
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 8, &["a"]);
+        emit(&host, "evt");
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned(), "b\tsaw".to_owned()],
+            "an emit whose payload carries no tab is never scoped"
+        );
+        host.send(HostCommand::Emit {
+            event: "evt".to_owned(),
+            payload: serde_json::json!({ "tab": "seven" }),
+        });
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned(), "b\tsaw".to_owned()],
+            "a tab the payload does not spell as a number names no scope"
+        );
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned(), "b\tsaw".to_owned()],
+            "a tab the map does not list is the bus"
+        );
+        emit_tab(&host, "evt", 8);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "the control: the map was in force, and scoped tab 8 alone"
+        );
+    }
+
+    #[test]
+    fn a_nested_scripted_emit_inherits_the_tab_scope() {
+        let dir = TempDir::new("scope-nested");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('outer', function() d.emit('inner', {{}}) end)\n\
+                 d.on('inner', function() print('a', 'inner') end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!("{PORT}\nd.on('inner', function() print('b', 'inner') end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        emit_tab(&host, "outer", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tinner".to_owned()],
+            "the nested emit reads the enclosing dispatch's ctx tab, so it inherits tab 7's scope"
+        );
+        emit_tab(&host, "outer", 8);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tinner".to_owned(), "b\tinner".to_owned()],
+            "an unscoped tab's nested emit is the bus"
+        );
+    }
+
+    #[test]
+    fn an_ownerless_handler_is_skipped_under_a_scoped_tab_and_runs_under_an_unscoped_one() {
+        let dir = TempDir::new("scope-ownerless");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('arm', function()\n\
+                 d.on('evt', function() print('ownerless', 'saw') end)\n\
+                 end)\n\
+                 d.on('evt', function() print('a', 'saw') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // A handler registered from inside a handler carries no owner.
+        emit(&host, "arm");
+        let _ = logs_until_quiet(&host);
+        scope(&host, 7, &["a"]);
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "the ownerless handler is in no scope, so a scoped tab leaves it out"
+        );
+        emit_tab(&host, "evt", 8);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned(), "ownerless\tsaw".to_owned()],
+            "on the bus both run, in registration order"
+        );
+    }
+
+    #[test]
+    fn set_tab_scopes_replaces_the_whole_map() {
+        let dir = TempDir::new("scope-replace");
+        two_listeners(&dir);
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "tab 7 starts scoped to a"
+        );
+        // The next push is the whole truth, never a merge: tab 7
+        // leaves the map, and tab 8 enters it.
+        scope(&host, 8, &["a"]);
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned(), "b\tsaw".to_owned()],
+            "a tab the push no longer lists is back on the bus"
+        );
+        emit_tab(&host, "evt", 8);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "a tab the push newly lists is scoped"
+        );
+    }
+
+    #[test]
+    fn the_tab_scopes_survive_a_reload() {
+        let dir = TempDir::new("scope-reload");
+        two_listeners(&dir);
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "tab 7 is scoped before the reload"
+        );
+        // The reload recreates the interpreter whole. The map is
+        // host-thread state, so it stays in force.
+        host.send(HostCommand::Reload);
+        let lines = logs_until_quiet(&host);
+        assert!(
+            lines.iter().any(|line| line.contains("loaded a")),
+            "the reload rebuilt the generation: {lines:?}"
+        );
+        emit_tab(&host, "evt", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tsaw".to_owned()],
+            "the scope outlives the interpreter that stood when it was pushed"
+        );
+    }
+
     // --- the menu run's ctx (context-menu-rows, CM3) ---
 
     /// A plugin whose one command prints the ctx keys it saw, sorted,
@@ -11598,6 +11883,7 @@ end)
         let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
         let tabs: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
         let panels: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let tab_scopes: SharedTabScopes = Rc::new(std::cell::RefCell::new(TabScopes::new()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -11607,6 +11893,7 @@ end)
             &state,
             &tabs,
             &panels,
+            &tab_scopes,
         ) else {
             panic!("the port installs");
         };
@@ -12074,6 +12361,7 @@ end)
         let state: SharedState = Rc::new(std::cell::RefCell::new(ResidentState::default()));
         let tabs: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
         let panels: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let tab_scopes: SharedTabScopes = Rc::new(std::cell::RefCell::new(TabScopes::new()));
         let Some(generation) = Generation::build(
             &events_tx,
             &frame,
@@ -12083,6 +12371,7 @@ end)
             &state,
             &tabs,
             &panels,
+            &tab_scopes,
         ) else {
             panic!("the port installs");
         };
