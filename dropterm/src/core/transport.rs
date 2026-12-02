@@ -564,10 +564,11 @@ impl Verdict {
     /// verdict has to say which side it is on.
     pub fn is_window_mode(self) -> bool {
         match self {
-            Verdict::LayerShell => false,
-            // Windows is window mode until `windows-surface` gives
-            // it the drop-down shape (windows-boot, P45).
-            Verdict::PlainWindow | Verdict::X11Window | Verdict::Windows => true,
+            Verdict::LayerShell | Verdict::Windows => false,
+            // The drop-down is its own shape (windows-surface, P54):
+            // the slide draws and the plain-mode inputs unpin, the
+            // two window-mode keys on this answer.
+            Verdict::PlainWindow | Verdict::X11Window => true,
         }
     }
 
@@ -581,7 +582,10 @@ impl Verdict {
         match self {
             Verdict::LayerShell => false,
             // The same ordinary window: a title bar's close ask
-            // reaches it and the app answers with a hide.
+            // reaches it and the app answers with a hide. The
+            // drop-down keeps the hook armed too (windows-surface,
+            // P54): Alt+F4 hides it instead of destroying the
+            // surface under the machine's feet.
             Verdict::PlainWindow | Verdict::X11Window | Verdict::Windows => true,
         }
     }
@@ -1087,11 +1091,11 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_verdict_is_window_mode_and_hides_on_a_window_close() {
-        // Windows boots the plain window mode (windows-boot, P45):
-        // a toplevel with the close hook armed, until
-        // `windows-surface` gives it the drop-down shape.
-        assert!(Verdict::Windows.is_window_mode());
+    fn the_windows_verdict_is_the_drop_down_and_still_hides_on_a_window_close() {
+        // The drop-down (windows-surface, P54): not window mode —
+        // the slide draws and the plain-mode inputs unpin — and the
+        // close ask still hides instead of destroying the surface.
+        assert!(!Verdict::Windows.is_window_mode());
         assert!(Verdict::Windows.hides_on_window_close());
     }
 }
