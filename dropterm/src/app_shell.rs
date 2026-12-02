@@ -2877,13 +2877,18 @@ impl Shell {
                     crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
                 });
             match outcome {
-                Ok(()) => println!(
-                    "dropterm: login entry {}",
-                    if config.start_at_login { "on" } else { "off" }
-                ),
+                Ok(()) => {
+                    println!(
+                        "dropterm: login entry {}",
+                        if config.start_at_login { "on" } else { "off" }
+                    );
+                    // The seed moves only on success: a failed write
+                    // leaves the echo's answer standing, so the next
+                    // change's echo retries (windows-hotkey review).
+                    self.start_at_login_applied = config.start_at_login;
+                }
                 Err(reason) => eprintln!("dropterm: {reason}"),
             }
-            self.start_at_login_applied = config.start_at_login;
         }
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
