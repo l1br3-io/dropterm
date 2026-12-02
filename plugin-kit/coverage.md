@@ -161,6 +161,7 @@ appears below covered, waived, or a gap.
 |---|---|
 | `clipboard-change` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
 | `status-refresh` | [tasks-panel](examples/tasks-panel/README.md) (`plugin.lua`) |
+| `slot-event` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 
 ## Module names
 

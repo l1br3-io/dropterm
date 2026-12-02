@@ -94,6 +94,18 @@ fn stub_shapes_the_event_payload_classes_carry_the_documented_keys() {
     assert_fields(&stub, "dropterm.EventFocusGained", &["tab"]);
     assert_fields(&stub, "dropterm.EventFocusLost", &["tab"]);
     assert_fields(&stub, "dropterm.EventClipboardChange", &["text"]);
+    assert_fields(
+        &stub,
+        "dropterm.EventSlot",
+        &[
+            "surface",
+            "slot",
+            "element_id",
+            "kind",
+            "request_id",
+            "value",
+        ],
+    );
 }
 
 /// The ctx shapes the handlers receive: the command run's keys

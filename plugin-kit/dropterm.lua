@@ -51,6 +51,8 @@
 -- `child-exit`, `exit`, `focus-gained`, `focus-lost`. One more closed
 -- name, `clipboard-change` (the same page's section by that name),
 -- reaches only the plugins declaring the `clipboard-watch` permission.
+-- Every interactive answer arrives under `slot-event` (the page's
+-- "Typed answers"), with its payload class below.
 -- `emit(event, payload?)` dispatches to every handler registered for
 -- `event`, in registration order; the reserved word `status-refresh`
 -- is translated into a requery, never dispatched.
@@ -107,6 +109,20 @@
 ---the plugins holding the `clipboard-watch` permission. Pinned:
 ---`lua_host::CLIPBOARD_CHANGE_EVENT`.
 ---@field text string
+
+---@class dropterm.EventSlot
+---The `slot-event` event: every interactive answer, from the dialog
+---surface, the progress chip and the panel views (docs/plugins.md,
+---"Typed answers"). Pinned: `slots::SLOT_EVENT` and the `SlotEvent`
+---payload in `dropterm/src/core/slots.rs`. `request_id` rides a
+---dialog's events and `value` the input kinds; each is absent
+---otherwise.
+---@field surface string
+---@field slot string
+---@field element_id string
+---@field kind string
+---@field request_id? string
+---@field value? string
 
 -- ── The tables and the channel handle ───────────────────────────────
 -- The five table names and the handle `dropterm.output` returns, with
