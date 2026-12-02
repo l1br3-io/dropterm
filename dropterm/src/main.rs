@@ -65,7 +65,12 @@ mod kit_check;
 // hand-run registration probe here; the shell itself lands mh-3.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hotkey;
+// The login entry (windows-hotkey P57): the Windows half is the
+// only registry code; a Linux test build compiles the module for
+// the pins' fake, a Linux release build compiles none of it.
 mod notify;
+#[cfg(any(target_os = "windows", test))]
+mod start_at_login;
 // The summon-key onboarding walks the Linux desktops' shortcut
 // pages; its snapshot rides the linux-gated core::global_shortcut
 // (macos-hotkey's baseline fix).
