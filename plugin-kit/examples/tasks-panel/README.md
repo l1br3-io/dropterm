@@ -85,6 +85,7 @@ restart.
 - `dropterm.emit` with the reserved `status-refresh` word
 - `dropterm.state.get` and `dropterm.state.set` - the task list
 - `dropterm.on` - the slot-event listener
+- the manifest's `name` key; `commands` - `tasks-add`, `tasks-clear-done`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 

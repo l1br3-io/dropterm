@@ -32,6 +32,10 @@ pane to write to). `pick:dismiss` adds nothing.
 - the `pick` dialog kind - `kind = 'pick'`, the `items` list
 - the pick's answers - `pick:select` (the row's `id` as
   `element_id`) and `pick:dismiss`
+- `dropterm.command` - `deploy-ask` opens the pick
+- `dropterm.dialog` - raising the pick dialog
+- `dropterm.on` and the `slot-event` answer - the pick's select or dismiss arrives as a `slot-event`
+- the manifest's `name` key; `commands` - `deploy-ask`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 

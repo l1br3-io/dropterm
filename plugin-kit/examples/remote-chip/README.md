@@ -54,6 +54,7 @@ end)
 - the band view's ctx mirror - reading `ssh_destination`, and the nil
   answer that hides the chip
 - the chip's `copy` click
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Customize
 

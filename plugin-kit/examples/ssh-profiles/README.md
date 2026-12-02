@@ -58,6 +58,7 @@ the command on the card before you add it.
 - the `profiles` manifest key - the `id`, `name`, `command`, `env`,
   `cwd` and `scrollback-lines` row keys
 - a manifest-only plugin: no `plugin.lua`, nothing to load but the offers
+- the manifest's `name` key
 
 ## Customize
 

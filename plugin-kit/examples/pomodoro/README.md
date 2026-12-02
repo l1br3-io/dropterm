@@ -70,6 +70,7 @@ exactly; a restart mid-timer resumes from the wall clock.
 - `dropterm.state.get` and `dropterm.state.set` - the start time and the
   latch
 - `dropterm.on` - the press and dialog listener
+- the manifest's `name` key; `commands` - `pomodoro-start`, `pomodoro-stop`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 

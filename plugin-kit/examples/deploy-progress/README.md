@@ -24,8 +24,8 @@ either way.
 
 The deploy is simulated - nothing runs but a counter. Its clock is the
 host's ask of the rail view: once a second while the drop-down stands.
-Hide the terminal mid-run and the remaining steps land in a burst at
-the next show.
+Hide the terminal mid-run and the job pauses with it, one step at the
+next show, then one a second again - each ask advances exactly one step.
 
 ## The files, one by one
 
@@ -77,6 +77,7 @@ cleared on finish.
 - `dropterm.state.get` and `dropterm.state.set` - the open latch and
   the step counter
 - `dropterm.on` - the cancel listener
+- the manifest's `name` key; `commands` - `deploy-run`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 

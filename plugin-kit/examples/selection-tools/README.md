@@ -56,6 +56,7 @@ end)
 - the `menu` manifest key - a row's `label`, `command` and `when`, with
   the `selection` word
 - `dropterm.command` and `dropterm.send_text`
+- the manifest's `name` key; `commands` - `selection-upper`, `selection-lower`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 

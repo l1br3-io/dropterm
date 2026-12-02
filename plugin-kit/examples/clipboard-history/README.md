@@ -45,7 +45,10 @@ argument:
 
 ```lua
 dropterm.on('clipboard-change', function(p, s)
-  ... table.insert(clips, 1, cut(p.text)) ...
+  local cut = p.text
+  ...
+  table.insert(clips, 1, cut)
+  while #clips > cap(s.settings) do table.remove(clips) end
   dropterm.state.set('clips', clips)
 end)
 ```
@@ -86,6 +89,7 @@ cap.
 - `dropterm.panel_view` seated in the `right-rail` container, with rows
   whose presses come back as `slot-event`
 - `dropterm.clipboard.write`
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Privacy, stated plainly
 

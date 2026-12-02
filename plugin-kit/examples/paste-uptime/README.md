@@ -46,6 +46,7 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 - the `commands` manifest key - a row's `id` and `description`
 - `dropterm.command` - the registration a declared row dispatches to
 - `dropterm.send_text` - typing into the pane the chord ran on
+- the manifest's `name` key; `commands` - `paste-uptime`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 

@@ -27,7 +27,9 @@ whose `default` names one of them. `extras`, `type` `array`, whose
 editor. Each row also carries the shape clipboard-history's number row
 has: `key`, `label`, `description`. The rows render grouped by plugin,
 with no interpreter alive; a default outside its row's kind would be
-a row error - logged once, the row skipped.
+a row error - logged once, the row skipped. The manifest closes with
+the one command the script registers, `greet`, under `activation: []`:
+a lazy plugin that loads on its first press.
 
 **`plugin.lua`** - the script. The command's handler takes the second
 argument, `s`, whose `settings` field is the plugin's saved values as
@@ -46,6 +48,9 @@ line into the pane the chord ran on.
 - the `array` setting kind - a JSON list, arriving as a Lua sequence
 - the `object` setting kind - a JSON object, arriving as a Lua table
 - the setting-row `enum` key - the choices list itself
+- a settings row's `key`, `type`, `label`, `default` and `description`
+- `dropterm.command` and `dropterm.send_text` - `greet` types the lines
+- the manifest's `name` key; `commands` - `greet`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 
