@@ -2711,10 +2711,18 @@ pub fn shell_dropdown_options() -> Vec<String> {
 
 /// The dropdown's WSL rows (windows-wsl, P64, P10): one
 /// `wsl.exe -d <name>` per distribution, in list order, after the
-/// shells. No names, no rows, no message — absent WSL is silence.
+/// shells. No names, no rows, no message — absent WSL is silence. A
+/// name carrying whitespace lists no row: the value grammar spells
+/// the pair in words, so such a row could not round-trip a pick (the
+/// review's fix; the gap rides the known-issues page).
 fn with_wsl_rows(options: Vec<String>, names: &[String]) -> Vec<String> {
     let mut rows = options;
-    rows.extend(names.iter().map(|name| format!("wsl.exe -d {name}")));
+    rows.extend(
+        names
+            .iter()
+            .filter(|name| !name.chars().any(char::is_whitespace))
+            .map(|name| format!("wsl.exe -d {name}")),
+    );
     rows
 }
 
