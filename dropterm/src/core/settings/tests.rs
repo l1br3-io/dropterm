@@ -1730,6 +1730,7 @@ pub(super) fn profile(name: &str, command: &str) -> Profile {
         font_size: None,
         scrollback_lines: None,
         input_mode: None,
+        plugins: None,
     }
 }
 
@@ -2175,6 +2176,7 @@ pub(super) fn sourced_profile() -> Profile {
         font_size: None,
         scrollback_lines: None,
         input_mode: None,
+        plugins: None,
     }
 }
 
@@ -3282,6 +3284,7 @@ fn a_profile_write_into_a_missing_section_keeps_the_live_profiles() {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
         }],
         ..DropTermConfig::default()
     };
