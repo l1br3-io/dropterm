@@ -3709,7 +3709,7 @@ fn open_shaped_window(
         // through the snapshot's appearance subscription. Every
         // (re)open re-arms, so a recreated window cannot hold a
         // stale mode.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         dropterm::core::system_mode::arm_window_feeder(window);
         // The slide's canvas rule: the Kit styles the window root with
         // the theme background (WindowState's root styling) — a
@@ -10839,7 +10839,7 @@ pub(crate) fn boot(
     // spawns the portal watch here; macOS arms against the window at
     // its open (`open_shaped_window`), reading the appearance once
     // and following the snapshot's subscription.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     dropterm::core::system_mode::spawn_watch();
     // The user schemes load before the boot theme apply (theme-files
     // F2): a stored user-scheme name resolves from the first frame.
