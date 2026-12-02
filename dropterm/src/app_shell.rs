@@ -3595,13 +3595,6 @@ fn activation_loss_queues(prev: Option<bool>, now: bool) -> bool {
 /// path — the manual wrap the kit-pass C3 ruling names, the kill
 /// check's own shape). `label` names the pass in the log; a failure
 /// is loud and quits.
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "macos")),
-    expect(
-        unused_variables,
-        reason = "handle rides the executor adoption; Windows's arm is windows-surface's (W19)"
-    )
-)]
 fn open_shaped_window(
     cx: &mut App,
     shell: &Entity<Shell>,
@@ -9099,13 +9092,6 @@ impl Shell {
         // the whole column.
         let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
             [alacritty_terminal::vte::ansi::NamedColor::Background];
-        #[cfg_attr(
-            not(any(target_os = "linux", target_os = "macos")),
-            expect(
-                unused_variables,
-                reason = "strip feeds the drag edge; Windows's arm is windows-surface's (W19)"
-            )
-        )]
         let (strip, _) = tab_bar::strip_pair(pane_background);
         let Some(pane) = self.active_pane() else {
             return div().size_full().into_any_element();
