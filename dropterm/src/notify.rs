@@ -39,10 +39,39 @@ pub(crate) fn should_notify(
     surface_hidden && bell_notifications_enabled && !already_notified_this_hide
 }
 
+/// The Windows toast's identity pair (windows-desktop, P65): the app
+/// id the toolkit registers at boot and the bell's own name — the
+/// same split the tray title and the bell already make, so a dev
+/// build's toasts say "`DropTerm` (Dev)" under the `.Dev` id.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn toast_identity() -> (&'static str, &'static str) {
+    (dropterm::core::APP_ID, NOTIFY_APP_NAME)
+}
+
+/// The Windows twin (windows-desktop, P65): the Linux chain, byte for
+/// byte, with the app id first — the one call the library's Windows
+/// backend reads. Unset, a toast posts under PowerShell's id.
+#[cfg(target_os = "windows")]
+pub(crate) fn post_bell_notification(tab_title: String) {
+    std::thread::spawn(move || {
+        let result = notify_rust::Notification::new()
+            .app_id(toast_identity().0)
+            .appname(NOTIFY_APP_NAME)
+            .summary(&tab_title)
+            .body("A bell rang while the terminal was hidden.")
+            .show();
+        if let Err(err) = result {
+            println!("dropterm: failed to post bell notification: {err}");
+        }
+    });
+}
+
 /// Posts the bell notification, off the UI thread: D-Bus round-trips
 /// must never stall it (the config watcher's thread precedent). A
 /// failed post (no notification daemon) logs a warning and vanishes —
 /// the terminal is unaffected.
+// Linux's and mac's (windows-desktop gives Windows its twin below).
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn post_bell_notification(tab_title: String) {
     std::thread::spawn(move || {
         let result = notify_rust::Notification::new()
@@ -90,6 +119,18 @@ mod tests {
     #[cfg(feature = "dev-identity")]
     fn the_dev_build_notifies_as_dropterm_dev() {
         assert_eq!(NOTIFY_APP_NAME, "DropTerm (Dev)");
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    #[test]
+    fn the_toast_identity_is_the_app_id_and_the_bells_name() {
+        // The Windows toast's identity (windows-desktop, P65): the
+        // pair the toolkit registers and the bell's Windows chain
+        // sends — the app id first, the bell's own name beside it.
+        assert_eq!(
+            super::toast_identity(),
+            (dropterm::core::APP_ID, NOTIFY_APP_NAME)
+        );
     }
 
     /// mpar-4's verify-first probe (SPEC macos-parity decision 4):

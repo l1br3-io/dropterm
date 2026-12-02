@@ -12,8 +12,9 @@
 //! - else `DISPLAY` set: [`Verdict::X11Window`], with no probe of any
 //!   kind. GPUI connects to the X server itself.
 //! - on Windows: no session is read and no probe runs; the dispatch
-//!   answers [`Verdict::Windows`], window mode until `windows-surface`
-//!   (windows-boot, P45).
+//!   answers [`Verdict::Windows`], the drop-down since
+//!   `windows-surface` gave it its shape (windows-boot, P45, the
+//!   window-mode bridge it bridged).
 //!
 //! Two sessions refuse, each with a message that names its cause, the
 //! known-issues link, and exit 1: one that names no display server at
