@@ -23,6 +23,7 @@ plugins:
   - jekyll-titles-from-headings
   - jekyll-readme-index
   - jekyll-optional-front-matter
+  - jekyll-redirect-from
 
 # Pages here carry no front matter (the docs are plain markdown);
 # optional-front-matter converts them — and drops the raw .md copies
