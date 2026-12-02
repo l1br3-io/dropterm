@@ -5,7 +5,10 @@
 -- `require('dropterm')` hands a plugin, annotated for the author's
 -- editor (LSP diagnostics before any run) and for the authoring agent
 -- (a machine-readable surface list). It annotates; it does not
--- execute — a stub, never a shim.
+-- execute — a stub, never a shim. The module class is bound to a
+-- local and returned, the convention a Lua language server reads to
+-- type `require('dropterm')` once the kit's folder is in
+-- `workspace.library`.
 --
 -- The vocabulary table (`core::plugins_vocabulary`, the file
 -- `dropterm/src/core/plugins_vocabulary.rs`) is the single source the
@@ -42,6 +45,8 @@
 ---@field tabs dropterm.Tabs
 ---@field clipboard dropterm.Clipboard
 ---@field panels dropterm.Panels
+
+local dropterm = {}
 
 -- `on(event, handler)` registers on the bus. `event` is any word —
 -- custom event names are legal, so the vocabulary's lint never errors
@@ -141,8 +146,10 @@
 ---The chips band's one live item (docs/plugins.md, "Progress";
 ---`install_progress` in `lua_host.rs`). One item at a time; the chip
 ---leads the band while it stands, and never outlives its interpreter.
+---Both counts are whole numbers above zero: the runtime's
+---`progress_count` reads an integer or a whole float.
 ---@field open fun(id: string, opts?: dropterm.ProgressOptions): nil
----@field advance fun(id: string, by?: integer): nil
+---@field advance fun(id: string, by?: number): nil
 ---@field finish fun(id: string): nil
 
 ---@class dropterm.Tabs
@@ -267,7 +274,7 @@
 ---a badge, a class, a tip — never the label. An entry carrying no
 ---key, or any other key (`text` among them), costs one line and the
 ---tab keeps its prior decoration.
----@class dropterm.TabDecoration
+---@class (exact) dropterm.TabDecoration
 ---@field badge? string
 ---@field class? string
 ---@field tip? string
@@ -341,7 +348,7 @@
 
 ---The registration config (docs/plugins.md, "Panel views"; the
 ---port's own validation in `lua_host.rs`).
----@class dropterm.PanelViewConfig
+---@class (exact) dropterm.PanelViewConfig
 ---The container word: 'right-rail', 'left-rail', and 'chips' are the advisory container words (decision 9 — any standing band id joins them, so the legal set is open and the lint warns, never errors); 'tab-strip' and the id of any band a manifest declares are legal too.
 ---@field container string
 ---The section's title; a missing or empty title is refused.
@@ -354,14 +361,14 @@
 ---The channel factory's options (docs/plugins.md, "Panels" —
 ---membership; `output_panel` in `lua_host.rs`): the one-key table.
 ---An absent table is a channel of the plugin's auto-Panel.
----@class dropterm.OutputOptions
+---@class (exact) dropterm.OutputOptions
 ---@field panel? string
 
 ---One rule of a runtime style sheet (docs/plugins.md, "Typed
 ---answers"; the style-rule keys the vocabulary carries;
 ---`style_engine::parse_rule_object`). One call replaces the caller's
 ---whole sheet.
----@class dropterm.StyleRule
+---@class (exact) dropterm.StyleRule
 ---@field selector string
 ---@field declarations table<string, string>
 
@@ -376,7 +383,7 @@
 ---The button dialog: one to three buttons with unique non-empty ids;
 ---a dialog with zero or four opens nothing. Escape, the scrim's
 ---press, and a focus escape each emit the dismiss kind.
----@class dropterm.ButtonDialog
+---@class (exact) dropterm.ButtonDialog
 ---@field title string
 ---@field body? dropterm.Span[]
 ---@field request_id? string
@@ -386,7 +393,7 @@
 ---`input:submit` answer carries `value`); Escape, the scrim, Cancel,
 ---and a focus escape dismiss. Takes no `buttons` — the host's own OK
 ---and Cancel serve the pointer.
----@class dropterm.InputDialog
+---@class (exact) dropterm.InputDialog
 ---@field kind 'input'
 ---@field title string
 ---@field body? dropterm.Span[]
@@ -397,7 +404,7 @@
 ---The pick dialog: a single-select list, one to fifty items in the
 ---order they list. Up and Down move the highlight; Enter or a click
 ---selects, the chosen row's id riding the `pick:select` answer.
----@class dropterm.PickDialog
+---@class (exact) dropterm.PickDialog
 ---@field kind 'pick'
 ---@field title string
 ---@field body? dropterm.Span[]
@@ -406,7 +413,7 @@
 
 ---One dialog button: the id doubles as the style hook's `#id` and is
 ---the press answer's element id.
----@class dropterm.DialogButton
+---@class (exact) dropterm.DialogButton
 ---@field id string
 ---@field label string
 ---@field class? string
@@ -414,7 +421,7 @@
 
 ---One pick item: the id doubles as the style hook's `#id` and rides
 ---a pick back as the answer's element id.
----@class dropterm.DialogItem
+---@class (exact) dropterm.DialogItem
 ---@field id string
 ---@field label string
 ---@field class? string
@@ -429,13 +436,13 @@
 
 ---The styled flat answer: the typed-answers shape, an ordered flat
 ---span list, no nesting. `kind` must be `'styled'` when present.
----@class dropterm.SpannedAnswer
+---@class (exact) dropterm.SpannedAnswer
 ---@field kind? 'styled'
 ---@field spans dropterm.Span[]
 
 ---The rows answer: one entry per row — text rows, fields, chips.
 ---`kind` is tolerated (the docs' `'panel'` word) and read by nothing.
----@class dropterm.RowsAnswer
+---@class (exact) dropterm.RowsAnswer
 ---@field kind? string
 ---@field rows dropterm.PanelItem[]
 
@@ -445,7 +452,7 @@
 ---`spans` array for many. The numeric `id` is the press answer's
 ---element id, the positional index (0, the first row) standing in
 ---when absent; a field first takes its place in the numbering.
----@class dropterm.PanelRow
+---@class (exact) dropterm.PanelRow
 ---@field text? string
 ---@field spans? dropterm.Span[]
 ---@field id? integer
@@ -458,7 +465,7 @@
 ---travels with `set` — one without the other costs the answer its
 ---line; a changed `set` applies `value`, the same `set` never
 ---replacing what the user typed.
----@class dropterm.PanelField
+---@class (exact) dropterm.PanelField
 ---@field field string
 ---@field placeholder? string
 ---@field value? string
@@ -468,7 +475,7 @@
 ---`spans` — exactly one of the two — are the label; `copy` and
 ---`action` never stand together, a click does one thing. A chip
 ---carrying neither sends the owning plugin's handler the press.
----@class dropterm.PanelChip
+---@class (exact) dropterm.PanelChip
 ---@field chip string
 ---@field text? string
 ---@field spans? dropterm.Span[]
@@ -481,7 +488,7 @@
 ---The span: the typed-answers shape (docs/plugins.md; the four keys
 ---`slots::parse_span` admits). The removed `color`/`icon` span keys
 ---cost one line each — the `style` hook replaces them.
----@class dropterm.Span
+---@class (exact) dropterm.Span
 ---@field text string
 ---@field class? string
 ---@field id? string
@@ -498,24 +505,26 @@
 ---The clipboard calls' one-key options (docs/plugins.md,
 ---"Clipboard"; `clipboard_options` in `lua_host.rs`). `true`
 ---addresses the primary selection instead of the clipboard.
----@class dropterm.ClipboardOptions
+---@class (exact) dropterm.ClipboardOptions
 ---@field primary? boolean
 
 ---The progress item's options: a closed set of three
 ---(docs/plugins.md, "Progress"; `progress_options` in
 ---`lua_host.rs`). `title` defaults to the id; a missing `total`
 ---shows `…`; `cancellable` defaults to `false`.
----@class dropterm.ProgressOptions
+---@class (exact) dropterm.ProgressOptions
 ---@field title? string
----@field total? integer
+---@field total? number
 ---@field cancellable? boolean
 
 ---A Panel's first-open suggestion (docs/plugins.md, "Panels"; the
 ---bounds parse in `lua_host.rs`): four pixel numbers, all four
 ---required. A first-open default only — the user's drag and resize
 ---win from then on, and the clamp is the shell's.
----@class dropterm.PanelBounds
+---@class (exact) dropterm.PanelBounds
 ---@field x number
 ---@field y number
 ---@field width number
 ---@field height number
+
+return dropterm
