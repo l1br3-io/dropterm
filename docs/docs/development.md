@@ -385,10 +385,10 @@ below are what the command does; they remain the manual path.
      house style; the "Next (unreleased)" pointer, if any, is consumed by it
    - both `res/*.metainfo.xml` - a `<release version="X.Y.Z" date="…">`
      entry each
-   - [README.md](../README.md) - the Status line and every
+   - [README.md](../../README.md) - the Status line and every
      `releases/download/v…` install URL re-pointed at the new version
    - [testing.md](testing.md) - the release-walk rows re-versioned
-   - [ROADMAP.md](../ROADMAP.md) - fixed bugs retired from the bugs list
+   - [ROADMAP.md](../../ROADMAP.md) - fixed bugs retired from the bugs list
 2. **`just release X.Y.Z`** - verifies all of the above exists for today's
    date, bumps both crates' versions, refreshes `Cargo.lock`, runs
    `just check` plus the appstream validation CI enforces, commits
@@ -399,7 +399,7 @@ below are what the command does; they remain the manual path.
    validation VM, or hardware) before any push. End-to-end green
    before any release; a red row is fixed on main and the cut re-made.
 4. **Publish**: `git push origin main && git push origin vX.Y.Z`.
-   [release.yml](../.github/workflows/release.yml) runs the test suite on
+   [release.yml](../../.github/workflows/release.yml) runs the test suite on
    the release bits, builds the per-arch tarballs and `vendor.tar`, proves
    the vendored offline build, guards tag against `Cargo.toml`, and
    publishes the GitHub release with `sha256sums` — signed as
@@ -409,7 +409,7 @@ below are what the command does; they remain the manual path.
    unsigned, with a notice.
 
 The signing key is set up once, not per release:
-[keys/README.md](../keys/README.md) has the commands — generate the
+[keys/README.md](../../keys/README.md) has the commands — generate the
 ed25519 key with the `dropterm-release` principal, commit
 `keys/release.pub` and `keys/allowed_signers`, store the private half as
 the `RELEASE_SIGN_KEY` secret. Users verify `sha256sums` against
