@@ -339,7 +339,7 @@ mod tests {
         use dropterm::core::intent::{
             ExclusiveZone, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
         };
-        use gpui::WindowId;
+        use gpui::{DisplayId, WindowId};
 
         /// A headless window identity, the shared core tests' trick.
         fn fake_window(id: u64) -> gpui::AnyWindowHandle {
@@ -393,6 +393,32 @@ mod tests {
                 exec.creation_of(handle).height_px,
                 589,
                 "the successor's record lands at derivation"
+            );
+        }
+
+        #[test]
+        fn a_show_on_the_second_identical_display_opens_there() {
+            // The aim seeds the picked display first (review fix 3):
+            // two monitors of one usable size, and the executor must
+            // open on the first of the seeded list — the one the aim
+            // put there, the cursor's. cfg(windows): the cross-check
+            // proves it compiles, the CI job's first run is its green
+            // of record, and `WS-w9` is the walk's.
+            let twin = builtin();
+            let second = DisplayArea {
+                id: DisplayId::new(2),
+                usable: twin.usable,
+            };
+            let mut exec = PopUpExecutor::new(vec![second, twin]);
+            let handle = SurfaceHandle::next();
+            let actions = exec.execute(show(handle, plain_geometry(), (1512, 982)));
+            let [Action::OpenShaped { options, .. }] = actions.as_slice() else {
+                panic!("the show opens shaped");
+            };
+            assert_eq!(
+                options.display_id,
+                Some(DisplayId::new(2)),
+                "the seeded-first display wins the identical-size match"
             );
         }
     }

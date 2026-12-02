@@ -3362,7 +3362,16 @@ impl Shell {
             picked.usable.size
         );
         let output = picked.usable.size;
-        self.executor.set_displays(areas);
+        // The picked display seeds FIRST (windows-surface review fix
+        // 3): `display_for` opens on the first display whose usable
+        // size matches the retained output, and two monitors of one
+        // size are a real desk — with the picked one ahead of its
+        // twin, the first match is the monitor the mouse is on, at
+        // any pair of sizes.
+        let ordered = std::iter::once(*picked)
+            .chain(areas.iter().filter(|area| area.id != picked.id).copied())
+            .collect();
+        self.executor.set_displays(ordered);
         self.machine.output_size = Some(output);
     }
 
@@ -4049,15 +4058,17 @@ fn set_bounds_in_place(
         // that window and touches nothing else, with the z-order and
         // activation flags left unchanged. GetLastError is read
         // before anything else can run on the thread.
-        let applied = unsafe { SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            device.origin.x.0,
-            device.origin.y.0,
-            device.size.width.0,
-            device.size.height.0,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        ) };
+        let applied = unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                device.origin.x.0,
+                device.origin.y.0,
+                device.size.width.0,
+                device.size.height.0,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
         if applied == 0 {
             // The walk's evidence hinges on `bounds set to` lines
             // naming what landed: a failed call says so, with the
