@@ -374,8 +374,11 @@ mod tests {
         // through the real loader (the file-pin style the desktop
         // entry uses): the doc's taught shape must load verbatim, or
         // the doc teaches a broken file.
-        let doc = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/docs/theming.md"))
-            .expect("theming.md is in-tree");
+        let doc = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../docs/docs/theming.md"
+        ))
+        .expect("theming.md is in-tree");
         let start = doc.find("```ron\n").expect("the doc carries a ron block") + "```ron\n".len();
         let end = doc[start..]
             .find("\n```")

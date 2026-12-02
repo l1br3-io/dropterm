@@ -3797,8 +3797,11 @@ mod tests {
     // --- the docs pins (profile-contrib PR4) ---
 
     fn plugins_doc() -> String {
-        fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/docs/plugins.md"))
-            .expect("plugins.md is in-tree")
+        fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../docs/docs/plugins.md"
+        ))
+        .expect("plugins.md is in-tree")
     }
 
     /// The Profiles subsection of docs/docs/plugins.md.

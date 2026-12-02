@@ -1942,7 +1942,10 @@ fn the_documented_key_counts_match_the_serialized_keys() {
         "README.md's Configuration entry"
     );
     assert_eq!(
-        advertised_key_count(include_str!("../../../../docs/docs/index.md"), "docs/docs/index.md"),
+        advertised_key_count(
+            include_str!("../../../../docs/docs/index.md"),
+            "docs/docs/index.md"
+        ),
         settings_keys,
         "docs/docs/index.md's Configuration entry"
     );
