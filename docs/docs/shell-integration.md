@@ -29,6 +29,14 @@ The decision runs at spawn and consults the program the PTY actually execs — i
 | **fish** | Spawned with `-C` sourcing the emitter after fish's own config; the emitter installs fish's own `fish_prompt`/`fish_preexec`/`fish_postexec` event hooks. |
 | **PowerShell** (Windows) | Spawned with `-NoLogo -NoExit -Command` dot-sourcing the emitter from the seat under `%LOCALAPPDATA%\dropterm\shell-integration\` — after your profiles ran, because `-NoProfile` is never passed. The add-on calls your own `prompt` function and your `PSConsoleHostReadLine` when you defined one, then prints the marks around them. |
 
+## WSL (Windows)
+
+Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>` (read once per open, and once at startup; a machine without WSL lists none and says nothing). Picking one runs that distribution's default shell with the same add-on as its Linux twin — `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes — reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides the line's `--cd` (`cd /tmp`, open a new tab: `/tmp` again, inside the same distribution), and the PTY itself gets no Windows directory.
+
+The integration's rules carry over whole: the kill switch skips the add-on (the folder still works, on the bare line), and a distribution whose default shell is none of bash, zsh, or fish runs bare — the shell you installed, no marks.
+
+A distribution whose name carries spaces lists no row: the configured value spells the distribution in words (`wsl.exe -d <name>`), and a spaced name cannot be told apart from extra words. Name distributions without spaces and they list ([known issues](known-issues.md)).
+
 A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its **interactive tail only**: the wrap's `exec <shell>` line becomes the integrated spawn, so the preamble command runs bare — no marks, no timing, no verdicts from the preamble phase.
 
 ## What stays untouched
