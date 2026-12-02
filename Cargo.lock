@@ -1654,6 +1654,7 @@ dependencies = [
  "toml 0.5.11",
  "uds_windows",
  "wayland-client",
+ "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "xkbcommon",
  "zbus",
