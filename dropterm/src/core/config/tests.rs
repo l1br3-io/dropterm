@@ -836,6 +836,9 @@ fn opacity_is_clamped_to_100() {
     assert_eq!(config.opacity, 100);
 }
 
+// The Unix chain's pin (windows-boot, P46): `$SHELL` and `/bin/sh`
+// are Unix answers; Windows's chain has its own table below.
+#[cfg(not(target_os = "windows"))]
 #[test]
 fn shell_falls_back_to_env_then_bin_sh() {
     // The chain keeps only values whose program can exec today — a
@@ -873,6 +876,56 @@ fn shell_falls_back_to_env_then_bin_sh() {
     }
     let no_env = DropTermConfig::default();
     assert_eq!(no_env.resolved_shell(), "/bin/sh");
+}
+
+#[test]
+fn the_windows_shell_chain_prefers_the_configured_then_pwsh_then_powershell() {
+    // P46's table, over the pure core: the configured shell when it
+    // runs, else the first of `pwsh.exe` and `powershell.exe` on
+    // PATH, else the literal `powershell.exe` — the chain always
+    // names a shell. Each row names what PATH holds; the fixture's
+    // `runnable` answers exactly that.
+    fn holds<'a>(held: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |program: &str| held.contains(&program)
+    }
+    // Configured and found: the configured value answers as it is —
+    // a path with either separator or a bare name.
+    assert_eq!(
+        windows_shell_chain(
+            "/custom/shell.exe",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["/custom/shell.exe"]),
+        ),
+        "/custom/shell.exe"
+    );
+    // Configured and missing, pwsh.exe found: the first candidate.
+    assert_eq!(
+        windows_shell_chain(
+            "stale.exe",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["pwsh.exe"]),
+        ),
+        "pwsh.exe"
+    );
+    // Nothing configured with pwsh.exe found.
+    assert_eq!(
+        windows_shell_chain("", &["pwsh.exe", "powershell.exe"], holds(&["pwsh.exe"])),
+        "pwsh.exe"
+    );
+    // Only powershell.exe on PATH: the second candidate answers.
+    assert_eq!(
+        windows_shell_chain(
+            "",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["powershell.exe"]),
+        ),
+        "powershell.exe"
+    );
+    // Neither: the literal, so the chain never comes up empty.
+    assert_eq!(
+        windows_shell_chain("", &["pwsh.exe", "powershell.exe"], holds(&[])),
+        "powershell.exe"
+    );
 }
 
 #[test]
@@ -1436,7 +1489,9 @@ fn the_default_font_is_per_os() {
     // still falls back through the renderer either way.
     #[cfg(target_os = "macos")]
     let expected = "Menlo";
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let expected = "Consolas";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let expected = "Noto Sans Mono";
     assert_eq!(DropTermConfig::default().font_name, expected);
 }
