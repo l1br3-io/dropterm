@@ -139,9 +139,58 @@ jobs:
   # Assemble the artifact set and checksums always (dry-run proves the
   # whole pipeline without publishing); publish only on a tag push,
   # after the tag ↔ Cargo.toml version guard.
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ci.yml windows job's image and toolchain line (the same
+      # compiler the tests and the walks run on).
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # No just here: its deps recipe exits 1 off Linux (the
+      # justfile's own gate). The binary is GUI-subsystem in release
+      # builds (windows-release task 2) and carries its icon and
+      # version info from the build script (task 1).
+      - name: Build the release binary (locked)
+        run: cargo build --release --locked -p dropterm
+
+      # Inno Setup 6.7.1 is on the windows-latest image's Tools list
+      # (Windows Server 2025, image version 20261124.341.2); whether
+      # iscc is on PATH is the dry run's to show.
+      - name: Compile the installer
+        shell: bash
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+          iscc "/DDropTermVersion=$ver" "res/packaging/windows/dropterm.iss"
+
+      # The zip is the Windows twin of the tarball: the program, the
+      # note, and the optional completions, flat.
+      - name: Zip the program with the note
+        shell: bash
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+          mkdir zip-stage
+          cp target/release/dropterm.exe res/packaging/windows/README-zip.txt data/completions-extended.toml zip-stage/
+          (cd zip-stage && 7z a -tzip "../dropterm-${ver}-x86_64-windows.zip" dropterm.exe README-zip.txt completions-extended.toml)
+
+      - name: Upload the Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            res/packaging/windows/DropTerm-Setup-*.exe
+            dropterm-*-x86_64-windows.zip
+          if-no-files-found: error
+
   release:
     name: assemble + publish
-    needs: [vendor, build, test]
+    needs: [vendor, build, test, build-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

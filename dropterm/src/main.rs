@@ -1706,4 +1706,126 @@ mod tests {
             );
         }
     }
+
+    // --- the release workflow's Windows half (windows-release Task 4) ---
+    //
+    // P72, P74: the release workflow builds the installer and the
+    // zip on a Windows runner, and the release job waits for them —
+    // a tag push must never publish without the Windows assets. The
+    // pins read the two workflows as text; the Linux jobs stay
+    // byte-identical but for the one `needs` word.
+
+    /// The release workflow builds the Windows assets.
+    #[test]
+    fn the_release_workflow_builds_the_windows_assets() {
+        let path = format!(
+            "{}/../.github/workflows/release.yml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let yml = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = yml.lines().map(str::trim_end).collect();
+        // The job: image and toolchain of ci.yml's windows job, the
+        // locked release build, the installer compile with the
+        // version define, the zip, the upload that fails on no file.
+        let start = lines
+            .iter()
+            .position(|line| line.trim_end() == "  build-windows:")
+            .expect("a `build-windows:` job beside `build`");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "runs-on: windows-latest"),
+            "the job runs on the ci.yml windows image"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "run: cargo build --release --locked -p dropterm"),
+            "the release build is locked, no just: {job:?}"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("dropterm.iss")),
+            "the compile step names the script"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("DropTermVersion")),
+            "the compile step carries the version define"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("x86_64-windows.zip")),
+            "a step names the zip's pattern"
+        );
+        let upload = job
+            .iter()
+            .position(|line| line.trim().ends_with("uses: actions/upload-artifact@v4"))
+            .unwrap_or_else(|| panic!("the job uploads the assets"));
+        assert!(
+            job[upload..]
+                .iter()
+                .skip(1)
+                .take_while(|line| !line.trim().starts_with("- name:")
+                    && !line.trim().starts_with("- uses:"))
+                .any(|line| line.trim() == "if-no-files-found: error"),
+            "a missing asset fails the job"
+        );
+        // The release job waits for the Windows build: a tag push
+        // never publishes without the assets.
+        let needs = lines
+            .iter()
+            .find(|line| line.trim().starts_with("needs:") && line.contains("build-windows"))
+            .unwrap_or_else(|| panic!("the release job's needs names build-windows"));
+        assert!(
+            needs.contains("vendor") && needs.contains("build") && needs.contains("test"),
+            "the needs line keeps its Linux jobs: {needs}"
+        );
+    }
+
+    /// The CI windows job hands the exe to the walks.
+    #[test]
+    fn the_ci_windows_job_hands_the_exe_to_the_walks() {
+        // The walks install from a build the job uploaded
+        // (windows-build's approved default): the debug exe rides
+        // every run, and a job whose exe went missing fails there,
+        // not in the owner's VM. Green when written — the step is
+        // `windows-build`'s already; its red proof is the step's
+        // removal, run before this pin landed in the module's
+        // history.
+        let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
+        let yml = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = yml.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| line.trim_end() == "  windows:")
+            .expect("a `windows:` job");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        let upload = job
+            .iter()
+            .position(|line| line.trim() == "uses: actions/upload-artifact@v4")
+            .unwrap_or_else(|| panic!("the windows job uploads the exe"));
+        assert!(
+            job[upload..]
+                .iter()
+                .any(|line| line.contains("dropterm.exe")),
+            "the artifact is the exe"
+        );
+        assert!(
+            job[upload..]
+                .iter()
+                .take_while(|line| !line.trim().starts_with("- name:")
+                    && !line.trim().starts_with("- uses:"))
+                .any(|line| line.trim() == "if-no-files-found: error"),
+            "a missing exe fails the job"
+        );
+    }
 }
