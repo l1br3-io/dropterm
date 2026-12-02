@@ -1656,6 +1656,7 @@ dependencies = [
  "uds_windows",
  "wayland-client",
  "windows-sys 0.59.0",
+ "winreg",
  "wl-clipboard-rs",
  "xkbcommon",
  "zbus",
