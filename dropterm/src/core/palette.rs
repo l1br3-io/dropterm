@@ -11,7 +11,7 @@
 //! the palette introduces no new verb path, exactly the context
 //! menu's rule ("Item picks land in each frontend's `perform_action`
 //! path"). The research record lives at
-//! `docs/research/command-palette.md`; the spec at
+//! `docs/docs/research/command-palette.md`; the spec at
 //! `SPEC-command-palette.md`.
 
 use crate::core::keybinds::{Binding, BindingRow, band_toggle_id, binding_rows, effective_binding};

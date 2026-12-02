@@ -1382,7 +1382,7 @@ fn theme_preference_key_on_disk_is_honored() {
 
 /// Every serialized config key across the store's three section
 /// files — settings, profiles, keybinds — must appear in
-/// `docs/configuration.md`: the docs-as-code drift gate, an
+/// `docs/docs/configuration.md`: the docs-as-code drift gate, an
 /// undocumented key failing `just check`. The key set is
 /// enumerated through serde itself (no hand-kept list to drift),
 /// and the backticked form is required so a bare word elsewhere in
@@ -1417,11 +1417,11 @@ fn every_config_key_is_documented() {
     let keys = serialized_section_keys();
     assert!(!keys.is_empty(), "key enumeration came back empty");
 
-    let docs = include_str!("../../../../docs/configuration.md");
+    let docs = include_str!("../../../../docs/docs/configuration.md");
     for key in keys {
         assert!(
             docs.contains(&format!("`{key}`")),
-            "config key `{key}` is not documented in docs/configuration.md"
+            "config key `{key}` is not documented in docs/docs/configuration.md"
         );
     }
 }
@@ -1477,7 +1477,7 @@ fn missing_hotkey_key_loads_as_the_default() {
     assert_eq!(loaded.height_percent, 70);
 }
 
-/// The pristine-config sample in docs/configuration.md is drift-gated
+/// The pristine-config sample in docs/docs/configuration.md is drift-gated
 /// the same way: every serialized key across the three sections must
 /// appear in the "The default config directory" section, and every
 /// scalar default must ride its key's row as the exact file content
@@ -1492,10 +1492,10 @@ fn every_config_keys_default_is_sampled() {
     let sections = serialized_default_sections();
     assert!(!sections.is_empty(), "default enumeration came back empty");
 
-    let docs = include_str!("../../../../docs/configuration.md");
+    let docs = include_str!("../../../../docs/docs/configuration.md");
     let (_, rest) = docs
         .split_once("## The default config directory")
-        .expect("docs/configuration.md carries the default-config sample section");
+        .expect("docs/docs/configuration.md carries the default-config sample section");
     let section = rest
         .split_once("\n## ")
         .map_or(rest, |(section, _)| section);
@@ -1507,7 +1507,7 @@ fn every_config_keys_default_is_sampled() {
             .find(|line| line.contains(&format!("`{key}`")))
             .unwrap_or_else(|| {
                 panic!(
-                    "config key `{key}` is missing from the default-config sample in docs/configuration.md"
+                    "config key `{key}` is missing from the default-config sample in docs/docs/configuration.md"
                 )
             });
             let literal = match default {
@@ -1797,7 +1797,7 @@ fn a_config_ron_carrying_a_retired_tab_key_still_loads_and_ignores_it() {
 #[test]
 fn the_retired_band_keys_are_absent_from_the_config_and_its_page() {
     let keys = serialized_section_keys();
-    let docs = include_str!("../../../../docs/configuration.md");
+    let docs = include_str!("../../../../docs/docs/configuration.md");
     assert_eq!(retired_band_keys().len(), 22, "eighteen and four");
     for retired in retired_band_keys() {
         assert!(
@@ -1806,7 +1806,7 @@ fn the_retired_band_keys_are_absent_from_the_config_and_its_page() {
         );
         assert!(
             !docs.contains(&retired),
-            "{retired} is still named in docs/configuration.md"
+            "{retired} is still named in docs/docs/configuration.md"
         );
     }
 }
@@ -1942,9 +1942,9 @@ fn the_documented_key_counts_match_the_serialized_keys() {
         "README.md's Configuration entry"
     );
     assert_eq!(
-        advertised_key_count(include_str!("../../../../docs/index.md"), "docs/index.md"),
+        advertised_key_count(include_str!("../../../../docs/docs/index.md"), "docs/docs/index.md"),
         settings_keys,
-        "docs/index.md's Configuration entry"
+        "docs/docs/index.md's Configuration entry"
     );
 }
 

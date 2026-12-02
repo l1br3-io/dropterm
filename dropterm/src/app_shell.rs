@@ -13125,7 +13125,7 @@ mod tests {
         dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::X11Window);
     }
 
-    /// The live reload's law (`docs/configuration.md`, "How edits
+    /// The live reload's law (`docs/docs/configuration.md`, "How edits
     /// apply"): a section file that does not parse right now changes
     /// nothing while the app runs. The last good values stay in
     /// effect, the file stays where the editor left it, and nothing
@@ -18878,14 +18878,14 @@ deploy:line('deploy started')";
 
     /// New Tab is the strip's `+` door: the pick spawns a tab, which
     /// boots a real pane. Ignored, as every pin that boots a pane is:
-    /// the class `docs/research/pty-test-gate.md` diagnoses, a live
+    /// the class `docs/docs/research/pty-test-gate.md` diagnoses, a live
     /// PTY reader's wake landing inside a poll window, which trips the
     /// test scheduler's thread-affinity gate under load. For this pin
     /// that red was not seen: green in isolation and in one parallel
     /// suite run before it was ignored. The gate is a timing flake, so
     /// one run is no proof. Read the stdout, not the exit code
     /// (`just test a_menu_pick_new_tab -- --ignored`).
-    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records. Green in isolation and in one parallel suite run before it was ignored, and never seen red: the gate is a timing flake, and one run is no proof — read the stdout, not the exit code (just test a_menu_pick_new_tab -- --ignored)"]
+    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records. Green in isolation and in one parallel suite run before it was ignored, and never seen red: the gate is a timing flake, and one run is no proof — read the stdout, not the exit code (just test a_menu_pick_new_tab -- --ignored)"]
     #[gpui::test]
     fn a_menu_pick_new_tab_spawns_a_tab_through_the_strip_s_door(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -21529,10 +21529,10 @@ deploy:line('deploy started')";
 
     /// `new` is the `+`'s door: the verb spawns a tab, which boots a
     /// real pane. Ignored, as every pin that boots a pane is: the
-    /// class docs/research/pty-test-gate.md diagnoses, a live PTY
+    /// class docs/docs/research/pty-test-gate.md diagnoses, a live PTY
     /// reader tripping the test scheduler's thread-affinity gate under
     /// load. Read the stdout, not the exit code.
-    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_new -- --ignored)"]
+    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_new -- --ignored)"]
     #[gpui::test]
     fn a_tab_verb_new_spawns_a_tab_through_the_plus_s_door(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -21546,7 +21546,7 @@ deploy:line('deploy started')";
 
     /// `duplicate` is the menu row's door: the verb spawns a copy of
     /// its tab after the active one. Ignored as the pin above is.
-    #[ignore = "boots a real pane: the class docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_duplicate -- --ignored)"]
+    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_duplicate -- --ignored)"]
     #[gpui::test]
     fn a_tab_verb_duplicate_spawns_a_copy_after_the_active_tab(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -28016,7 +28016,7 @@ end)";
 
     // --- the offered profiles on the Plugins page (profile-contrib PR3) ---
 
-    /// The docs' example manifest (docs/plugins.md, "Profiles"):
+    /// The docs' example manifest (docs/docs/plugins.md, "Profiles"):
     /// `Ops helpers` offering `web-prod`.
     const OFFER_MANIFEST: &str = r#"{ "name": "Ops helpers", "profiles": [
         { "id": "web-prod", "name": "web-prod", "command": "ssh web-prod",
