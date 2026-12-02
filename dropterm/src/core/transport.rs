@@ -231,17 +231,32 @@ pub fn socket_path_from_env() -> Result<std::path::PathBuf, SocketPathError> {
     socket_path(std::env::var("TMPDIR").ok().as_deref(), uid)
 }
 
+/// The control socket's types per system (windows-transport, W20):
+/// tokio's on mac — the serve loop's accept and the builder's
+/// `unix_stream` take them — and uds_windows's on Windows, where
+/// tokio has no unix socket types (zbus fact 5) and
+/// `Builder::async_io_unix_stream` takes the raw socket and wraps
+/// it itself (connection/builder.rs:747).
+#[cfg(target_os = "macos")]
+pub(crate) type ControlListener = std::os::unix::net::UnixListener;
+#[cfg(target_os = "windows")]
+pub(crate) type ControlListener = uds_windows::UnixListener;
+#[cfg(target_os = "macos")]
+pub(crate) type ControlStream = tokio::net::UnixStream;
+#[cfg(target_os = "windows")]
+pub(crate) type ControlStream = uds_windows::UnixStream;
+
 /// What a bind at the control socket's path found (SPEC
 /// decision 3's single-instance rule: the bind IS the ownership):
 /// the probe is the socket twin of [`bus_name_status`], asked once
 /// per launch before any surface exists.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub enum SocketProbe {
     /// Nobody was bound: this launch owns the control channel, and
     /// the returned listener is already bound — serve on it, never
     /// re-bind (no window between the probe and the serve for a
     /// second launch to slip into).
-    Owner(std::os::unix::net::UnixListener),
+    Owner(ControlListener),
     /// A live owner answered the probe's connect: this launch is a
     /// second launch and forwards (never a duplicate instance).
     Live,
@@ -259,10 +274,16 @@ pub enum SocketProbe {
 /// is per-user already, but the `/tmp` fallback lives beside every
 /// account on the machine, and connect permission on a unix socket
 /// is file permission.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn probe_socket(path: &std::path::Path) -> std::io::Result<SocketProbe> {
+    // The socket types per system: the same names both sides
+    // (bind, connect, accept), so the probe's body is one text.
+    #[cfg(target_os = "macos")]
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(target_os = "macos")]
     use std::os::unix::net::{UnixListener, UnixStream};
+    #[cfg(target_os = "windows")]
+    use uds_windows::{UnixListener, UnixStream};
     let listener = match UnixListener::bind(path) {
         Ok(listener) => listener,
         Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
@@ -277,6 +298,11 @@ pub fn probe_socket(path: &std::path::Path) -> std::io::Result<SocketProbe> {
         }
         Err(err) => return Err(err),
     };
+    // The 0600 chmod is mac's (the socket file is the access
+    // boundary there); Windows has no file mode for sockets (spec
+    // fact 8) — the folder is the protection, and P38's answer
+    // documents its limit.
+    #[cfg(target_os = "macos")]
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(SocketProbe::Owner(listener))
 }
@@ -285,7 +311,7 @@ pub fn probe_socket(path: &std::path::Path) -> std::io::Result<SocketProbe> {
 /// — the `dbus_state` wire harness's own pattern (a connection
 /// identifier, not a secret; the 0600 socket file is the access
 /// boundary).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const SOCKET_SERVER_GUID: &str = "7c1e9a4b2d8f4e0ca6b5d3f7e2a8c4d1";
 
 /// Serve one accepted client on the control socket: both interfaces
@@ -294,17 +320,23 @@ const SOCKET_SERVER_GUID: &str = "7c1e9a4b2d8f4e0ca6b5d3f7e2a8c4d1";
 /// socketpair to production. Each connection gets its own interface
 /// instances; the V1 getters share the one state, and every
 /// connection's activation feeds the one channel.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub async fn serve_socket_stream(
-    stream: tokio::net::UnixStream,
+    stream: ControlStream,
     state: std::sync::Arc<std::sync::Mutex<dbus_state::State>>,
     verbs: tokio::sync::mpsc::Sender<dbus_state::Forwarded>,
 ) -> zbus::Result<zbus::Connection> {
     let guid: zbus::Guid = SOCKET_SERVER_GUID
         .parse()
         .expect("the fixed server guid is valid hex");
-    zbus::connection::Builder::unix_stream(stream)
-        .server(guid)?
+    // The builder's stream entry per system: tokio's stream on
+    // mac; the raw uds_windows stream on Windows, which zbus wraps
+    // itself (`async_io_unix_stream`'s `Async::new`).
+    #[cfg(target_os = "macos")]
+    let builder = zbus::connection::Builder::unix_stream(stream).server(guid)?;
+    #[cfg(target_os = "windows")]
+    let builder = zbus::connection::Builder::async_io_unix_stream(stream).server(guid)?;
+    builder
         .p2p()
         .serve_at(dbus_state::OBJECT_PATH, dbus_state::V1::new(state))?
         .serve_at(dbus_state::OBJECT_PATH, dbus_state::Activation::new(verbs))?
@@ -316,13 +348,25 @@ pub async fn serve_socket_stream(
 /// p2p handshake — the one connection every second-launch ask (a
 /// forward, an `--is-visible` read) speaks through, the socket twin
 /// of the session-bus connection the same asks ride on Linux.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub async fn connect_socket(path: &std::path::Path) -> zbus::Result<zbus::Connection> {
+    // The connect is blocking on Windows — a bounded one-call ask
+    // (the forward's deadline wraps it) — so it rides
+    // spawn_blocking off the async thread.
+    #[cfg(target_os = "macos")]
     let stream = tokio::net::UnixStream::connect(path).await?;
-    zbus::connection::Builder::unix_stream(stream)
-        .p2p()
-        .build()
-        .await
+    #[cfg(target_os = "windows")]
+    let stream = {
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || uds_windows::UnixStream::connect(path))
+            .await
+            .expect("the connect thread joins")?
+    };
+    #[cfg(target_os = "macos")]
+    let builder = zbus::connection::Builder::unix_stream(stream);
+    #[cfg(target_os = "windows")]
+    let builder = zbus::connection::Builder::async_io_unix_stream(stream);
+    builder.p2p().build().await
 }
 
 /// The socket twin of [`forward_to_running`] (mt-3): hand this
@@ -333,7 +377,7 @@ pub async fn connect_socket(path: &std::path::Path) -> zbus::Result<zbus::Connec
 /// and the 5 s deadline wraps the connect and the handshake too, not
 /// just the call: the wedged owner this bound exists for never
 /// answers the handshake any more than the call.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn forward_to_running_socket(
     path: &std::path::Path,
     action: &str,
@@ -358,7 +402,7 @@ pub fn forward_to_running_socket(
 /// [`FORWARD_DEADLINE_SECS`] bound, pinned beside the test. The
 /// socket road's own, like everything it names: ungated, Linux
 /// builds the helper and finds no `connect_socket`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 async fn forward_within(
     path: &std::path::Path,
     action: &str,
@@ -393,7 +437,7 @@ async fn forward_within(
 /// fails past a live connect (stale binary, noted), or when silence
 /// passes the forward's own 5 s deadline (wedged owner, noted).
 /// Query-only: nothing here summons the terminal.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn query_visibility_socket(path: &std::path::Path) -> Option<bool> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -448,10 +492,8 @@ pub fn query_visibility_socket(path: &std::path::Path) -> Option<bool> {
 /// the slot with the probe's own hardening. The unlink never follows
 /// a symlink (a planted link goes itself, not its target), and the
 /// directory the resolver chose is this user's own.
-#[cfg(target_os = "macos")]
-pub fn recover_stale_socket(
-    path: &std::path::Path,
-) -> std::io::Result<std::os::unix::net::UnixListener> {
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn recover_stale_socket(path: &std::path::Path) -> std::io::Result<ControlListener> {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         // Already gone — another launch recovered first; the rebind
@@ -1150,7 +1192,7 @@ mod socket_path_tests {
 
 // --- the mac control channel's socket halves (macos-transport mt-2) ------
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod socket_tests {
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -1200,8 +1242,12 @@ mod socket_tests {
         current_thread_runtime().block_on(async {
             tokio::time::timeout(SOCKET_TEST_TIMEOUT, async {
                 let sock = TempSocket::new("serve");
+                #[cfg(target_os = "macos")]
                 let listener =
                     tokio::net::UnixListener::bind(&sock.0).expect("bind the temp socket");
+                #[cfg(target_os = "windows")]
+                let listener =
+                    uds_windows::UnixListener::bind(&sock.0).expect("bind the temp socket");
                 let state = Arc::new(Mutex::new(dbus_state::State {
                     visible: true,
                     tab_count: 2,
@@ -1209,7 +1255,14 @@ mod socket_tests {
                 }));
                 let (tx, mut rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
                 let server = tokio::spawn(async move {
+                    #[cfg(target_os = "macos")]
                     let (stream, _) = listener.accept().await.expect("accept the client");
+                    #[cfg(target_os = "windows")]
+                    let (stream, _) = tokio::task::spawn_blocking(move || {
+                        listener.accept().expect("accept the client")
+                    })
+                    .await
+                    .expect("the accept thread joins");
                     serve_socket_stream(stream, state, tx).await
                 });
                 let client = connect_socket(&sock.0)
@@ -1261,17 +1314,22 @@ mod socket_tests {
         // /tmp fallback needs: the bound socket file is this user
         // only, so another account cannot connect even where the
         // directory is traversable.
-        use std::os::unix::fs::PermissionsExt;
         let sock = TempSocket::new("probe");
+        // The mode assertion is mac's: Windows has no file mode
+        // for sockets (spec fact 8); the folder is the protection.
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&sock.0)
+                .expect("the bound socket file")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "the control socket is user-only");
+        }
         let SocketProbe::Owner(listener) = probe_socket(&sock.0).expect("a free path must bind")
         else {
             panic!("a free path must be owned, not probed live or stale");
         };
-        let mode = std::fs::metadata(&sock.0)
-            .expect("the bound socket file")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600, "the control socket is user-only");
 
         // A live listener behind the path: the second launch's probe
         // must see it and forward (never a duplicate instance).
@@ -1315,7 +1373,10 @@ mod socket_tests {
         tokio::sync::mpsc::Receiver<dbus_state::Forwarded>,
     ) {
         let sock = TempSocket::new("peer");
+        #[cfg(target_os = "macos")]
         let listener = tokio::net::UnixListener::bind(&sock.0).expect("bind the temp socket");
+        #[cfg(target_os = "windows")]
+        let listener = uds_windows::UnixListener::bind(&sock.0).expect("bind the temp socket");
         let (tx, rx) = tokio::sync::mpsc::channel(dbus_state::FORWARD_CAPACITY);
         tokio::spawn(async move {
             // The production shape: every client gets its own served
@@ -1324,7 +1385,28 @@ mod socket_tests {
             // under the client (the failure this harness's first cut
             // taught).
             let mut held = Vec::new();
+            #[cfg(target_os = "macos")]
             while let Ok((stream, _)) = listener.accept().await {
+                if let Ok(conn) = serve_socket_stream(stream, Arc::clone(&state), tx.clone()).await
+                {
+                    held.push(conn);
+                }
+            }
+            // Windows: no tokio unix sockets (fact 5) — each accept
+            // is a blocking one on its own thread.
+            #[cfg(target_os = "windows")]
+            loop {
+                let accepted = tokio::task::spawn_blocking({
+                    let listener = listener
+                        .try_clone()
+                        .expect("clone the listener for the accept thread");
+                    move || listener.accept()
+                })
+                .await
+                .expect("the accept thread joins");
+                let Ok((stream, _)) = accepted else {
+                    break;
+                };
                 if let Ok(conn) = serve_socket_stream(stream, Arc::clone(&state), tx.clone()).await
                 {
                     held.push(conn);
@@ -1401,7 +1483,7 @@ mod socket_tests {
         // the kill -9-then-relaunch row, with the recovered slot
         // itself recoverable again.
         let sock = TempSocket::new("stale");
-        let owner = std::os::unix::net::UnixListener::bind(&sock.0).expect("the first owner binds");
+        let owner = ControlListener::bind(&sock.0).expect("the first owner binds");
         drop(owner); // crashes: the file lingers, nobody answers
         assert!(matches!(probe_socket(&sock.0), Ok(SocketProbe::Stale)));
         let rebound = recover_stale_socket(&sock.0).expect("the stale slot is retaken");
@@ -1434,8 +1516,7 @@ mod socket_tests {
         // the refusal, and the bound the shipped forward runs is the
         // five seconds the contract names, pinned beside it.
         let sock = TempSocket::new("wedged");
-        let black_hole =
-            std::os::unix::net::UnixListener::bind(&sock.0).expect("the wedged owner binds");
+        let black_hole = ControlListener::bind(&sock.0).expect("the wedged owner binds");
         current_thread_runtime().block_on(async {
             tokio::time::timeout(SOCKET_TEST_TIMEOUT, async {
                 let short = std::time::Duration::from_millis(300);
