@@ -30,6 +30,7 @@ use std::path::Path;
 use mlua::Lua;
 
 use crate::core::plugins_manifest::{self, PluginScan, SCRIPT_FILE_NAME};
+use crate::core::plugins_vocabulary::{self, VocabPin};
 
 /// How severe one finding is (the chunk's two classes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,43 +160,91 @@ fn classify_log(line: &str) -> Option<FindingClass> {
     }
 }
 
-/// The compile-and-classify pass over one scanned plugin: read the
+/// The compile-and-lint pass over one scanned plugin: read the
 /// script as raw bytes, hand it to `Lua::load(...).into_function()`
-/// (compile only — the function is dropped uncalled), and file a
-/// fault on any failure. A plugin without a script (the
-/// `ssh-profiles` shape) compiles nothing.
-fn compile_script(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) -> Option<Finding> {
+/// (compile only — the function is dropped uncalled), then lint the
+/// text for advisory vocabulary usage. A plugin without a script
+/// (the `ssh-profiles` shape) compiles and lints nothing.
+fn script_findings(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) -> Vec<Finding> {
     if !has_script {
-        return None;
+        return Vec::new();
     }
     let script = root.join(plugin_id).join(SCRIPT_FILE_NAME);
     let bytes = match std::fs::read(&script) {
         Ok(bytes) => bytes,
         Err(err) => {
-            return Some(Finding {
+            return vec![Finding {
                 class: FindingClass::Fault,
                 message: format!("{plugin_id}: {SCRIPT_FILE_NAME} unreadable: {err}"),
-            });
+            }];
         }
     };
+    let mut findings = Vec::new();
     // Compile only: `into_function` loads the chunk without running
     // it (mlua's documented load-only path); the function is dropped
     // uncalled, so no plugin code ever executes here.
     match lua
-        .load(bytes)
+        .load(&bytes)
         .set_name(plugin_id.to_owned())
         .into_function()
     {
-        Ok(_loaded) => None,
-        Err(err) => Some(Finding {
+        Ok(_loaded) => {}
+        Err(err) => findings.push(Finding {
             class: FindingClass::Fault,
             message: format!("{plugin_id}: {SCRIPT_FILE_NAME} does not compile: {err}"),
         }),
     }
+    findings.extend(lint_script(plugin_id, &String::from_utf8_lossy(&bytes)));
+    findings
+}
+
+/// The vocabulary lint (decision 9): the table's advisory rows warn,
+/// never fault. It reads each plugin's script text and warns once per
+/// advisory row used whole-word — the advisory rows are the runtime
+/// container words, whose legal set is open, so usage is a nudge and
+/// the word stands. `on(<event>)` arguments are never findings: the
+/// lint searches advisory names alone, and custom event names are
+/// legal.
+fn lint_script(plugin_id: &str, script: &str) -> Vec<Finding> {
+    plugins_vocabulary::rows()
+        .iter()
+        .filter(|row| matches!(row.pin, VocabPin::Advisory { .. }))
+        .filter(|row| whole_word_used(script, row.name))
+        .map(|row| Finding {
+            class: FindingClass::Warning,
+            message: format!(
+                "{plugin_id}: advisory vocabulary word '{}' used in \
+                 {SCRIPT_FILE_NAME} — advisory names warn, never fail; \
+                 the word is legal",
+                row.name
+            ),
+        })
+        .collect()
+}
+
+/// Whether `name` appears in `text` as a whole word: no identifier
+/// character (letter, digit, underscore) touches either side, so
+/// `chips` inside `tab_chips` is not a hit. The vocabulary's names
+/// are ASCII, so byte offsets stay on char boundaries.
+fn whole_word_used(text: &str, name: &str) -> bool {
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(name) {
+        let start = from + at;
+        let end = start + name.len();
+        let before_free = start == 0 || !ident(bytes[start - 1]);
+        let after_free = end == bytes.len() || !ident(bytes[end]);
+        if before_free && after_free {
+            return true;
+        }
+        from = start + name.len().max(1);
+    }
+    false
 }
 
 /// Build the verdict from a scan over `root`: classify the scan's own
-/// lines, then compile each standing plugin's script.
+/// lines, then compile and lint each standing plugin's script.
 fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
     let mut findings: Vec<Finding> = Vec::new();
     for line in &scan.logs {
@@ -208,9 +257,7 @@ fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
     }
     let lua = Lua::new();
     for plugin in &scan.plugins {
-        if let Some(finding) = compile_script(&lua, root, &plugin.id, plugin.has_script) {
-            findings.push(finding);
-        }
+        findings.extend(script_findings(&lua, root, &plugin.id, plugin.has_script));
     }
     PluginVerdict {
         findings,
@@ -491,6 +538,138 @@ mod tests {
         assert!(
             verdict.findings[0].message.contains("cracked"),
             "{:?}",
+            verdict.findings
+        );
+    }
+
+    // ── the vocabulary lint (decision 9: advisory warns, never
+    // faults; on(<event>) is never flagged) ──
+
+    /// Advisory usage warns and names the row: the warning carries
+    /// the plugin id, the word, and its file, and is the verdict's
+    /// only finding.
+    #[test]
+    fn plugins_check_lint_advisory_usage_warns_and_names_the_row() {
+        let root = fixture_root("lint-advisory");
+        write_plugin(
+            &root,
+            "railed",
+            Some(CLEAN_MANIFEST),
+            Some("dropterm.panel_view({ id = 'rail', container = 'right-rail' })\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.fault_count(), 0, "{:?}", verdict.findings);
+        let finding = &verdict.findings[0];
+        assert_eq!(finding.class, FindingClass::Warning);
+        assert!(
+            finding.message.starts_with("railed: "),
+            "the warning names its plugin: {:?}",
+            finding.message
+        );
+        assert!(
+            finding.message.contains("'right-rail'"),
+            "the warning names the advisory row: {:?}",
+            finding.message
+        );
+        assert!(
+            finding.message.contains(SCRIPT_FILE_NAME),
+            "the warning names where the word is used: {:?}",
+            finding.message
+        );
+    }
+
+    /// A plugin using only advisory names — all three container
+    /// words, nothing else — exits 0: warnings never fail.
+    #[test]
+    fn plugins_check_lint_a_plugin_using_only_advisory_names_exits_zero() {
+        let root = fixture_root("lint-advisory-only");
+        write_plugin(
+            &root,
+            "railed",
+            Some(CLEAN_MANIFEST),
+            Some(
+                "dropterm.panel_view({ id = 'l', container = 'left-rail' })\n\
+                 dropterm.panel_view({ id = 'r', container = 'right-rail' })\n\
+                 dropterm.panel_view({ id = 'c', container = 'chips' })\n",
+            ),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.exit_code(), 0, "{:?}", verdict.findings);
+        assert_eq!(verdict.fault_count(), 0);
+        assert_eq!(
+            verdict.warning_count(),
+            3,
+            "one warning per advisory row used: {:?}",
+            verdict.findings
+        );
+    }
+
+    /// A custom event name in `on(...)` is never flagged: custom
+    /// event names are legal, and no finding may name the argument.
+    #[test]
+    fn plugins_check_lint_a_custom_event_name_is_never_flagged() {
+        let root = fixture_root("lint-custom-event");
+        write_plugin(
+            &root,
+            "listener",
+            Some(CLEAN_MANIFEST),
+            Some("dropterm.on('my-custom-event', function(ctx) return nil end)\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.exit_code(), 0, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings,
+            Vec::new(),
+            "nothing flags the custom event: {:?}",
+            verdict.findings
+        );
+    }
+
+    /// A pinned name the scan already faults stays a scan finding
+    /// exactly once — the lint adds no second report for it.
+    #[test]
+    fn plugins_check_lint_scan_faulted_names_are_not_double_reported() {
+        let root = fixture_root("lint-no-double-report");
+        write_plugin(
+            &root,
+            "reserved",
+            Some(r#"{ "bands": [ { "id": "tab-strip", "edge": "top" } ] }"#),
+            Some("return 1\n"),
+        );
+        let verdict = check(&root);
+        let mentioned = verdict
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("tab-strip"))
+            .count();
+        assert_eq!(
+            mentioned, 1,
+            "the scan's row fault stands alone: {:?}",
+            verdict.findings
+        );
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.fault_count(), 0);
+    }
+
+    /// Whole-word matching: `chips` inside the `tab_chips` module
+    /// name is not advisory usage — identifier characters bound the
+    /// word on both sides.
+    #[test]
+    fn plugins_check_lint_whole_word_matching_respects_identifiers() {
+        let root = fixture_root("lint-whole-word");
+        write_plugin(
+            &root,
+            "chipster",
+            Some(CLEAN_MANIFEST),
+            Some("local t = dropterm.tab_chips\nlocal u = tab_chips\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.exit_code(), 0, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings,
+            Vec::new(),
+            "an identifier-bound word is not usage: {:?}",
             verdict.findings
         );
     }
