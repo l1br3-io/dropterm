@@ -30,13 +30,6 @@ const FISH_EMITTER: &str = include_str!("shell-integration/dropterm.fish");
 /// The PowerShell half: the `-Command` dot-source emitter — the marks
 /// printed from PowerShell's own `prompt` function and `PSReadLine`'s
 /// read line, after the user's profiles have run.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "pin-carried only until SEAT_FILES wires it (windows-powershell task 2)"
-    )
-)]
 const POWERSHELL_EMITTER: &str = include_str!("shell-integration/dropterm.ps1");
 
 /// Every script the seat carries: its path under the seat and its
@@ -48,6 +41,7 @@ const SEAT_FILES: &[(&str, &str)] = &[
     ("zsh/.zlogin", ZSH_ZLOGIN),
     ("zsh/.zshrc", ZSH_ZSHRC),
     ("dropterm.fish", FISH_EMITTER),
+    ("dropterm.ps1", POWERSHELL_EMITTER),
 ];
 
 /// The integration's cache seat: `dropterm/shell-integration` under
@@ -115,7 +109,7 @@ pub enum SkipReason {
     /// argv, env — never runs.
     KillSwitch,
     /// The program's basename is not bash, zsh, or fish — `sh` (the
-    /// default fallback), `nu`, `pwsh`, any program: spawn truth,
+    /// default fallback), `nu`, any program: spawn truth,
     /// never a process-name heuristic.
     UnsupportedShell,
     /// The user's own setup already carries the choice this
@@ -133,11 +127,16 @@ pub enum SkipReason {
 }
 
 /// The shells this build integrates, from the spawn's program word.
+#[expect(
+    clippy::enum_variant_names,
+    reason = "Shell::PowerShell is the chunk's name for the table's new column (windows-powershell task 2)"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shell {
     Bash,
     Zsh,
     Fish,
+    PowerShell,
 }
 
 impl Shell {
@@ -148,6 +147,7 @@ impl Shell {
             "bash" => Some(Self::Bash),
             "zsh" => Some(Self::Zsh),
             "fish" => Some(Self::Fish),
+            "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe" => Some(Self::PowerShell),
             _ => None,
         }
     }
@@ -162,6 +162,13 @@ fn flag_conflict(shell: Shell, trailing: &[String], env: &HashMap<String, String
             .any(|arg| arg == "--rcfile" || arg.starts_with("--rcfile=")),
         Shell::Fish => trailing.iter().any(|arg| {
             arg == "-C" || arg == "--init-command" || arg.starts_with("--init-command=")
+        }),
+        Shell::PowerShell => trailing.iter().any(|arg| {
+            arg == "-NoProfile"
+                || arg == "-Command"
+                || arg.starts_with("-Command:")
+                || arg == "-c"
+                || arg.starts_with("-c:")
         }),
         Shell::Zsh => env.contains_key("ZDOTDIR"),
     }
@@ -182,7 +189,8 @@ fn zsh_env(seat: &Path, env: &mut HashMap<String, String>) {
 /// The plain-spawn composition: bash gains the rcfile wrapper at the
 /// head of the trailing arguments (the config's own args standing
 /// behind it), zsh gains the bootstrap env with the argv untouched,
-/// fish gains the init flag sourcing the emitter.
+/// fish gains the init flag sourcing the emitter, PowerShell gains
+/// the launch's bare words with the dot-source in front.
 fn integrate_plain(shell: Shell, parts: &SpawnParts, seat: &Path) -> SpawnParts {
     let mut integrated = SpawnParts {
         program: parts.program.clone(),
@@ -204,6 +212,16 @@ fn integrate_plain(shell: Shell, parts: &SpawnParts, seat: &Path) -> SpawnParts 
             let mut trailing = vec![
                 "-C".to_owned(),
                 format!("source {}", seat.join("dropterm.fish").display()),
+            ];
+            trailing.append(&mut integrated.trailing);
+            integrated.trailing = trailing;
+        }
+        Shell::PowerShell => {
+            let mut trailing = vec![
+                "-NoLogo".to_owned(),
+                "-NoExit".to_owned(),
+                "-Command".to_owned(),
+                format!(". '{}'", seat.join("dropterm.ps1").display()),
             ];
             trailing.append(&mut integrated.trailing);
             integrated.trailing = trailing;
@@ -242,6 +260,9 @@ fn integrate_tail(shell: Shell, parts: &SpawnParts, seat: &Path) -> Option<Spawn
                 seat.join("dropterm.fish").display()
             )
         }
+        // The PowerShell tail's wrap is not this module's to rewrite
+        // until its dot-source task; untouched is the safe answer.
+        Shell::PowerShell => return None,
         Shell::Zsh => {
             zsh_env(seat, &mut integrated.env);
             suffix
@@ -281,9 +302,10 @@ fn decide_against_seat(command: &SpawnCommand, parts: &SpawnParts, seat: &Path) 
     };
     match integrated {
         Some(parts) => Injection::Injected(parts),
-        // The wrap line did not end the way `spawn_parts` builds it
-        // — unreachable without a resolver change; untouched is the
-        // safe answer.
+        // Untouched is the safe answer when the tail cannot be
+        // rewritten: a PowerShell profile before its wrap task, or a
+        // wrap line that no longer ends the way `spawn_parts` built
+        // it.
         None => Injection::Skipped(SkipReason::UnsupportedShell),
     }
 }
@@ -316,11 +338,11 @@ mod tests {
 
     #[test]
     fn the_seat_carries_every_script_byte_exact() {
-        // All six files land under the seat with the embedded bytes:
-        // the bash rcfile, the fish emitter, and zsh's four-file
-        // chain.
+        // All seven files land under the seat with the embedded
+        // bytes: the bash rcfile, the fish emitter, the PowerShell
+        // emitter, and zsh's four-file chain.
         let dir = seat_dir("fresh");
-        assert_eq!(materialize_into(&dir), 6);
+        assert_eq!(materialize_into(&dir), 7);
         for (rel, bytes) in SEAT_FILES {
             assert_eq!(
                 std::fs::read(dir.join(rel)).expect("the file stands"),
@@ -576,12 +598,57 @@ mod tests {
     }
 
     #[test]
+    fn powershell_integrates_under_its_four_names() {
+        // Spawn truth by file name: the four PowerShell names — bare
+        // or `.exe`, a full path included — integrate, the plain
+        // shape's verdict and nothing more.
+        let seat = seat_dir("decide-powershell-names");
+        for program in [
+            "pwsh",
+            "pwsh.exe",
+            "powershell",
+            "powershell.exe",
+            "/opt/pwsh/pwsh.exe",
+        ] {
+            match decide_against_seat(&shell_command(program), &parts(program, &[]), &seat) {
+                Injection::Injected(_) => {}
+                Injection::Skipped(reason) => panic!("{program} must integrate, got {reason:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&seat);
+    }
+
+    #[test]
+    fn a_powershell_flag_conflict_suppresses_the_injection() {
+        // Never fight the user's own PowerShell choice: their
+        // `-NoProfile`, their `-Command` bare or joined to its value
+        // with a colon, their `-c` — the spawn stays byte-for-byte.
+        let seat = seat_dir("decide-powershell-conflict");
+        for trailing in [
+            &["-NoProfile"][..],
+            &["-Command", "Get-Date"][..],
+            &["-c", "Get-Date"][..],
+            &["-Command:Get-Date"][..],
+        ] {
+            let conflict = parts("pwsh.exe", trailing);
+            match decide_against_seat(&shell_command("pwsh.exe"), &conflict, &seat) {
+                Injection::Skipped(reason) => {
+                    assert_eq!(reason, SkipReason::UserFlagConflict, "{trailing:?}");
+                }
+                Injection::Injected(_) => panic!("{trailing:?} must suppress"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&seat);
+    }
+
+    #[test]
     fn unsupported_shells_and_programs_spawn_untouched() {
         // Spawn truth, never a heuristic: sh (the default fallback),
-        // nu, pwsh, and any program a `--cmd` resolves to stay
-        // byte-for-byte — the same parts back, the skip naming why.
+        // nu, bash.exe, cmd.exe, and any program a `--cmd` resolves
+        // to stay byte-for-byte — the same parts back, the skip
+        // naming why.
         let seat = seat_dir("decide-unsupported");
-        for program in ["/bin/sh", "sh", "nu", "pwsh", "htop"] {
+        for program in ["/bin/sh", "sh", "nu", "bash.exe", "cmd.exe", "htop"] {
             let original = parts(program, &["--login"]);
             match decide_against_seat(&shell_command(program), &original, &seat) {
                 Injection::Skipped(reason) => {
@@ -597,9 +664,9 @@ mod tests {
     fn a_cmd_spawn_never_integrates_whatever_it_resolves_to() {
         // The CommandLine arm's own rule reads across: a line
         // carries its own arguments and never inherits — not even a
-        // `--cmd bash` gets decorated.
+        // `--cmd bash` or a `--cmd pwsh.exe` gets decorated.
         let seat = seat_dir("decide-cmd");
-        for line in ["htop", "bash"] {
+        for line in ["htop", "bash", "pwsh.exe"] {
             let original = parts("/bin/bash", &[]);
             match decide_against_seat(
                 &SpawnCommand::CommandLine(line.to_owned()),
