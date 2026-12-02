@@ -5248,8 +5248,8 @@ fn the_windows_data_local_root_layers_the_hatch_over_dirs() {
     let native = PathBuf::from("C:\\Users\\u\\AppData\\Local");
     let os = |value: &str| Some(std::ffi::OsString::from(value));
     assert_eq!(
-        mac_data_local_root(os("/custom/data"), Some(native.clone())),
-        Some(PathBuf::from("/custom/data")),
+        mac_data_local_root(os("C:\\custom\\data"), Some(native.clone())),
+        Some(PathBuf::from("C:\\custom\\data")),
         "an absolute XDG_DATA_HOME still wins"
     );
     assert_eq!(
