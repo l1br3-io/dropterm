@@ -688,6 +688,11 @@ fn parse_manifest(id: &str, bytes: &str) -> (Option<ManifestData>, Vec<String>) 
 
     let mut logs = Vec::new();
     for key in raw.unknown.keys() {
+        // The editor's pointer to the manifest's shape: no contract
+        // row names it, and every manifest may carry it.
+        if key == "$schema" {
+            continue;
+        }
         logs.push(format!("{id}: ignoring unknown manifest key '{key}'"));
     }
 
@@ -2068,6 +2073,32 @@ mod tests {
                 "p: ignoring unknown command key 'extra'".to_owned(),
                 "p: ignoring unknown setting key 'widget'".to_owned(),
             ]
+        );
+    }
+
+    /// The `$schema` key is the editor's pointer to the manifest's
+    /// shape, so the top level tolerates it without a line. Inside a
+    /// row it is an unknown key like any other.
+    #[test]
+    fn the_schema_key_is_tolerated_at_the_top_level_alone() {
+        let dir = TempDir::new("schema-key");
+        let plugin = dir.plugin("p");
+        fs::write(
+            plugin.join(MANIFEST_FILE_NAME),
+            r#"{
+                "$schema": "https://example.com/plugin.schema.json",
+                "name": "P",
+                "settings": [
+                    { "key": "k", "type": "string", "label": "L", "$schema": "x" }
+                ]
+            }"#,
+        )
+        .expect("write manifest");
+        let scan = scan(&dir.0);
+        assert_eq!(scan.plugins.len(), 1);
+        assert_eq!(
+            scan.logs,
+            vec!["p: ignoring unknown setting key '$schema'".to_owned()]
         );
     }
 
