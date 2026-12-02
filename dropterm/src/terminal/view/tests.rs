@@ -139,6 +139,7 @@ fn a_profile_request_carries_the_wrap_the_identity_and_the_overrides() {
         font_size: Some(11),
         scrollback_lines: Some(500),
         input_mode: None,
+        plugins: None,
     }];
     let request = PaneRequest::for_command(
         &dropterm::core::spawn::SpawnCommand::Profile {
@@ -179,6 +180,7 @@ fn a_plain_shell_request_resolves_global_appearance_and_no_identity() {
         font_size: Some(11),
         scrollback_lines: Some(500),
         input_mode: None,
+        plugins: None,
     }];
     let request = PaneRequest::for_command(
         &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
@@ -243,6 +245,7 @@ fn the_blank_line_profile_degrades_with_no_identity() {
         font_size: Some(9),
         scrollback_lines: Some(100),
         input_mode: None,
+        plugins: None,
     }];
     let request = PaneRequest::for_command(&profile_command("broken", "   "), None, &config, &[]);
     assert_eq!(request.program, "/bin/sh");

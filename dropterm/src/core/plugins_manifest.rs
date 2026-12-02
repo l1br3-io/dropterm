@@ -1298,6 +1298,7 @@ fn build_profile(plugin_id: &str, raw: RawProfile) -> Result<DeclaredProfile, St
             font_size,
             scrollback_lines,
             input_mode: None,
+            plugins: None,
         },
     })
 }
@@ -3008,6 +3009,7 @@ mod tests {
                     font_size: None,
                     scrollback_lines: None,
                     input_mode: None,
+                    plugins: None,
                 },
             }]
         );
@@ -3366,6 +3368,7 @@ mod tests {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
         }
     }
 
