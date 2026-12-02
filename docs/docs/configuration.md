@@ -15,7 +15,7 @@ DropTerm keeps every setting in plain RON files under one directory and reloads 
 └── completions.toml  optional: your own completions
 ```
 
-The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`, with an absolute `$XDG_CONFIG_HOME` still winning on either platform. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
+The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`, with an absolute `$XDG_CONFIG_HOME` still winning on either platform. On Windows it is `%APPDATA%\io.github.l1br3_io.dropterm\`, with an absolute `$XDG_CONFIG_HOME` still winning. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
@@ -52,7 +52,7 @@ A fresh install has no files here at all - each appears the first time something
 | `layer` | `Top` |
 | `keyboard_mode` | `Exclusive` |
 | `respect_panel` | `true` |
-| `font_name` | `"Noto Sans Mono"` (Linux) / `"Menlo"` (macOS) |
+| `font_name` | `"Noto Sans Mono"` (Linux) / `"Menlo"` (macOS) / `"Consolas"` (Windows) |
 | `font_size` | `14` |
 | `color_scheme_dark` | `"GitHub Dark"` |
 | `color_scheme_light` | `"GitHub Light"` |
@@ -93,7 +93,7 @@ A fresh install has no files here at all - each appears the first time something
 | `onboarding_plugins_settled` | `false` |
 | `shell_integration` | `true` |
 
-The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `panel_rail_sections` (unset - every standing section shows, in the rail's own order), `left_rail_sections` (unset - every standing left-rail view shows, in registration order), and `context_menu_rows` (unset - every plugin's menu rows show, as declared). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
+The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`; on Windows to the first of `pwsh.exe` and `powershell.exe` found on `PATH`, then the literal `powershell.exe`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `panel_rail_sections` (unset - every standing section shows, in the rail's own order), `left_rail_sections` (unset - every standing left-rail view shows, in registration order), and `context_menu_rows` (unset - every plugin's menu rows show, as declared). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
 
 ## Geometry
 
@@ -110,7 +110,7 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `font_name` | font family name | `Noto Sans Mono` (Linux) / `Menlo` (macOS) | The terminal's typeface. The default family ships inside the app, so it renders on every platform — including systems that install no fonts at all (box-drawing and block glyphs included); the macOS default, Menlo, additionally ships with every stock install. Settings' picker lists the installed monospace families; a name the renderer cannot resolve falls back through the platform natives (Menlo, Consolas, and their peers) to the bundled default, keeping your value in the file. |
+| `font_name` | font family name | `Noto Sans Mono` (Linux) / `Menlo` (macOS) / `Consolas` (Windows) | The terminal's typeface. The default family ships inside the app, so it renders on every platform — including systems that install no fonts at all (box-drawing and block glyphs included); the macOS default, Menlo, additionally ships with every stock install, and so does the Windows default, Consolas — the bundled Noto faces stay registered on Windows as the fallback a name the system does not hold falls back through. Settings' picker lists the installed monospace families; a name the renderer cannot resolve falls back through the platform natives (Menlo, Consolas, and their peers) to the bundled default, keeping your value in the file. |
 | `font_size` | points | `14` | The terminal's font size. |
 | `opacity` | 0-100 | `100` | Background opacity. Below `100` it needs a running compositor: on an X11 session with the compositor off, there is nothing behind the window to show through (experimental [window mode](known-issues.md)). |
 | `color_scheme_dark` | scheme name | `GitHub Dark` | Scheme used while the system is in dark mode. |
@@ -258,7 +258,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `shell` | path to a binary | unset | The shell plain new tabs run. Unset falls back to `$SHELL`, then `/bin/sh`. Must be a path (`/usr/bin/fish`), not a bare name. |
+| `shell` | path to a binary | unset | The shell plain new tabs run. Unset falls back to `$SHELL`, then `/bin/sh` - on Windows to the first of `pwsh.exe` and `powershell.exe` found on `PATH`, then the literal `powershell.exe`. On Linux the value must be a path (`/usr/bin/fish`), not a bare name; on Windows it may be a path with either separator or a bare name. The dropdown lists what `/etc/shells` holds on Linux; on Windows it walks `PATH` for `pwsh.exe`, `powershell.exe`, and `cmd.exe` - each at the first directory that holds it - and offers the two literals when nothing is found, never a Unix path. |
 | `args` | extra arguments | empty | Arguments for that shell, split on whitespace with no quoting. |
 | `new_tab_cwd` | `Inherit`, `Default` | `Inherit` | Where plain new tabs open. `Inherit` follows the default chain (an explicit `--cwd`, else the active tab's directory, else the pty default); `Default` opens in `default_cwd` instead. |
 | `default_cwd` | directory | unset | The directory `Default` mode opens in. Not existence-checked until the spawn: a dead path logs a warning and the tab opens in the pty default. |
