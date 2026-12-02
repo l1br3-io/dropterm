@@ -280,4 +280,13 @@ gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support", 
 # test builds only, never the shipped binary. Already vendored in the
 # lock via transitive pulls; owner-approved 2026-11-22.
 sha2 = "0.10"
+# The schema pin (plugin-kit-hardening Task A6): the tests compile
+# `plugin-kit/plugin.schema.json` once and validate every example
+# manifest under a real validator, where the structural checker stops
+# at the keywords it knows. Default features off: they pull `reqwest`
+# and TLS to retrieve remote `$ref`, and this schema references
+# nothing outside itself — the pin builds its validator offline too.
+# Test builds only, never the shipped binary; owner-approved
+# 2026-12-02.
+jsonschema = { version = "0.64", default-features = false }
 

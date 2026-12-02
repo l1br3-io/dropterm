@@ -38,6 +38,16 @@
 //! scan is schema-valid. The one deliberate divergence — the schema
 //! rejects what the scan merely warns about, the chunk's
 //! fastest-feedback rule — is the warn fixture, named on its row.
+//!
+//! The real validator (plugin-kit-hardening Task A6): `jsonschema`, a
+//! dev-dependency with its default features off, compiles the schema
+//! once, offline, and is the authority for every keyword the
+//! structural checker does not read (`pattern`, `maxLength`,
+//! `minimum`, `maximum`, `not`, `$ref`, and the per-kind `default`
+//! conditionals). The document is valid under its own draft, each
+//! tightened rule rejects a negative fixture, every example manifest
+//! validates, and the four verdict fixtures keep their verdicts. The
+//! structural checker keeps the verdict pin above.
 
 use std::path::{Path, PathBuf};
 
@@ -45,7 +55,7 @@ use dropterm::core::plugins_manifest::{
     self, Activation, DeclaredEdge, MenuWhen, Permission, SummonAct,
 };
 use dropterm::core::plugins_vocabulary::{self, VocabGroup, VocabPin};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The schema document, parsed under serde_json — Task 1's parse
 /// criterion lives here: the pin cannot run against a schema that
@@ -378,8 +388,12 @@ fn subschema_accepts(schema: &Value, instance: &Value) -> bool {
         // consequence's required keys must be present.
         if let Some(branches) = schema["allOf"].as_array() {
             for branch in branches {
-                let condition = branch.get("if").expect("an allOf branch carries if");
-                let consequence = branch.get("then").expect("an allOf branch carries then");
+                // A branch the checker cannot read (`$ref`, `not`) is
+                // the real validator's; it skips the branch here.
+                let (Some(condition), Some(consequence)) = (branch.get("if"), branch.get("then"))
+                else {
+                    continue;
+                };
                 let key = condition["required"]
                     .as_array()
                     .and_then(|keys| keys.first())
@@ -388,10 +402,9 @@ fn subschema_accepts(schema: &Value, instance: &Value) -> bool {
                 let const_word = condition["properties"][key]["const"]
                     .as_str()
                     .expect("the condition compares a string const");
-                if map.get(key).and_then(Value::as_str) == Some(const_word) {
-                    let required = consequence["required"]
-                        .as_array()
-                        .expect("the consequence names required keys");
+                if map.get(key).and_then(Value::as_str) == Some(const_word)
+                    && let Some(required) = consequence["required"].as_array()
+                {
                     for needed in required {
                         let needed = needed.as_str().expect("required entries are strings");
                         if !map.contains_key(needed) {
@@ -429,12 +442,10 @@ fn fixture_root(test: &str) -> PathBuf {
     root
 }
 
-#[test]
-fn schema_scan_pin_verdicts() {
-    let schema = schema_document();
-
-    // One fixture per verdict class the scan produces.
-    let fixtures = [
+/// One fixture per verdict class the scan produces, shared by the
+/// structural verdict pin and the real-validator pins.
+fn verdict_fixtures() -> [Fixture; 4] {
+    [
         Fixture {
             name: "accepted",
             manifest: r##"{
@@ -509,7 +520,14 @@ fn schema_scan_pin_verdicts() {
                    commands fails serde's parse); the schema rejects \
                    the same manifest — agree",
         },
-    ];
+    ]
+}
+
+#[test]
+fn schema_scan_pin_verdicts() {
+    let schema = schema_document();
+
+    let fixtures = verdict_fixtures();
 
     for fixture in fixtures {
         let manifest: Value = serde_json::from_str(fixture.manifest)
@@ -646,5 +664,137 @@ fn schema_scan_pin_verdicts() {
                 );
             }
         }
+    }
+}
+
+/// The schema under a real validator, built offline: the schema
+/// references nothing outside itself, so the validator never fetches,
+/// and a reference that would need the network fails here instead.
+fn real_validator() -> jsonschema::Validator {
+    jsonschema::options()
+        .offline()
+        .build(&schema_document())
+        .unwrap_or_else(|err| panic!("the schema compiles under a real validator: {err}"))
+}
+
+/// The schema is a valid document of the draft it declares, so a
+/// keyword misspelled or miswritten (a `pattern` that is not a regex,
+/// a `type` that is no type) fails here rather than in an editor.
+#[test]
+fn schema_pin_the_document_is_valid_under_its_own_draft() {
+    assert!(
+        jsonschema::draft202012::meta::is_valid(&schema_document()),
+        "the schema is a valid 2020-12 document"
+    );
+}
+
+/// Every example manifest validates: the gallery is the few-shot
+/// material an agent copies, so a copied `plugin.json` must satisfy
+/// the schema the kit ships.
+#[test]
+fn schema_pin_every_example_manifest_validates() {
+    let validator = real_validator();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin-kit/examples");
+    let mut manifests: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(&root).expect("read the examples dir") {
+        let manifest = entry
+            .expect("an entry under the examples dir")
+            .path()
+            .join("plugin.json");
+        if manifest.is_file() {
+            manifests.push(manifest);
+        }
+    }
+    manifests.sort();
+    assert!(
+        manifests.len() > 1,
+        "the gallery stands: {} manifests under {}",
+        manifests.len(),
+        root.display()
+    );
+    for path in &manifests {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let manifest: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|err| panic!("{} parses: {err}", path.display()));
+        let errors: Vec<String> = validator
+            .iter_errors(&manifest)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{}: {errors:#?}", path.display());
+    }
+}
+
+/// Each tightened rule rejects what the parser refuses: the slug rule
+/// on every id (the charset, and the length), a blank title or menu
+/// label, a negative size, the shell's own band id, and a default that
+/// does not match its row's kind.
+#[test]
+fn schema_pin_the_tightened_rules_reject_what_the_parser_refuses() {
+    let validator = real_validator();
+    let past_the_cap = "a".repeat(65);
+    let negatives = [
+        (
+            "an id outside the slug charset",
+            json!({ "commands": [ { "id": "Bad_Id", "description": "d" } ] }),
+        ),
+        (
+            "an id past the length cap",
+            json!({ "commands": [ { "id": past_the_cap, "description": "d" } ] }),
+        ),
+        (
+            "a blank panel title",
+            json!({ "panels": [ { "id": "p", "title": "  " } ] }),
+        ),
+        (
+            "a blank menu label",
+            json!({
+                "commands": [ { "id": "go", "description": "d" } ],
+                "menu": [ { "label": "", "command": "go" } ]
+            }),
+        ),
+        (
+            "a negative font size",
+            json!({ "profiles": [ { "id": "p", "name": "P", "command": "sh", "font-size": -1 } ] }),
+        ),
+        (
+            "a negative scrollback",
+            json!({ "profiles": [ { "id": "p", "name": "P", "command": "sh", "scrollback-lines": -1 } ] }),
+        ),
+        (
+            "the shell's own band id",
+            json!({ "bands": [ { "id": "tab-strip" } ] }),
+        ),
+        (
+            "a default that misses its kind",
+            json!({ "settings": [
+                { "key": "loud", "type": "boolean", "label": "Loud", "default": "yes" }
+            ] }),
+        ),
+    ];
+    for (what, manifest) in negatives {
+        assert!(
+            !validator.is_valid(&manifest),
+            "the schema rejects {what}: {manifest}"
+        );
+    }
+}
+
+/// The four verdict fixtures keep their verdicts under the real
+/// validator: the structural checker and the validator agree on every
+/// class, the warn fixture's deliberate divergence included.
+#[test]
+fn schema_pin_the_verdict_fixtures_keep_their_verdicts_under_the_real_validator() {
+    let validator = real_validator();
+    for fixture in verdict_fixtures() {
+        let manifest: Value = serde_json::from_str(fixture.manifest)
+            .unwrap_or_else(|err| panic!("fixture {}: {err}", fixture.name));
+        assert_eq!(
+            validator.is_valid(&manifest),
+            fixture.schema_accepts,
+            "fixture {}: the real validator's verdict — {}",
+            fixture.name,
+            fixture.note
+        );
     }
 }
