@@ -8,8 +8,9 @@
 
 use crate::core::config::DropTermConfig;
 use crate::core::spawn::{SpawnCommand, SpawnParts};
+use crate::core::wsl::{self, InnerShell, WslFacts, WslShell, wsl_launch, wsl_shell};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The bash half: the `--rcfile` wrapper — sources the user's
 /// `~/.bashrc`, then chains the hooks around whatever it set.
@@ -125,6 +126,10 @@ pub enum SkipReason {
     /// The seat could not be materialized (no cache dir resolves, a
     /// write failed): a missing emitter must never half-integrate.
     Unmaterialized,
+    /// The distribution did not answer its reads in time
+    /// (windows-wsl, Amendment 4): the tab opens bare and the next
+    /// spawn reads again — nothing waits.
+    Unanswered,
 }
 
 /// The shells this build integrates, from the spawn's program word.
@@ -354,6 +359,231 @@ pub fn decide(command: &SpawnCommand, parts: &SpawnParts, config: &DropTermConfi
         return Injection::Skipped(SkipReason::Unmaterialized);
     };
     decide_against_seat(command, parts, &seat)
+}
+
+/// The spawn's verdict with its effective words and folder
+/// (windows-wsl, P61): what to run, and what working directory the
+/// PTY may hold. A spawn naming WSL goes to the WSL arm — even with
+/// the integration off, its bare line carries the folder on `--cd` —
+/// and every WSL row leaves the PTY no working directory; any other
+/// spawn answers [`decide`], the folder untouched.
+pub struct Decision {
+    /// The verdict — the log line's story and, injected, the same
+    /// spawn as `parts`.
+    pub injection: Injection,
+    /// The spawn as decided: injected or original, or the bare
+    /// `wsl.exe` line a WSL skip row builds.
+    pub parts: SpawnParts,
+    /// The folder the PTY may take: the tab's own for a plain spawn,
+    /// `None` for a WSL row (its folder rides the line's `--cd`).
+    pub cwd: Option<PathBuf>,
+}
+
+/// The parts, field-cloned — `SpawnParts` carries no derive; the
+/// integration's own compositions rebuild it the same way.
+fn clone_parts(parts: &SpawnParts) -> SpawnParts {
+    SpawnParts {
+        program: parts.program.clone(),
+        trailing: parts.trailing.clone(),
+        profile_id: parts.profile_id.clone(),
+        env: parts.env.clone(),
+    }
+}
+
+/// The decision with the folder in hand (windows-wsl, P61): the
+/// plain arm for any spawn that names no WSL, the WSL arm for one
+/// that does.
+pub fn decide_in(
+    command: &SpawnCommand,
+    parts: &SpawnParts,
+    config: &DropTermConfig,
+    cwd: Option<&Path>,
+) -> Decision {
+    let Some(wsl) = wsl_shell(&parts.program, &parts.trailing) else {
+        let injection = decide(command, parts, config);
+        let spawned = match &injection {
+            Injection::Injected(spawned) => clone_parts(spawned),
+            Injection::Skipped(_) => clone_parts(parts),
+        };
+        return Decision {
+            injection,
+            parts: spawned,
+            cwd: cwd.map(Path::to_path_buf),
+        };
+    };
+    decide_wsl(command, parts, config, &wsl, cwd)
+}
+
+/// The WSL arm (windows-wsl, P61): the kill switch first, before any
+/// seat work and any read — even switched off, the folder keeps
+/// working on the bare line's `--cd`. The rows below fetch in their
+/// own order, so a `--cmd` or a conflicting spawn never materializes
+/// the seat nor reads the distribution, and the pure table re-derives
+/// every verdict from what was fetched.
+fn decide_wsl(
+    command: &SpawnCommand,
+    parts: &SpawnParts,
+    config: &DropTermConfig,
+    wsl: &WslShell,
+    cwd: Option<&Path>,
+) -> Decision {
+    let folder = if carries_user_cd(&parts.trailing) {
+        None
+    } else {
+        cwd
+    };
+    if !config.shell_integration {
+        return bare_decision(SkipReason::KillSwitch, wsl, parts, folder);
+    }
+    if matches!(command, SpawnCommand::CommandLine(_)) {
+        return bare_decision(SkipReason::CommandSpawn, wsl, parts, folder);
+    }
+    if wsl_conflict(&parts.trailing) {
+        log::warn!(
+            "shell integration suppressed: the WSL spawn's own arguments \
+             already carry a wsl.exe flag"
+        );
+        return bare_decision(SkipReason::UserFlagConflict, wsl, parts, folder);
+    }
+    let seat = materialize();
+    let facts = seat
+        .as_ref()
+        .and_then(|_| wsl::facts(wsl.distro.as_deref().unwrap_or("")));
+    wsl_arm(command, parts, seat.as_deref(), wsl, facts.as_ref(), cwd)
+}
+
+/// Whether the WSL spawn's own words carry a flag `wsl.exe` consumes
+/// — a second `-d` pair, or `--exec`, `-e`, `--shell`, `-s` (the
+/// value grammar, windows-wsl): never fought, the bare line.
+fn wsl_conflict(trailing: &[String]) -> bool {
+    let mut pairs = 0usize;
+    let mut consumed_next = false;
+    for (idx, word) in trailing.iter().enumerate() {
+        if consumed_next {
+            consumed_next = false;
+            continue;
+        }
+        if word == "-d" || word == "--distribution" {
+            pairs += 1;
+            if trailing.get(idx + 1).is_some() {
+                consumed_next = true;
+            }
+        } else if word.starts_with("-d=") || word.starts_with("--distribution=") {
+            pairs += 1;
+        } else if matches!(word.as_str(), "--exec" | "-e" | "--shell" | "-s") {
+            return true;
+        }
+    }
+    pairs > 1
+}
+
+/// Whether the spawn's own words carry the folder choice — a `--cd`
+/// pair the user wrote: it stands, and the tab's folder is then not
+/// passed (no second one).
+fn carries_user_cd(trailing: &[String]) -> bool {
+    trailing
+        .iter()
+        .any(|word| word == "--cd" || word.starts_with("--cd="))
+}
+
+/// The tab's folder as the line's `--cd` value, or `None` where the
+/// folder is not passed.
+fn cd_word(cwd: Option<&Path>) -> Option<String> {
+    cwd.map(|folder| folder.display().to_string())
+}
+
+/// The spawn as the launch line built it: the line's head is the
+/// program word (`wsl_launch` always opens with one), the user's env
+/// and profile id riding as they were.
+fn wsl_line_parts(mut line: Vec<String>, original: &SpawnParts) -> SpawnParts {
+    let program = line.remove(0);
+    SpawnParts {
+        program,
+        trailing: line,
+        profile_id: original.profile_id.clone(),
+        env: original.env.clone(),
+    }
+}
+
+/// The bare `wsl.exe` line a skip row spawns (windows-wsl, P61): the
+/// loader head, the distribution's pair, the folder on `--cd` (unless
+/// the user's own stands), then the user's own args — no add-on, no
+/// working directory for the PTY.
+fn bare_wsl_parts(wsl: &WslShell, original: &SpawnParts, folder: Option<&Path>) -> SpawnParts {
+    let mut line = wsl_launch(
+        InnerShell::Other,
+        wsl.distro.as_deref().unwrap_or(""),
+        "",
+        "",
+        cd_word(folder).as_deref(),
+    );
+    line.extend(wsl.args.iter().cloned());
+    wsl_line_parts(line, original)
+}
+
+/// A skip row's verdict: the reason, the bare line, the PTY no
+/// working directory.
+fn bare_decision(
+    reason: SkipReason,
+    wsl: &WslShell,
+    original: &SpawnParts,
+    folder: Option<&Path>,
+) -> Decision {
+    Decision {
+        injection: Injection::Skipped(reason),
+        parts: bare_wsl_parts(wsl, original, folder),
+        cwd: None,
+    }
+}
+
+/// The WSL arm's pure table (windows-wsl, P61): the rows in order —
+/// `--cmd`, the conflict flags, no seat, no facts in time, an inner
+/// shell the add-on does not integrate, and the three shells. Every
+/// skip row spawns the bare line with the folder on `--cd` and leaves
+/// the PTY no working directory; the pins give the facts, never a
+/// real `wsl.exe`.
+fn wsl_arm(
+    command: &SpawnCommand,
+    parts: &SpawnParts,
+    seat: Option<&Path>,
+    wsl: &WslShell,
+    facts: Option<&WslFacts>,
+    cwd: Option<&Path>,
+) -> Decision {
+    let folder = if carries_user_cd(&parts.trailing) {
+        None
+    } else {
+        cwd
+    };
+    if matches!(command, SpawnCommand::CommandLine(_)) {
+        return bare_decision(SkipReason::CommandSpawn, wsl, parts, folder);
+    }
+    if wsl_conflict(&parts.trailing) {
+        return bare_decision(SkipReason::UserFlagConflict, wsl, parts, folder);
+    }
+    if seat.is_none() {
+        return bare_decision(SkipReason::Unmaterialized, wsl, parts, folder);
+    }
+    let Some(facts) = facts else {
+        return bare_decision(SkipReason::Unanswered, wsl, parts, folder);
+    };
+    if facts.inner == InnerShell::Other {
+        return bare_decision(SkipReason::UnsupportedShell, wsl, parts, folder);
+    }
+    let mut line = wsl_launch(
+        facts.inner,
+        wsl.distro.as_deref().unwrap_or(""),
+        &facts.seat_in_distro,
+        &facts.zdotdir,
+        cd_word(folder).as_deref(),
+    );
+    line.extend(wsl.args.iter().cloned());
+    let spawned = wsl_line_parts(line, parts);
+    Decision {
+        injection: Injection::Injected(clone_parts(&spawned)),
+        parts: spawned,
+        cwd: None,
+    }
 }
 
 #[cfg(test)]
@@ -933,5 +1163,333 @@ mod tests {
             Injection::Skipped(reason) => assert_eq!(reason, SkipReason::KillSwitch),
             Injection::Injected(_) => panic!("the kill switch skips whole"),
         }
+    }
+
+    // --- the WSL arm of the decision (windows-wsl, P61-P64) ---
+
+    /// A WSL value the spawn resolved to: the distribution its `-d`
+    /// pair named, plus the user's own words.
+    fn wsl_value(distro: Option<&str>, args: &[&str]) -> WslShell {
+        WslShell {
+            distro: distro.map(str::to_owned),
+            args: args.iter().map(|word| (*word).to_owned()).collect(),
+        }
+    }
+
+    /// Facts as the distribution answered them, the seat in its
+    /// `/mnt` form given — never a real `wsl.exe`.
+    fn facts_with(inner: InnerShell, seat_in_distro: &str) -> WslFacts {
+        WslFacts {
+            inner,
+            seat_in_distro: seat_in_distro.to_owned(),
+            zdotdir: "/home/u".to_owned(),
+        }
+    }
+
+    fn facts_for(inner: InnerShell) -> WslFacts {
+        facts_with(inner, "/mnt/c/seat")
+    }
+
+    /// The table's common input: a `wsl.exe -d Ubuntu` spawn, a
+    /// materialized seat, the distribution's facts given.
+    fn arm(inner: InnerShell, trailing: &[&str], cwd: Option<&str>) -> Decision {
+        wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", trailing),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Ubuntu"), &[]),
+            Some(&facts_for(inner)),
+            cwd.map(Path::new),
+        )
+    }
+
+    fn assert_injected(verdict: &Decision, what: &str) {
+        match verdict.injection {
+            Injection::Injected(_) => {}
+            Injection::Skipped(reason) => panic!("{what} integrates, got {reason:?}"),
+        }
+    }
+
+    #[test]
+    fn wsl_arm_injects_the_bash_addon_with_the_folder_on_cd() {
+        let verdict = arm(InnerShell::Bash, &["-d", "Ubuntu"], Some("/tmp"));
+        assert_injected(&verdict, "bash inside Ubuntu");
+        assert_eq!(verdict.parts.program, "wsl.exe");
+        assert_eq!(
+            verdict.parts.trailing,
+            [
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/tmp",
+                "--exec",
+                "bash",
+                "--rcfile",
+                "/mnt/c/seat/dropterm.bash",
+            ]
+        );
+        assert_eq!(verdict.cwd, None, "the folder rides the line, not the PTY");
+    }
+
+    #[test]
+    fn wsl_arm_injects_the_bash_addon_without_a_folder() {
+        let verdict = arm(InnerShell::Bash, &["-d", "Ubuntu"], None);
+        assert_injected(&verdict, "bash inside Ubuntu");
+        assert_eq!(
+            verdict.parts.trailing,
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "bash",
+                "--rcfile",
+                "/mnt/c/seat/dropterm.bash",
+            ]
+        );
+    }
+
+    #[test]
+    fn wsl_arm_injects_the_zsh_addon_with_the_zdotdir_word() {
+        let verdict = arm(InnerShell::Zsh, &["-d", "Ubuntu"], Some("/tmp"));
+        assert_injected(&verdict, "zsh inside Ubuntu");
+        assert_eq!(
+            verdict.parts.trailing,
+            [
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/tmp",
+                "--exec",
+                "env",
+                "ZDOTDIR=/mnt/c/seat/zsh",
+                "DROPTERM_ZDOTDIR=/home/u",
+                "zsh",
+            ]
+        );
+    }
+
+    #[test]
+    fn wsl_arm_injects_the_fish_addon_without_a_folder() {
+        let verdict = arm(InnerShell::Fish, &["-d", "Ubuntu"], None);
+        assert_injected(&verdict, "fish inside Ubuntu");
+        assert_eq!(
+            verdict.parts.trailing,
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "fish",
+                "-C",
+                "source /mnt/c/seat/dropterm.fish",
+            ]
+        );
+    }
+
+    #[test]
+    fn wsl_arm_spawns_another_inner_shell_bare_with_the_folder_on_cd() {
+        let verdict = arm(InnerShell::Other, &["-d", "Ubuntu"], Some("/tmp"));
+        match verdict.injection {
+            Injection::Skipped(SkipReason::UnsupportedShell) => {}
+            other => panic!("a shell off the three spawns bare, got {other:?}"),
+        }
+        assert_eq!(verdict.parts.trailing, ["-d", "Ubuntu", "--cd", "/tmp"]);
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn wsl_arm_spawns_bare_when_the_facts_miss_the_deadline() {
+        let verdict = wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Ubuntu"]),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Ubuntu"), &[]),
+            None,
+            Some(Path::new("/tmp")),
+        );
+        match verdict.injection {
+            Injection::Skipped(SkipReason::Unanswered) => {}
+            other => panic!("no facts in time spawns bare, got {other:?}"),
+        }
+        assert_eq!(verdict.parts.trailing, ["-d", "Ubuntu", "--cd", "/tmp"]);
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn wsl_arm_spawns_bare_when_the_seat_does_not_stand() {
+        let verdict = wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Ubuntu"]),
+            None,
+            &wsl_value(Some("Ubuntu"), &[]),
+            Some(&facts_for(InnerShell::Bash)),
+            Some(Path::new("/tmp")),
+        );
+        match verdict.injection {
+            Injection::Skipped(SkipReason::Unmaterialized) => {}
+            other => panic!("no seat spawns bare, got {other:?}"),
+        }
+        assert_eq!(verdict.parts.trailing, ["-d", "Ubuntu", "--cd", "/tmp"]);
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn wsl_arm_spawns_bare_on_a_second_pair() {
+        // The spawn's own words carry a second `-d` pair: never
+        // fought, the bare line, the user's words riding verbatim.
+        let verdict = wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Ubuntu", "-d", "Debian"]),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Ubuntu"), &["-d", "Debian"]),
+            Some(&facts_for(InnerShell::Bash)),
+            Some(Path::new("/tmp")),
+        );
+        match verdict.injection {
+            Injection::Skipped(SkipReason::UserFlagConflict) => {}
+            other => panic!("a second pair spawns bare, got {other:?}"),
+        }
+        assert_eq!(
+            verdict.parts.trailing,
+            ["-d", "Ubuntu", "--cd", "/tmp", "-d", "Debian"]
+        );
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn wsl_arm_spawns_bare_on_a_consumed_flag_too() {
+        // `--exec` in the user's own words: the same bare line.
+        let verdict = wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Ubuntu", "--exec", "bash"]),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Ubuntu"), &["--exec", "bash"]),
+            Some(&facts_for(InnerShell::Bash)),
+            Some(Path::new("/tmp")),
+        );
+        match verdict.injection {
+            Injection::Skipped(SkipReason::UserFlagConflict) => {}
+            other => panic!("a consumed flag spawns bare, got {other:?}"),
+        }
+        assert_eq!(
+            verdict.parts.trailing,
+            ["-d", "Ubuntu", "--cd", "/tmp", "--exec", "bash"]
+        );
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn wsl_arm_spawns_a_command_line_bare() {
+        // A `--cmd` line carries its own arguments and never
+        // inherits — the bare line, the words riding.
+        let verdict = wsl_arm(
+            &SpawnCommand::CommandLine("wsl.exe -d Ubuntu -- bash".to_owned()),
+            &parts("wsl.exe", &["-d", "Ubuntu", "--", "bash"]),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Ubuntu"), &["--", "bash"]),
+            Some(&facts_for(InnerShell::Bash)),
+            Some(Path::new("/tmp")),
+        );
+        match verdict.injection {
+            Injection::Skipped(SkipReason::CommandSpawn) => {}
+            other => panic!("a --cmd spawn never integrates, got {other:?}"),
+        }
+        assert_eq!(
+            verdict.parts.trailing,
+            ["-d", "Ubuntu", "--cd", "/tmp", "--", "bash"]
+        );
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn a_users_cd_stands_and_no_second_one_is_added() {
+        // The spawn's own words carry the folder choice: it rides
+        // verbatim after the add-on, and the tab's folder is then
+        // not passed.
+        let verdict = wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Ubuntu", "--cd", "/opt"]),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Ubuntu"), &["--cd", "/opt"]),
+            Some(&facts_for(InnerShell::Bash)),
+            Some(Path::new("/tmp")),
+        );
+        assert_injected(&verdict, "bash with the user's own --cd");
+        assert_eq!(
+            verdict.parts.trailing,
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "bash",
+                "--rcfile",
+                "/mnt/c/seat/dropterm.bash",
+                "--cd",
+                "/opt",
+            ]
+        );
+        assert_eq!(verdict.cwd, None);
+    }
+
+    #[test]
+    fn a_name_and_a_seat_with_a_space_stay_one_word_each() {
+        // The quoting is the carried PTY escaper's, and nobody
+        // else's (windows-powershell task 3): the words stand raw,
+        // one word per value, no quote characters anywhere.
+        let verdict = wsl_arm(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Debian 12"]),
+            Some(Path::new("/mock/seat")),
+            &wsl_value(Some("Debian 12"), &[]),
+            Some(&facts_with(
+                InnerShell::Bash,
+                "/mnt/c/Users/John Smith/seat",
+            )),
+            Some(Path::new("/tmp")),
+        );
+        assert_injected(&verdict, "bash inside Debian 12");
+        for word in &verdict.parts.trailing {
+            assert!(
+                !word.contains('"'),
+                "{word:?} is not the escaper's business"
+            );
+        }
+        assert_eq!(
+            verdict.parts.trailing,
+            [
+                "-d",
+                "Debian 12",
+                "--cd",
+                "/tmp",
+                "--exec",
+                "bash",
+                "--rcfile",
+                "/mnt/c/Users/John Smith/seat/dropterm.bash",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_kill_switch_spawns_the_bare_line_with_the_folder_on_cd() {
+        // The switch is the WSL arm's first row, before any seat
+        // work and any read: even switched off, the folder keeps
+        // working, on the bare line's `--cd`, and the PTY gets no
+        // working directory.
+        let config = DropTermConfig {
+            shell_integration: false,
+            ..DropTermConfig::default()
+        };
+        let verdict = decide_in(
+            &shell_command("wsl.exe"),
+            &parts("wsl.exe", &["-d", "Ubuntu"]),
+            &config,
+            Some(Path::new("/tmp")),
+        );
+        match verdict.injection {
+            Injection::Skipped(SkipReason::KillSwitch) => {}
+            other => panic!("the switch answers KillSwitch, got {other:?}"),
+        }
+        assert_eq!(verdict.parts.program, "wsl.exe");
+        assert_eq!(verdict.parts.trailing, ["-d", "Ubuntu", "--cd", "/tmp"]);
+        assert_eq!(verdict.cwd, None);
     }
 }

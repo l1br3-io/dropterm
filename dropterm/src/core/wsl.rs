@@ -19,8 +19,14 @@
     )
 )]
 
+use crate::core::shell_integration::integration_cache_dir;
 use crate::core::terminal::suggest::shell_history_file;
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The distributions `wsl.exe --list --quiet` names: UTF-16LE text
 /// behind the byte-order mark `FF FE`, one name per line, CRLF or LF,
@@ -281,6 +287,103 @@ pub(crate) fn wsl_shell(program: &str, trailing: &[String]) -> Option<WslShell> 
         }
     }
     Some(WslShell { distro, args })
+}
+
+/// What the distribution answered once per session (windows-wsl,
+/// P61, P62): the inner shell, the seat in its `/mnt` form, and the
+/// zsh `DROPTERM_ZDOTDIR` word (empty off zsh).
+#[derive(Debug, Clone)]
+pub(crate) struct WslFacts {
+    pub(crate) inner: InnerShell,
+    pub(crate) seat_in_distro: String,
+    pub(crate) zdotdir: String,
+}
+
+/// One read's deadline (windows-wsl, Amendment 4, tuned after
+/// WW-w2): a distribution slower than this contributes no facts to
+/// that spawn — the tab opens bare and the next spawn reads again.
+const READ_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The session cache (Amendment 2): successes only — a read that
+/// misses the deadline caches nothing, so the next spawn reads again.
+static FACTS: Mutex<Option<HashMap<String, WslFacts>>> = Mutex::new(None);
+
+/// The distribution's facts, cached per session: the inner-shell
+/// read, the seat translation, and — for zsh — the `ZDOTDIR` read,
+/// all under one [`READ_TIMEOUT`]. `None` is a distribution that did
+/// not answer in time.
+pub(crate) fn facts(distro: &str) -> Option<WslFacts> {
+    let mut cache = FACTS.lock().ok()?;
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some(known) = cache.get(distro) {
+        return Some(known.clone());
+    }
+    let read = read_facts(distro)?;
+    cache.insert(distro.to_owned(), read.clone());
+    Some(read)
+}
+
+/// The reads, one deadline over them all: the inner shell, the seat
+/// translation of the integration seat, and — for zsh — the
+/// distribution's own `ZDOTDIR` or home. Any read missed or failed
+/// answers `None`, and nothing is cached.
+fn read_facts(distro: &str) -> Option<WslFacts> {
+    let deadline = Instant::now() + READ_TIMEOUT;
+    let seat = integration_cache_dir()?;
+    let seat_read = run_read(&seat_request(distro, &seat.display().to_string()), deadline)?;
+    let seat_in_distro = seat_read.trim().to_owned();
+    if seat_in_distro.is_empty() {
+        return None;
+    }
+    let shell_read = run_read(&inner_shell_request(distro), deadline)?;
+    let inner = InnerShell::of(shell_read.trim());
+    let zdotdir = if inner == InnerShell::Zsh {
+        let zsh_read = run_read(&zdotdir_request(distro), deadline)?;
+        zsh_read.trim().to_owned()
+    } else {
+        String::new()
+    };
+    Some(WslFacts {
+        inner,
+        seat_in_distro,
+        zdotdir,
+    })
+}
+
+/// One `wsl.exe` read to its deadline: a poll on `try_wait`, then
+/// `kill()` — no libc, no taskkill. The answers are a path and a
+/// shell name, far under any pipe buffer, so the stdout reads after
+/// the exit. `None` is a spawn that would not start, a non-zero
+/// exit, an undecodable answer, or a deadline missed.
+fn run_read(argv: &[String], deadline: Instant) -> Option<String> {
+    let mut child = Command::new("wsl.exe")
+        .args(argv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut out = String::new();
+                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                return Some(out);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 #[cfg(test)]
