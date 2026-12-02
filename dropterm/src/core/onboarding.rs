@@ -156,25 +156,6 @@ impl Default for Facts {
     }
 }
 
-impl Default for Facts {
-    /// A Linux first run: the summon page owed and askable
-    /// (`summon_askable: true`, windows-boot P47 — the shell hands
-    /// `false` on Windows), every settled flag and the extension
-    /// look's word off.
-    fn default() -> Self {
-        Self {
-            summon_askable: true,
-            summon_bound: false,
-            summon_settled: false,
-            extension_askable: false,
-            extension_settled: false,
-            suggestions_on: false,
-            suggestions_settled: false,
-            plugins_settled: false,
-        }
-    }
-}
-
 /// The page a cold boot opens the wizard on: the first page that is
 /// owed, or `None` when nothing is (R10; the spec's "The model's
 /// heart"). Pure by design, so the whole table is pinned with no
