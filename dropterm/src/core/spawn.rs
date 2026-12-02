@@ -11,7 +11,7 @@
 //! front over this one.)
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::core::config::{DropTermConfig, NewTabCwd, program_is_runnable};
 use crate::core::profile;
@@ -235,15 +235,30 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
             // same shell — the terminal the command leaves behind is an
             // interactive prompt in the profile's own colors and env,
             // with the command's output still on screen. The line rides
-            // as one `-c` argument verbatim (no re-quoting), and an
+            // as one argument verbatim (no re-quoting), and an
             // unrunnable program surfaces as the shell's own "command
             // not found" above that prompt — visible, honest, identity
             // kept. The wrap also makes one-shot commands long-lived,
             // so their tabs never flash-die (the exit path keeps
             // today's close-on-exit for everything).
             let shell = config.resolved_shell();
+            // The wrap follows the resolved shell's file name
+            // (windows-powershell, P43): PowerShell and cmd keep their
+            // tabs alive by their own flags, the command riding as one
+            // argument; every other shell keeps the POSIX
+            // command-then-exec line.
+            let trailing = match Path::new(shell.as_str())
+                .file_name()
+                .and_then(|n| n.to_str())
+            {
+                Some("pwsh" | "pwsh.exe" | "powershell" | "powershell.exe") => {
+                    vec!["-NoExit".to_owned(), "-Command".to_owned(), command.clone()]
+                }
+                Some("cmd" | "cmd.exe") => vec!["/K".to_owned(), command.clone()],
+                _ => vec!["-c".to_owned(), format!("{command}; exec {shell}")],
+            };
             SpawnParts {
-                trailing: vec!["-c".to_owned(), format!("{command}; exec {shell}")],
+                trailing,
                 program: shell,
                 profile_id: Some(name.clone()),
                 env: preset_env(env.as_ref()),
@@ -566,6 +581,89 @@ mod tests {
                 ]),
             }
         );
+    }
+
+    #[test]
+    fn spawn_parts_wraps_a_profile_command_per_shell() {
+        // The wrap follows the resolved shell's file name
+        // (windows-powershell, P43): PowerShell keeps its tab alive by
+        // its own `-NoExit -Command`, cmd by `/K`, the command riding
+        // as one argument; every other shell keeps the POSIX
+        // command-then-exec line.
+        let pwsh_shell = runnable_shell_fixture("pwsh.exe");
+        let pwsh_config = DropTermConfig {
+            shell: Some(pwsh_shell.to_string_lossy().into_owned()),
+            ..test_config(&[], None)
+        };
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "top".to_string(),
+                    command: "htop".to_string(),
+                    cwd: None,
+                    env: None,
+                },
+                &pwsh_config,
+            )
+            .trailing,
+            vec![
+                "-NoExit".to_string(),
+                "-Command".to_string(),
+                "htop".to_string(),
+            ],
+        );
+        let cmd_shell = runnable_shell_fixture("cmd.exe");
+        let cmd_config = DropTermConfig {
+            shell: Some(cmd_shell.to_string_lossy().into_owned()),
+            ..test_config(&[], None)
+        };
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "top".to_string(),
+                    command: "htop".to_string(),
+                    cwd: None,
+                    env: None,
+                },
+                &cmd_config,
+            )
+            .trailing,
+            vec!["/K".to_string(), "htop".to_string()],
+        );
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "top".to_string(),
+                    command: "htop".to_string(),
+                    cwd: None,
+                    env: None,
+                },
+                &test_config(&[], None),
+            )
+            .trailing,
+            vec!["-c".to_string(), "htop; exec /bin/sh".to_string()],
+        );
+        let _ = std::fs::remove_dir_all(pwsh_shell.parent().expect("fixture dir"));
+        let _ = std::fs::remove_dir_all(cmd_shell.parent().expect("fixture dir"));
+    }
+
+    /// A runnable fixture whose file name carries the wrap (`pwsh.exe`,
+    /// `cmd.exe`): an executable file at a temp path, so the resolved
+    /// shell reaches `spawn_parts` on every system — runnability is
+    /// the path's own on unix and the `.exe` extension's on Windows.
+    fn runnable_shell_fixture(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dropterm-spawn-wrap-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let path = dir.join(name);
+        std::fs::write(&path, b"").expect("fixture file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("fixture mode");
+        }
+        path
     }
 
     #[test]
