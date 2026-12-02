@@ -107,7 +107,7 @@ alacritty_terminal = "0.25.1"
 # four formats into its cache; the view turns the stored pixels into
 # GPUI `RenderImage` frames (gpui-parity Task 2). Same 0.25 line the
 # lock already carries.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 # The engine's text stack (core module): plain data plus the shaper
 # the test host uses, the `TextHost` seam's `Buffer` ownership, and

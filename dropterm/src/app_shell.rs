@@ -7369,7 +7369,12 @@ impl Shell {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
             }
             PanelVerb::CopyImage(path) => {
+                // The backend's own road (windows-desktop, P15): the
+                // data-control write on Linux, GPUI on Windows.
+                #[cfg(target_os = "linux")]
                 crate::terminal::clipboard::copy_image_file(path);
+                #[cfg(target_os = "windows")]
+                crate::terminal::clipboard::copy_image_file(path, cx);
             }
             PanelVerb::Repaste(path) => {
                 // The same channel a text paste uses — bracketed
