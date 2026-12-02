@@ -109,6 +109,13 @@ grouped by plugin, each with the editor its type calls for. A row's
 edit writes the store at once and reaches the plugin on its next
 dispatch.
 
+With nothing declared at all - no settings rows, no offered
+profiles, no permissions - the page says so and carries one button,
+**Open plugins folder**: it creates the `plugins/` folder under
+[the default config directory](configuration.md#the-default-config-directory)
+when it does not exist yet and opens it in the system's file
+manager, on every platform.
+
 A plugin that [declares a permission](plugins.md#permissions) says so on its card: `clipboard-watch` shows **Can watch the clipboard** under the plugin's name. A plugin that declares only a permission still gets a card, with no rows box, so the ask is in front of you. There is no switch for it: your say is the plugin's presence, or the permission's in its `plugin.json`.
 
 ### Offered profiles
