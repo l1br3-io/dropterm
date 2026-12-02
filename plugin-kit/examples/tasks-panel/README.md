@@ -1,23 +1,14 @@
-# tasks-panel - a panel view that does things
+# Tasks panel
 
 A small task list in the right side panel: type in the filter field to
 narrow the list, click a task to mark it done (or reopen it), add tasks
 from a dialog, clear the done ones with a command. The list survives
-reloads and restarts.
+reloads and restarts. It demonstrates a `panel_view` with a text
+**field** (the filter), row presses that carry an id back to the
+script, an input **dialog** with a `request_id`, two commands, and
+`dropterm.state` as the store behind all of it.
 
-**What it teaches:** a `panel_view` with a text **field** (the filter),
-row presses that carry an id back to the script, an input **dialog**
-with a `request_id`, two commands, and `dropterm.state` as the store
-behind all of it.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/tasks-panel ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Turn on the right side panel if it is not on: Settings → Side Panel
    → **Show the right side panel**.
@@ -32,11 +23,15 @@ cp -r plugin-kit/examples/tasks-panel ~/.config/io.github.l1br3_io.dropterm/plug
 Both commands show on the Keybindings page under **Script commands**,
 so `tasks-add` can live on a chord.
 
-## How it works
+## The files, one by one
 
-**The view.** The answer paints a field row first, then one row per
-task. The field is a real single-line input in the rail: a click gives
-it the keyboard, Enter submits, Escape returns it to the terminal.
+**`plugin.json`** - the manifest declares the two commands, `tasks-add`
+and `tasks-clear-done`, both registered by the script.
+
+**`plugin.lua`** - the script. The view. The answer paints a field row
+first, then one row per task. The field is a real single-line input in
+the rail: a click gives it the keyboard, Enter submits, Escape returns
+it to the terminal.
 
 ```lua
 dropterm.panel_view(VIEW_ID, { container = 'right-rail', title = 'Tasks' },
@@ -54,7 +49,7 @@ plugin never does, so the typed filter stays. Done tasks carry their
 own `style` (`color = 'green'`, an `icon`) under the typed-answers
 rules.
 
-**The events.** Every slot answer arrives as one `slot-event`, and the
+The events. Every slot answer arrives as one `slot-event`, and the
 handler sorts by what it is:
 
 | Event | The keys that matter | What the script does |
@@ -62,6 +57,10 @@ handler sorts by what it is:
 | `input:change` | `slot`, `value` | keeps the filter text, pulls a repaint |
 | `press` | `slot`, `element_id` | toggles the task at that index |
 | `input:submit` | `surface = 'dialog'`, `request_id`, `value` | adds the task |
+
+Pulling a repaint is the one `emit` in the gallery:
+`dropterm.emit('status-refresh')`, the reserved word the host turns
+into a fresh ask of the views.
 
 Two details worth copying:
 
@@ -71,10 +70,22 @@ Two details worth copying:
   branch answers this dialog alone; the panel field's own
   `input:submit` carries no `request_id` and cannot land there.
 
-**The store.** The list is an array of `{ text, done }` objects under
+The store. The list is an array of `{ text, done }` objects under
 one `state` key - one of the JSON shapes state accepts. The host keeps
 it in `plugins-state.json`, so tasks outlive a hot reload and a
 restart.
+
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `tasks-add` and `tasks-clear-done`
+- `dropterm.panel_view` seated in the `right-rail` container, with a
+  field row and pressable task rows
+- the `slot-event` answer - `input:change`, `press` and `input:submit`
+- `dropterm.dialog` - the input dialog, its events echoing `request_id`
+- `dropterm.emit` with the reserved `status-refresh` word
+- `dropterm.state.get` and `dropterm.state.set` - the task list
+- `dropterm.on` - the slot-event listener
+- the manifest's `name` key; `commands` - `tasks-add`, `tasks-clear-done`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 
@@ -84,7 +95,7 @@ restart.
 - Move the view to `container = 'left-rail'` - the same view, the left
   gate's rules.
 
-## Details
+## Reading further
 
 - [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, asks, rows, presses
 - [Panel fields](../../../docs/docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard

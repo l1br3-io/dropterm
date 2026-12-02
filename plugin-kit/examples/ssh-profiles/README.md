@@ -1,22 +1,14 @@
-# ssh-profiles - offer shell profiles without any code
+# SSH profiles
 
 A plugin does not need a script. This folder is one `plugin.json` that
 offers three shell profiles - hosts to ssh into - and DropTerm lists
 the offers on Settings' Plugins page. Nothing runs until you add a
 profile to your own; after that the hosts sit in every tab folder,
-palette, and profile switcher, like profiles you made by hand.
+palette, and profile switcher, like profiles you made by hand. It
+demonstrates the manifest's `profiles` list - an offer-only, zero-Lua
+surface - and what a manifest-only plugin directory is.
 
-**What it teaches:** the manifest's `profiles` list - an offer-only,
-zero-Lua surface - and what a manifest-only plugin directory is.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/ssh-profiles ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Open Settings → Plugins. Three cards stand under **SSH hosts**,
    each showing the command it would run - read it; it runs as you.
@@ -28,9 +20,10 @@ cp -r plugin-kit/examples/ssh-profiles ~/.config/io.github.l1br3_io.dropterm/plu
    **Update**, offering to replace your copy. Decline and nothing
    touches it - your profile went its own way the moment it was added.
 
-## How it works
+## The files, one by one
 
-Each row of `profiles[]` is one offer:
+**`plugin.json`** - the whole plugin, and the only file. Each row of
+`profiles[]` is one offer:
 
 ```json
 {
@@ -55,10 +48,17 @@ reasons. **Adding is a snapshot**: the declared values copy into your
 profiles through the same write the form's Save makes, and the plugin's
 later changes never touch them.
 
-There is no script here, and none is needed: a manifest advertises
+There is no `plugin.lua` here, and none is needed: a manifest advertises
 without running anything, and a directory with a manifest but no
 `plugin.lua` loads all the same. The trust model still applies - read
 the command on the card before you add it.
+
+## Surfaces this demonstrates
+
+- the `profiles` manifest key - the `id`, `name`, `command`, `env`,
+  `cwd` and `scrollback-lines` row keys
+- a manifest-only plugin: no `plugin.lua`, nothing to load but the offers
+- the manifest's `name` key
 
 ## Customize
 
@@ -71,7 +71,7 @@ the command on the card before you add it.
   have the full tour. That is [script commands](../../../docs/docs/script-commands.md)
   territory.
 
-## Details
+## Reading further
 
 - [Profiles](../../../docs/docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
 - [The Plugins page](../../../docs/docs/settings.md#plugins-page) - where offers and settings live

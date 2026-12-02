@@ -70,34 +70,45 @@ Two verbs author plugins against, and they never touch the display server or the
 
 ### plugin validate
 
-`dropterm plugin validate [DIR]` checks plugin dirs the way the terminal loads them: the manifest scan (the same scan the host runs at load, whose log lines print verbatim, never reworded), a byte-compile of every `plugin.lua` with the shipped Lua 5.4 (compile only - nothing a plugin declares is ever executed by the verb), and the vocabulary lint (advisory names warn, never fail).
+`dropterm plugin validate [DIR]` checks plugin dirs the way the terminal loads them: the manifest scan (the same scan the host runs at load, whose log lines print verbatim, never reworded), a byte-compile of every `plugin.lua` with the shipped Lua 5.4 (compile only - nothing a plugin declares is ever executed by the verb), and the vocabulary lint (advisory names are noted, never fail).
 
 `DIR` is either a plugins root (many plugin dirs - the `examples/` shape) or a single plugin dir (one that carries `plugin.json` or `plugin.lua` itself), detected by content. Without `DIR` the config dir's `plugins/` is checked - what the running instance actually loads. A dir that does not exist checks as the empty first run: green, zero plugins.
 
-Findings come in two classes:
+Findings come in three classes:
 
 - **fault** - a plugin skipped (a manifest that does not parse, an id that would not register), or a script that does not compile. Any fault exits 1.
-- **warning** - unknown keys and wrong-typed rows the scan drops, and advisory vocabulary usage. Warnings never change the exit code: green means the plugin will load and run, with the warnings telling you what got dropped.
+- **warning** - something the plugin wrote was dropped: an unknown key, a wrong-typed row the scan skips. Each line names what was dropped.
+- **advisory** - an advisory vocabulary word was used. The word is legal and nothing was dropped; the note is information.
+
+The script-side warnings read `plugin.lua` itself, once it byte-compiles. Comments and string literals are dropped first, so a name inside either is never read as code, and names are read in the `dropterm.` spelling and behind every alias the script binds with `local NAME = require('dropterm')`.
+
+- **unknown name** - the script names `dropterm.X`, and `X` is neither a module the runtime installs nor, under its module, a call it carries. The runtime has no such name, so the call raises the first time it runs.
+- **command cross-check** - a command `plugin.json` declares that the script never registers with `dropterm.command('id', ...)` dispatches to nobody; a command the script registers that the manifest never declares can be neither bound nor shown. Each side warns once by its id.
+- **listener nothing can wake** - the script registers a `dropterm.on` listener while the manifest declares neither `on_startup` nor `on_startup_finished` nor any command. Nothing ever loads the script. A lazy plugin with a command loads on its first press, so its listener is left alone.
+
+These lints read literal spellings. A name built at run time is invisible to them, a registration whose name is built at run time hides the declared side of the cross-check, and a field the plugin itself adds to the `dropterm` table reads as unknown.
+
+The bar is exit 0 with `0 warning(s)`: every dir scans as a plugin, every script byte-compiles, and nothing was dropped. Warnings and advisory notes both leave the exit code at 0, so the exit code alone is the pass/fail line and the warning count says whether anything was lost on the way.
 
 ```sh
 $ dropterm plugin validate ~/.config/io.github.l1br3_io.dropterm/plugins
 dropterm: plugins: [fault] broken: plugin.json: invalid type: integer `42`, expected a sequence at line 1 column 16
 dropterm: plugins: [fault] halves: plugin.lua does not compile: syntax error: [string "halves"]:1: <name> or '...' expected near 'end'
-dropterm: plugins: checked 1 plugin(s) over /home/you/.config/io.github.l1br3_io.dropterm/plugins: 2 fault(s), 0 warning(s)
+dropterm: plugins: checked 1 plugin(s) over /home/you/.config/io.github.l1br3_io.dropterm/plugins: 2 fault(s), 0 warning(s), 0 advisory note(s)
 $ echo $?
 1
 ```
 
-Iterate against it: edit the manifest or script, run `plugin validate`, and drive faults to zero - the exit code is the pass/fail line, the findings are the fix list.
+Iterate against it: edit the manifest or script, run `plugin validate`, and read the summary line - the findings are the fix list, and the bar is exit 0 with `0 warning(s)`.
 
 ### plugin docs
 
-`dropterm plugin docs` prints the contract's closed vocabulary - every manifest key, setting kind, event name, and runtime call, each marked pinned (mechanically enforced) or advisory (warns, never fails). It is rendered from the same table the scan, the lint, and the kit's schema and stub pin to, so the names cannot drift between docs and behavior.
+`dropterm plugin docs` prints the contract's closed vocabulary - every manifest key, setting kind, event name, and runtime call, each marked pinned (mechanically enforced) or advisory (noted, never fails). It is rendered from the same table the scan, the lint, and the kit's schema and stub pin to, so the names cannot drift between docs and behavior.
 
 ```sh
 $ dropterm plugin docs
 dropterm plugin vocabulary - the contract's closed names
-docs/plugins.md is the contract; advisory names warn, never fail
+docs/plugins.md is the contract; advisory names are noted, never fail
 
 manifest keys (10):
   name - pinned - display only - the dir name stays the plugin's id; also a profile key

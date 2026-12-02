@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Build log",
   "commands": [
     { "id": "log-run", "description": "Run the demo job and stream its log" },

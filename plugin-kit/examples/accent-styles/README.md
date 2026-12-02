@@ -19,7 +19,10 @@ objects, each exactly `selector` and `declarations`: `tab.active` (the
 focused tab in the strip) wears `color: accent` and
 `font-weight: bold`; `chip.scrolled` (the scrolled-back-lines chip)
 wears `color: bright_yellow` and an `icon`. Manifest sheets rebuild on
-every hot reload and need no interpreter.
+every hot reload and need no interpreter. The manifest also declares
+the two commands the script registers, `style-red` and `style-restore`,
+under `activation: []`: the sheet holds from launch with no
+interpreter, and the script loads lazily, on the first command press.
 
 **`plugin.lua`** - the script. `MANIFEST_LOOK` spells the manifest's
 two rules as a Lua sheet (the `font-weight` key needs the bracket
@@ -36,6 +39,8 @@ is re-asserting, not erasing.
 - the style-rule keys - `selector`, `declarations`
 - the `styles` module - `dropterm.styles(rules)`, the runtime sheet's
   replacement discipline
+- `dropterm.command` - `style-red` and `style-restore`, the commands the manifest declares
+- the manifest's `name` key; `commands` - `style-red`, `style-restore`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 

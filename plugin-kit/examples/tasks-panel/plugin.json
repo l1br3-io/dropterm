@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Tasks",
   "commands": [
     { "id": "tasks-add", "description": "Add a task in a dialog" },

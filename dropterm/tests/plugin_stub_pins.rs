@@ -32,11 +32,12 @@ fn stub_source() -> String {
 /// `---` line belongs to the block; a blank or code line ends it).
 /// `None` when the stub carries no such class.
 fn class_fields(stub: &str, class: &str) -> Option<Vec<String>> {
-    let needle = format!("---@class {class}");
+    let plain = format!("---@class {class}");
+    let exact = format!("---@class (exact) {class}");
     let mut lines = stub.lines().peekable();
     let mut found = false;
     for line in lines.by_ref() {
-        if line == needle {
+        if line == plain || line == exact {
             found = true;
             break;
         }
@@ -94,6 +95,18 @@ fn stub_shapes_the_event_payload_classes_carry_the_documented_keys() {
     assert_fields(&stub, "dropterm.EventFocusGained", &["tab"]);
     assert_fields(&stub, "dropterm.EventFocusLost", &["tab"]);
     assert_fields(&stub, "dropterm.EventClipboardChange", &["text"]);
+    assert_fields(
+        &stub,
+        "dropterm.EventSlot",
+        &[
+            "surface",
+            "slot",
+            "element_id",
+            "kind",
+            "request_id",
+            "value",
+        ],
+    );
 }
 
 /// The ctx shapes the handlers receive: the command run's keys
@@ -451,5 +464,83 @@ fn stub_pin_status_segment_is_only_a_retired_annotation() {
         stub.lines()
             .any(|line| line.contains("status_segment") && line.contains("retired")),
         "the annotation records the retirement"
+    );
+}
+
+/// The shapes the plugin passes or answers are `(exact)`: the host
+/// refuses an invented key with one log line, and the stub says so
+/// before any run. The stub also binds its class to a local and
+/// returns it, the convention a Lua language server reads to type
+/// `require('dropterm')`.
+#[test]
+fn stub_pin_the_shapes_are_exact_and_the_module_is_bound_and_returned() {
+    let stub = stub_source();
+    assert!(
+        stub.contains("\nlocal dropterm = {}\n"),
+        "the module class is bound to a local"
+    );
+    assert!(
+        stub.trim_end().ends_with("return dropterm"),
+        "the stub returns the module"
+    );
+    for class in [
+        "dropterm.ButtonDialog",
+        "dropterm.InputDialog",
+        "dropterm.PickDialog",
+        "dropterm.DialogButton",
+        "dropterm.DialogItem",
+        "dropterm.Span",
+        "dropterm.PanelViewConfig",
+        "dropterm.OutputOptions",
+        "dropterm.StyleRule",
+        "dropterm.ClipboardOptions",
+        "dropterm.ProgressOptions",
+        "dropterm.PanelBounds",
+        "dropterm.TabDecoration",
+        "dropterm.SpannedAnswer",
+        "dropterm.RowsAnswer",
+        "dropterm.PanelRow",
+        "dropterm.PanelField",
+        "dropterm.PanelChip",
+    ] {
+        assert!(
+            stub.lines()
+                .any(|line| line == format!("---@class (exact) {class}")),
+            "`{class}` is exact: a table the plugin writes, closed"
+        );
+    }
+}
+
+/// The progress counts accept a whole number: the runtime's
+/// `progress_count` reads an integer or a whole float above zero.
+#[test]
+fn stub_pin_the_progress_counts_are_whole_numbers() {
+    let stub = stub_source();
+    assert!(
+        stub.contains("---@field advance fun(id: string, by?: number): nil"),
+        "`progress.advance`'s count is a number"
+    );
+    assert!(
+        stub.contains("---@field total? number"),
+        "`progress.open`'s total is a number"
+    );
+}
+
+/// The repo points a Lua language server at the kit: a `.luarc.json`
+/// at the root adds `plugin-kit/` to the workspace library, so the
+/// examples' `require('dropterm')` is typed in an editor opened on the
+/// repository.
+#[test]
+fn stub_pin_the_repo_points_a_lua_server_at_the_kit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.luarc.json");
+    let config: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display())),
+    )
+    .unwrap_or_else(|err| panic!("{} parses: {err}", path.display()));
+    assert_eq!(
+        config["workspace.library"],
+        serde_json::json!(["${workspaceFolder}/plugin-kit"]),
+        "the library list names the kit"
     );
 }

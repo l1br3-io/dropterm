@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Tab tools",
   "commands": [
     { "id": "tab-new", "description": "Open a new tab" },

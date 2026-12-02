@@ -276,10 +276,11 @@ fn main() {
 /// The offline plugin verbs' run (plugin-verbs chunk): the verb's
 /// output text and its exit code — no surfaces, no bus, no boot.
 /// `validate` prints each finding (the scan's lines verbatim, the
-/// `dropterm: plugins:` namespace prefixed) and a one-line summary;
+/// `dropterm: plugins:` namespace prefixed, the class in brackets) and
+/// a one-line summary counting faults, warnings and advisory notes;
 /// `docs` prints the vocabulary reference. Exit 0 means every dir
-/// scans as a plugin and every script byte-compiles; warnings never
-/// change the code.
+/// scans as a plugin and every script byte-compiles; warnings and
+/// advisory notes never change the code.
 fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
     // The renderer's `write!` target is a `String`: infallible.
     use std::fmt::Write as _;
@@ -294,20 +295,23 @@ fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
             let verdict = dropterm::core::plugins_check::check(&root);
             let mut output = String::new();
             for finding in &verdict.findings {
-                let class = match finding.class {
-                    dropterm::core::plugins_check::FindingClass::Fault => "fault",
-                    dropterm::core::plugins_check::FindingClass::Warning => "warning",
-                };
-                writeln!(output, "dropterm: plugins: [{class}] {}", finding.message)
-                    .expect("write to a String never fails");
+                writeln!(
+                    output,
+                    "dropterm: plugins: [{}] {}",
+                    finding.class.label(),
+                    finding.message
+                )
+                .expect("write to a String never fails");
             }
             writeln!(
                 output,
-                "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s)",
+                "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s), \
+                 {} advisory note(s)",
                 verdict.plugins,
                 root.display(),
                 verdict.fault_count(),
-                verdict.warning_count()
+                verdict.warning_count(),
+                verdict.advisory_count()
             )
             .expect("write to a String never fails");
             (output, verdict.exit_code())
@@ -630,6 +634,45 @@ mod tests {
     fn manifest() -> String {
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
             .expect("crate manifest beside the crate root")
+    }
+
+    /// The validate verb's output carries the three classes: one
+    /// `[advisory]` line per note, then a summary counting faults,
+    /// warnings and advisory notes, in that order.
+    #[test]
+    fn plugin_validate_summary_counts_the_three_classes() {
+        let root = std::env::temp_dir().join(format!(
+            "dropterm-plugin-verb-summary-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let plugin = root.join("railed");
+        std::fs::create_dir_all(&plugin).expect("create the fixture plugin dir");
+        std::fs::write(plugin.join("plugin.json"), r#"{ "name": "Railed" }"#)
+            .expect("write the manifest");
+        std::fs::write(
+            plugin.join("plugin.lua"),
+            "dropterm.panel_view({ id = 'rail', container = 'right-rail' })\n",
+        )
+        .expect("write the script");
+
+        let (output, code) = super::run_plugin_verb(&crate::cli::PluginCommand::Validate {
+            dir: Some(root.clone()),
+        });
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(
+            output.lines().collect::<Vec<_>>(),
+            vec![
+                "dropterm: plugins: [advisory] railed: advisory vocabulary word 'right-rail' \
+                 used in plugin.lua - advisory names are noted, never fail; the word is legal",
+                &format!(
+                    "dropterm: plugins: checked 1 plugin(s) over {}: 0 fault(s), 0 warning(s), \
+                     1 advisory note(s)",
+                    root.display()
+                ),
+            ],
+            "the whole output, in order"
+        );
     }
 
     // The pin and graph tests stay Linux-side (mb-2): they pin the
