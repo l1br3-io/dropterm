@@ -1436,7 +1436,9 @@ fn the_default_font_is_per_os() {
     // still falls back through the renderer either way.
     #[cfg(target_os = "macos")]
     let expected = "Menlo";
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let expected = "Consolas";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let expected = "Noto Sans Mono";
     assert_eq!(DropTermConfig::default().font_name, expected);
 }
