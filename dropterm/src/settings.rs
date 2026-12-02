@@ -978,6 +978,7 @@ impl SettingsWindow {
             &user_schemes,
         );
         if groups.is_empty() {
+            let plugins_dir = self.shell.read(cx).plugins_dir().to_path_buf();
             return v_flex()
                 .gap_2()
                 .child(
@@ -996,6 +997,14 @@ impl SettingsWindow {
                         .child(
                             "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
                         ),
+                )
+                .child(
+                    small_button(
+                        "plugins-empty-open-folder",
+                        "Open plugins folder",
+                        move |_, _| open_plugins_dir(&plugins_dir),
+                    )
+                    .debug_selector(|| "plugins-empty-open-folder".to_string()),
                 )
                 .into_any_element();
         }
@@ -2249,6 +2258,26 @@ fn danger_button(
         .small()
         .danger()
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
+}
+
+/// The Plugins page's empty-state button verb: the plugins folder in
+/// the system's file manager. The folder is made first — a missing
+/// dir is the boot posture's first-run norm, which is exactly the
+/// empty state's usual case, and every platform's opener refuses a
+/// missing path — so the press opens the folder it names. `open`
+/// picks each platform's opener (the `OpenHyperlink` precedent: one
+/// warn on refusal, nothing opened).
+fn open_plugins_dir(dir: &std::path::Path) {
+    if let Err(err) = std::fs::create_dir_all(dir) {
+        println!(
+            "dropterm: plugins: the folder would not be created ({}): {err}",
+            dir.display()
+        );
+        return;
+    }
+    if let Err(err) = open::that_detached(dir) {
+        println!("dropterm: plugins: failed to open {}: {err}", dir.display());
+    }
 }
 
 /// One labeled field row with its control and, when a Save rejected
@@ -4100,6 +4129,37 @@ mod tests {
             PLUGINS_EMPTY_LEAD,
             "No plugin declares settings, profiles, or permissions yet."
         );
+    }
+
+    /// The empty state's button hands the folder to the system's
+    /// opener (`open::that_detached`), and the folder stands before
+    /// the open: the fresh install's absent folder is the empty
+    /// state's normal case, and every platform's opener refuses a
+    /// missing path. A press cannot run headless (it would open a
+    /// file manager), so the wiring is read from the source — the
+    /// production half alone, so the pin cannot match its own text.
+    #[test]
+    fn the_empty_state_button_makes_the_folder_before_the_system_open() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+                .expect("the window's source beside the crate root");
+        let production = source
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("the window's test module closes the file");
+        let start = production
+            .find("fn open_plugins_dir(")
+            .expect("the verb beside its doc");
+        let end = start
+            + production[start..]
+                .find("\n}\n")
+                .expect("the verb's closing brace");
+        let body = &production[start..end];
+        let made = body.find("create_dir_all").expect("the folder is made");
+        let opened = body
+            .find("open::that_detached")
+            .expect("the open is the system's");
+        assert!(made < opened, "the folder is made before the open:\n{body}");
     }
 
     /// The Side panel page's copy (rail-settings RT3) is part of what

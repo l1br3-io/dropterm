@@ -28339,6 +28339,28 @@ end)";
     }
 
     #[gpui::test]
+    fn the_empty_state_alone_carries_the_open_folder_button(cx: &mut gpui::TestAppContext) {
+        // The empty page's one action: the button that opens the
+        // plugins folder in the system's file manager. Any card makes
+        // the page not-empty, and a not-empty page carries no button.
+        let (_shell, mut page) = plugins_page_over(cx, vec![], vec![]);
+        page.debug_bounds("plugins-empty").expect("the empty state");
+        page.debug_bounds("plugins-empty-open-folder")
+            .expect("the open-folder button");
+
+        let (_shell, mut page) = plugins_page_over(
+            cx,
+            scan_of_plugins("pr-folder", &[("ops", OFFER_MANIFEST)]),
+            vec![],
+        );
+        assert_no_hook(
+            &mut page,
+            &["plugins-empty-open-folder"],
+            "a page with a card is not the empty state",
+        );
+    }
+
+    #[gpui::test]
     fn an_offer_with_a_working_directory_renders_it(cx: &mut gpui::TestAppContext) {
         let with_cwd = r#"{ "profiles": [ { "id": "web-prod", "name": "web-prod",
             "command": "ssh web-prod", "cwd": "/srv/web" } ] }"#;
