@@ -13,7 +13,7 @@ absent.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/remote-chip ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/remote-chip ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 ## Try it
@@ -69,5 +69,5 @@ paints.
 
 ## Details
 
-- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
-- [Typed answers](../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary
+- [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
+- [Typed answers](../../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary

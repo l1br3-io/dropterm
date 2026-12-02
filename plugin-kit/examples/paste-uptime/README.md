@@ -11,7 +11,7 @@ complete loop.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/paste-uptime ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/paste-uptime ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 DropTerm hot-reloads `plugins/`: the command appears without a restart.
@@ -55,10 +55,10 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 - Replace `uptime -p` with any quick command whose first line is worth
   typing: `git rev-parse --abbrev-ref HEAD` (the branch), `date`,
   `wl-copy`-style pipelines.
-- Declare a [menu row](../../docs/docs/plugins.md#menu-rows) to reach the same
+- Declare a [menu row](../../../docs/docs/plugins.md#menu-rows) to reach the same
   command from the terminal's context menu.
 
 ## Details
 
-- [Plugins](../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
-- [Script commands](../../docs/docs/script-commands.md) - binding, dispatch, `send_text`
+- [Plugins](../../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../../../docs/docs/script-commands.md) - binding, dispatch, `send_text`

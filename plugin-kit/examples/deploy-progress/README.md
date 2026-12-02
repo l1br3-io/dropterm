@@ -13,7 +13,7 @@ to "how does a plugin without threads know time passed?"
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/deploy-progress ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/deploy-progress ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 The rail section needs the right side panel on (Settings → Side Panel →
@@ -82,6 +82,6 @@ cleared on finish.
 
 ## Details
 
-- [Progress](../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
-- [Panel views](../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo
-- [State](../../docs/docs/plugins.md#state) - the latch and the counters
+- [Progress](../../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
+- [Panel views](../../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo
+- [State](../../../docs/docs/plugins.md#state) - the latch and the counters
