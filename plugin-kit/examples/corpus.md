@@ -1,12 +1,11 @@
-# The corpus — the whole gallery in one file
+# The corpus: the whole gallery in one file
 
-Generated from the example dirs; never hand-edited — the dirs
-are the source (SPEC decision 7). Held byte-equal by
-`examples_corpus_held_byte_equal` in
-`dropterm/tests/plugin_examples_pins.rs`; regenerate after any
-dir change with:
-
-    DROPTERM_REGENERATE_CORPUS=1 just test examples_corpus
+Every example's README and files in one document, generated from
+the dirs under `plugin-kit/examples/`: the dirs are the source,
+and this file is never hand-edited. Read it whole for one pass
+over the plugin API, one surface per example, or route through
+the index first. The links inside each example's README are
+rewritten to this file's own depth.
 
 ### README.md (the index)
 
@@ -178,11 +177,11 @@ is re-asserting, not erasing.
 
 ## Reading further
 
-- [The two sources](../../../docs/docs/styling.md#the-two-sources) - manifest
+- [The two sources](../../docs/docs/styling.md#the-two-sources) - manifest
   sheets and the runtime verb
-- [Declarations](../../../docs/docs/styling.md#declarations) - the closed
+- [Declarations](../../docs/docs/styling.md#declarations) - the closed
   property vocabulary, the color tokens
-- [The addressable tree](../../../docs/docs/styling.md#the-addressable-tree) -
+- [The addressable tree](../../docs/docs/styling.md#the-addressable-tree) -
   what `tab.active` and `chip.scrolled` name
 ```
 
@@ -312,9 +311,9 @@ trust model applies, this is your own config executing.
 
 ## Reading further
 
-- [Terminal events](../../../docs/docs/plugins.md#terminal-events) - the seven events and their payloads
-- [Activation](../../../docs/docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
-- [Bell](../../../docs/docs/bell.md) - the bell itself and the per-tab latch
+- [Terminal events](../../docs/docs/plugins.md#terminal-events) - the seven events and their payloads
+- [Activation](../../docs/docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
+- [Bell](../../docs/docs/bell.md) - the bell itself and the per-tab latch
 ````
 
 ### plugin.json
@@ -401,11 +400,11 @@ missing fact hides the chip for that round.
 
 ## Reading further
 
-- [Declaring a band](../../../docs/docs/bands.md#declaring-a-band) - the
+- [Declaring a band](../../docs/docs/bands.md#declaring-a-band) - the
   manifest key, the checks, what the user controls
-- [Seating a view in a band](../../../docs/docs/bands.md#seating-a-view-in-a-band) -
+- [Seating a view in a band](../../docs/docs/bands.md#seating-a-view-in-a-band) -
   the container words
-- [The band view's ctx](../../../docs/docs/bands.md#the-band-views-ctx) - the
+- [The band view's ctx](../../docs/docs/bands.md#the-band-views-ctx) - the
   status mirror's facts
 ```
 
@@ -500,11 +499,11 @@ newest 200 lines (the oldest leave first), 4,096 bytes per line.
 
 ## Reading further
 
-- [Output channels](../../../docs/docs/plugins.md#output-channels) - the
+- [Output channels](../../docs/docs/plugins.md#output-channels) - the
   handle, the caps, what survives what
-- [Panel views](../../../docs/docs/plugins.md#panel-views) - the rail the
+- [Panel views](../../docs/docs/plugins.md#panel-views) - the rail the
   channel stands in
-- [Script commands](../../../docs/docs/script-commands.md) - binding and
+- [Script commands](../../docs/docs/script-commands.md) - binding and
   dispatch
 ```
 
@@ -678,10 +677,10 @@ plain JSON under your config dir; nothing here protects a secret.
 
 ## Reading further
 
-- [Clipboard change](../../../docs/docs/plugins.md#clipboard-change) - the event and its caps
-- [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, rows, presses
-- [State](../../../docs/docs/plugins.md#state) - the store, its shapes, its caps
-- [Settings in ctx](../../../docs/docs/plugins.md#settings-in-ctx) - the settings rows on every dispatch
+- [Clipboard change](../../docs/docs/plugins.md#clipboard-change) - the event and its caps
+- [Panel views](../../docs/docs/plugins.md#panel-views) - seats, rows, presses
+- [State](../../docs/docs/plugins.md#state) - the store, its shapes, its caps
+- [Settings in ctx](../../docs/docs/plugins.md#settings-in-ctx) - the settings rows on every dispatch
 ````
 
 ### plugin.json
@@ -842,10 +841,10 @@ because closing a panel is docking it).
 
 ## Reading further
 
-- [Panels](../../../docs/docs/plugins.md#panels) - membership, summoning, the
+- [Panels](../../docs/docs/plugins.md#panels) - membership, summoning, the
   floating window, the three calls
-- [Panel views](../../../docs/docs/plugins.md#panel-views) - the seating verb
-- [Script commands](../../../docs/docs/script-commands.md) - binding and
+- [Panel views](../../docs/docs/plugins.md#panel-views) - the seating verb
+- [Script commands](../../docs/docs/script-commands.md) - binding and
   dispatch
 ```
 
@@ -1027,9 +1026,9 @@ cleared on finish.
 
 ## Reading further
 
-- [Progress](../../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
-- [Panel views](../../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo
-- [State](../../../docs/docs/plugins.md#state) - the latch and the counters
+- [Progress](../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
+- [Panel views](../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo
+- [State](../../docs/docs/plugins.md#state) - the latch and the counters
 ````
 
 ### plugin.json
@@ -1171,11 +1170,11 @@ pane to write to). `pick:dismiss` adds nothing.
 
 ## Reading further
 
-- [Input and pick kinds](../../../docs/docs/plugins.md#input-and-pick-kinds) -
+- [Input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) -
   both asking kinds, the per-kind keysets, the answer words
-- [Dialogs](../../../docs/docs/plugins.md#dialogs) - the one live seat,
+- [Dialogs](../../docs/docs/plugins.md#dialogs) - the one live seat,
   `request_id`, presses and dismisses
-- [Script commands](../../../docs/docs/script-commands.md) - binding and
+- [Script commands](../../docs/docs/script-commands.md) - binding and
   dispatch
 ```
 
@@ -1282,11 +1281,11 @@ only to correlate events.
 
 ## Reading further
 
-- [Terminal events](../../../docs/docs/plugins.md#terminal-events) - the seven
+- [Terminal events](../../docs/docs/plugins.md#terminal-events) - the seven
   events and their payloads
-- [Activation](../../../docs/docs/plugins.md#activation) - lazy, `on_startup`,
+- [Activation](../../docs/docs/plugins.md#activation) - lazy, `on_startup`,
   `on_startup_finished`
-- [Bell](../../../docs/docs/bell.md) - the doorbell's first half
+- [Bell](../../docs/docs/bell.md) - the doorbell's first half
 ```
 
 ### plugin.json
@@ -1400,13 +1399,13 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 - Replace `uptime -p` with any quick command whose first line is worth
   typing: `git rev-parse --abbrev-ref HEAD` (the branch), `date`,
   `wl-copy`-style pipelines.
-- Declare a [menu row](../../../docs/docs/plugins.md#menu-rows) to reach the same
+- Declare a [menu row](../../docs/docs/plugins.md#menu-rows) to reach the same
   command from the terminal's context menu.
 
 ## Reading further
 
-- [Plugins](../../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
-- [Script commands](../../../docs/docs/script-commands.md) - binding, dispatch, `send_text`
+- [Plugins](../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../../docs/docs/script-commands.md) - binding, dispatch, `send_text`
 ````
 
 ### plugin.json
@@ -1536,14 +1535,14 @@ exactly; a restart mid-timer resumes from the wall clock.
   instead of the constant.
 - Swap the countdown for `dropterm.progress`'s own leading chip -
   `progress.open('focus', { title = 'Focus', total = 25 })` - and see
-  the [progress section](../../../docs/docs/plugins.md#progress) for the
+  the [progress section](../../docs/docs/plugins.md#progress) for the
   cancel intent.
 
 ## Reading further
 
-- [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, its click
-- [Dialogs](../../../docs/docs/plugins.md#dialogs) - the one live seat, presses and dismisses
-- [State](../../../docs/docs/plugins.md#state) - what a value may be, when a write lands
+- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, its click
+- [Dialogs](../../docs/docs/plugins.md#dialogs) - the one live seat, presses and dismisses
+- [State](../../docs/docs/plugins.md#state) - what a value may be, when a write lands
 ````
 
 ### plugin.json
@@ -1729,8 +1728,8 @@ end)
 
 ## Reading further
 
-- [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
-- [Typed answers](../../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary
+- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
+- [Typed answers](../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary
 ````
 
 ### plugin.json
@@ -1845,8 +1844,8 @@ end)
 
 ## Reading further
 
-- [Menu rows](../../../docs/docs/plugins.md#menu-rows) - the row keys and the shape checks
-- [Script commands](../../../docs/docs/script-commands.md) - the dispatch both surfaces share
+- [Menu rows](../../docs/docs/plugins.md#menu-rows) - the row keys and the shape checks
+- [Script commands](../../docs/docs/script-commands.md) - the dispatch both surfaces share
 ````
 
 ### plugin.json
@@ -1975,13 +1974,13 @@ the command on the card before you add it.
   copy it into `plugins/` anywhere, add selectively.
 - Pair it with a script - one command per host calling
   `dropterm.tabs.new('<profile>')` opens a host in a new tab - and you
-  have the full tour. That is [script commands](../../../docs/docs/script-commands.md)
+  have the full tour. That is [script commands](../../docs/docs/script-commands.md)
   territory.
 
 ## Reading further
 
-- [Profiles](../../../docs/docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
-- [The Plugins page](../../../docs/docs/settings.md#plugins-page) - where offers and settings live
+- [Profiles](../../docs/docs/plugins.md#profiles) - the row keys, the card states, the snapshot rule
+- [The Plugins page](../../docs/docs/settings.md#plugins-page) - where offers and settings live
 ````
 
 ### plugin.json
@@ -2104,8 +2103,8 @@ end)
 
 ## Reading further
 
-- [Script tab titles](../../../docs/docs/tab-titles.md) - the provider contract, the asks, the stale ladder
-- [Decorating tabs](../../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys
+- [Script tab titles](../../docs/docs/tab-titles.md) - the provider contract, the asks, the stale ladder
+- [Decorating tabs](../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys
 ````
 
 ### plugin.json
@@ -2222,12 +2221,12 @@ at one log line, nothing raises.
 
 ## Reading further
 
-- [Acting on tabs](../../../docs/docs/bands.md#acting-on-tabs-droptermtabs) -
+- [Acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) -
   the seven verbs, the checks, the refusals
-- [Decorating tabs](../../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) -
+- [Decorating tabs](../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) -
   the hook this example borrows its list from
-- [Panel views](../../../docs/docs/plugins.md#panel-views) - the seating verb
-- [Input and pick kinds](../../../docs/docs/plugins.md#input-and-pick-kinds) -
+- [Panel views](../../docs/docs/plugins.md#panel-views) - the seating verb
+- [Input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) -
   the rename dialog
 ```
 
@@ -2452,10 +2451,10 @@ restart.
 
 ## Reading further
 
-- [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, asks, rows, presses
-- [Panel fields](../../../docs/docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
-- [Input and pick kinds](../../../docs/docs/plugins.md#input-and-pick-kinds) - the dialog that asks
-- [State](../../../docs/docs/plugins.md#state) - what a value may be, the caps
+- [Panel views](../../docs/docs/plugins.md#panel-views) - seats, asks, rows, presses
+- [Panel fields](../../docs/docs/plugins.md#panel-fields) - the field keys, the `value`/`set` dance, the keyboard
+- [Input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) - the dialog that asks
+- [State](../../docs/docs/plugins.md#state) - what a value may be, the caps
 ````
 
 ### plugin.json
@@ -2657,11 +2656,11 @@ line into the pane the chord ran on.
 
 ## Reading further
 
-- [Settings rows](../../../docs/docs/plugins.md#settings-rows) - the six
+- [Settings rows](../../docs/docs/plugins.md#settings-rows) - the six
   kinds, the editors, the row errors
-- [Settings in ctx](../../../docs/docs/plugins.md#settings-in-ctx) - how the
+- [Settings in ctx](../../docs/docs/plugins.md#settings-in-ctx) - how the
   values ride the dispatch
-- [Script commands](../../../docs/docs/script-commands.md) - binding and
+- [Script commands](../../docs/docs/script-commands.md) - binding and
   dispatch
 ```
 

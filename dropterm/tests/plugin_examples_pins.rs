@@ -102,54 +102,64 @@ fn examples_pin_the_gallery_checks_green_through_the_check_function() {
     );
 }
 
-/// Every relative link in every kit README resolves — the file and,
-/// when the link carries one, its anchor. Absolute and `mailto:`
-/// links are skipped, as docs-check skips them.
+/// Every relative link in every kit README and in the corpus resolves
+/// — the file and, when the link carries one, its anchor. Absolute and
+/// `mailto:` links are skipped, as docs-check skips them.
 #[test]
 fn examples_pin_the_kits_links_resolve() {
     let mut bad: Vec<String> = Vec::new();
-    for readme in kit_readmes() {
-        let text = fs::read_to_string(&readme)
-            .unwrap_or_else(|err| panic!("read {}: {err}", readme.display()));
-        let own_anchors = heading_anchors(&text);
-        for target in link_targets(&text) {
-            if target.contains("://") || target.starts_with("mailto:") {
-                continue;
-            }
-            let (path_part, fragment) = match target.split_once('#') {
-                Some((path, fragment)) => (path, Some(fragment)),
-                None => (target.as_str(), None),
-            };
-            if path_part.is_empty() {
-                if let Some(fragment) = fragment
-                    && !own_anchors.contains(&fragment.to_string())
-                {
-                    bad.push(format!("{}: missing anchor {target}", readme.display()));
-                }
-                continue;
-            }
-            let resolved = readme
-                .parent()
-                .expect("a readme always has a parent dir")
-                .join(path_part);
-            if !resolved.is_file() {
-                bad.push(format!("{}: missing file {target}", readme.display()));
-                continue;
-            }
-            if let Some(fragment) = fragment {
-                let target_text = fs::read_to_string(&resolved)
-                    .unwrap_or_else(|err| panic!("read {}: {err}", resolved.display()));
-                if !heading_anchors(&target_text).contains(&fragment.to_string()) {
-                    bad.push(format!("{}: missing anchor {target}", readme.display()));
-                }
-            }
-        }
+    let mut files = kit_readmes();
+    files.push(examples_dir().join("corpus.md"));
+    for file in files {
+        bad.extend(dangling_links_in(&file));
     }
     assert!(
         bad.is_empty(),
         "dangling kit links:\n  {}",
         bad.join("\n  ")
     );
+}
+
+/// The relative links in one markdown file that resolve to no file, or
+/// to a file without the anchor they name.
+fn dangling_links_in(file: &Path) -> Vec<String> {
+    let mut bad = Vec::new();
+    let text =
+        fs::read_to_string(file).unwrap_or_else(|err| panic!("read {}: {err}", file.display()));
+    let own_anchors = heading_anchors(&text);
+    for target in link_targets(&text) {
+        if target.contains("://") || target.starts_with("mailto:") {
+            continue;
+        }
+        let (path_part, fragment) = match target.split_once('#') {
+            Some((path, fragment)) => (path, Some(fragment)),
+            None => (target.as_str(), None),
+        };
+        if path_part.is_empty() {
+            if let Some(fragment) = fragment
+                && !own_anchors.contains(&fragment.to_string())
+            {
+                bad.push(format!("{}: missing anchor {target}", file.display()));
+            }
+            continue;
+        }
+        let resolved = file
+            .parent()
+            .expect("a markdown file always has a parent dir")
+            .join(path_part);
+        if !resolved.is_file() {
+            bad.push(format!("{}: missing file {target}", file.display()));
+            continue;
+        }
+        if let Some(fragment) = fragment {
+            let target_text = fs::read_to_string(&resolved)
+                .unwrap_or_else(|err| panic!("read {}: {err}", resolved.display()));
+            if !heading_anchors(&target_text).contains(&fragment.to_string()) {
+                bad.push(format!("{}: missing anchor {target}", file.display()));
+            }
+        }
+    }
+    bad
 }
 
 /// The doc-link targets in one markdown text — the docs-check
@@ -650,20 +660,24 @@ fn corpus_block(title: &str, language: &str, text: &str) -> String {
     format!("### {title}\n\n{fence}{language}\n{text}{fence}\n")
 }
 
-/// The corpus, rendered from the dirs — the whole gallery in one
-/// document: the index README, then each example's README and files,
+/// The corpus, rendered from the dirs: the whole gallery in one
+/// document, the index README, then each example's README and files,
 /// in dir order, files sorted. The dirs are the source; the corpus is
-/// never hand-edited (decision 7).
+/// only ever regenerated, never hand-edited. After any dir change:
+///
+/// ```text
+/// DROPTERM_REGENERATE_CORPUS=1 just test examples_corpus
+/// ```
 fn corpus_text() -> String {
     let root = examples_dir();
-    let mut out = String::from("# The corpus — the whole gallery in one file\n\n");
+    let mut out = String::from("# The corpus: the whole gallery in one file\n\n");
     out.push_str(
-        "Generated from the example dirs; never hand-edited — the dirs\n\
-         are the source (SPEC decision 7). Held byte-equal by\n\
-         `examples_corpus_held_byte_equal` in\n\
-         `dropterm/tests/plugin_examples_pins.rs`; regenerate after any\n\
-         dir change with:\n\n\
-         \x20   DROPTERM_REGENERATE_CORPUS=1 just test examples_corpus\n\n",
+        "Every example's README and files in one document, generated from\n\
+         the dirs under `plugin-kit/examples/`: the dirs are the source,\n\
+         and this file is never hand-edited. Read it whole for one pass\n\
+         over the plugin API, one surface per example, or route through\n\
+         the index first. The links inside each example's README are\n\
+         rewritten to this file's own depth.\n\n",
     );
     let index = fs::read_to_string(root.join("README.md")).expect("read the index README");
     out.push_str(&corpus_block("README.md (the index)", "markdown", &index));
@@ -691,6 +705,12 @@ fn corpus_text() -> String {
                 .expect("example file names are UTF-8");
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            // A README's relative links are written from its own dir;
+            // the corpus sits one level up.
+            let text = match file_name {
+                "README.md" => rewrite_links(&text, &dir, &root),
+                _ => text,
+            };
             let language = match file_name.rsplit_once('.').map(|(_, ext)| ext) {
                 Some("json") => "json",
                 Some("lua") => "lua",
@@ -699,6 +719,77 @@ fn corpus_text() -> String {
             };
             out.push_str(&corpus_block(file_name, language, &text));
             out.push('\n');
+        }
+    }
+    out
+}
+
+/// One markdown text with every relative link re-expressed for a
+/// reader standing in `to_dir` instead of `from_dir`. Links with a
+/// scheme, a bare fragment, and an absolute path stay as written.
+fn rewrite_links(text: &str, from_dir: &Path, to_dir: &Path) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    for target in link_targets(text) {
+        if target.contains("://") || target.starts_with("mailto:") {
+            continue;
+        }
+        let Some(at) = rest.find(&format!("]({target}")) else {
+            continue;
+        };
+        let before = &rest[..at + 2];
+        out.push_str(before);
+        out.push_str(&retarget(&target, from_dir, to_dir));
+        rest = &rest[at + 2 + target.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A relative link target re-expressed from `to_dir` instead of
+/// `from_dir`: `from_dir/target` with its `.` and `..` folded, then
+/// made relative to `to_dir`. The fragment rides along.
+fn retarget(target: &str, from_dir: &Path, to_dir: &Path) -> String {
+    let (path, fragment) = match target.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (target, None),
+    };
+    if path.is_empty() || path.starts_with('/') {
+        return target.to_owned();
+    }
+    let folded_path = fold(from_dir.join(path));
+    let base_path = fold(to_dir.to_path_buf());
+    let folded: Vec<_> = folded_path.components().collect();
+    let base: Vec<_> = base_path.components().collect();
+    let shared = folded.iter().zip(&base).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in shared..base.len() {
+        out.push("..");
+    }
+    for component in &folded[shared..] {
+        out.push(component.as_os_str());
+    }
+    let mut text = out
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    if let Some(fragment) = fragment {
+        text.push('#');
+        text.push_str(fragment);
+    }
+    text
+}
+
+/// A path with its `.` entries dropped and each `..` folding the
+/// entry before it, as a filesystem would resolve it.
+fn fold(path: PathBuf) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
         }
     }
     out
@@ -719,6 +810,33 @@ fn examples_corpus_held_byte_equal() {
     assert_eq!(
         rendered, standing,
         "the corpus drifted from the dirs — regenerate with DROPTERM_REGENERATE_CORPUS=1 just test examples_corpus"
+    );
+}
+
+/// The corpus's header speaks to its reader: what the file is and that
+/// the dirs are the source. The regeneration recipe and the project's
+/// build state stay with the generator, out of the file an authoring
+/// agent reads whole.
+#[test]
+fn examples_pin_the_corpus_header_speaks_to_the_reader() {
+    let corpus = fs::read_to_string(examples_dir().join("corpus.md")).expect("read the corpus");
+    let header = corpus.split("\n### ").next().unwrap_or_default().to_owned();
+    for process in [
+        "DROPTERM_REGENERATE",
+        "SPEC",
+        "decision",
+        "tasks/",
+        "checkpoint",
+        "owner",
+    ] {
+        assert!(
+            !header.contains(process),
+            "the corpus header names `{process}`: {header}"
+        );
+    }
+    assert!(
+        header.contains("never hand-edited"),
+        "the header says the dirs are the source: {header}"
     );
 }
 
