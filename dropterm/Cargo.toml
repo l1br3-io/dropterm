@@ -272,6 +272,15 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
 ] }
+# The HWND the Windows rule's `SetBounds` arm moves and sizes through
+# (windows-surface task 8): `HasWindowHandle` is this crate's trait,
+# `gpui-pre` does not re-export it, and the carried Kit reads the
+# handle through its own copy of the same read
+# (`native_menu/windows.rs` `hwnd_ptr`). The owner ruled the second
+# dependency in (2026-12-02, against P56's "the one"); 0.6.2 is the
+# version the lock already carries through gpui-component, so the
+# declaration adds no package.
+raw-window-handle = "0.6"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —

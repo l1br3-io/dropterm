@@ -3890,6 +3890,23 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             );
             resize_probe(window, Some(width), height, cx);
         }
+        Action::SetBounds {
+            handle,
+            origin,
+            size,
+        } => {
+            // The Windows rule's whole answer (windows-surface
+            // task 8): one in-place move-and-size, `SetWindowPos`
+            // carrying the move and the size in one call.
+            let window = shell.read(cx).executor.window_of(handle);
+            set_bounds_in_place(window, origin, size, cx);
+            let (x, y) = origin;
+            let (w, h) = size;
+            println!(
+                "dropterm: bounds set to {w}x{h} at ({x},{y}) at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
         Action::Remove { handle } => {
             let window = shell.read(cx).executor.window_of(handle);
             let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -3911,6 +3928,74 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             );
         }
     }
+}
+
+/// The Windows rule's apply: one in-place move-and-size. The `HWND`
+/// is read from the live window's raw handle — the Kit's own read
+/// (`native_menu/windows.rs` `hwnd_ptr`: `HasWindowHandle`, the
+/// `Win32` arm, the `hwnd`) — the logical-pixel bounds are scaled to
+/// the window's device pixels as the toolkit's own resize scales
+/// (`to_device_pixels(scale_factor)`, gpui-pre-windows 0.3.12
+/// `window.rs:658`), and one `SetWindowPos` lands the move and the
+/// size in a single call, the z-order and the activation left alone.
+#[cfg(target_os = "windows")]
+fn set_bounds_in_place(
+    window: gpui::AnyWindowHandle,
+    origin: (i32, i32),
+    size: (u32, u32),
+    cx: &mut App,
+) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+
+    let _ = window.update(cx, |_, window, _| {
+        let raw = HasWindowHandle::window_handle(window)
+            .expect("a live window carries a raw window handle")
+            .as_raw();
+        let RawWindowHandle::Win32(raw) = raw else {
+            panic!("the Windows drop-down's window is a Win32 window");
+        };
+        let hwnd = raw.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "px of a <= 2^24 display share: exact in f32"
+        )]
+        let device = gpui::Bounds {
+            origin: gpui::point(gpui::px(origin.0 as f32), gpui::px(origin.1 as f32)),
+            size: gpui::Size::new(gpui::px(size.0 as f32), gpui::px(size.1 as f32)),
+        }
+        .to_device_pixels(window.scale_factor());
+        // SAFETY: `hwnd` is the live window's own handle, read above
+        // from the window this update owns; the call moves and sizes
+        // that window and touches nothing else, with the z-order and
+        // activation flags left unchanged.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                device.origin.x.0,
+                device.origin.y.0,
+                device.size.width.0,
+                device.size.height.0,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    });
+}
+
+/// The mac twin of the apply seam: the variant cannot occur here —
+/// `popup` picks the mac rule off Windows, so no `SetBounds` is ever
+/// planned — and the arm stays loud if a decision bug ever
+/// contradicts that. macos alone: Linux compiles the layer-shell
+/// apply, not this one.
+#[cfg(target_os = "macos")]
+fn set_bounds_in_place(
+    _window: gpui::AnyWindowHandle,
+    _origin: (i32, i32),
+    _size: (u32, u32),
+    _cx: &mut App,
+) {
+    unreachable!("SetBounds is the Windows rule's plan; the mac rule never answers one");
 }
 
 /// What one paint of the rail's sections has in hand (panel-float

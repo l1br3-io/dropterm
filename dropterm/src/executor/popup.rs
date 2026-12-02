@@ -43,12 +43,26 @@ use gpui::{
     WindowOptions, point, px,
 };
 
-use dropterm::core::config::{Edge, KeyboardMode, Layer};
+use dropterm::core::config::{KeyboardMode, Layer};
+// The anchored edge is the mac rule's word (windows-surface task 8):
+// the Windows rule answers bounds without reading it, so the import
+// follows the rule's gate.
+#[cfg(not(target_os = "windows"))]
+use dropterm::core::config::Edge;
 use dropterm::core::geometry::{self, Geometry, UsableArea};
 use dropterm::core::intent::{
     ExclusiveZone, ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
 };
 use dropterm::core::surface_lifecycle::DragMode;
+
+// The reconcile rule is per-system (windows-surface task 8): on
+// Windows every shape is one in-place move-and-size
+// ([`super::windows::reconcile`]); the mac rule below —
+// `setContentSize:` fixing the bottom-left corner, so a moved anchor
+// can only recreate — stands on the other systems, its seven tests
+// beside it. The shared call site names `reconcile` once.
+#[cfg(target_os = "windows")]
+use super::windows::reconcile;
 
 /// One window-system action the `PopUp` executor derives from an
 /// intent: the mac twin of the layer-shell executor's list, the same
@@ -82,6 +96,16 @@ pub(crate) enum Action {
         handle: SurfaceHandle,
         width: u32,
         height: u32,
+    },
+    /// Move and size the handle's window in place, both at once: the
+    /// Windows rule's answer to every shape (windows-surface task 8,
+    /// P51 and W19) — `SetWindowPos` carries the move and the size in
+    /// one call, so no edit needs the recreate a mac move would. The
+    /// bounds are logical pixels at the newly mapped bounds.
+    SetBounds {
+        handle: SurfaceHandle,
+        origin: (i32, i32),
+        size: (u32, u32),
     },
     /// Destroy the handle's window now (hide completions, teardown).
     Remove { handle: SurfaceHandle },
@@ -249,6 +273,7 @@ pub(crate) struct Creation {
 /// (or edge, or display) can only ride a recreate; which height
 /// changes may ride the resize is the anchor ruling [`reconcile`]
 /// carries (bottom edge only).
+#[cfg(not(target_os = "windows"))]
 fn anchoring_basis(geometry: Geometry, display: DisplayArea) -> (Edge, i32, u32) {
     let bounds = geometry::popup_bounds(geometry, display.usable, 1);
     (geometry.edge, bounds.origin.0, bounds.size.0)
@@ -258,12 +283,23 @@ fn anchoring_basis(geometry: Geometry, display: DisplayArea) -> (Edge, i32, u32)
 /// recorded creation: the layer-shell `reconcile` twin, pure so the
 /// choice is unit-tested.
 pub(crate) enum ShapePlan {
-    ResizeInPlace { width: u32, height: u32 },
+    ResizeInPlace {
+        width: u32,
+        height: u32,
+    },
+    /// The Windows rule's plan: land the shape at the newly mapped
+    /// bounds with one in-place move-and-size (windows-surface
+    /// task 8).
+    SetBounds {
+        origin: (i32, i32),
+        size: (u32, u32),
+    },
     // Boxed: `WindowOptions` dwarfs the resize arm, and the plan is
     // constructed once per shape intent, never in a hot loop.
     Recreate(Box<WindowOptions>),
 }
 
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn reconcile(
     live: &Creation,
     geometry: Geometry,
@@ -479,6 +515,20 @@ impl PopUpExecutor {
                     handle,
                     width,
                     height,
+                }]
+            }
+            ShapePlan::SetBounds { origin, size } => {
+                let display = display_for(&self.displays, output);
+                let mut succeeded = creation;
+                succeeded.geometry = geometry;
+                succeeded.output = output;
+                succeeded.height_px = height_px(geometry, display.usable.size.1, height);
+                succeeded.display = display;
+                self.record(handle, succeeded);
+                vec![Action::SetBounds {
+                    handle,
+                    origin,
+                    size,
                 }]
             }
             ShapePlan::Recreate(options) => {
@@ -725,6 +775,7 @@ mod tests {
         assert!(actions.is_empty());
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_top_edge_height_edit_recreates_at_the_anchored_top() {
         // ms-5's anchor ruling: `setContentSize:` fixes the
@@ -762,6 +813,7 @@ mod tests {
         assert_eq!(exec.creation_of(handle).height_px, 589);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_bottom_edge_height_edit_resizes_in_place() {
         // The anchor ruling's other half: `setContentSize:` fixing
@@ -798,6 +850,7 @@ mod tests {
         assert_eq!(exec.creation_of(handle).height_px, 589);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn drag_pixels_split_by_edge_like_the_percent_edits() {
         // The drag language lands on the same edge split: live pixels
@@ -837,6 +890,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_edge_edit_recreates_at_the_newly_mapped_bounds() {
         // Top -> Bottom moves what creation fixed (the anchored
@@ -874,6 +928,7 @@ mod tests {
         assert_eq!(exec.creation_of(handle).geometry.edge, Edge::Bottom);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_width_edit_recreates() {
         // Width is creation-fixed on mac (the spec's list): a
@@ -901,6 +956,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_alignment_edit_recreates_only_at_a_narrow_width() {
         // Center -> Left at 60% moves the mapper's x: recreate. At
@@ -943,6 +999,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_output_switch_recreates_on_the_new_display() {
         // Same geometry on the external output: the display id moves,
