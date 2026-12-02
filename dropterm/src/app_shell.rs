@@ -391,6 +391,8 @@ fn apply_resolved_theme(cx: &mut App, theme: &ResolvedTheme) {
 /// theme and apply it before any window opens — also the kill
 /// check's entry onto the same route, so its chrome evidences the
 /// real path.
+// Its callers are the walk harness, Linux's, and the tests (windows-build, W8).
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn apply_kit_theme(
     cx: &mut App,
     config: &DropTermConfig,
@@ -407,6 +409,7 @@ pub(crate) fn apply_kit_theme(
 /// degrade, never an error surface. Env-and-filesystem glue around
 /// core's pure model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
+// The summon key's road is a Linux-session shape (windows-build, W8).
 #[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
@@ -575,6 +578,7 @@ pub(crate) struct Shell {
     extension_askable: bool,
     /// The wizard standing over this shell, if one does (PE2): the
     /// popup the render mounts and the door an offer knocks on.
+    #[cfg(target_os = "linux")]
     wizard: Option<StandingWizard>,
     /// The About card showing over this shell, if one does
     /// (about-popup PAB1): the popup the render mounts, the card the
@@ -866,6 +870,7 @@ pub(crate) struct Shell {
     /// showing, else the active pane, while the handle, which outlives
     /// the view, still holds it (onboarding-popup spec, keyboard rule
     /// 3; the Settings repair's shape).
+    #[cfg(target_os = "linux")]
     wizard_focus_repair: Option<gpui::FocusHandle>,
     /// The open palette's list handle, captured once at open — the
     /// close path's repair source. Captured there because the close
@@ -1263,6 +1268,7 @@ fn merge_script_command_rows(
 /// update (the view reports `Request::Close` from its press handlers),
 /// where a read of the view would panic, so the close's repair takes
 /// the handle from here and never from the view.
+#[cfg(target_os = "linux")]
 struct StandingWizard {
     /// The wizard's view.
     view: Entity<crate::onboarding::WizardView>,
@@ -1506,6 +1512,7 @@ impl Shell {
             palette: None,
             palette_focus_repair: None,
             settings_focus_repair: None,
+            #[cfg(target_os = "linux")]
             wizard_focus_repair: None,
             dialog: None,
             dialog_focus: Vec::new(),
@@ -1609,6 +1616,8 @@ impl Shell {
 
     /// The probe's granted-bounds slot, cloned into each measuring
     /// window this shell opens.
+    // The layer-shell show's: Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     fn measured_slot(&self) -> Arc<Mutex<Option<(u32, u32)>>> {
         Arc::clone(&self.measured)
     }
@@ -1659,7 +1668,12 @@ impl Shell {
     #[cfg(target_os = "linux")]
     pub(crate) fn onboarding_facts(&self) -> dropterm::core::onboarding::Facts {
         dropterm::core::onboarding::Facts {
+            #[cfg(target_os = "linux")]
             summon_bound: !self.settings.summon.display.is_empty(),
+            // No summon key exists off Linux (windows-build, W8): the
+            // wizard is never owed the summon page there.
+            #[cfg(not(target_os = "linux"))]
+            summon_bound: false,
             summon_settled: self.config.onboarding_dismissed,
             // R2: the page is askable only on a look's word in this
             // process, never on the flag — the drain records that word.
@@ -1770,6 +1784,7 @@ impl Shell {
     /// keyboard to the popup beneath, Settings when it is showing,
     /// else the active pane; the handle outlives the view, so the
     /// pane's claim would never fire on its own.
+    #[cfg(target_os = "linux")]
     pub(crate) fn close_wizard(&mut self, cx: &mut Context<Self>) {
         let Some(wizard) = self.wizard.take() else {
             return;
@@ -3338,10 +3353,20 @@ fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<
 /// no verb: it is the card's open action (about-popup spec, R1), queued
 /// by the drain with a show in front of it, never a phantom verb.
 fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
+    // The tray's activations: the backend is Linux's, the pins too
+    // (windows-build, W8).
+    #[cfg(any(target_os = "linux", test))]
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
         crate::tray::TrayAction::Quit => Some(cli::Action::Quit),
         crate::tray::TrayAction::About => None,
+    }
+    // No tray backend stands off Linux: no activation reaches the
+    // drain, and the enum carries no variant there.
+    #[cfg(not(any(target_os = "linux", test)))]
+    {
+        let _ = action;
+        None
     }
 }
 
@@ -3530,6 +3555,8 @@ fn open_shaped_window(
 )]
 fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     match action {
+        // The layer-shell show's: Linux's (windows-build, W8).
+        #[cfg(target_os = "linux")]
         Action::OpenMeasuring { handle, options } => {
             let slot = shell.read(cx).measured_slot();
             let opened = Instant::now();
@@ -3562,6 +3589,8 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             reset_show_watch(cx, shell);
             open_shaped_window(cx, shell, handle, options, "steady-state show");
         }
+        // The layer-shell show's: Linux's (windows-build, W8).
+        #[cfg(target_os = "linux")]
         Action::SwapWindow {
             handle,
             options,
@@ -4774,8 +4803,8 @@ impl Shell {
     /// input seeds from the tab's current title, selects its value,
     /// and takes the keyboard (the pane's cooperative claim defers);
     /// Enter commits, Escape cancels, a blur cancels (the reference
-    /// bar's own routing). Below two tabs there is no row to host
-    /// the input (panel-bands ruling 23): a swallowed no-op.
+    /// bar's own routing). With no tab there is no row to host
+    /// the input: a swallowed no-op.
     fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::panels::strip_shows_chrome(self.tabs.records().len()) {
             return;
@@ -4844,7 +4873,7 @@ impl Shell {
 
     /// Ends the open rename when its input can no longer be shown
     /// (the reference bar's prune rule): the renamed tab is gone, or
-    /// the row vanished with a single tab left. Runs on the tick's
+    /// the strip lays no rows at all. Runs on the tick's
     /// tab-state pass.
     fn prune_rename(&mut self, cx: &mut Context<Self>) {
         let hosted = self.rename.as_ref().is_some_and(|edit| {
@@ -6036,14 +6065,13 @@ impl Shell {
         if let Some(focus) = self.about_focus.as_ref() {
             return Some(focus.clone());
         }
-        self.wizard
-            .as_ref()
-            .map(|wizard| wizard.focus.clone())
-            .or_else(|| {
-                self.settings
-                    .open
-                    .then(|| self.settings_capture_focus.clone())
-            })
+        #[cfg(target_os = "linux")]
+        if let Some(wizard) = self.wizard.as_ref() {
+            return Some(wizard.focus.clone());
+        }
+        self.settings
+            .open
+            .then(|| self.settings_capture_focus.clone())
     }
 
     /// The departed handles' repairs, the render's own focus work
@@ -6093,6 +6121,7 @@ impl Shell {
         let Self {
             palette_focus_repair,
             settings_focus_repair,
+            #[cfg(target_os = "linux")]
             wizard_focus_repair,
             about_focus_repair,
             dialog_focus_repair,
@@ -6100,6 +6129,7 @@ impl Shell {
         } = self;
         Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
+        #[cfg(target_os = "linux")]
         Self::repair_modal_focus(wizard_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(about_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
@@ -6409,9 +6439,10 @@ impl Shell {
 
     /// The bands the column lays (panel-bands): the set's bands that
     /// stand, each at its resolved edge. A band stands on content:
-    /// the strip band by its own rule, two tabs or one docked view
-    /// (decision 2); the chips band on the shell's own chips or a
-    /// seated view (decision 8); every other band on a seated view.
+    /// the strip band by its own rule, any tab or one docked view
+    /// (decision 2, superseded 2026-12-02 at the owner's call); the
+    /// chips band on the shell's own chips or a seated view (decision
+    /// 8); every other band on a seated view.
     /// A band the user hid stands in no list.
     fn standing(
         &self,
@@ -9142,7 +9173,10 @@ impl gpui::Render for Shell {
         // its Settings, and its wizard as one.
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
-        band = self.wizard_layer(band);
+        #[cfg(target_os = "linux")]
+        {
+            band = self.wizard_layer(band);
+        }
         band = self.about_layer(band);
         band = self.slide(band);
         if !self.floating.is_empty() {
@@ -9189,6 +9223,7 @@ impl Shell {
     /// the terminal's column and never inside the pane's div, so no
     /// key bubbles into the pane or into Settings. The render applies
     /// it before the slide, like the Settings layer.
+    #[cfg(target_os = "linux")]
     fn wizard_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
         let Some(wizard) = self.wizard.as_ref() else {
             return band.into_any_element();
@@ -10109,12 +10144,15 @@ impl Shell {
     }
 }
 
+// The layer-shell show's: Linux's (windows-build, W8).
+#[cfg(target_os = "linux")]
 struct MeasureProbe {
     slot: Arc<Mutex<Option<(u32, u32)>>>,
     opened: Instant,
     fired: bool,
 }
 
+#[cfg(target_os = "linux")]
 impl gpui::Render for MeasureProbe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let b = window.bounds().size;
@@ -16760,6 +16798,7 @@ deploy:line('deploy started')";
         });
     }
 
+    // It writes `settings.summon`, Linux's (windows-build, W8).
     #[cfg(target_os = "linux")]
     #[gpui::test]
     fn the_boot_onboarding_check_opens_fresh_and_stays_shut_bound_or_retired(
@@ -18352,8 +18391,9 @@ deploy:line('deploy started')";
     /// A first launch, headless (panel-bands, the spec's success
     /// criterion 2): over the boot host the chips band stands at the
     /// free edge with the core chips under their own selectors in the
-    /// script's order, no strip stands at one tab, the activity chip
-    /// is absent without a mark, and a fresh tab reads `Terminal 1`.
+    /// script's order, the strip band stands beside it at one tab
+    /// with its row and corner, the activity chip is absent without a
+    /// mark, and a fresh tab reads `Terminal 1`.
     #[gpui::test]
     fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -18370,8 +18410,11 @@ deploy:line('deploy started')";
             .collect();
         assert_eq!(
             standing,
-            [("chips".to_owned(), crate::panels::BandEdge::Bottom)],
-            "the free edge of a top-anchored drawer, and no strip at one tab"
+            [
+                ("tab-strip".to_owned(), crate::panels::BandEdge::Bottom),
+                ("chips".to_owned(), crate::panels::BandEdge::Bottom)
+            ],
+            "the free edge of a top-anchored drawer, the strip beside the chips at one tab"
         );
         assert_eq!(
             cx.update(|cx| { shell.read(cx).tabs.records()[0].title.clone() }),
@@ -18379,10 +18422,16 @@ deploy:line('deploy started')";
             "a tab no plugin has named"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
-        for selector in ["band-tab-strip", "strip-plus", "strip-gear"] {
+        for selector in [
+            "band-tab-strip",
+            "strip-section",
+            "tab-row-0",
+            "strip-plus",
+            "strip-gear",
+        ] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "one tab: no strip band, no `+`, no gear (ruling 23): {selector}"
+                visual.debug_bounds(selector).is_some(),
+                "one tab: the strip band, its row, and its corner paint: {selector}"
             );
         }
         let band = visual.debug_bounds("band-chips").expect("the band painted");
@@ -19005,16 +19054,21 @@ deploy:line('deploy started')";
     }
 
     /// The strip band's stand rule in the shell (panel-bands decision
-    /// 2 and ruling 23): one tab and nothing docked lays no strip, and
-    /// no `+` or gear with it; the second tab stands the band with its
-    /// two rows, the `+`, and the gear; closing back to one tab lays
-    /// none again.
+    /// 2 and ruling 23, both superseded 2026-12-02 at the owner's
+    /// call): one tab stands the band with its row, the `+`, and the
+    /// gear; the second tab adds only its row, at the same height;
+    /// closing back to one tab keeps the band and drops only the row.
     #[gpui::test]
-    fn a_second_tab_stands_the_strip_band_and_closing_back_to_one_tab_lays_none(
+    fn one_tab_stands_the_strip_band_and_the_second_tab_adds_its_row(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
         let shell = shell_with_tabs(cx, "strip-stand", 1);
+        assert_eq!(
+            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
+            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            "one tab stands the strip band at the free edge, at its default height"
+        );
         let mut visual = draw_band_probe(&shell, None, cx);
         for selector in [
             "band-tab-strip",
@@ -19024,23 +19078,18 @@ deploy:line('deploy started')";
             "strip-gear",
         ] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "one tab: {selector} lays nothing"
+                visual.debug_bounds(selector).is_some(),
+                "one tab: {selector} paints"
             );
         }
         close_probe(visual);
-        assert_eq!(
-            cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
-            Vec::<(String, crate::panels::BandEdge, u32)>::new(),
-            "one tab and nothing docked: no band stands"
-        );
 
         // The second tab.
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
         assert_eq!(
             cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
             [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
-            "the second tab stands the strip band at the free edge, at its default height"
+            "the second tab adds only a row: the band keeps its height"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
         for selector in [
@@ -19065,24 +19114,30 @@ deploy:line('deploy started')";
         for selector in [
             "band-tab-strip",
             "strip-section",
-            "tab-row-1",
             "strip-plus",
             "strip-gear",
         ] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "back at one tab: {selector} lays nothing"
+                visual.debug_bounds(selector).is_some(),
+                "back at one tab: {selector} still paints"
             );
         }
+        assert!(
+            visual.debug_bounds("tab-row-1").is_some(),
+            "the surviving tab's row paints"
+        );
+        assert!(
+            visual.debug_bounds("tab-row-0").is_none(),
+            "the closed tab's row is gone"
+        );
     }
 
-    /// One tab and a docked view stands the strip band with the view
-    /// alone (panel-bands decision 12 and ruling 23): the view's chip
-    /// paints in the band, and no tab row, `+`, or gear does.
+    /// One tab and a docked view stand the strip band together
+    /// (panel-bands decision 12; ruling 23 superseded 2026-12-02 at
+    /// the owner's call): the view's chip lays after the tab row, and
+    /// the row, `+`, and gear lay beside it.
     #[gpui::test]
-    fn one_tab_and_a_docked_view_stands_the_strip_band_with_the_view_alone(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn one_tab_and_a_docked_view_stand_the_strip_band_together(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let shell = shell_with_a_docked_view(cx, "strip-docked-one");
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
@@ -19110,8 +19165,8 @@ deploy:line('deploy started')";
         );
         for selector in ["tab-row-0", "strip-plus", "strip-gear"] {
             assert!(
-                visual.debug_bounds(selector).is_none(),
-                "the view alone: {selector} lays nothing at one tab"
+                visual.debug_bounds(selector).is_some(),
+                "the view lays beside the strip's chrome: {selector}"
             );
         }
     }
@@ -19272,11 +19327,11 @@ deploy:line('deploy started')";
 
     /// The shell's column keeps today's order on both anchors and
     /// both band edges (panel-bands decision 4), read through the
-    /// shell's own stand rule: at one tab the strip lays no row; from
-    /// the second, all free is `(Top, Auto)`, the pane then the strip
-    /// then the bands, and its mirror on a bottom anchor; a band the
-    /// user moved takes its edge over the anchor's, and a hidden
-    /// strip lays no row.
+    /// shell's own stand rule: from one tab the strip lays its row;
+    /// all free is `(Top, Auto)`, the pane then the strip then the
+    /// bands, and its mirror on a bottom anchor; a band the user
+    /// moved takes its edge over the anchor's, and a hidden strip
+    /// lays no row.
     #[gpui::test]
     fn the_shell_s_column_keeps_today_s_order_on_both_anchors_and_band_edges(
         cx: &mut gpui::TestAppContext,
@@ -19305,16 +19360,17 @@ deploy:line('deploy started')";
         for shell in [&free, &pinned] {
             cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
         }
-        // One tab: the strip lays no row, and the bands keep theirs.
+        // One tab stands the strip row like two tabs do (ruling 23
+        // superseded 2026-12-02 at the owner's call).
         assert_eq!(
             column_of(&free, cx, Edge::Top),
-            ["pane", "chips"],
-            "one tab: the pane, then the bands"
+            ["pane", "strip", "chips"],
+            "one tab: the pane, the strip beside it, the bands beyond"
         );
         assert_eq!(
             column_of(&pinned, cx, Edge::Top),
-            ["chips", "pane"],
-            "one tab: a moved band keeps its edge"
+            ["chips", "pane", "strip"],
+            "one tab: a moved band keeps its edge, the strip the free one"
         );
         for shell in [&free, &pinned] {
             cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));

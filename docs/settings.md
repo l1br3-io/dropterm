@@ -12,7 +12,7 @@ Five ways in:
 
 - press `Ctrl+Shift+I` while the terminal has keyboard focus,
 - pick "Settings…" in the terminal's context menu,
-- click the gear button at the right end of the tab strip (it lays from the second tab on, or with a side panel docked: a lone plain tab shows no strip),
+- click the gear button at the right end of the tab strip (it lays whenever the strip stands),
 - pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)),
 - pick "Settings…" in a band's right-click menu.
 

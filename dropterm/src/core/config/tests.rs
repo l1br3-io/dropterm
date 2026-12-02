@@ -884,6 +884,8 @@ fn program_is_runnable_checks_a_path_directly() {
     assert!(!program_is_runnable(""));
 }
 
+// The execute bit, a file mode, is a Unix notion (windows-build, W8).
+#[cfg(unix)]
 #[test]
 fn program_is_runnable_requires_an_execute_bit() {
     use std::os::unix::fs::PermissionsExt;
@@ -908,6 +910,122 @@ fn program_is_runnable_requires_an_execute_bit() {
 fn program_is_runnable_scans_path_for_bare_names() {
     assert!(program_is_runnable("sh"));
     assert!(!program_is_runnable("dropterm-not-a-real-program"));
+}
+
+/// One fixture for the `program_is_runnable_with` pins: a search path
+/// holding a missing directory and then a `bin` with `tool.exe` at
+/// 0755 and `tool.txt` at 0644. Returns the scratch directory (held
+/// for its cleanup), `bin`, and the path.
+fn runnable_fixture() -> (TempDir, PathBuf, std::ffi::OsString) {
+    let dir = TempDir::new("runnable");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("create the fixture's bin");
+    std::fs::write(bin.join("tool.exe"), b"#!/bin/sh\n").expect("write the fixture program");
+    std::fs::write(bin.join("tool.txt"), b"notes\n").expect("write the fixture data file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(bin.join("tool.exe"), std::fs::Permissions::from_mode(0o755))
+            .expect("the program carries the execute bit");
+        std::fs::set_permissions(bin.join("tool.txt"), std::fs::Permissions::from_mode(0o644))
+            .expect("the data file carries none");
+    }
+    let path = std::env::join_paths([dir.join("missing"), bin.clone()])
+        .expect("the fixture's search path joins");
+    (dir, bin, path)
+}
+
+#[test]
+fn a_bare_name_resolves_through_the_search_path() {
+    let (_dir, _bin, path) = runnable_fixture();
+    let path = Some(path.as_os_str());
+    // Found under the second directory, as itself.
+    assert!(program_is_runnable_with("tool.exe", path, &[".exe"]));
+    // The stem alone is found through the listed extension.
+    assert!(program_is_runnable_with("tool", path, &[".exe"]));
+    // The missing directory contributes nothing, and no directory
+    // holds this name.
+    assert!(!program_is_runnable_with(
+        "dropterm-not-a-real-program",
+        path,
+        &[".exe"]
+    ));
+    // No search path at all finds nothing.
+    assert!(!program_is_runnable_with("tool.exe", None, &[".exe"]));
+}
+
+#[test]
+fn a_listed_extension_is_found_and_a_data_file_is_not() {
+    let (_dir, _bin, path) = runnable_fixture();
+    let path = Some(path.as_os_str());
+    assert!(program_is_runnable_with("tool", path, &[".exe"]));
+    // The data file is no program: neither as itself nor with the
+    // extension appended to it.
+    assert!(!program_is_runnable_with("tool.txt", path, &[".exe"]));
+    // An extension nobody listed is not reached.
+    assert!(!program_is_runnable_with("tool", path, &[".cmd"]));
+}
+
+#[test]
+fn a_slash_spelled_path_is_checked_directly() {
+    let (_dir, bin, path) = runnable_fixture();
+    let exe = bin.join("tool.exe");
+    let exe = exe.to_str().expect("utf-8 fixture path");
+    // As the path it is, with no search path behind it.
+    assert!(program_is_runnable_with(exe, None, &[".exe"]));
+    // Never walked: a path-spelled name is not looked up under the
+    // directories, though one of them holds `tool.exe`.
+    assert!(!program_is_runnable_with(
+        "/nowhere/tool.exe",
+        Some(path.as_os_str()),
+        &[".exe"]
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_is_an_ordinary_letter_on_unix() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_dir, bin, path) = runnable_fixture();
+    // A file so named: on Unix the backslash is a letter in its name.
+    let named = bin.join(r"bin\tool.exe");
+    std::fs::write(&named, b"#!/bin/sh\n").expect("write the backslash-named program");
+    std::fs::set_permissions(&named, std::fs::Permissions::from_mode(0o755))
+        .expect("the program carries the execute bit");
+    // `bin\tool.exe` is a bare name here: looked for under each
+    // directory, and found.
+    assert!(program_is_runnable_with(
+        r"bin\tool.exe",
+        Some(path.as_os_str()),
+        &[]
+    ));
+    // No directory holding one contributes nothing.
+    assert!(!program_is_runnable_with(
+        r"missing\tool.exe",
+        Some(path.as_os_str()),
+        &[]
+    ));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_backslash_spells_a_path_on_windows() {
+    let (_dir, bin, path) = runnable_fixture();
+    // Checked as the path it is, with no search path behind it; the
+    // listed extension spells its case, the file spells the other.
+    assert!(program_is_runnable_with(
+        &format!("{}\\tool.exe", bin.display()),
+        None,
+        &[".EXE"]
+    ));
+    // Never walked, though a directory on the path holds `tool.exe`.
+    assert!(!program_is_runnable_with(
+        r"C:\nowhere\tool.exe",
+        Some(path.as_os_str()),
+        &[".EXE"]
+    ));
 }
 
 #[test]
