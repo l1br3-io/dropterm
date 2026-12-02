@@ -24,7 +24,7 @@ appears below covered, waived, or a gap.
 
 | Surface | Demonstrated by |
 |---|---|
-| `name` | all ten (`plugin.json`) |
+| `name` | every example (`plugin.json`) |
 | `commands` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md) (`plugin.json`) |
 | `settings` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `profiles` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
