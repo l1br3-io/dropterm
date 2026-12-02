@@ -32,9 +32,9 @@ use dropterm::core::settings::{
     self, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX, FONT_SIZE_MIN, H_ALIGN_OPTIONS,
     INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS, NAV_GROUPS, NEW_TAB_CWD_OPTIONS,
     ProfileField, SearchRow, SettingsBuffer, SettingsPage, THEME_PREFERENCE_OPTIONS, TextField,
-    blur_decision, command_search_rows, drawer_description, dropdown_selected, etc_shells_content,
-    page_section, page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
-    shell_dropdown_selected, shell_label, shell_picker_options, toggle_write,
+    blur_decision, command_search_rows, drawer_description, dropdown_selected, page_section,
+    page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
+    shell_dropdown_options, shell_dropdown_selected, shell_label, toggle_write,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -123,7 +123,7 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
         // The summon hotkey's field (macos-hotkey mh-4, mac only):
         // the parser-validated text row in the Dropdown section.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
@@ -555,7 +555,7 @@ impl SettingsWindow {
             // The summon hotkey's draft (macos-hotkey mh-4): the
             // generic submit/blur machinery handles it — submit_write
             // runs the parser's gate, the blur revert is the refusal.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey,
         ] {
             // From the shell's ledger, which holds the config's value
@@ -773,7 +773,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> ShellControl {
-        let shell_rows = shell_picker_options(etc_shells_content().as_deref());
+        let shell_rows = shell_dropdown_options();
         let shell_options: Vec<SharedString> = shell_rows
             .iter()
             .map(|path| SharedString::from(shell_label(path)))
@@ -793,7 +793,7 @@ impl SettingsWindow {
                   event: &SelectEvent<Vec<SharedString>>,
                   cx| {
                 if let SelectEvent::Confirm(Some(label)) = event {
-                    let options = shell_picker_options(etc_shells_content().as_deref());
+                    let options = shell_dropdown_options();
                     if let Some(row) = options
                         .iter()
                         .position(|path| shell_label(path) == label.as_ref())
@@ -829,15 +829,21 @@ impl SettingsWindow {
         let shell = self.shell.clone();
         let label = key.label();
         let description = drawer_description(key);
-        // The two toggles window mode pins (owner ruling, 2026-11-29):
-        // the switch reads its forced state, is disabled, and its
+        // The toggles the running verdict pins (owner ruling,
+        // 2026-11-29; windows-surface task 11, P53): window mode pins
+        // the two — the slide reads off, the panel on; the Windows
+        // drop-down pins the panel alone, the slide's switch free.
+        // The switch reads its forced state, is disabled, and its
         // description carries the why.
-        let pinned = if self.shell.read(cx).is_window_mode() {
-            pinned_toggle(key)
+        let shell_read = self.shell.read(cx);
+        let (pinned, pin_note) = if shell_read.is_window_mode() {
+            (pinned_toggle(key), pinned_note(key))
+        } else if shell_read.is_windows_drop_down() {
+            (windows_pinned_toggle(key), windows_pinned_note(key))
         } else {
-            None
+            (None, None)
         };
-        let description = match (pinned, pinned_note(key)) {
+        let description = match (pinned, pin_note) {
             (Some(_), Some(note)) => format!("{description} {note}"),
             _ => description,
         };
@@ -896,7 +902,7 @@ impl SettingsWindow {
                 // the input — the chord's own display when registered,
                 // the refusal's reason when not. Invalid drafts need
                 // no line: the blur revert is their refusal.
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if key == ConfigKey::Hotkey {
                     let state_text = match &self.shell.read(cx).hotkey_state {
                         dropterm::core::hotkey::RegistrationState::Registered(spec) => {
@@ -994,7 +1000,7 @@ impl SettingsWindow {
                         .text_size(gpui::px(12.))
                         .text_color(cx.theme().muted_foreground)
                         .child(
-                            "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/plugins.md.",
+                            "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
                         ),
                 )
                 .into_any_element();
@@ -2095,7 +2101,7 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
         // The summon hotkey's field (macos-hotkey mh-4, mac only).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
     };
@@ -2139,6 +2145,19 @@ fn pinned_toggle(key: ConfigKey) -> Option<bool> {
     }
 }
 
+/// The drop-down's one pin (windows-surface task 11, P53): the
+/// taskbar is always kept clear — `respect_panel` reads on, and the
+/// slide's switch stays free (the app draws the slide itself). The
+/// setting is not read on Windows — the usable area is the work
+/// area and the `PopUp` executor translates a `Rezone` to nothing —
+/// so the pin is the switch's honesty.
+fn windows_pinned_toggle(key: ConfigKey) -> Option<bool> {
+    match key {
+        ConfigKey::RespectPanel => Some(true),
+        _ => None,
+    }
+}
+
 /// The pinned toggles' one-line why, shown beside the forced state in
 /// window mode. `None` for a key the mode does not pin.
 fn pinned_note(key: ConfigKey) -> Option<&'static str> {
@@ -2148,6 +2167,18 @@ fn pinned_note(key: ConfigKey) -> Option<&'static str> {
         }
         ConfigKey::RespectPanel => Some(
             "Not supported in window mode: on GNOME the panel is always respected, and on X11 the desktop places the window.",
+        ),
+        _ => None,
+    }
+}
+
+/// The drop-down pin's own note (windows-surface task 11, P53's
+/// sentence): the taskbar is always kept clear, whatever the file
+/// says. `None` for a key the verdict does not pin.
+fn windows_pinned_note(key: ConfigKey) -> Option<&'static str> {
+    match key {
+        ConfigKey::RespectPanel => Some(
+            "The taskbar is always kept clear: on Windows the drawer places inside the work area, the panel never covered.",
         ),
         _ => None,
     }
@@ -3965,6 +3996,23 @@ mod tests {
         assert_eq!(pinned_note(ConfigKey::HideOnFocusLoss), None);
     }
 
+    /// The drop-down's one pin (windows-surface task 11, P53): the
+    /// taskbar is always kept clear — `respect_panel` reads on with
+    /// its own note, and no other toggle is pinned or noted; the
+    /// slide's switch stays free, the app draws it itself.
+    #[test]
+    fn the_windows_verdict_pins_the_panel_alone() {
+        assert_eq!(
+            windows_pinned_toggle(ConfigKey::SlideAnimationEnabled),
+            None
+        );
+        assert_eq!(windows_pinned_toggle(ConfigKey::RespectPanel), Some(true));
+        assert_eq!(windows_pinned_toggle(ConfigKey::HideOnFocusLoss), None);
+        assert!(windows_pinned_note(ConfigKey::RespectPanel).is_some());
+        assert_eq!(windows_pinned_note(ConfigKey::SlideAnimationEnabled), None);
+        assert_eq!(windows_pinned_note(ConfigKey::HideOnFocusLoss), None);
+    }
+
     /// The gate a switch reads (rail-settings spec). `toggle_state`
     /// falls through to `false` for a key it does not name, so its
     /// arm is pinned: a switch for an unnamed key would read off
@@ -4019,7 +4067,7 @@ mod tests {
 
     /// The Side panel page's class word (rail-settings spec), the
     /// `page_slug` rule's spelling: the addressable tree's
-    /// `settings-page.side-panel`, the word `docs/styling.md` names.
+    /// `settings-page.side-panel`, the word `docs/docs/styling.md` names.
     #[test]
     fn the_side_panel_page_s_class_word_is_side_panel() {
         assert_eq!(page_word(SettingsPage::SidePanel), "side-panel");

@@ -29,12 +29,12 @@
 //!
 //! The module gates are macos-build mb-2: the layer-shell frontend
 //! (executor, shell, drawer, harnesses, the served loop) compiles on
-//! Linux only, where the backend exists; on every other platform the
-//! bin boots as an honest stub — CLI parse, `--version`,
-//! `--is-visible` truthfully false, and every surface verb refused by
-//! the startup guard's non-Linux arm (the marker macos-surface
-//! replaces). The portable view tree below it stays compiled so the
-//! parity modules inherit it rather than re-growing it.
+//! Linux only, where the backend exists; mac boots the `PopUp`
+//! frontend (macos-surface ms-2), and Windows boots its own
+//! (windows-surface task 3, the boot ruling — the mac one minus the
+//! control socket, `windows-transport`'s later phase). The portable
+//! view tree below it stays compiled so the parity modules inherit
+//! it rather than re-growing it.
 
 // The layer-shell frontend, Linux-only (mb-2): the two harnesses
 // boot the shell. The shell and drawer themselves compile everywhere
@@ -63,9 +63,14 @@ mod kit_check;
 // portable parser lives in core; this module converts onto the
 // Carbon-backed binding crate and feeds the toggle. mh-2 seats the
 // hand-run registration probe here; the shell itself lands mh-3.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hotkey;
+// The login entry (windows-hotkey P57): the Windows half is the
+// only registry code; a Linux test build compiles the module for
+// the pins' fake, a Linux release build compiles none of it.
 mod notify;
+#[cfg(any(target_os = "windows", test))]
+mod start_at_login;
 // The summon-key onboarding walks the Linux desktops' shortcut
 // pages; its snapshot rides the linux-gated core::global_shortcut
 // (macos-hotkey's baseline fix).
@@ -197,7 +202,7 @@ fn setup_pane_env() {
 /// prints its own platform line instead — mac's verdict is an inert
 /// thread (macos-surface ms-3), so `boot_line` would name the wrong
 /// surface there.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn boot_line(verdict: transport::Verdict) -> String {
     format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
 }
@@ -233,6 +238,17 @@ fn main() {
         println!("{visible}");
         std::process::exit(i32::from(code));
     }
+    // The offline plugin verbs (plugin-verbs chunk): they exit here,
+    // beside the `--is-visible` query — before `surface_mode_or_exit()`
+    // and before any bus-name attempt, so they run unchanged in a
+    // session with no display server, where agents usually run. They
+    // construct no surfaces and never enter the forward path; their
+    // exit code is the check's contract, not the launch's.
+    if let Some(cli::Action::Plugin { command }) = args.action.as_ref() {
+        let (output, code) = run_plugin_verb(command);
+        print!("{output}");
+        std::process::exit(code);
+    }
     // The startup dispatch, before any GPUI initialization — the
     // probe takes its connection from the environment before the
     // platform reads it, and a session that names no display server,
@@ -256,9 +272,58 @@ fn main() {
         println!("dropterm: booting on the gpui-pre 0.3.12 pin (macos — popup backend)");
         popup_boot_frontend(args);
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = startup::surface_mode_or_exit();
+        windows_boot_frontend(args);
+    }
+}
+
+/// The offline plugin verbs' run (plugin-verbs chunk): the verb's
+/// output text and its exit code — no surfaces, no bus, no boot.
+/// `validate` prints each finding (the scan's lines verbatim, the
+/// `dropterm: plugins:` namespace prefixed) and a one-line summary;
+/// `docs` prints the vocabulary reference. Exit 0 means every dir
+/// scans as a plugin and every script byte-compiles; warnings never
+/// change the code.
+fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
+    // The renderer's `write!` target is a `String`: infallible.
+    use std::fmt::Write as _;
+    match command {
+        cli::PluginCommand::Validate { dir } => {
+            // No DIR: the config dir's `plugins/` — the live host's
+            // own plugins dir, so validate sees what the running
+            // instance loads.
+            let root = dir
+                .clone()
+                .unwrap_or_else(|| dropterm::core::config::store::store_dir().join("plugins"));
+            let verdict = dropterm::core::plugins_check::check(&root);
+            let mut output = String::new();
+            for finding in &verdict.findings {
+                let class = match finding.class {
+                    dropterm::core::plugins_check::FindingClass::Fault => "fault",
+                    dropterm::core::plugins_check::FindingClass::Warning => "warning",
+                };
+                writeln!(output, "dropterm: plugins: [{class}] {}", finding.message)
+                    .expect("write to a String never fails");
+            }
+            writeln!(
+                output,
+                "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s)",
+                verdict.plugins,
+                root.display(),
+                verdict.fault_count(),
+                verdict.warning_count()
+            )
+            .expect("write to a String never fails");
+            (output, verdict.exit_code())
+        }
+        cli::PluginCommand::Docs => (
+            format!(
+                "{}\n",
+                dropterm::core::plugins_check::vocabulary_reference()
+            ),
+            0,
+        ),
     }
 }
 
@@ -508,6 +573,63 @@ fn popup_boot_frontend(args: cli::Args) {
     println!("dropterm: event loop exited cleanly");
 }
 
+/// The Windows frontend (windows-surface task 3, the boot ruling):
+/// the drop-down's own boot — the mac one minus the control socket.
+/// The socket road (the single-instance probe, the forward, the
+/// serve loop) is `windows-transport`'s, a later phase on the same
+/// branch; until it lands the verbs channel has no sender and a
+/// second bare launch is a second instance. The startup action's
+/// own first Toggle is the show the Phase A walk drives, and the
+/// hotkey, the tray, and the socket verbs arrive with their modules.
+#[cfg(target_os = "windows")]
+fn windows_boot_frontend(args: cli::Args) {
+    let action = args.action.unwrap_or_default();
+    let startup = cli::startup_action(&action);
+    if startup != action {
+        println!("dropterm: {action} with no running instance: starting plain");
+    }
+    let surface_mode = startup::surface_mode_or_exit();
+    // The arcs the shell shares with the served mirror, standing in
+    // for `dbus::plain_served`'s (dbus_state's types, core's): no
+    // mirror serves them yet — the socket road is transport's.
+    let phase = std::sync::Arc::new(std::sync::Mutex::new(
+        dropterm::core::dbus_state::SurfacePhase::Hidden,
+    ));
+    let tabs = std::sync::Arc::new(std::sync::Mutex::new(0_u32));
+    let placement = std::sync::Arc::new(std::sync::Mutex::new(
+        dropterm::core::dbus_state::Placement::default(),
+    ));
+    let (_verbs_tx, verbs) = std::sync::mpsc::channel::<cli::Action>();
+    let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
+    let exit_after =
+        app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
+    gpui_platform::application()
+        // The Kit's icon bundle, the Linux boot's own reason.
+        .with_assets(gpui_kit_assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            // The bundled default family registers before any pane
+            // resolves (the Linux boot's own reason): the Windows
+            // fallback chain ends in the bundled Noto faces
+            // (configuration.md's font_name row), and the
+            // missing-glyph log rides the app's lifetime.
+            fonts::register_bundled_fonts(cx);
+            std::mem::forget(fonts::wire_missing_glyph_log(cx));
+            app_shell::boot(
+                cx,
+                exit_after,
+                &phase,
+                &tabs,
+                &placement,
+                verbs,
+                startup,
+                surface_mode,
+                tray_actions,
+            );
+        });
+    println!("dropterm: event loop exited cleanly");
+}
+
 #[cfg(test)]
 mod tests {
     // The manifest/graph pins (gpui-scaffold Task 1): the ruled pin is
@@ -620,6 +742,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn the_boot_line_names_the_verdict_the_launch_boots_under() {
         // The launch's first log line says which surface strategy this
         // launch runs, on every desktop, because it is printed once
@@ -636,6 +759,10 @@ mod tests {
         assert_eq!(
             super::boot_line(Verdict::X11Window),
             "dropterm: booting on the gpui-pre 0.3.12 pin (X11Window)"
+        );
+        assert_eq!(
+            super::boot_line(Verdict::Windows),
+            "dropterm: booting on the gpui-pre 0.3.12 pin (Windows)"
         );
     }
 
@@ -668,9 +795,10 @@ mod tests {
     #[test]
     fn the_ci_windows_job_builds_lints_and_hands_the_exe_to_the_walks() {
         // The Windows gate (windows-build, P21) as text: the job
-        // builds, lints both ways, and uploads the exe the owner's
-        // walks use. Its test step is `windows-tests`'s to add, so
-        // none may ride in before it.
+        // builds, lints both ways, runs the tests, and uploads the
+        // exe the owner's walks use. The test step is `windows-tests`'s
+        // (P31); the owner ruled at its Task 1 (2026-12-02) that this
+        // pin flips from forbidding the step to requiring it.
         let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
         let ci = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
         let lines: Vec<&str> = ci.lines().map(str::trim_end).collect();
@@ -687,6 +815,7 @@ mod tests {
         let job = &lines[start..end];
         for command in [
             "cargo build --locked",
+            "cargo test --locked",
             "cargo clippy --all-targets --workspace --locked -- -D warnings",
             "cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings",
         ] {
@@ -696,15 +825,6 @@ mod tests {
                 "the windows job lacks `{step}`"
             );
         }
-        let tests: Vec<&str> = job
-            .iter()
-            .copied()
-            .filter(|line| !line.trim_start().starts_with('#') && line.contains("cargo test"))
-            .collect();
-        assert!(
-            tests.is_empty(),
-            "the test step is `windows-tests`'s: {tests:?}"
-        );
         assert!(
             job.iter()
                 .any(|line| line.trim().starts_with("uses: actions/upload-artifact@")),

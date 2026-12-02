@@ -127,7 +127,7 @@ pub(crate) fn spawn_service() -> Served {
 /// The socket mirror's placement read: a poisoned lock reads as the
 /// last resting state. The mac socket road's own (the bus serve
 /// reads the cell inline), like both of its callers.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
 fn served_placement(placement: &Mutex<dbus_state::Placement>) -> dbus_state::Placement {
     *placement
         .lock()
@@ -376,7 +376,7 @@ async fn mirror(
 /// escape, Linux's own rule): the mirrors and the verb queue exist —
 /// the shell boots against them — but nothing serves, so this launch
 /// owns no control channel and forwards to nobody.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
 pub(crate) fn plain_served() -> Served {
     let (served, _state, _verbs) = Served::new();
     served
@@ -387,8 +387,8 @@ pub(crate) fn plain_served() -> Served {
 /// with the socket standing in for the session bus. The thread and
 /// runtime are the same pattern (zbus's tasks ride the runtime that
 /// built them, beside GPUI's executor).
-#[cfg(target_os = "macos")]
-pub(crate) fn spawn_socket_service(listener: std::os::unix::net::UnixListener) -> Served {
+#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
+pub(crate) fn spawn_socket_service(listener: dropterm::core::transport::ControlListener) -> Served {
     let (served, state, verbs_tx) = Served::new();
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
@@ -414,21 +414,27 @@ pub(crate) fn spawn_socket_service(listener: std::os::unix::net::UnixListener) -
 /// loop's queue, and let the one mirror below tend every live peer.
 /// The listener arrived bound from the probe — binding here would
 /// reopen the single-instance window the probe closed.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
 async fn serve_socket(
-    listener: std::os::unix::net::UnixListener,
+    listener: dropterm::core::transport::ControlListener,
     state: Arc<Mutex<dbus_state::State>>,
     verbs: Sender<Action>,
     phase: Arc<Mutex<SurfacePhase>>,
     tabs: Arc<Mutex<u32>>,
     placement: Arc<Mutex<dbus_state::Placement>>,
 ) {
-    if let Err(err) = listener.set_nonblocking(true) {
-        return eprintln!("dropterm: control socket cannot go async: {err}");
-    }
-    let listener = match tokio::net::UnixListener::from_std(listener) {
-        Ok(listener) => listener,
-        Err(err) => return eprintln!("dropterm: control socket cannot register: {err}"),
+    // The mac listener goes async here (tokio's accept); Windows
+    // keeps the std listener and accepts under spawn_blocking —
+    // tokio has no unix socket types there (spec fact 5).
+    #[cfg(target_os = "macos")]
+    let listener = {
+        if let Err(err) = listener.set_nonblocking(true) {
+            return eprintln!("dropterm: control socket cannot go async: {err}");
+        }
+        match tokio::net::UnixListener::from_std(listener) {
+            Ok(listener) => listener,
+            Err(err) => return eprintln!("dropterm: control socket cannot register: {err}"),
+        }
     };
     let bound = listener
         .local_addr()
@@ -461,7 +467,18 @@ async fn serve_socket(
     });
     println!("dropterm: control socket up: {bound}");
     loop {
-        match listener.accept().await {
+        #[cfg(target_os = "macos")]
+        let accepted = listener.accept().await;
+        #[cfg(target_os = "windows")]
+        let accepted = tokio::task::spawn_blocking({
+            let listener = listener
+                .try_clone()
+                .expect("clone the listener for the accept thread");
+            move || listener.accept()
+        })
+        .await
+        .expect("the accept thread joins");
+        match accepted {
             Ok((stream, _)) => {
                 match dropterm::core::transport::serve_socket_stream(
                     stream,
@@ -494,8 +511,15 @@ async fn serve_socket(
 /// The bound address's path for the service-up line — `SocketAddr`
 /// carries no `Display`, and a pathname-less address (an abstract
 /// namespace, which this socket never is) still deserves a word.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
 fn as_path_string(addr: &tokio::net::unix::SocketAddr) -> Option<String> {
+    addr.as_pathname().map(|path| path.display().to_string())
+}
+
+/// The Windows twin: the accepted address is uds_windows's, whose
+/// `as_pathname` mirrors the std one (windows-transport, W20).
+#[cfg(all(target_os = "windows", test))]
+fn as_path_string(addr: &uds_windows::SocketAddr) -> Option<String> {
     addr.as_pathname().map(|path| path.display().to_string())
 }
 
@@ -504,7 +528,7 @@ fn as_path_string(addr: &tokio::net::unix::SocketAddr) -> Option<String> {
 /// every live peer instead of the one bus connection. A dead client
 /// fails its emit and is pruned, so a long-serving owner does not
 /// accumulate the sockets of forwards past.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "windows", test)))]
 async fn mirror_sockets(
     conns: Arc<Mutex<Vec<Arc<zbus::Connection>>>>,
     state: Arc<Mutex<dbus_state::State>>,
@@ -807,7 +831,7 @@ mod tests {
 
 // --- the socket service over a real unix socket (macos-transport mt-2) ---
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod socket_service_tests {
     use super::*;
     use dropterm::core::transport::{self, SocketProbe};
@@ -950,7 +974,7 @@ mod socket_service_tests {
 
     #[test]
     fn every_verb_delivers_over_the_socket_and_reconstructs() {
-        // mt-4's parity pin, the docs/cli.md table over the socket:
+        // mt-4's parity pin, the docs/docs/cli.md table over the socket:
         // every verb's forward delivers (the second launch exits 0,
         // the outcome decision's Delivered), and the receiving
         // instance reconstructs the exact action through the same

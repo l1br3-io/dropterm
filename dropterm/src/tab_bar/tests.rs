@@ -784,7 +784,7 @@ fn the_open_rename_banks_caret_and_selection_in_the_row_slot(cx: &mut gpui::Test
     // activates first — the compositor's keyboard-grab analog.
     // Glyphs are not banked here: the headless text system paints no
     // sprites at all, so the visible-draft half stays an owner-walk
-    // row (docs/testing.md).
+    // row (docs/docs/testing.md).
     cx.update(gpui_component::init);
     let (strip, fg) = strip_pair(None);
     let (_, cx) = cx.add_window_view(|window, cx| {

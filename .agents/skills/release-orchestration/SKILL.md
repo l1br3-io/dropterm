@@ -69,7 +69,7 @@ is a stop, never a prompt to improvise.
 4. **The gate**: present the flight plan — derived number, driving
    commits, the five files curation will touch, the recipes that will run,
    the pushes that stay the maintainer's, and whether the current
-   release-walk ([testing.md](../../docs/testing.md)) has run on hardware;
+   release-walk ([testing.md](../../docs/docs/testing.md)) has run on hardware;
    cutting without a hardware walk is allowed, but it must be said aloud.
    Ask the maintainer to confirm or override. An override skips the
    derivation, never the gate.
@@ -80,7 +80,7 @@ Draft the five-file curation the `release` recipe machine-verifies, but
 touch nothing yet. The date is always **today**, and the sections must carry
 today's date or the recipe refuses to run:
 
-- `docs/releases.md` — a `## vX.Y.Z (YYYY-MM-DD)` section at the
+- `docs/docs/releases.md` — a `## vX.Y.Z (YYYY-MM-DD)` section at the
   newest-first position; a "Next (unreleased)" pointer, if present, is
   consumed by it. One framing paragraph, then bullets with doc links.
 - both `res/*.metainfo.xml` — a `<release version="X.Y.Z" date="…">` entry
@@ -88,7 +88,7 @@ today's date or the recipe refuses to run:
   formula sentence ("Tracking DropTerm X.Y.Z; the applet itself …").
 - `README.md` — the Status line and every `releases/download/v…` URL
   re-pointed.
-- `docs/testing.md` — the release-walk rows re-versioned.
+- `docs/docs/testing.md` — the release-walk rows re-versioned.
 - `ROADMAP.md` — only if the fixed bugs actually appear in its bugs list.
 
 Source material, in order: the driving commits' messages (this repo writes
@@ -199,6 +199,6 @@ Before declaring the release done, all of these hold:
 - For the project-wide floor every release must clear, see
   `../../references/definition-of-done.md`
 - For the recipes and the manual path this flow automates, see
-  `docs/development.md#releasing` in the repo root
+  `docs/docs/development.md#releasing` in the repo root
 - For the generic launch checklist underneath (rollout, rollback, error
   budget), see `shipping-and-launch`
