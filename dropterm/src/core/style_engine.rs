@@ -1042,7 +1042,7 @@ mod tests {
     ];
 
     fn styling_docs_section() -> &'static str {
-        include_str!("../../../docs/styling.md")
+        include_str!("../../../docs/docs/styling.md")
     }
 
     fn undocumented_styling_word(section: &str) -> Option<&'static str> {
@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(
             undocumented_styling_word(section),
             None,
-            "a style property or tree name ships undocumented in docs/styling.md"
+            "a style property or tree name ships undocumented in docs/docs/styling.md"
         );
     }
 

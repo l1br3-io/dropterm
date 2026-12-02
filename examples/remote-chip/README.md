@@ -69,5 +69,5 @@ paints.
 
 ## Details
 
-- [Bands and chips](../../docs/bands.md) - the band, the chip's keys, the ctx mirror
-- [Typed answers](../../docs/plugins.md#typed-answers) - spans, classes, the style vocabulary
+- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
+- [Typed answers](../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary

@@ -1652,6 +1652,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "toml 0.5.11",
+ "uds_windows",
  "wayland-client",
  "wl-clipboard-rs",
  "xkbcommon",
