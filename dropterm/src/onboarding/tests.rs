@@ -919,6 +919,37 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn the_start_at_login_confirm_writes_the_entry_then_the_flag(cx: &mut gpui::TestAppContext) {
+    // The press's contract (windows-hotkey task 6): the entry's flag
+    // first, by the seam the model owns, then the settled flag, then
+    // the advance to the final page. The switch ships on, so the
+    // untouched press writes `true`.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        summon_settled: true,
+        suggestions_settled: true,
+        plugins_settled: true,
+        start_at_login_askable: true,
+        ..Facts::default()
+    };
+    let (_view, log, mut wizard) = opened(cx, Origin::FirstRun, facts, gs::Environment::Other);
+    click(&mut wizard, "onboarding-start-at-login-confirm");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![
+            Request::Write(PlannedWrite::StartAtLogin(true)),
+            Request::Write(PlannedWrite::OnboardingStartAtLoginSettled(true)),
+        ],
+        "the entry's write, then the flag's, in that order"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the press advances to the final page"
+    );
+}
+
+#[gpui::test]
 fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpui::TestAppContext) {
     // The page's face (onboarding-autocomplete): the title, the body,
     // one static example line — `git che` with its dim `ckout` — and
