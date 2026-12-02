@@ -474,13 +474,20 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 /// identity gets its own seat, and every DropTerm-side state file
 /// (the session, the engine's history) lives under it.
 pub fn state_dir() -> PathBuf {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         state_dir_with(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
     }
     #[cfg(target_os = "macos")]
     {
         state_dir_with(std::env::var_os("XDG_STATE_HOME"), dirs::config_dir())
+    }
+    // The Windows seat (windows-boot, P49): the taken native core
+    // with the folder Windows keeps per user and per application
+    // (`%LOCALAPPDATA%`), the same files inside as on Linux.
+    #[cfg(target_os = "windows")]
+    {
+        state_dir_with(std::env::var_os("XDG_STATE_HOME"), dirs::data_local_dir())
     }
 }
 
@@ -490,7 +497,7 @@ pub fn state_dir() -> PathBuf {
 /// falls back to HOME's `.local/state`; with neither set the
 /// relative twin answers — a session with no HOME has no absolute
 /// anything.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn state_dir_with(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> PathBuf {
     // XDG base-directory specification: only an absolute XDG_STATE_HOME
     // counts; anything else (unset, empty, relative) falls back to
@@ -510,7 +517,7 @@ fn state_dir_with(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsStri
 /// table-testable: an explicit absolute `XDG_STATE_HOME` still wins
 /// over the native Application Support base, a relative one never
 /// steers, and with no home the Linux core's relative twin answers.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn state_dir_with(xdg: Option<std::ffi::OsString>, app_support: Option<PathBuf>) -> PathBuf {
     let base = xdg
         .map(PathBuf::from)
