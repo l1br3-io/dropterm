@@ -88,7 +88,7 @@ plain JSON under your config dir; nothing here protects a secret.
 
 ## Details
 
-- [Clipboard change](../../docs/plugins.md#clipboard-change) - the event and its caps
-- [Panel views](../../docs/plugins.md#panel-views) - seats, rows, presses
-- [State](../../docs/plugins.md#state) - the store, its shapes, its caps
-- [Settings in ctx](../../docs/plugins.md#settings-in-ctx) - the settings rows on every dispatch
+- [Clipboard change](../../docs/docs/plugins.md#clipboard-change) - the event and its caps
+- [Panel views](../../docs/docs/plugins.md#panel-views) - seats, rows, presses
+- [State](../../docs/docs/plugins.md#state) - the store, its shapes, its caps
+- [Settings in ctx](../../docs/docs/plugins.md#settings-in-ctx) - the settings rows on every dispatch
