@@ -7389,11 +7389,15 @@ impl Shell {
             }
             PanelVerb::CopyImage(path) => {
                 // The backend's own road (windows-desktop, P15): the
-                // data-control write on Linux, GPUI on Windows.
+                // data-control write on Linux, GPUI on Windows. No road
+                // on mac yet — the binding drops, silent like the
+                // module's other absent roads.
                 #[cfg(target_os = "linux")]
                 crate::terminal::clipboard::copy_image_file(path);
                 #[cfg(target_os = "windows")]
                 crate::terminal::clipboard::copy_image_file(path, cx);
+                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                let _ = path;
             }
             PanelVerb::Repaste(path) => {
                 // The same channel a text paste uses — bracketed
