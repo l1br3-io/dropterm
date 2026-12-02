@@ -272,9 +272,16 @@ pub(crate) fn read(cx: &App) -> Option<String> {
 pub(crate) fn read_primary(cx: &App) -> Option<String> {
     #[cfg(target_os = "linux")]
     return cx.read_from_primary().and_then(text_of);
-    // No primary selection exists off Linux; the honest `None` is the
-    // same answer an empty selection gives.
-    #[cfg(not(target_os = "linux"))]
+    // Windows has no primary selection (windows-boot P78): the
+    // primary paste reads the clipboard, which is what `Shift+Insert`
+    // means there. The road is the regular read's own.
+    #[cfg(target_os = "windows")]
+    {
+        cx.read_from_clipboard().and_then(text_of)
+    }
+    // No primary selection exists on the other non-Linux systems; the
+    // honest `None` is the same answer an empty selection gives.
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = cx;
         None
@@ -588,6 +595,9 @@ mod tests {
         assert!(read_rides_gpui(Backend::Windows, false));
         assert!(read_rides_gpui(Backend::Windows, true));
         assert!(write_rides_gpui(Backend::Windows, true, false));
+        // The unfocused regular write rides GPUI too: Windows's arm
+        // keys on the selection alone, not the focus.
+        assert!(write_rides_gpui(Backend::Windows, false, false));
         assert!(!write_rides_gpui(Backend::Windows, true, true));
         assert!(!image_copy_rides_data_control(Backend::Windows));
     }
