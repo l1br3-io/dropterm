@@ -11332,11 +11332,19 @@ mod tests {
         let start = source
             .find("fn drag_edge_move(")
             .expect("the drag edge's move beside its doc");
-        let body = &source[start
-            ..source[start..]
-                .find("\n    fn ")
-                .map(|at| start + at)
-                .expect("the next method closes the move's slice")];
+        let body = &source[start..{
+            // The next method closes the slice, in either visibility
+            // the house writes (`fn` and `pub(crate) fn` both follow
+            // this method).
+            let plain = source[start..].find("\n    fn ");
+            let publ = source[start..].find("\n    pub(crate) fn ");
+            match (plain, publ) {
+                (Some(a), Some(b)) => start + a.min(b),
+                (Some(a), None) => start + a,
+                (None, Some(b)) => start + b,
+                (None, None) => panic!("the next method closes the move's slice"),
+            }
+        }];
         let gate_of = |marker: &str| {
             let at = body.find(marker).expect("the call the arm's gate decides");
             let before = &body[..at];
@@ -11351,8 +11359,11 @@ mod tests {
         };
         let pointer_gate = gate_of("self.machine.drag_pointer(");
         assert!(
-            pointer_gate.contains("macos") && !pointer_gate.contains("windows"),
-            "drag_pointer is the mac arm's, its cfg naming no windows: {pointer_gate}"
+            pointer_gate.contains("target_os = \"macos\"")
+                && !pointer_gate.contains("windows")
+                && !pointer_gate.contains("not("),
+            "drag_pointer is the mac arm's own gate - macos named, windows absent, \
+             no negation that could smuggle Windows in: {pointer_gate}"
         );
         let live_gate = gate_of(".drag_move(");
         assert!(
