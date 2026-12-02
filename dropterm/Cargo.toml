@@ -271,6 +271,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
+    "Win32_System_Console",
 ] }
 # The HWND the Windows rule's `SetBounds` arm moves and sizes through
 # (windows-surface task 8): `HasWindowHandle` is this crate's trait,
