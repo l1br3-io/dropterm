@@ -638,6 +638,55 @@ fn examples_pin_every_readme_carries_the_section_set() {
     );
 }
 
+/// The skill ships in the kit and in the repo's pack as one body: the
+/// two homes are byte-equal, so a checkout loads it in one read and
+/// the kit carries it to everyone else.
+#[test]
+fn skill_pin_the_two_homes_are_one_body() {
+    let kit = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugin-kit/skills/plugin-authoring/SKILL.md"),
+    )
+    .expect("read the kit's copy of the skill");
+    let pack = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".agents/skills/plugin-authoring/SKILL.md"),
+    )
+    .expect("read the pack's copy of the skill");
+    assert_eq!(kit, pack, "the kit's skill and the pack's are one body");
+}
+
+/// Every raw URL the skill names is a file in this repository, so the
+/// pointers cannot rot silently: the URL's path is the repo path.
+#[test]
+fn skill_pin_every_raw_url_names_a_repo_path() {
+    let skill = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugin-kit/skills/plugin-authoring/SKILL.md"),
+    )
+    .expect("read the kit's copy of the skill");
+    const PREFIX: &str = "https://raw.githubusercontent.com/l1br3-io/dropterm/main/";
+    let urls: Vec<&str> = skill
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with(PREFIX))
+        .collect();
+    assert!(
+        urls.len() >= 5,
+        "the skill points at the kit by raw URL: {} found",
+        urls.len()
+    );
+    for url in urls {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(url[PREFIX.len()..].trim_end_matches('/'));
+        assert!(path.exists(), "the skill's URL names no repo path: {url}");
+    }
+}
+
 /// One fenced block of the corpus: a heading, then the file's text
 /// behind a fence long enough to out-run any fence run inside it.
 fn corpus_block(title: &str, language: &str, text: &str) -> String {

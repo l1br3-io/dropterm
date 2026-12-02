@@ -36,16 +36,25 @@ declared.
 ## Authoring a plugin with the kit
 
 Writing one from scratch - or handing the writing to an agent - starts
-at the plugin kit, [plugin-kit/](../../plugin-kit/README.md) in the repo.
-Its README is the entry point and walks the loop: start from a whole
-[example](../../plugin-kit/examples/README.md), edit the manifest against
-the [schema](../../plugin-kit/plugin.schema.json) and the runtime's names
-against the [stub](../../plugin-kit/dropterm.lua), and drive
-`dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate))
-to exit `0` - green means the plugin will load and run. Installing is
-copying the dir into `plugins/`; hot reload takes it from there. Both
-verbs the loop uses are offline and work headless: no display server,
-no running instance, which is where an authoring agent usually lives.
+at the plugin kit,
+[plugin-kit/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md)
+in the repository. Its README is the entry point and walks the loop:
+start from a whole
+[example](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
+edit the manifest against the
+[schema](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/plugin.schema.json)
+and the runtime's names against the
+[stub](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/dropterm.lua),
+and drive `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate))
+to its bar: exit `0` with `0 warning(s)`, nothing dropped on the way.
+Installing is copying the dir into `plugins/`: that copy is the plugin's
+first execution, as you and unsandboxed, so an agent hands you the one
+command rather than running it; hot reload takes it from there. An agent
+harness can load the loop as a skill:
+`npx skills add https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/plugin-authoring -y`,
+or copy that dir into the harness's skills dir. Both verbs the loop uses
+are offline and work headless: no display server, no running instance,
+which is where an authoring agent usually lives.
 
 ## The trust model, stated plainly
 
