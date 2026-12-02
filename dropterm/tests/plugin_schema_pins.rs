@@ -688,12 +688,8 @@ fn schema_pin_the_document_is_valid_under_its_own_draft() {
     );
 }
 
-/// Every example manifest validates: the gallery is the few-shot
-/// material an agent copies, so a copied `plugin.json` must satisfy
-/// the schema the kit ships.
-#[test]
-fn schema_pin_every_example_manifest_validates() {
-    let validator = real_validator();
+/// Every example manifest, with its path, in dir order.
+fn example_manifests() -> Vec<(PathBuf, Value)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin-kit/examples");
     let mut manifests: Vec<PathBuf> = Vec::new();
     for entry in std::fs::read_dir(&root).expect("read the examples dir") {
@@ -712,16 +708,47 @@ fn schema_pin_every_example_manifest_validates() {
         manifests.len(),
         root.display()
     );
-    for path in &manifests {
-        let text = std::fs::read_to_string(path)
-            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-        let manifest: Value = serde_json::from_str(&text)
-            .unwrap_or_else(|err| panic!("{} parses: {err}", path.display()));
+    manifests
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            let manifest = serde_json::from_str(&text)
+                .unwrap_or_else(|err| panic!("{} parses: {err}", path.display()));
+            (path, manifest)
+        })
+        .collect()
+}
+
+/// Every example manifest validates: the gallery is the few-shot
+/// material an agent copies, so a copied `plugin.json` must satisfy
+/// the schema the kit ships.
+#[test]
+fn schema_pin_every_example_manifest_validates() {
+    let validator = real_validator();
+    for (path, manifest) in example_manifests() {
         let errors: Vec<String> = validator
             .iter_errors(&manifest)
             .map(|error| error.to_string())
             .collect();
         assert!(errors.is_empty(), "{}: {errors:#?}", path.display());
+    }
+}
+
+/// Every example manifest names the kit's schema, by its raw URL on
+/// `main`: a copied example brings its editor diagnostics along, with
+/// no setup.
+#[test]
+fn schema_pin_every_example_manifest_names_the_schema() {
+    for (path, manifest) in example_manifests() {
+        assert_eq!(
+            manifest["$schema"],
+            json!(
+                "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json"
+            ),
+            "{}: the manifest names the kit's schema",
+            path.display()
+        );
     }
 }
 

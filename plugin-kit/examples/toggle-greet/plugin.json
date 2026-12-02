@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
   "name": "Toggle greet",
   "settings": [
     { "key": "loud", "type": "boolean", "label": "Loud greetings", "default": false,
