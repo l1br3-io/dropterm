@@ -1726,6 +1726,23 @@ impl Shell {
         false
     }
 
+    /// Whether the running verdict is the Windows drop-down
+    /// (windows-surface task 11): the Settings door's third way —
+    /// P53 pins the panel alone there, the slide's switch free.
+    /// Linux compiles the arm and never sees the verdict (its boot
+    /// picks among the layer-shell and plain windows), and mac has
+    /// no mode field at all.
+    #[cfg_attr(
+        any(target_os = "linux", target_os = "macos"),
+        allow(clippy::unused_self)
+    )]
+    pub(crate) fn is_windows_drop_down(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        return matches!(self.mode, Verdict::Windows);
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        false
+    }
+
     /// The two facts a cold boot already holds about the page, as
     /// `(verdict, asked)`.
     #[cfg(target_os = "linux")]

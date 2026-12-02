@@ -829,15 +829,21 @@ impl SettingsWindow {
         let shell = self.shell.clone();
         let label = key.label();
         let description = drawer_description(key);
-        // The two toggles window mode pins (owner ruling, 2026-11-29):
-        // the switch reads its forced state, is disabled, and its
+        // The toggles the running verdict pins (owner ruling,
+        // 2026-11-29; windows-surface task 11, P53): window mode pins
+        // the two — the slide reads off, the panel on; the Windows
+        // drop-down pins the panel alone, the slide's switch free.
+        // The switch reads its forced state, is disabled, and its
         // description carries the why.
-        let pinned = if self.shell.read(cx).is_window_mode() {
-            pinned_toggle(key)
+        let shell_read = self.shell.read(cx);
+        let (pinned, pin_note) = if shell_read.is_window_mode() {
+            (pinned_toggle(key), pinned_note(key))
+        } else if shell_read.is_windows_drop_down() {
+            (windows_pinned_toggle(key), windows_pinned_note(key))
         } else {
-            None
+            (None, None)
         };
-        let description = match (pinned, pinned_note(key)) {
+        let description = match (pinned, pin_note) {
             (Some(_), Some(note)) => format!("{description} {note}"),
             _ => description,
         };
@@ -2139,6 +2145,19 @@ fn pinned_toggle(key: ConfigKey) -> Option<bool> {
     }
 }
 
+/// The drop-down's one pin (windows-surface task 11, P53): the
+/// taskbar is always kept clear — `respect_panel` reads on, and the
+/// slide's switch stays free (the app draws the slide itself). The
+/// setting is not read on Windows — the usable area is the work
+/// area and the `PopUp` executor translates a `Rezone` to nothing —
+/// so the pin is the switch's honesty.
+fn windows_pinned_toggle(key: ConfigKey) -> Option<bool> {
+    match key {
+        ConfigKey::RespectPanel => Some(true),
+        _ => None,
+    }
+}
+
 /// The pinned toggles' one-line why, shown beside the forced state in
 /// window mode. `None` for a key the mode does not pin.
 fn pinned_note(key: ConfigKey) -> Option<&'static str> {
@@ -2148,6 +2167,18 @@ fn pinned_note(key: ConfigKey) -> Option<&'static str> {
         }
         ConfigKey::RespectPanel => Some(
             "Not supported in window mode: on GNOME the panel is always respected, and on X11 the desktop places the window.",
+        ),
+        _ => None,
+    }
+}
+
+/// The drop-down pin's own note (windows-surface task 11, P53's
+/// sentence): the taskbar is always kept clear, whatever the file
+/// says. `None` for a key the verdict does not pin.
+fn windows_pinned_note(key: ConfigKey) -> Option<&'static str> {
+    match key {
+        ConfigKey::RespectPanel => Some(
+            "The taskbar is always kept clear: on Windows the drawer places inside the work area, the panel never covered.",
         ),
         _ => None,
     }
@@ -3963,6 +3994,23 @@ mod tests {
         assert!(pinned_note(ConfigKey::SlideAnimationEnabled).is_some());
         assert!(pinned_note(ConfigKey::RespectPanel).is_some());
         assert_eq!(pinned_note(ConfigKey::HideOnFocusLoss), None);
+    }
+
+    /// The drop-down's one pin (windows-surface task 11, P53): the
+    /// taskbar is always kept clear — `respect_panel` reads on with
+    /// its own note, and no other toggle is pinned or noted; the
+    /// slide's switch stays free, the app draws it itself.
+    #[test]
+    fn the_windows_verdict_pins_the_panel_alone() {
+        assert_eq!(
+            windows_pinned_toggle(ConfigKey::SlideAnimationEnabled),
+            None
+        );
+        assert_eq!(windows_pinned_toggle(ConfigKey::RespectPanel), Some(true));
+        assert_eq!(windows_pinned_toggle(ConfigKey::HideOnFocusLoss), None);
+        assert!(windows_pinned_note(ConfigKey::RespectPanel).is_some());
+        assert_eq!(windows_pinned_note(ConfigKey::SlideAnimationEnabled), None);
+        assert_eq!(windows_pinned_note(ConfigKey::HideOnFocusLoss), None);
     }
 
     /// The gate a switch reads (rail-settings spec). `toggle_state`
