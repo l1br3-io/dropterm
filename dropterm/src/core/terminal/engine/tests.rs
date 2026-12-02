@@ -1214,6 +1214,41 @@ fn autosuggest_records_a_run_command_and_suggests_its_prefix() {
 }
 
 #[test]
+fn an_other_inner_shell_spawns_no_seed_thread() {
+    // The bare shells read nothing (the seed's own gate) — the
+    // thread is never started for one (the review's fix): no wasted
+    // read, nothing waits.
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut options = isolated_options();
+    options.spawn_wsl = Some(crate::core::wsl::WslTab {
+        distro: "Ubuntu".to_string(),
+        inner: crate::core::wsl::InnerShell::Other,
+    });
+    let terminal = Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(alacritty_terminal::tty::Shell::new(
+                "/bin/sh".to_owned(),
+                Vec::new(),
+            )),
+            drain_on_exit: true,
+            env: std::collections::HashMap::new(),
+            ..Options::default()
+        },
+        &options,
+        &Colors::default(),
+    )
+    .expect("spawn the test terminal");
+    assert!(
+        terminal.wsl_history_seed.is_none(),
+        "a bare inner shell starts no thread"
+    );
+}
+
+#[test]
 fn the_wsl_history_seed_drains_once_its_thread_finishes() {
     // P62's drain: nothing waits on a cold distribution — a finished
     // seed thread's line enters the ring at the update that finds it,

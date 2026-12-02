@@ -2040,6 +2040,10 @@ impl Terminal {
                 .spawn_wsl
                 .as_ref()
                 .filter(|_| options.autosuggestions_enabled)
+                // A bare inner shell's seed stays silent at the read —
+                // the thread is never started for one (the review's
+                // fix): no wasted read.
+                .filter(|tab| tab.inner != crate::core::wsl::InnerShell::Other)
                 .map(|tab| {
                     let distro = tab.distro.clone();
                     let inner = tab.inner;
