@@ -7,7 +7,8 @@ redirect_from:
 
 A DropTerm plugin is a directory under the config dir's `plugins/`
 (`~/.config/io.github.l1br3_io.dropterm/plugins/` on an installed
-build; the dev identity uses its own dir) carrying one Lua script and
+build; on Windows, `%APPDATA%\io.github.l1br3_io.dropterm\plugins\`;
+the dev identity uses its own dir) carrying one Lua script and
 one optional manifest:
 
 ```
