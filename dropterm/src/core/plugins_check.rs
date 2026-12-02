@@ -482,6 +482,55 @@ fn unknown_name_findings(plugin_id: &str, script: &str) -> Vec<Finding> {
         .collect()
 }
 
+/// Whether a script uses `name` as a module, a nested call, an event
+/// name, or a container word, read through the same tokens the lints
+/// read: a spelling inside a comment or a string is not a use. The
+/// kit's coverage map is pinned against this, so the map and the lints
+/// agree on what "used" means. Groups whose names live in the manifest
+/// answer `false`.
+pub fn script_uses(script: &str, group: VocabGroup, name: &str) -> bool {
+    let tokens = lua_tokens(script);
+    let aliases = module_aliases(&tokens);
+    match group {
+        VocabGroup::ModuleName => module_paths(&tokens, &aliases)
+            .iter()
+            .any(|path| path.split('.').next() == Some(name)),
+        VocabGroup::NestedCall => nested_call_used(&tokens, &aliases, name),
+        VocabGroup::TerminalEvent => calls_into(&tokens, &aliases, "on").contains(&Some(name)),
+        VocabGroup::BusEvent => {
+            calls_into(&tokens, &aliases, "on").contains(&Some(name))
+                || calls_into(&tokens, &aliases, "emit").contains(&Some(name))
+        }
+        VocabGroup::ContainerWord => tokens
+            .iter()
+            .any(|token| matches!(token, Token::Text(text) if *text == name)),
+        // A style rule written in Lua names its keys as table keys.
+        VocabGroup::StyleRuleKey => tokens.windows(2).any(|pair| {
+            matches!((&pair[0], &pair[1]), (Token::Name(key), Token::Punct(b'=' | b':')) if *key == name)
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a nested call is used: written as its path
+/// (`dropterm.tabs.pin`), or reached through a handle the module
+/// returns (`dropterm.output(...)` hands back a handle the script
+/// calls `log:line(text)` on): then the module is used and a `.leaf`
+/// or `:leaf` access stands somewhere.
+fn nested_call_used(tokens: &[Token<'_>], aliases: &[&str], name: &str) -> bool {
+    let paths = module_paths(tokens, aliases);
+    let Some((module, leaf)) = name.split_once('.') else {
+        return false;
+    };
+    paths.iter().any(|path| path == name)
+        || (paths
+            .iter()
+            .any(|path| path.split('.').next() == Some(module))
+            && tokens.windows(2).any(|pair| {
+                matches!((&pair[0], &pair[1]), (Token::Punct(b'.' | b':'), Token::Name(call)) if *call == leaf)
+            }))
+}
+
 /// The calls the script makes into `module` through its aliases, each
 /// as the literal it passes first or `None` when the first argument is
 /// anything else (a name built at run time, most often).
@@ -1288,6 +1337,53 @@ mod tests {
         let verdict = check(&root);
         assert_eq!(verdict.findings.len(), 1, "{:?}", verdict.findings);
         assert_eq!(verdict.findings[0].class, FindingClass::Fault);
+    }
+
+    /// `script_uses` reads the same tokens the lints read: a module, a
+    /// nested call, an event and a container word count as uses, and
+    /// the same names inside a comment do not. A bus event is used by
+    /// a listener or by an emit; a nested call also counts through the
+    /// handle its module returns.
+    #[test]
+    fn plugins_check_script_uses_reads_names_as_the_lints_do() {
+        let script = "local dropterm = require('dropterm')\n\
+                      -- dropterm.tabs.move(1, 2) and dropterm.on('bell')\n\
+                      dropterm.tabs.pin(1)\n\
+                      dropterm.on('slot-event', function() end)\n\
+                      dropterm.emit('status-refresh')\n\
+                      local log = dropterm.output('log')\n\
+                      log:line('built')\n\
+                      dropterm.panel_view('v', { container = 'chips' }, function() end)\n\
+                      dropterm.styles({ { selector = 'terminal', declarations = { color = 'red' } } })\n";
+        assert!(script_uses(script, VocabGroup::ModuleName, "tabs"));
+        assert!(script_uses(script, VocabGroup::ModuleName, "on"));
+        assert!(script_uses(script, VocabGroup::ModuleName, "output"));
+        assert!(script_uses(script, VocabGroup::NestedCall, "tabs.pin"));
+        assert!(
+            !script_uses(script, VocabGroup::NestedCall, "tabs.move"),
+            "a commented call is not a use"
+        );
+        assert!(
+            script_uses(script, VocabGroup::NestedCall, "output.line"),
+            "a call through the handle the module returns"
+        );
+        assert!(
+            !script_uses(script, VocabGroup::NestedCall, "output.clear"),
+            "the handle never clears"
+        );
+        assert!(script_uses(script, VocabGroup::BusEvent, "slot-event"));
+        assert!(script_uses(script, VocabGroup::BusEvent, "status-refresh"));
+        assert!(
+            !script_uses(script, VocabGroup::TerminalEvent, "bell"),
+            "a commented event is not a use"
+        );
+        assert!(script_uses(script, VocabGroup::ContainerWord, "chips"));
+        assert!(script_uses(script, VocabGroup::StyleRuleKey, "selector"));
+        assert!(!script_uses(
+            script,
+            VocabGroup::StyleRuleKey,
+            "font-weight"
+        ));
     }
 
     /// A lazy plugin with a command wakes on its first press, so its

@@ -332,6 +332,254 @@ fn examples_pin_the_map_carries_every_vocabulary_row() {
     );
 }
 
+/// One example's two files as the coverage pin reads them.
+struct ExampleFiles {
+    dir: String,
+    manifest: Option<serde_json::Value>,
+    script: Option<String>,
+}
+
+/// The gallery's examples with their parsed manifest and their script
+/// text, in dir order.
+fn example_files() -> Vec<ExampleFiles> {
+    example_dirs()
+        .into_iter()
+        .map(|dir| {
+            let manifest = fs::read(dir.join("plugin.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            let script = fs::read_to_string(dir.join("plugin.lua")).ok();
+            ExampleFiles {
+                dir: dir
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .expect("example dir names are UTF-8")
+                    .to_owned(),
+                manifest,
+                script,
+            }
+        })
+        .collect()
+}
+
+/// The files a group's names are read from: the manifest for its keys
+/// and words, the script for its calls and events, both for a style
+/// rule's keys (declared in the manifest or written through
+/// `dropterm.styles`). A derived name (a grammar row) is written by no
+/// file and answers `None`.
+fn reads_from(group: VocabGroup, grammar: bool) -> Option<&'static [&'static str]> {
+    if grammar {
+        return None;
+    }
+    match group {
+        VocabGroup::ModuleName
+        | VocabGroup::NestedCall
+        | VocabGroup::TerminalEvent
+        | VocabGroup::BusEvent
+        | VocabGroup::ContainerWord => Some(&["plugin.lua"]),
+        VocabGroup::StyleRuleKey => Some(&["plugin.json", "plugin.lua"]),
+        _ => Some(&["plugin.json"]),
+    }
+}
+
+/// Whether an example's manifest uses `name` as the group's kind of
+/// thing: a top-level key, a row key, a row's word, or an entry of a
+/// list.
+fn manifest_uses(manifest: &serde_json::Value, group: VocabGroup, name: &str) -> bool {
+    use serde_json::Value;
+    let rows = |key: &str| -> &[Value] {
+        manifest
+            .get(key)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    };
+    let has_key = |items: &[Value], key: &str| items.iter().any(|item| item.get(key).is_some());
+    let has_word = |items: &[Value], key: &str, word: &str| {
+        items
+            .iter()
+            .any(|item| item.get(key).and_then(Value::as_str) == Some(word))
+    };
+    let lists = |key: &str, word: &str| rows(key).iter().any(|entry| entry.as_str() == Some(word));
+    match group {
+        VocabGroup::ManifestKey => manifest.get(name).is_some(),
+        VocabGroup::CommandKey => has_key(rows("commands"), name),
+        VocabGroup::SettingRowKey => has_key(rows("settings"), name),
+        VocabGroup::SettingKind => has_word(rows("settings"), "type", name),
+        VocabGroup::ProfileKey => has_key(rows("profiles"), name),
+        VocabGroup::BandKey => has_key(rows("bands"), name),
+        VocabGroup::EdgeWord => has_word(rows("bands"), "edge", name),
+        VocabGroup::PanelKey => has_key(rows("panels"), name),
+        VocabGroup::SummonWord => has_word(rows("panels"), "on_summon", name),
+        VocabGroup::MenuRowKey => has_key(rows("menu"), name),
+        VocabGroup::WhenWord => has_word(rows("menu"), "when", name),
+        VocabGroup::PermissionSlug => lists("permissions", name),
+        VocabGroup::ActivationToken => lists("activation", name),
+        VocabGroup::StyleRuleKey => has_key(rows("styles"), name),
+        // The one id-grammar word a manifest could write: the shell's
+        // own band id.
+        VocabGroup::IdGrammar => has_word(rows("bands"), "id", name),
+        _ => false,
+    }
+}
+
+/// Whether an example uses `name` as the group's kind of thing, read
+/// from the files the group's names live in.
+fn uses(example: &ExampleFiles, group: VocabGroup, name: &str) -> bool {
+    let Some(files) = reads_from(group, false) else {
+        return false;
+    };
+    files.iter().any(|file| match *file {
+        "plugin.json" => example
+            .manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest_uses(manifest, group, name)),
+        _ => example
+            .script
+            .as_ref()
+            .is_some_and(|script| plugins_check::script_uses(script, group, name)),
+    })
+}
+
+/// One map row's "Demonstrated by" cell, parsed.
+enum MapRow {
+    /// The cited example dirs (`every example` names them all) and,
+    /// when the row names them, the files.
+    Covered {
+        dirs: Vec<String>,
+        files: Vec<String>,
+    },
+    /// Waived or a gap: no example carries the name.
+    NotCarried,
+}
+
+fn parse_map_row(line: &str, every: &[String]) -> MapRow {
+    let cell = line.split('|').nth(2).unwrap_or_default().trim();
+    if cell.starts_with("waived") || cell.starts_with("**gap**") {
+        return MapRow::NotCarried;
+    }
+    let mut dirs: Vec<String> = cell
+        .match_indices("](examples/")
+        .filter_map(|(at, matched)| {
+            cell[at + matched.len()..]
+                .split("/README.md)")
+                .next()
+                .map(str::to_owned)
+        })
+        .collect();
+    if cell.contains("every example") {
+        dirs.extend(every.iter().cloned());
+    }
+    let files: Vec<String> = ["plugin.json", "plugin.lua"]
+        .iter()
+        .filter(|file| cell.contains(&format!("`{file}`")))
+        .map(|file| (*file).to_owned())
+        .collect();
+    MapRow::Covered { dirs, files }
+}
+
+/// The coverage map is true in both directions. A covered row's cited
+/// examples really use the name, in the file the row names, and every
+/// example using the name is cited; a waived or gap name is used by no
+/// example. "Used" is what the referee's scanner and the manifest's
+/// parsed keys say, so the map cannot drift from the files. A derived
+/// name (a grammar row) is written by no file and is checked for
+/// presence alone, by the pin above.
+#[test]
+fn examples_pin_the_map_is_true_in_both_directions() {
+    let map = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugin-kit")
+            .join("coverage.md"),
+    )
+    .expect("read the coverage map");
+    let examples = example_files();
+    let every: Vec<String> = examples.iter().map(|example| example.dir.clone()).collect();
+    let mut bad: Vec<String> = Vec::new();
+    for row in plugins_vocabulary::rows() {
+        let title = map_group_title(row.group);
+        let Some(section_start) = map.find(&format!("## {title}\n")) else {
+            bad.push(format!("the map has no `{title}` section"));
+            continue;
+        };
+        let rest = &map[section_start..];
+        let section_end = rest[3..]
+            .find("\n## ")
+            .map(|offset| offset + 4)
+            .unwrap_or(rest.len());
+        let line_prefix = format!("| `{}` ", row.name);
+        let Some(line) = rest[..section_end]
+            .lines()
+            .find(|l| l.starts_with(&line_prefix))
+        else {
+            bad.push(format!("the map's `{title}` section misses `{}`", row.name));
+            continue;
+        };
+        let Some(files) = reads_from(row.group, row.grammar.is_some()) else {
+            continue;
+        };
+        let users: Vec<&str> = examples
+            .iter()
+            .filter(|example| uses(example, row.group, row.name))
+            .map(|example| example.dir.as_str())
+            .collect();
+        match parse_map_row(line, &every) {
+            MapRow::NotCarried => {
+                if !users.is_empty() {
+                    bad.push(format!(
+                        "`{}` ({title}) is waived or a gap, but {} use it",
+                        row.name,
+                        users.join(", ")
+                    ));
+                }
+            }
+            MapRow::Covered { dirs, files: cited } => {
+                let mut want: Vec<&str> = files.to_vec();
+                want.sort_unstable();
+                let mut got = cited.clone();
+                got.sort_unstable();
+                if got != want {
+                    bad.push(format!(
+                        "`{}` ({title}) cites files {cited:?}; its names live in {want:?}",
+                        row.name
+                    ));
+                }
+                for dir in &dirs {
+                    match examples.iter().find(|example| &example.dir == dir) {
+                        None => bad.push(format!(
+                            "`{}` ({title}) cites `{dir}`, which is not an example",
+                            row.name
+                        )),
+                        Some(example) if !uses(example, row.group, row.name) => bad.push(format!(
+                            "`{}` ({title}) cites `{dir}`, which does not use it",
+                            row.name
+                        )),
+                        Some(_) => {}
+                    }
+                }
+                let missing: Vec<&str> = users
+                    .iter()
+                    .copied()
+                    .filter(|user| !dirs.iter().any(|dir| dir.as_str() == *user))
+                    .collect();
+                if !missing.is_empty() {
+                    bad.push(format!(
+                        "`{}` ({title}) misses {}, which use it",
+                        row.name,
+                        missing.join(", ")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "the coverage map is not true to the gallery:\n  {}",
+        bad.join("\n  ")
+    );
+}
+
 /// One fenced block of the corpus: a heading, then the file's text
 /// behind a fence long enough to out-run any fence run inside it.
 fn corpus_block(title: &str, language: &str, text: &str) -> String {
