@@ -113,6 +113,163 @@ fn an_osc7_report_arrives_as_a_current_directory_event() {
     );
 }
 
+// --- the PowerShell live harness (windows-powershell, P35) ---
+//
+// One test under the real Windows PTY: the add-on and the engine
+// together, the shell's own marks arriving as events. Ignored on
+// Linux with its reason, the shape windows-tests gives its skips —
+// the CI job's plain `cargo test --locked` runs it, so no CI line
+// changes. Its red cannot be seen here; its first execution is the
+// owner's CI run.
+
+/// The harness's poll helper for the prompt's `A` mark, 60 s
+/// deadline — a cold PowerShell start on CI is slow. The `PromptExit`
+/// a cold start's first `133;D` emits before the first prompt is
+/// skipped, never asserted.
+fn poll_until_prompt_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::PromptStart = event {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the prompt start: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The harness's poll helper for the folder report: the url's path,
+/// in Windows form, must name the working folder.
+fn poll_until_cwd_is(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: &Path, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::CurrentDirectory(url) = event {
+                let report = ReportedCwd::parse(&url).expect("a report the parser accepts");
+                assert_eq!(
+                    ReportedCwd::windows_form(&report.path),
+                    want.to_string_lossy().as_ref(),
+                    "{what}"
+                );
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the folder report: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The harness's poll helper for the command's `C` mark.
+fn poll_until_command_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::CommandStart = event {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the command start: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The harness's poll helper for the finished command's `D` mark and
+/// its code.
+fn poll_until_prompt_exit(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: u32, what: &str) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        while let Ok((_, event)) = rx.try_recv() {
+            if let Event::PromptExit(code) = event {
+                assert_eq!(code, want, "{what}");
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the prompt exit {want}: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg_attr(
+    not(target_os = "windows"),
+    ignore = "windows-tests: windows-powershell's live harness runs on Windows only (P35)"
+)]
+#[test]
+fn powershell_reports_its_marks_under_the_windows_pty() {
+    use crate::core::shell_integration::{Injection, decide_against_seat, materialize_into};
+    use crate::core::spawn::{SpawnCommand, SpawnParts};
+    use alacritty_terminal::tty::Shell as PtyShell;
+    use std::collections::HashMap;
+
+    // The temp seat: the scripts stand here and nowhere else — never
+    // the user's own seat.
+    let seat = std::env::temp_dir().join(format!("dropterm-ps1-harness-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seat);
+    std::fs::create_dir_all(&seat).expect("the temp seat dir");
+    materialize_into(&seat);
+
+    // The shell line through the decision, never by hand: the plain
+    // spawn of the name every Windows has.
+    let command = SpawnCommand::Shell("powershell.exe".to_owned());
+    let parts = SpawnParts {
+        program: "powershell.exe".to_owned(),
+        trailing: Vec::new(),
+        profile_id: None,
+        env: HashMap::new(),
+    };
+    let Injection::Injected(integrated) = decide_against_seat(&command, &parts, &seat) else {
+        panic!("a plain PowerShell spawn integrates");
+    };
+
+    // The working folder: the report must name it, in Windows form.
+    let cwd = std::env::temp_dir().join(format!("dropterm-ps1-harness-cwd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cwd);
+    std::fs::create_dir_all(&cwd).expect("the temp working dir");
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let terminal = Terminal::new(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new(integrated.program, integrated.trailing)),
+            working_directory: Some(cwd.clone()),
+            drain_on_exit: true,
+            // The production spawn's own field (view.rs's P77 note):
+            // the escaper quotes the raw dot-source word on Windows.
+            #[cfg(target_os = "windows")]
+            escape_args: true,
+            ..Options::default()
+        },
+        &isolated_options(),
+        &Colors::default(),
+    )
+    .expect("spawn the PowerShell harness terminal");
+
+    poll_until_prompt_start(&mut rx, "the first prompt's A mark");
+    poll_until_cwd_is(&mut rx, &cwd, "the folder report names the temp folder");
+    terminal.input_no_scroll(&b"echo hi\r"[..]);
+    poll_until_command_start(&mut rx, "the command's C mark");
+    poll_until_prompt_exit(&mut rx, 0, "echo exits clean");
+
+    drop(terminal);
+    let _ = std::fs::remove_dir_all(&seat);
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
 #[test]
 fn read_sorted_entries_lists_the_directorys_own_entries_only() {
     // A listing is the directory's own entries, sorted

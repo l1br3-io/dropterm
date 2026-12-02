@@ -54,8 +54,9 @@ pub fn integration_cache_dir() -> Option<std::path::PathBuf> {
 /// Write every script under `dir`: absent or stale bytes rewritten,
 /// unchanged bytes skipped (a byte-compare, never a timestamp).
 /// Returns how many files were written — the unchanged-skip pin's
-/// observable.
-fn materialize_into(dir: &std::path::Path) -> usize {
+/// observable. `pub(crate)` for the live harness's temp seat
+/// (windows-powershell, P35): never the user's own.
+pub(crate) fn materialize_into(dir: &std::path::Path) -> usize {
     let mut written = 0;
     for (rel, bytes) in SEAT_FILES {
         let path = dir.join(rel);
@@ -290,8 +291,14 @@ fn integrate_tail(shell: Shell, parts: &SpawnParts, seat: &Path) -> Option<Spawn
 
 /// The decision, seat-resolved: the pure table the pins exercise.
 /// The kill switch is `decide`'s own first gate, so this table
-/// assumes the feature is on and the seat stands.
-fn decide_against_seat(command: &SpawnCommand, parts: &SpawnParts, seat: &Path) -> Injection {
+/// assumes the feature is on and the seat stands. `pub(crate)` for
+/// the live harness's shell line (windows-powershell, P35): the
+/// launch built through the decision, never by hand.
+pub(crate) fn decide_against_seat(
+    command: &SpawnCommand,
+    parts: &SpawnParts,
+    seat: &Path,
+) -> Injection {
     // The `--cmd` rule reads across whole: never decorate a user's
     // explicit program, whatever it resolves to.
     if matches!(command, SpawnCommand::CommandLine(_)) {
