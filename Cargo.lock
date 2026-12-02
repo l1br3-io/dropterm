@@ -1646,6 +1646,7 @@ dependencies = [
  "notify-rust",
  "nucleo-matcher",
  "open",
+ "raw-window-handle",
  "ron",
  "serde",
  "serde_json",

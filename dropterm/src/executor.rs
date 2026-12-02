@@ -23,3 +23,13 @@ pub(crate) use layer_shell::*;
     reason = "the shared PopUp core compiles everywhere; Linux constructs it only in its tests"
 )]
 pub(crate) mod popup;
+
+// Every system (windows-surface task 8): the Windows rule's home —
+// `reconcile` answering every shape with one in-place move-and-size.
+// popup picks it by cfg on Windows; on Linux and mac only its pins
+// call it, so the allowance rides here like popup's.
+#[allow(
+    dead_code,
+    reason = "the Windows rule compiles everywhere; its reconcile is called by the executor on Windows and by its pins everywhere"
+)]
+pub(crate) mod windows;
