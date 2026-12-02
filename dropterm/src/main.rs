@@ -197,7 +197,7 @@ fn setup_pane_env() {
 /// prints its own platform line instead — mac's verdict is an inert
 /// thread (macos-surface ms-3), so `boot_line` would name the wrong
 /// surface there.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn boot_line(verdict: transport::Verdict) -> String {
     format!("dropterm: booting on the gpui-pre 0.3.12 pin ({verdict:?})")
 }
@@ -620,6 +620,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn the_boot_line_names_the_verdict_the_launch_boots_under() {
         // The launch's first log line says which surface strategy this
         // launch runs, on every desktop, because it is printed once
