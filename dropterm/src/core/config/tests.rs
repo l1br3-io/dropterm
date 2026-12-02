@@ -1498,13 +1498,40 @@ fn the_default_font_is_per_os() {
 
 #[test]
 fn hotkey_defaults_to_the_documented_chord() {
-    // macos-hotkey decision 2's pin: one default string on every
-    // OS (inertness is the registration shell's property, not the
-    // value's), and the default is always a spec the parser
-    // accepts — a broken default would leave the summon keyless.
-    assert_eq!(DropTermConfig::default().hotkey, DEFAULT_HOTKEY);
-    assert_eq!(DEFAULT_HOTKEY, "Alt+Space");
+    // macos-hotkey decision 2's pin, P60's per-system arms: Ctrl+`
+    // on Windows, Alt+Space on the Mac and elsewhere (inertness is
+    // the registration shell's property, not the value's), and the
+    // default is always a spec the parser accepts — a broken
+    // default would leave the summon keyless.
+    #[cfg(target_os = "windows")]
+    let expected = "Ctrl+`";
+    #[cfg(target_os = "macos")]
+    let expected = "Alt+Space";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let expected = "Alt+Space";
+    assert_eq!(DropTermConfig::default().hotkey, expected);
+    assert_eq!(DEFAULT_HOTKEY, expected);
     crate::core::hotkey::parse_hotkey(DEFAULT_HOTKEY).expect("the shipped default must parse");
+}
+
+#[test]
+fn the_windows_default_hotkey_round_trips_through_the_config() {
+    // P60's pin: the Windows arm's chord round-trips. The parser
+    // half reads the literal everywhere (green since the Backquote
+    // key, task 1); the config half is Windows-only and its first
+    // run is the Windows job (Checkpoint A) — before P60 the
+    // shipped default was Alt+Space on every OS, so that half fails
+    // against the pre-P60 tree and no Linux run can reach it.
+    let parsed = crate::core::hotkey::parse_hotkey("Ctrl+`").expect("the Windows default parses");
+    assert_eq!(parsed.to_string(), "Ctrl+`");
+    #[cfg(target_os = "windows")]
+    {
+        let default = DropTermConfig::default().hotkey;
+        assert_eq!(default, "Ctrl+`");
+        let through = crate::core::hotkey::parse_hotkey(&default)
+            .expect("the shipped Windows default parses");
+        assert_eq!(through.to_string(), default);
+    }
 }
 
 #[test]

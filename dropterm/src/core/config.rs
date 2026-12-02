@@ -46,12 +46,18 @@ pub const DEFAULT_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_FONT: &str = "Noto Sans Mono";
 
-/// The default summon hotkey, one string on every OS (macos-hotkey
-/// decision 2, iTerm2's familiar default): the same spec everywhere,
-/// because inertness is the registration shell's property, not the
-/// value's — Linux parses the key and registers nothing. The
-/// parser's truth table (`core::hotkey`) always accepts it, and the
-/// docs gates sample this literal.
+// The summon key's default, per system (windows-hotkey P60, W11 as
+// amended): Ctrl+` on Windows; the Mac branch's Alt+Space
+// (macos-hotkey decision 2, iTerm2's familiar default) on the Mac
+// and elsewhere. Inertness is the registration shell's property,
+// not the value's — Linux parses the key and registers nothing.
+// The parser's truth table (`core::hotkey`) always accepts each
+// arm, and the docs gates sample the literals.
+#[cfg(target_os = "windows")]
+pub const DEFAULT_HOTKEY: &str = "Ctrl+`";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_HOTKEY: &str = "Alt+Space";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_HOTKEY: &str = "Alt+Space";
 
 /// Which screen edge the drop-down is anchored to.
@@ -223,7 +229,8 @@ pub struct DropTermConfig {
     pub hide_on_focus_loss: bool,
     /// The summon hotkey, a `Modifier+…+Key` string parsed by
     /// [`crate::core::hotkey::parse_hotkey`] — `"Alt+Space"` by
-    /// default. On macOS the registration shell binds it as the
+    /// default on the Mac and Linux, `` "Ctrl+`" `` on Windows (P60). On
+    /// macOS the registration shell binds it as the
     /// native global summon key and live re-registers on an edit;
     /// on Linux the key parses and is documented as inert (the
     /// compositor's external binding stays the summon path). An
