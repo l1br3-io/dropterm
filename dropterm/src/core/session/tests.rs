@@ -968,7 +968,7 @@ fn panels_state_path_sits_beside_the_session_file() {
     assert_eq!(panels_state_path(), state_dir().join("panels.ron"));
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[test]
 fn the_state_seat_resolves_by_the_xdg_rules() {
     // The Linux table, the rules the seat has always followed: only
@@ -1021,6 +1021,40 @@ fn the_state_seat_resolves_by_the_mac_rules() {
     assert_eq!(
         state_dir_with(os("relative/x"), Some(support.clone())),
         support.join(&app),
+        "a relative XDG_STATE_HOME is ignored"
+    );
+    assert_eq!(
+        state_dir_with(None, None),
+        PathBuf::from(".local/state").join(&app),
+        "no home: the relative twin"
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn the_state_seat_resolves_by_the_windows_rules() {
+    // The Windows twin of the mac table (windows-boot, P49): the
+    // taken native core seats the state files under `%LOCALAPPDATA%`
+    // (`dirs`' data-local seat), an explicit absolute
+    // `XDG_STATE_HOME` still winning, a relative one never steering,
+    // and no home leaving the relative twin. First run: the Windows
+    // CI job.
+    let app = PathBuf::from(crate::core::APP_ID);
+    let local = PathBuf::from("C:\\Users\\u\\AppData\\Local");
+    let os = |value: &str| Some(std::ffi::OsString::from(value));
+    assert_eq!(
+        state_dir_with(None, Some(local.clone())),
+        local.join(&app),
+        "the native base seats the state files"
+    );
+    assert_eq!(
+        state_dir_with(os("/custom/state"), Some(local.clone())),
+        PathBuf::from("/custom/state").join(&app),
+        "an absolute XDG_STATE_HOME still wins"
+    );
+    assert_eq!(
+        state_dir_with(os("relative\\x"), Some(local.clone())),
+        local.clone(),
         "a relative XDG_STATE_HOME is ignored"
     );
     assert_eq!(

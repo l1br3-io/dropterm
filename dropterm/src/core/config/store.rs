@@ -143,7 +143,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 /// directory is this build's app id ([`crate::core::APP_ID`]), so
 /// the dev identity gets its own config files.
 pub fn store_dir() -> PathBuf {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         store_dir_with(
             std::env::var_os("FLATPAK_ID").is_some(),
@@ -153,6 +153,13 @@ pub fn store_dir() -> PathBuf {
         )
     }
     #[cfg(target_os = "macos")]
+    {
+        store_dir_with(std::env::var_os("XDG_CONFIG_HOME"), dirs::config_dir())
+    }
+    // The Windows seat (windows-boot, P49): the taken native core
+    // with the folder Windows keeps per user and per application
+    // (`%APPDATA%`), the same files inside as on Linux.
+    #[cfg(target_os = "windows")]
     {
         store_dir_with(std::env::var_os("XDG_CONFIG_HOME"), dirs::config_dir())
     }
@@ -168,7 +175,7 @@ pub fn store_dir() -> PathBuf {
 /// answers — a session with no HOME has no absolute anything, and
 /// every consumer treats a relative store the way the state file
 /// always has.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn store_dir_with(
     flatpak: bool,
     host_xdg: Option<std::ffi::OsString>,
@@ -204,7 +211,7 @@ fn store_dir_with(
 /// `None` and the Linux core's relative twin answers — the same
 /// no-HOME degenerate case. Flatpak is Linux packaging; it has no
 /// arm here.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn store_dir_with(xdg: Option<std::ffi::OsString>, app_support: Option<PathBuf>) -> PathBuf {
     let base = xdg
         .map(PathBuf::from)
@@ -271,7 +278,7 @@ mod tests {
         sibling(path, ".bak")
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn the_store_dir_resolves_by_the_xdg_rules() {
         // The resolution table: absolute XDG wins, a relative XDG
@@ -344,6 +351,40 @@ mod tests {
         assert_eq!(
             store_dir_with(os("relative/x"), Some(support.clone())),
             support.join(&app),
+            "a relative XDG_CONFIG_HOME is ignored"
+        );
+        assert_eq!(
+            store_dir_with(None, None),
+            PathBuf::from(".config").join(&app),
+            "no home: the relative twin"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_store_dir_resolves_by_the_windows_rules() {
+        // The Windows twin of the mac table (windows-boot, P49): the
+        // taken native core seats the store under `%APPDATA%`
+        // (`dirs`' config seat), an explicit absolute
+        // `XDG_CONFIG_HOME` still wins, a relative one never steers,
+        // and no home leaves the relative twin. First run: the
+        // Windows CI job.
+        let app = PathBuf::from(crate::core::APP_ID);
+        let roaming = PathBuf::from("C:\\Users\\u\\AppData\\Roaming");
+        let os = |value: &str| Some(std::ffi::OsString::from(value));
+        assert_eq!(
+            store_dir_with(None, Some(roaming.clone())),
+            roaming.join(&app),
+            "the native base seats the store"
+        );
+        assert_eq!(
+            store_dir_with(os("/custom/config"), Some(roaming.clone())),
+            PathBuf::from("/custom/config").join(&app),
+            "an absolute XDG_CONFIG_HOME still wins"
+        );
+        assert_eq!(
+            store_dir_with(os("relative\\x"), Some(roaming.clone())),
+            roaming.clone(),
             "a relative XDG_CONFIG_HOME is ignored"
         );
         assert_eq!(

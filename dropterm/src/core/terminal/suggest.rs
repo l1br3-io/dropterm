@@ -1392,9 +1392,9 @@ const EXTENDED_FILE: &str = "completions-extended.toml";
 /// Support) — only an explicit `XDG_DATA_DIRS` adds seats beside
 /// the native base.
 fn xdg_data_dirs() -> Vec<PathBuf> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let unset_default = "/usr/local/share:/usr/share";
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let unset_default = "";
     data_dirs_from(
         std::env::var("XDG_DATA_DIRS").ok().as_deref(),
@@ -1422,7 +1422,7 @@ fn data_dirs_from(value: Option<&str>, unset_default: &str) -> Vec<PathBuf> {
 /// Application Support base — the power-user hatch both platforms
 /// share; `dirs` reads no XDG variables on mac, so the hatch is
 /// layered here.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn mac_data_local_root(
     xdg: Option<std::ffi::OsString>,
     native: Option<PathBuf>,
@@ -1443,11 +1443,11 @@ fn mac_data_local_root(
 /// Application Support base (the `XDG_DATA_HOME` hatch layered by
 /// [`mac_data_local_root`]) with no FHS default behind it.
 fn extended_completions_path() -> Option<PathBuf> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         resolve_extended_in(dirs::data_local_dir().as_deref(), &xdg_data_dirs())
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let data_local =
             mac_data_local_root(std::env::var_os("XDG_DATA_HOME"), dirs::data_local_dir());

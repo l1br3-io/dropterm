@@ -214,6 +214,7 @@ fn child_rss_kb(pid: u32) -> Option<u64> {
 /// `$XDG_STATE_HOME/<app id>` — the config store's XDG-override
 /// pattern (only an absolute override counts; the fallback is
 /// `~/.local/state`).
+#[cfg(not(target_os = "windows"))]
 pub fn state_dir() -> PathBuf {
     // XDG base-directory specification: only an absolute
     // XDG_STATE_HOME counts; anything else (unset, empty, relative)
@@ -226,6 +227,13 @@ pub fn state_dir() -> PathBuf {
         Some(base) => base.join(crate::core::APP_ID),
         None => PathBuf::from(".local/state").join(crate::core::APP_ID),
     }
+}
+
+// The Windows seat (windows-boot, P49): one seat with the session's
+// state dir — no second core (plan decision).
+#[cfg(target_os = "windows")]
+pub fn state_dir() -> PathBuf {
+    crate::core::session::state_dir()
 }
 
 /// The A/B slot of the rotating pair.
