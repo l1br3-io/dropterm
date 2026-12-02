@@ -104,7 +104,7 @@ impl Section {
                 // The summon hotkey's row (macos-hotkey mh-4): the
                 // Dropdown section hosts it — the drop-down's own
                 // behavior card, the summon being its front door.
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 ConfigKey::Hotkey,
             ],
             Section::Terminal => &[
@@ -164,7 +164,7 @@ pub enum ConfigKey {
     /// on submit, live-re-registering through the shell's echo path.
     /// The key itself serializes on both OSes (mh-1); this variant is
     /// the UI surface, absent on linux where the row never shows.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
@@ -603,7 +603,7 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "hotkey",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
@@ -672,7 +672,7 @@ pub enum PlannedWrite {
     /// The summon hotkey's string write (macos-hotkey mh-4, mac
     /// only): the parser-validated spec, live-re-registering through
     /// the shell's echo path.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey(String),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
@@ -763,7 +763,7 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(_) => ConfigKey::Hotkey,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
@@ -947,7 +947,7 @@ impl PlannedWrite {
             // reader rejected: the drawer's shell commit never
             // applied. `Some` is what always round-tripped.)
             PlannedWrite::Shell(value) => section.shell = Some(value.clone()),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(value) => section.hotkey.clone_from(value),
             PlannedWrite::Args(value) => section.args.clone_from(value),
             // `Option<PathBuf>` serializes like `default_profile`'s
@@ -1019,7 +1019,7 @@ pub enum TextField {
     AutosuggestionsDelayMs,
     DefaultCwd,
     /// The summon hotkey's draft (macos-hotkey mh-4, mac only).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
 }
 
@@ -1109,7 +1109,7 @@ pub fn submit_write(field: TextField, raw: &str) -> Option<PlannedWrite> {
         // own verdict — an invalid spec returns None, no write is
         // planned, and the blur-revert machinery snaps the display
         // back to the stored value (the field's visible refusal).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         TextField::Hotkey => {
             let trimmed = raw.trim();
             crate::core::hotkey::parse_hotkey(trimmed)
@@ -1264,7 +1264,7 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // The summon hotkey's edit re-registers through the echo
         // path before the next trigger could matter (macos-hotkey
         // mh-4).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => ApplyTiming::Live,
         ConfigKey::Layer | ConfigKey::KeyboardMode => ApplyTiming::NextShow,
         ConfigKey::Shell
@@ -1460,7 +1460,7 @@ impl SettingsBuffer {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
             // The summon hotkey's stored spec (macos-hotkey mh-4).
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey => config.hotkey.clone(),
         }
     }
@@ -2815,7 +2815,7 @@ impl ConfigKey {
     pub const fn label(self) -> &'static str {
         match self {
             ConfigKey::HeightPercent => "Height",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "Summon hotkey",
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",

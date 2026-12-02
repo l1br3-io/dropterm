@@ -123,7 +123,7 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
         // The summon hotkey's field (macos-hotkey mh-4, mac only):
         // the parser-validated text row in the Dropdown section.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
@@ -555,7 +555,7 @@ impl SettingsWindow {
             // The summon hotkey's draft (macos-hotkey mh-4): the
             // generic submit/blur machinery handles it — submit_write
             // runs the parser's gate, the blur revert is the refusal.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey,
         ] {
             // From the shell's ledger, which holds the config's value
@@ -902,7 +902,7 @@ impl SettingsWindow {
                 // the input — the chord's own display when registered,
                 // the refusal's reason when not. Invalid drafts need
                 // no line: the blur revert is their refusal.
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if key == ConfigKey::Hotkey {
                     let state_text = match &self.shell.read(cx).hotkey_state {
                         dropterm::core::hotkey::RegistrationState::Registered(spec) => {
@@ -2101,7 +2101,7 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
         // The summon hotkey's field (macos-hotkey mh-4, mac only).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
     };
