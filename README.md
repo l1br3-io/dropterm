@@ -161,7 +161,7 @@ A few known rough edges — the surface recreate-on-hide workaround, Shift-modif
 ## Non-goals
 
 - Flatpak packaging (COSMIC does not expose layer-shell/toplevel protocols to sandboxed clients)
-- Built-in global hotkey registration (no GlobalShortcuts portal on COSMIC yet)
+- Built-in global hotkey registration on Linux (no GlobalShortcuts portal on COSMIC yet; on Windows DropTerm registers its own hotkey - `` Ctrl+` `` by default)
 - Wrapping an external terminal emulator (may be reconsidered later; see the ROADMAP)
 
 ## Contributing
