@@ -798,6 +798,12 @@ pub(crate) struct Shell {
     pub(crate) hotkey_state: dropterm::core::hotkey::RegistrationState,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_applied: Option<String>,
+    /// The login entry's standing answer at the last echo
+    /// (windows-hotkey task 7): seeded from the config at
+    /// construction — a boot writes nothing — and a change applies
+    /// on the echo, logging the outcome.
+    #[cfg(target_os = "windows")]
+    start_at_login_applied: bool,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
     /// (each pane renders into whatever surface the executor maps it
@@ -1488,6 +1494,8 @@ impl Shell {
             hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_applied: None,
+            #[cfg(target_os = "windows")]
+            start_at_login_applied: config.start_at_login,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             executor,
             inputs,
@@ -2854,6 +2862,28 @@ impl Shell {
         if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
             let spec = config.hotkey.clone();
             self.reregister_hotkey(&spec);
+        }
+        // The login entry follows the setting on the same echo
+        // (windows-hotkey task 7): a change applies at once over the
+        // binary's own path and logs the outcome; the seed makes a
+        // boot write nothing.
+        #[cfg(target_os = "windows")]
+        if self.start_at_login_applied != config.start_at_login {
+            let outcome = std::env::current_exe()
+                .map_err(|err| {
+                    format!("the login entry skipped, the binary's path unreadable: {err}")
+                })
+                .and_then(|exe| {
+                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
+                });
+            match outcome {
+                Ok(()) => println!(
+                    "dropterm: login entry {}",
+                    if config.start_at_login { "on" } else { "off" }
+                ),
+                Err(reason) => eprintln!("dropterm: {reason}"),
+            }
+            self.start_at_login_applied = config.start_at_login;
         }
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
