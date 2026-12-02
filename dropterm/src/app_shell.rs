@@ -578,6 +578,7 @@ pub(crate) struct Shell {
     extension_askable: bool,
     /// The wizard standing over this shell, if one does (PE2): the
     /// popup the render mounts and the door an offer knocks on.
+    #[cfg(target_os = "linux")]
     wizard: Option<StandingWizard>,
     /// The About card showing over this shell, if one does
     /// (about-popup PAB1): the popup the render mounts, the card the
@@ -869,6 +870,7 @@ pub(crate) struct Shell {
     /// showing, else the active pane, while the handle, which outlives
     /// the view, still holds it (onboarding-popup spec, keyboard rule
     /// 3; the Settings repair's shape).
+    #[cfg(target_os = "linux")]
     wizard_focus_repair: Option<gpui::FocusHandle>,
     /// The open palette's list handle, captured once at open — the
     /// close path's repair source. Captured there because the close
@@ -1266,6 +1268,7 @@ fn merge_script_command_rows(
 /// update (the view reports `Request::Close` from its press handlers),
 /// where a read of the view would panic, so the close's repair takes
 /// the handle from here and never from the view.
+#[cfg(target_os = "linux")]
 struct StandingWizard {
     /// The wizard's view.
     view: Entity<crate::onboarding::WizardView>,
@@ -1509,6 +1512,7 @@ impl Shell {
             palette: None,
             palette_focus_repair: None,
             settings_focus_repair: None,
+            #[cfg(target_os = "linux")]
             wizard_focus_repair: None,
             dialog: None,
             dialog_focus: Vec::new(),
@@ -1780,6 +1784,7 @@ impl Shell {
     /// keyboard to the popup beneath, Settings when it is showing,
     /// else the active pane; the handle outlives the view, so the
     /// pane's claim would never fire on its own.
+    #[cfg(target_os = "linux")]
     pub(crate) fn close_wizard(&mut self, cx: &mut Context<Self>) {
         let Some(wizard) = self.wizard.take() else {
             return;
@@ -6060,14 +6065,13 @@ impl Shell {
         if let Some(focus) = self.about_focus.as_ref() {
             return Some(focus.clone());
         }
-        self.wizard
-            .as_ref()
-            .map(|wizard| wizard.focus.clone())
-            .or_else(|| {
-                self.settings
-                    .open
-                    .then(|| self.settings_capture_focus.clone())
-            })
+        #[cfg(target_os = "linux")]
+        if let Some(wizard) = self.wizard.as_ref() {
+            return Some(wizard.focus.clone());
+        }
+        self.settings
+            .open
+            .then(|| self.settings_capture_focus.clone())
     }
 
     /// The departed handles' repairs, the render's own focus work
@@ -6117,6 +6121,7 @@ impl Shell {
         let Self {
             palette_focus_repair,
             settings_focus_repair,
+            #[cfg(target_os = "linux")]
             wizard_focus_repair,
             about_focus_repair,
             dialog_focus_repair,
@@ -6124,6 +6129,7 @@ impl Shell {
         } = self;
         Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
+        #[cfg(target_os = "linux")]
         Self::repair_modal_focus(wizard_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(about_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
@@ -9166,7 +9172,10 @@ impl gpui::Render for Shell {
         // its Settings, and its wizard as one.
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
-        band = self.wizard_layer(band);
+        #[cfg(target_os = "linux")]
+        {
+            band = self.wizard_layer(band);
+        }
         band = self.about_layer(band);
         band = self.slide(band);
         if !self.floating.is_empty() {
@@ -9213,6 +9222,7 @@ impl Shell {
     /// the terminal's column and never inside the pane's div, so no
     /// key bubbles into the pane or into Settings. The render applies
     /// it before the slide, like the Settings layer.
+    #[cfg(target_os = "linux")]
     fn wizard_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
         let Some(wizard) = self.wizard.as_ref() else {
             return band.into_any_element();
