@@ -7316,16 +7316,7 @@ impl Shell {
                 } else {
                     (self.band_chips(&id, &engine, &palette, fg), 0)
                 };
-                let laid = self
-                    .band_widths
-                    .entry(id.clone())
-                    .or_insert_with(|| Rc::new(Cell::new(0.0)))
-                    .clone();
-                let width = if laid.get() > 0.0 {
-                    laid.get()
-                } else {
-                    window_width
-                };
+                let (laid, width) = self.band_fit_width(&id, window_width);
                 let copied = self.copied_among(&chips);
                 let shell_for_press = shell.clone();
                 let band = BandView::new(
@@ -7350,6 +7341,23 @@ impl Shell {
                 (id, band.into_any_element())
             })
             .collect()
+    }
+
+    /// A band's fit width is its own laid width as its last frame
+    /// recorded it; until a frame lands the window's bounds stand in.
+    /// Returns the laid cell too, the frame keeps teaching it.
+    fn band_fit_width(&mut self, id: &str, window_width: f32) -> (Rc<Cell<f32>>, f32) {
+        let laid = self
+            .band_widths
+            .entry(id.to_owned())
+            .or_insert_with(|| Rc::new(Cell::new(0.0)))
+            .clone();
+        let width = if laid.get() > 0.0 {
+            laid.get()
+        } else {
+            window_width
+        };
+        (laid, width)
     }
 
     /// The strip band's section (panel-bands decision 12): the tab

@@ -4768,7 +4768,7 @@ fn query_tab_chips(
         .map(|ask| {
             let mut row = serde_json::json!({ "id": ask.tab, "title": ask.title });
             if let Some(object) = row.as_object_mut() {
-                put_tab_facts(object, ask);
+                put_tab_facts(object, *ask);
             }
             row
         })
