@@ -13,6 +13,11 @@ The complete surface map - every closed name in the plugin contract,
 each covered or explicitly waived - is [the coverage
 map](../coverage.md).
 
+Writing one over a plain chat model? The plugins page's
+[Authoring with a chat model](../../docs/docs/plugins.md#authoring-with-a-chat-model)
+carries the prompt to paste first; an example above, pasted whole, is
+the brief that teaches the surface.
+
 ## The index
 
 | I want | Example | The surface's docs |
