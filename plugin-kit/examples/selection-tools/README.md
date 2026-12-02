@@ -10,7 +10,7 @@ gating, and the extra handler keys a menu run carries.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/selection-tools ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/selection-tools ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 ## Try it
@@ -67,5 +67,5 @@ end)
 
 ## Details
 
-- [Menu rows](../../docs/plugins.md#menu-rows) - the row keys and the shape checks
-- [Script commands](../../docs/script-commands.md) - the dispatch both surfaces share
+- [Menu rows](../../../docs/plugins.md#menu-rows) - the row keys and the shape checks
+- [Script commands](../../../docs/script-commands.md) - the dispatch both surfaces share

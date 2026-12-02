@@ -13,7 +13,7 @@ how the asks are gated.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/tab-titles-by-dir ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/tab-titles-by-dir ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 ## Try it
@@ -83,5 +83,5 @@ registrations in place at launch.
 
 ## Details
 
-- [Script tab titles](../../docs/tab-titles.md) - the provider contract, the asks, the stale ladder
-- [Decorating tabs](../../docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys
+- [Script tab titles](../../../docs/tab-titles.md) - the provider contract, the asks, the stale ladder
+- [Decorating tabs](../../../docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys

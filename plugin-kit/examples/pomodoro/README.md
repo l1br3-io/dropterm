@@ -13,7 +13,7 @@ ticking.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/pomodoro ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/pomodoro ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 ## Try it
@@ -71,11 +71,11 @@ exactly; a restart mid-timer resumes from the wall clock.
   instead of the constant.
 - Swap the countdown for `dropterm.progress`'s own leading chip -
   `progress.open('focus', { title = 'Focus', total = 25 })` - and see
-  the [progress section](../../docs/plugins.md#progress) for the
+  the [progress section](../../../docs/plugins.md#progress) for the
   cancel intent.
 
 ## Details
 
-- [Bands and chips](../../docs/bands.md) - the band, the chip's keys, its click
-- [Dialogs](../../docs/plugins.md#dialogs) - the one live seat, presses and dismisses
-- [State](../../docs/plugins.md#state) - what a value may be, when a write lands
+- [Bands and chips](../../../docs/bands.md) - the band, the chip's keys, its click
+- [Dialogs](../../../docs/plugins.md#dialogs) - the one live seat, presses and dismisses
+- [State](../../../docs/plugins.md#state) - what a value may be, when a write lands

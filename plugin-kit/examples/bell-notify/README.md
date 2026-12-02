@@ -12,7 +12,7 @@ event bus - here the `bell` event.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/bell-notify ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/bell-notify ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 Needs `notify-send` (libnotify) on PATH - the usual desktop
@@ -65,6 +65,6 @@ trust model applies, this is your own config executing.
 
 ## Details
 
-- [Terminal events](../../docs/plugins.md#terminal-events) - the seven events and their payloads
-- [Activation](../../docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
-- [Bell](../../docs/bell.md) - the bell itself and the per-tab latch
+- [Terminal events](../../../docs/plugins.md#terminal-events) - the seven events and their payloads
+- [Activation](../../../docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
+- [Bell](../../../docs/bell.md) - the bell itself and the per-tab latch
