@@ -646,13 +646,13 @@ fn skill_pin_the_two_homes_are_one_body() {
     let kit = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("plugin-kit/skills/plugin-authoring/SKILL.md"),
+            .join("plugin-kit/skills/dropterm-plugin-authoring/SKILL.md"),
     )
     .expect("read the kit's copy of the skill");
     let pack = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join(".agents/skills/plugin-authoring/SKILL.md"),
+            .join(".agents/skills/dropterm-plugin-authoring/SKILL.md"),
     )
     .expect("read the pack's copy of the skill");
     assert_eq!(kit, pack, "the kit's skill and the pack's are one body");
@@ -665,7 +665,7 @@ fn skill_pin_every_raw_url_names_a_repo_path() {
     let skill = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("plugin-kit/skills/plugin-authoring/SKILL.md"),
+            .join("plugin-kit/skills/dropterm-plugin-authoring/SKILL.md"),
     )
     .expect("read the kit's copy of the skill");
     const PREFIX: &str = "https://raw.githubusercontent.com/l1br3-io/dropterm/main/";

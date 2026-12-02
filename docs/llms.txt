@@ -50,7 +50,7 @@ it.
 - [plugin-kit/README.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md): the single entry point — the kit's map and the whole authoring loop
 - [plugin-kit/examples/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md): the gallery: one concept per dir, few-shot material
 - [plugin-kit/examples/corpus.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/corpus.md): the whole gallery in one file, generated from the dirs
-- [plugin-kit/skills/plugin-authoring/SKILL.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/skills/plugin-authoring/SKILL.md): the authoring loop as a skill an agent harness loads on its own
+- [plugin-kit/skills/dropterm-plugin-authoring/SKILL.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/skills/dropterm-plugin-authoring/SKILL.md): the authoring loop as a skill an agent harness loads on its own
 
 ## About this file's links
 
