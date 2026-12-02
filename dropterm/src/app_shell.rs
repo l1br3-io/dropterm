@@ -10767,6 +10767,14 @@ pub(crate) fn boot(
     tray_actions: Receiver<crate::tray::TrayAction>,
 ) {
     let boot = Instant::now();
+    // The toast's identity (windows-desktop, P65): the toolkit
+    // registers the app id before any window opens — the order the
+    // bell's toasts need to say DropTerm.
+    #[cfg(target_os = "windows")]
+    {
+        let (id, name) = crate::notify::toast_identity();
+        cx.set_app_identity(id, name);
+    }
     let config_dir = dropterm::core::config::store::store_dir();
     let config = DropTermConfig::load_from(&config_dir);
     let inputs = SurfaceInputs::from_config(&config);
