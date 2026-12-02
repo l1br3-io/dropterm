@@ -242,6 +242,22 @@ fn integrate_tail(shell: Shell, parts: &SpawnParts, seat: &Path) -> Option<Spawn
         profile_id: parts.profile_id.clone(),
         env: parts.env.clone(),
     };
+    // The PowerShell tail rides its wrap's own `-Command` word: the
+    // dot-source lands in front of the command, pre-quoted with its
+    // single quotes (windows-powershell, P43). The wrap `spawn_parts`
+    // builds is the only shape rewritten — anything else is `None`,
+    // today's answer.
+    if shell == Shell::PowerShell {
+        if integrated.trailing.len() != 3
+            || integrated.trailing[0] != "-NoExit"
+            || integrated.trailing[1] != "-Command"
+        {
+            return None;
+        }
+        let command = integrated.trailing[2].clone();
+        integrated.trailing[2] = format!(". '{}'; {command}", seat.join("dropterm.ps1").display());
+        return Some(integrated);
+    }
     let suffix = format!("; exec {}", parts.program);
     let line = integrated.trailing.get(1)?;
     let prefix = line.strip_suffix(&suffix)?;
@@ -260,9 +276,9 @@ fn integrate_tail(shell: Shell, parts: &SpawnParts, seat: &Path) -> Option<Spawn
                 seat.join("dropterm.fish").display()
             )
         }
-        // The PowerShell tail's wrap is not this module's to rewrite
-        // until its dot-source task; untouched is the safe answer.
-        Shell::PowerShell => return None,
+        // Handled above with its own rewrite; the arm keeps the match
+        // exhaustive.
+        Shell::PowerShell => unreachable!("the PowerShell tail returns above"),
         Shell::Zsh => {
             zsh_env(seat, &mut integrated.env);
             suffix
@@ -284,7 +300,16 @@ fn decide_against_seat(command: &SpawnCommand, parts: &SpawnParts, seat: &Path) 
     let Some(shell) = Shell::of(&parts.program) else {
         return Injection::Skipped(SkipReason::UnsupportedShell);
     };
-    if flag_conflict(shell, &parts.trailing, &parts.env) {
+    // A profile spawn's wrap words are DropTerm's own: for PowerShell
+    // the scan reads a plain spawn's arguments only (windows-powershell,
+    // P43) — the `-Command` riding the wrap is never the user's
+    // choice. The other shells' profiles scan their trailing as today.
+    let scanned: &[String] = if shell == Shell::PowerShell && parts.profile_id.is_some() {
+        &[]
+    } else {
+        &parts.trailing
+    };
+    if flag_conflict(shell, scanned, &parts.env) {
         log::warn!(
             "shell integration suppressed: the spawn's own arguments \
              already carry its file choice"
@@ -791,6 +816,70 @@ mod tests {
                 );
             }
             Injection::Skipped(_) => panic!("a fish-tailed profile integrates"),
+        }
+        let _ = std::fs::remove_dir_all(&seat);
+    }
+
+    #[test]
+    fn a_powershell_profile_integrates_its_tail_with_the_dot_source_in_front() {
+        // The wrap the profile spawn builds is the shape rewritten
+        // (windows-powershell, P43): the add-on's dot-source rides in
+        // front of the command inside the wrap's own `-Command` word,
+        // pre-quoted; the preamble phase emits nothing.
+        let seat = seat_dir("decide-powershell-profile");
+        let profile = SpawnCommand::Profile {
+            name: "watch".to_owned(),
+            command: "htop".to_owned(),
+            cwd: None,
+            env: None,
+        };
+        let wrapped = SpawnParts {
+            trailing: vec![
+                "-NoExit".to_owned(),
+                "-Command".to_owned(),
+                "htop".to_owned(),
+            ],
+            profile_id: Some("named".to_owned()),
+            ..parts("pwsh.exe", &[])
+        };
+        match decide_against_seat(&profile, &wrapped, &seat) {
+            Injection::Injected(integrated) => {
+                assert_eq!(
+                    integrated.trailing,
+                    vec![
+                        "-NoExit".to_owned(),
+                        "-Command".to_owned(),
+                        format!(". '{}'; htop", seat.join("dropterm.ps1").display()),
+                    ]
+                );
+            }
+            Injection::Skipped(reason) => {
+                panic!("a PowerShell profile integrates, got {reason:?}")
+            }
+        }
+        let _ = std::fs::remove_dir_all(&seat);
+    }
+
+    #[test]
+    fn a_cmd_profile_stays_untouched() {
+        // cmd takes its `/K` wrap in spawn_parts and never
+        // integrates: its basename matches no `Shell`, the spawn
+        // stays byte-for-byte.
+        let seat = seat_dir("decide-cmd-profile");
+        let profile = SpawnCommand::Profile {
+            name: "watch".to_owned(),
+            command: "dir".to_owned(),
+            cwd: None,
+            env: None,
+        };
+        let wrapped = SpawnParts {
+            trailing: vec!["/K".to_owned(), "dir".to_owned()],
+            profile_id: Some("named".to_owned()),
+            ..parts("cmd.exe", &[])
+        };
+        match decide_against_seat(&profile, &wrapped, &seat) {
+            Injection::Skipped(reason) => assert_eq!(reason, SkipReason::UnsupportedShell),
+            Injection::Injected(_) => panic!("cmd never integrates"),
         }
         let _ = std::fs::remove_dir_all(&seat);
     }
