@@ -30,14 +30,14 @@ use dropterm::core::config::Edge;
 #[cfg(target_os = "linux")]
 use dropterm::core::config::InputMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::lua_host::PanelSeat;
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
 use dropterm::core::status::{self, StatusInputs};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use dropterm::core::surface_lifecycle::shown_keyboard_mode;
 use dropterm::core::surface_lifecycle::{SurfaceInputs, SurfaceMachine, SurfaceState};
 use dropterm::core::tabs::{TabId, TabVerb};
@@ -61,6 +61,8 @@ use crate::cli;
 // queues below stay shared; only the executor's construction and
 // the apply split by target.
 #[cfg(target_os = "macos")]
+use crate::executor::popup::{Action, PopUpExecutor as ShellExecutor};
+#[cfg(target_os = "windows")]
 use crate::executor::popup::{Action, PopUpExecutor as ShellExecutor};
 #[cfg(target_os = "linux")]
 use crate::executor::{Action, GpuiExecutor as ShellExecutor};
@@ -203,6 +205,29 @@ fn seed_window_mode_output(
         );
         shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
     }
+    Ok(())
+}
+
+/// The drop-down boot's retained output (windows-surface task 3):
+/// the first display's usable size, from the same read that seeded
+/// the executor's display list — the measure-free show, the mac
+/// backend's shape. [`seed_window_mode_output`] stays Linux's.
+#[cfg(target_os = "windows")]
+fn seed_popup_output(
+    cx: &mut App,
+    shell: &Entity<Shell>,
+    displays: &[crate::executor::popup::DisplayArea],
+) -> Result<(), NoDisplay> {
+    let Some(primary) = displays.first() else {
+        return Err(NoDisplay);
+    };
+    println!(
+        "dropterm: popup backend: retained output {:?} from display metadata \
+         (no measuring pass)",
+        primary.usable.size
+    );
+    let output = primary.usable.size;
+    shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
     Ok(())
 }
 
@@ -548,7 +573,7 @@ pub(crate) struct Shell {
     /// Window actions produced inside a mouse dispatch (the drag
     /// edge), waiting for the tick's App-level apply point — see
     /// [`queue_shell_actions`].
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     deferred_actions: Vec<Action>,
     /// Verbs queued from an App-level callback that holds the shell
     /// but no `Context` for it, waiting for the tick's dispatch beside
@@ -560,12 +585,13 @@ pub(crate) struct Shell {
     /// executor's strategy and the one inputs patch plain mode
     /// carries (no slide — a toplevel cannot slide itself anywhere)
     /// both key on it, at boot and on every config echo. A
-    /// wayland-session question — the field and every branch on it
-    /// live on Linux only (mac's backend is cfg-picked; the slide
-    /// rides along, the executor needs no strategy).
-    #[cfg(target_os = "linux")]
+    /// wayland-session question on Linux and the drop-down's verdict
+    /// on Windows (windows-surface task 3) — the field lives there;
+    /// mac's backend is cfg-picked (the slide rides along, the
+    /// executor needs no strategy).
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     mode: Verdict,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     executor: ShellExecutor,
     inputs: SurfaceInputs,
     /// The drag-walk driver's remaining pointer positions (see
@@ -1328,7 +1354,7 @@ impl Shell {
         inputs
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[allow(clippy::too_many_arguments)]
     #[expect(
         clippy::too_many_lines,
@@ -1439,11 +1465,11 @@ impl Shell {
             show_open: boot,
             frames: 0,
             last_bounds: None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             deferred_actions: Vec::new(),
             queued_verbs: Vec::new(),
             machine,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             mode,
             #[cfg(target_os = "macos")]
             hotkey_registrar: None,
@@ -1453,7 +1479,7 @@ impl Shell {
             hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
             #[cfg(target_os = "macos")]
             hotkey_applied: None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             executor,
             inputs,
             tabs,
@@ -1894,7 +1920,7 @@ impl Shell {
     /// action. A Toggle the click's own focus loss already
     /// satisfied is swallowed (only the tray's — a click on the icon
     /// unfocuses the surface, a forwarded verb never does).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drain_tray_actions(
         &mut self,
         cx: &mut Context<Self>,
@@ -2023,7 +2049,7 @@ impl Shell {
     /// handed to pump's returned actions — the tick's App-level
     /// apply point, outside any input dispatch. Logged so a walk
     /// sees the deferral working.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn take_deferred_actions(&mut self) -> Vec<Action> {
         let actions = std::mem::take(&mut self.deferred_actions);
         if !actions.is_empty() {
@@ -2045,7 +2071,7 @@ impl Shell {
     /// verb anywhere in the path. Diagnostic: the `DROPTERM_SLIDE_DEBUG`
     /// park line anchors the destroy instant against the animator's
     /// last frame.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn slide_park_tick(&mut self, actions: &mut Vec<Action>) {
         let parked_epoch = self.machine.slide.as_ref().map(|p| p.epoch);
         let slide_intents = self.machine.decide_slide_tick();
@@ -2075,7 +2101,7 @@ impl Shell {
     /// The activation loss's focus-loss decision (the config gate
     /// plus the machine's focus latch — only a `LayerFocused`-class
     /// GAINED ever armed it), then the hide funnel when it fires.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn focus_loss_tick(&mut self, actions: &mut Vec<Action>) {
         if !self.focus_lost {
             return;
@@ -2328,17 +2354,14 @@ impl Shell {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
         self.tick_system_mode();
         // The mouse dispatch's queued window actions (the drag edge)
         // apply here first — the tick's App-level point, outside any
         // input dispatch.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let mut actions = self.take_deferred_actions();
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let mut actions = Vec::new();
         let mut exited = Vec::new();
         let mut tab_verbs = Vec::new();
         // The startup action applies once, on the first pump — the
@@ -2352,7 +2375,7 @@ impl Shell {
                 "dropterm: startup action {startup} at +{}ms",
                 self.boot.elapsed().as_millis()
             );
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.dispatch(cx, startup, &mut actions, &mut tab_verbs);
         }
         // The startup mark (plugin-manifest spec): the first painted
@@ -2374,7 +2397,7 @@ impl Shell {
                     elapsed_ms: u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX),
                 });
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             while let Ok(action) = self.verbs.try_recv() {
                 self.dispatch(cx, action, &mut actions, &mut tab_verbs);
@@ -2394,7 +2417,7 @@ impl Shell {
         // click's own focus loss already satisfied is swallowed
         // (only the tray's — a click on the icon unfocuses the
         // surface, a forwarded verb never does).
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.drain_tray_actions(cx, &mut actions, &mut tab_verbs);
         #[cfg(target_os = "linux")]
         self.drain_extension_page_decisions(&mut actions);
@@ -2402,7 +2425,7 @@ impl Shell {
         // button): the window's close hook queues it at whatever moment
         // it arrives, and it dispatches here so it rides the same
         // debounced hide funnel a forwarded `hide` does.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             for verb in std::mem::take(&mut self.queued_verbs) {
                 self.dispatch(cx, verb, &mut actions, &mut tab_verbs);
@@ -2412,7 +2435,7 @@ impl Shell {
         // coalesce — a second hide on a hidden surface decides
         // nothing), the Hide actions run through the machine's hide
         // funnel exactly like the verb's.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             while let Ok(signal) = self.pane_signals.try_recv() {
                 self.apply_pane_signal(signal, cx, &mut actions, &mut exited);
@@ -2460,13 +2483,13 @@ impl Shell {
         self.panel_ask_tick();
         let granted = self.measured.lock().map_or(None, |mut slot| slot.take());
         if let Some(output) = granted {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.measured(output, &mut actions);
         }
         // An activation loss while shown: the focus-loss decision
         // (the config gate plus the machine's focus latch), the hide
         // funnel when it fires.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.focus_loss_tick(&mut actions);
         // The slide clock: parking finished slides is the machine's
         // own truth (an `In` slide rides every shown surface until it
@@ -2474,11 +2497,11 @@ impl Shell {
         // by the decision layer's own guards). The animated
         // translation of an `Out` slide is task 3's; the clock is
         // this shell's to tick.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.slide_park_tick(&mut actions);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.drag_walk_step(&mut actions);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.drain_config_changes(&mut actions);
         let timer_quit = match self.exit_at {
             Some(deadline) if Instant::now() >= deadline => {
@@ -2509,7 +2532,7 @@ impl Shell {
     /// exits, and the paste family's three verdicts — the image
     /// paste's ledger row, the text paste's panel clearance, and the
     /// refusal's verdict chip.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_pane_signal(
         &mut self,
         signal: view::PaneSignal,
@@ -2567,7 +2590,7 @@ impl Shell {
     /// position the cadence gate skipped lands here), then one fed
     /// position — only while the grab-bar guard holds (shown, at
     /// rest) — and the settle release a beat after the last position.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drag_walk_step(&mut self, actions: &mut Vec<Action>) {
         if self.machine.drag.is_some() {
             let trailing = self.machine.drag_trailing(Instant::now(), self.inputs);
@@ -2628,7 +2651,7 @@ impl Shell {
     /// on the free-edge strip arms the machine's drag at the
     /// pointer's window y — the walk's synthetic arm, fed a real
     /// event. The guard is the walk's own: shown, at rest.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn drag_edge_press(&mut self, pointer_y: f32, actions: &mut Vec<Action>) {
         if !grab_bar_at_rest(&self.machine) {
             return;
@@ -2650,7 +2673,7 @@ impl Shell {
     /// button state: a move holding none cannot belong to a held
     /// drag, so it ends the drag — the release settles, whatever
     /// became of the release's own event.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn drag_edge_move(
         &mut self,
         pointer_y: f32,
@@ -2685,7 +2708,7 @@ impl Shell {
         // apply is no cadence at all). Moves track the pointer
         // through the machine's pure tracking; the release settles
         // once, exactly as a live drag's would have.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             self.machine.drag_pointer(pointer_y);
         }
@@ -2703,7 +2726,7 @@ impl Shell {
             }
             self.execute_into(outcome.intents, actions);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let _ = actions;
     }
 
@@ -2712,7 +2735,7 @@ impl Shell {
     /// persists through the one write path (the walk logged this
     /// decision as "would persist" until the config-write slice
     /// landed; the real edge rides the slice).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn drag_edge_release(&mut self, actions: &mut Vec<Action>) {
         if self.machine.drag.is_none() {
             return;
@@ -2762,7 +2785,7 @@ impl Shell {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drain_config_changes(&mut self, actions: &mut Vec<Action>) {
         let mut signaled = false;
         while self.config_changes.try_recv().is_ok() {
@@ -2785,7 +2808,7 @@ impl Shell {
     /// `dir`, stage what the new snapshot changes, and reshape when
     /// the decision inputs moved. The dir is a parameter so a pin can
     /// aim the reload at a scratch store, never the real one.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
         // The summon key's live re-registration (macos-hotkey mh-3):
@@ -3123,7 +3146,7 @@ impl Shell {
     /// (the libcosmic `debounced_toggle` rule) — then the surface
     /// verbs run the machine funnel and the tab verbs queue for the
     /// tick's App-level apply point.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn dispatch(
         &mut self,
         cx: &Context<Self>,
@@ -3281,7 +3304,7 @@ impl Shell {
     /// `show_intent_surface`): show-from-hidden, a mid-slide-out
     /// reversal on the live surface, and nothing while already on its
     /// way — the machine's own guards decide.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn show_intent(&mut self, actions: &mut Vec<Action>) {
         match self.machine.state {
             SurfaceState::Hidden => {
@@ -3306,7 +3329,7 @@ impl Shell {
     /// read off the surface the compositor just configured — never
     /// `cx.displays()`, so fractional outputs mis-size nothing. Runs
     /// the first-configure decision and lands the shaped window.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn measured(&mut self, output: (u32, u32), actions: &mut Vec<Action>) {
         println!(
             "dropterm: measuring window granted {}x{} at +{}ms — pass 1 complete",
@@ -3322,7 +3345,7 @@ impl Shell {
     /// Executes intents through the GPUI executor, logging each intent
     /// row (the wire evidence the walks read) and collecting the
     /// actions for the tick to apply.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn execute_into(
         &mut self,
         intents: Vec<dropterm::core::intent::SurfaceIntent>,
@@ -3341,7 +3364,7 @@ impl Shell {
 /// One pump's outcome: the window actions to apply at App level, and
 /// whether the loop should exit — the deterministic timer, or an
 /// explicit quit (tray Task T2) that already persisted its session.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct Pumped {
     actions: Vec<Action>,
     /// Tabs whose shells exited this pump — closed ungated at the
@@ -3480,7 +3503,7 @@ fn tray_toggle_swallowed(
 /// apply outside input dispatch, the codebase's own rule; the queue
 /// buys at most one tick (100 ms) of drag latency, under the drag's
 /// own apply cadence.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn queue_shell_actions(
     shell: &Entity<Shell>,
     cx: &mut App,
@@ -3589,8 +3612,10 @@ fn open_shaped_window(
     match cx.open_window(options, |window, cx| {
         // A framed toplevel has a close button. Its request has to
         // reach the shell as a hide, or the machine would read `Shown`
-        // over no window once the user clicked it.
-        #[cfg(target_os = "linux")]
+        // over no window once the user clicked it. The drop-down has
+        // no close button, but Alt+F4 sends the same ask (P54): the
+        // hook arms wherever `hides_on_window_close()` holds.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if shell.read(cx).mode.hides_on_window_close() {
             register_window_close_hook(window, cx, shell);
         }
@@ -3616,7 +3641,7 @@ fn open_shaped_window(
         cx.new(|cx| KitRoot::new(shell.clone(), window, cx).bg(gpui::transparent_black()))
     }) {
         Ok(window) => {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             shell.update(cx, |shell, _| shell.executor.adopt(handle, window.into()));
             println!(
                 "dropterm: {label} opened at +{}ms",
@@ -3815,8 +3840,9 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     }
 }
 
-/// The `PopUp` action list's apply — the mac twin of the layer-shell
-/// apply above (macos-surface ms-2's split): the same
+/// The `PopUp` action list's apply — the twin of the layer-shell
+/// apply above (macos-surface ms-2's split; Windows joins it,
+/// windows-surface task 3): the same
 /// open/swap/remove/focus shapes against `WindowKind::PopUp`
 /// windows, with the mac vocabulary's own simplifications — the
 /// resize carries concrete pixels on both axes (no compositor-fill
@@ -3824,7 +3850,7 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
 /// activation ask exists (the open-time focus flag is the grant, so
 /// `Action::Activate`/`Action::OpenMeasuring` are not in the
 /// vocabulary at all).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     match action {
         Action::OpenShaped { handle, options } => {
@@ -3882,8 +3908,9 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
         }
         Action::FocusTerminal { handle } => {
             // The linux twin's row: the pane holds the keyboard by
-            // construction, and on mac the open-time makeKey is the
-            // grant — this row is the focus decision landing.
+            // construction, and on mac and Windows the open-time
+            // focus flag is the grant — this row is the focus
+            // decision landing.
             println!(
                 "dropterm: terminal focus for {handle:?} (the pane holds the \
                  keyboard by construction) at +{}ms",
@@ -8341,7 +8368,7 @@ impl Shell {
     /// adjacent band's border hairline still draws the chrome seam.
     /// At rest it wears `DRAG_EDGE_CURSOR`, announcing what it
     /// resizes before it is pressed.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drag_edge_strip(cx: &mut Context<Self>, strip: gpui::Hsla) -> gpui::AnyElement {
         let shell = cx.entity();
         gpui::div()
@@ -8369,7 +8396,7 @@ impl Shell {
     /// the drag's pointer (`DRAG_HELD_CURSOR`, window-wide, on every
     /// frame the drag is armed): the reference bar's "an active drag
     /// grabs the cursor wherever it roams".
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drag_capture(cx: &mut Context<Self>) -> gpui::AnyElement {
         let move_shell = cx.entity();
         let up_shell = move_shell.clone();
@@ -9091,22 +9118,17 @@ impl Shell {
         // bands take the slot beside the pane directly.
         let rows = crate::panels::column_rows(&self.standing(self.inputs.geometry.edge));
         let bands = self.standing_bands(pane_background, cx);
-        #[cfg_attr(
-            not(any(target_os = "linux", target_os = "macos")),
-            expect(
-                unused_mut,
-                reason = "the drag edge's pushes are executor-side; Windows's arm is windows-surface's (W19)"
-            )
-        )]
         let mut children = Self::column_children(&rows, pane_area, bands);
         // The drag edge (the grab bar's port, sr-2's funnel fed real
         // input): a thin grab strip at the drawer's free edge, the
         // press arming the machine's drag; the live move and release
         // ride the column itself so the drag tracks the pointer
         // wherever it roams — the reference bar's own capture shape.
-        // Windows's arm is windows-surface's (W19); until it lands the
-        // plain window carries no drag edge.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        // Windows's arm is windows-surface's (W19, landed): the
+        // drop-down carries the drag edge, Phase A's applies riding
+        // the Mac rule (one swap per drag) until task 8's in-place
+        // rule.
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let drag_edge = Self::drag_edge_strip(cx, strip);
             if self.inputs.geometry.edge == Edge::Bottom {
@@ -10756,6 +10778,10 @@ pub(crate) fn boot(
     let mac_displays = crate::executor::popup::display_areas(cx);
     #[cfg(target_os = "macos")]
     let executor = ShellExecutor::new(mac_displays.clone());
+    #[cfg(target_os = "windows")]
+    let displays = crate::executor::popup::display_areas(cx);
+    #[cfg(target_os = "windows")]
+    let executor = ShellExecutor::new(displays.clone());
     let shell = cx.new(|cx| {
         Shell::new(
             boot,
@@ -10826,6 +10852,16 @@ pub(crate) fn boot(
             let spec = shell.config.hotkey.clone();
             shell.reregister_hotkey(&spec);
         });
+    }
+    // The drop-down's retained output (windows-surface task 3): the
+    // first display's usable size, from the same read the executor
+    // was seeded with — the measure-free show, the mac backend's
+    // shape. The plain-window seed below stays Linux's.
+    #[cfg(target_os = "windows")]
+    if seed_popup_output(cx, &shell, &displays).is_err() {
+        eprintln!("dropterm: no display available to size the popup under; exiting");
+        cx.quit();
+        return;
     }
     // Window mode's retained output: display metadata stands in for
     // the measuring pass (spec open question 3's ruling — no
@@ -31226,8 +31262,13 @@ end)";
 // there: a release-only drag that still applied live, each apply
 // recreating the window and losing the release. These need no live
 // session: a paneless shell, the show derived through the real
-// executor, and the production capture canvas.
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+// executor, and the production capture canvas. Windows joins the
+// gate with the drop-down's boot seed pin (windows-surface task 3):
+// the only Windows-reachable shell behavior before the walk.
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 mod drag_tests {
     use super::*;
 
@@ -31284,6 +31325,14 @@ mod drag_tests {
                 size: (1512, 982),
             },
         }]);
+        #[cfg(target_os = "windows")]
+        let executor = ShellExecutor::new(vec![crate::executor::popup::DisplayArea {
+            id: gpui::DisplayId::new(1),
+            usable: dropterm::core::geometry::UsableArea {
+                origin: (0, 0),
+                size: (1280, 720),
+            },
+        }]);
         #[cfg(target_os = "linux")]
         let executor = ShellExecutor::with_mode(Verdict::LayerShell);
         let shell = cx.update(|cx| {
@@ -31332,6 +31381,8 @@ mod drag_tests {
         // The retained output matches the display the executor holds.
         let output = if cfg!(target_os = "macos") {
             (1512, 982)
+        } else if cfg!(target_os = "windows") {
+            (1280, 720)
         } else {
             (1920, 1080)
         };
@@ -31345,6 +31396,36 @@ mod drag_tests {
             });
         });
         (shell, store)
+    }
+
+    /// The drop-down boot's seed (windows-surface task 3): the
+    /// machine's retained output is the first display's usable size,
+    /// from the same read the executor was seeded with. Windows-gated
+    /// beside the Linux suite's `window_mode_boot_seeds_the_retained_output`:
+    /// it cannot go red on this tree (the agent never runs the VM) —
+    /// the cross-check proves the compile and the Windows CI job's
+    /// first run is the green of record.
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    async fn a_windows_boot_seeds_the_retained_output_from_the_first_display(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, _store) = shown_shell(cx);
+        cx.update(|cx| {
+            let displays = [crate::executor::popup::DisplayArea {
+                id: gpui::DisplayId::new(1),
+                usable: dropterm::core::geometry::UsableArea {
+                    origin: (0, 0),
+                    size: (1280, 720),
+                },
+            }];
+            seed_popup_output(cx, &shell, &displays).expect("the fixture display seeds");
+            assert_eq!(
+                shell.read(cx).machine.output_size,
+                Some((1280, 720)),
+                "the boot seeds the first display's usable size"
+            );
+        });
     }
 
     /// The drag capture's probe: the shell's own raw listeners — the
