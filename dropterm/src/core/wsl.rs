@@ -330,15 +330,15 @@ pub(crate) fn facts(distro: &str) -> Option<WslFacts> {
 fn read_facts(distro: &str) -> Option<WslFacts> {
     let deadline = Instant::now() + READ_TIMEOUT;
     let seat = integration_cache_dir()?;
-    let seat_read = run_read(&seat_request(distro, &seat.display().to_string()), deadline)?;
+    let seat_read = run_read_text(&seat_request(distro, &seat.display().to_string()), deadline)?;
     let seat_in_distro = seat_read.trim().to_owned();
     if seat_in_distro.is_empty() {
         return None;
     }
-    let shell_read = run_read(&inner_shell_request(distro), deadline)?;
+    let shell_read = run_read_text(&inner_shell_request(distro), deadline)?;
     let inner = InnerShell::of(shell_read.trim());
     let zdotdir = if inner == InnerShell::Zsh {
-        let zsh_read = run_read(&zdotdir_request(distro), deadline)?;
+        let zsh_read = run_read_text(&zdotdir_request(distro), deadline)?;
         zsh_read.trim().to_owned()
     } else {
         String::new()
@@ -351,11 +351,12 @@ fn read_facts(distro: &str) -> Option<WslFacts> {
 }
 
 /// One `wsl.exe` read to its deadline: a poll on `try_wait`, then
-/// `kill()` — no libc, no taskkill. The answers are a path and a
-/// shell name, far under any pipe buffer, so the stdout reads after
-/// the exit. `None` is a spawn that would not start, a non-zero
-/// exit, an undecodable answer, or a deadline missed.
-fn run_read(argv: &[String], deadline: Instant) -> Option<String> {
+/// `kill()` — no libc, no taskkill. The answers stay bytes — the
+/// reads' Linux-side texts are UTF-8, but `--list` speaks UTF-16 —
+/// far under any pipe buffer, so the stdout reads after the exit.
+/// `None` is a spawn that would not start, a non-zero exit, or a
+/// deadline missed.
+fn run_read(argv: &[String], deadline: Instant) -> Option<Vec<u8>> {
     let mut child = Command::new("wsl.exe")
         .args(argv)
         .stdin(Stdio::null())
@@ -369,8 +370,8 @@ fn run_read(argv: &[String], deadline: Instant) -> Option<String> {
                 if !status.success() {
                     return None;
                 }
-                let mut out = String::new();
-                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                let mut out = Vec::new();
+                child.stdout.take()?.read_to_end(&mut out).ok()?;
                 return Some(out);
             }
             Ok(None) => {
@@ -384,6 +385,42 @@ fn run_read(argv: &[String], deadline: Instant) -> Option<String> {
             Err(_) => return None,
         }
     }
+}
+
+/// The read answers as UTF-8 text, `None` for anything else — the
+/// Linux-side reads' fail-closed decode.
+fn run_read_text(argv: &[String], deadline: Instant) -> Option<String> {
+    String::from_utf8(run_read(argv, deadline)?).ok()
+}
+
+/// The session's distribution list (P64): what [`refresh_list`] last
+/// read, in list order. Empty until a read lands — and always empty
+/// off Windows, where no `wsl.exe` exists to ask.
+static LIST: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Reads the distribution list again (P64: once per dropdown open,
+/// once at boot): `wsl.exe --list --quiet` under the deadline,
+/// decoded by [`parse_list`]. A read that fails or misses the
+/// deadline keeps the last list — absent WSL is silence (P64), never
+/// a message. Off Windows nothing is spawned and the list stays
+/// empty.
+pub fn refresh_list() {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    let deadline = Instant::now() + READ_TIMEOUT;
+    let Some(bytes) = run_read(&["--list".to_owned(), "--quiet".to_owned()], deadline) else {
+        return;
+    };
+    let Ok(mut list) = LIST.lock() else {
+        return;
+    };
+    *list = parse_list(&bytes);
+}
+
+/// The last list [`refresh_list`] read, in list order.
+pub fn listed() -> Vec<String> {
+    LIST.lock().map(|list| list.clone()).unwrap_or_default()
 }
 
 #[cfg(test)]
