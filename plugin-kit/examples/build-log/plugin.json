@@ -1,0 +1,8 @@
+{
+  "name": "Build log",
+  "commands": [
+    { "id": "log-run", "description": "Run the demo job and stream its log" },
+    { "id": "log-clear", "description": "Clear the log" }
+  ],
+  "activation": []
+}
