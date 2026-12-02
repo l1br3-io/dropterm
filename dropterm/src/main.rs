@@ -63,7 +63,7 @@ mod kit_check;
 // portable parser lives in core; this module converts onto the
 // Carbon-backed binding crate and feeds the toggle. mh-2 seats the
 // hand-run registration probe here; the shell itself lands mh-3.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hotkey;
 mod notify;
 // The summon-key onboarding walks the Linux desktops' shortcut
