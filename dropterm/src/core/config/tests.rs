@@ -1295,6 +1295,42 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
+fn start_at_login_defaults_to_false_and_a_missing_key_loads_false() {
+    // The login entry ships off (windows-hotkey P58): the flag
+    // starts `false`, so nothing runs at sign-in until the wizard's
+    // **Start with Windows** page or the Drop-down card's switch
+    // writes it, and a settings section from a version before the
+    // key backfills `false` through the same missing-key leniency
+    // the other flags pin.
+    assert!(!DropTermConfig::default().start_at_login);
+    let dir = TempDir::new("missing-start-at-login");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.start_at_login);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn start_at_login_round_trips_through_the_config_store() {
+    // The key is the user's own bool, so the store carries it
+    // verbatim: a config whose flag reads `true` loads `true` (the
+    // wizard's on answer), and the shipped default survives a
+    // serialize-and-load round trip untouched.
+    let dir = TempDir::new("start-at-login-store-round-trip");
+    write_section(&dir, store::SETTINGS_FILE, "(start_at_login: true)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.start_at_login);
+
+    let serialized =
+        ron::to_string(&DropTermConfig::default().start_at_login).expect("serialize the flag");
+    let deserialized: bool = ron::from_str(&serialized).expect("deserialize the flag");
+    assert!(!deserialized);
+}
+
+#[test]
 fn onboarding_plugins_settled_defaults_to_false() {
     // The plugins page ships unanswered (onboarding-plugins R2 and
     // R5, 2026-12-01): the flag starts `false`, so every existing
