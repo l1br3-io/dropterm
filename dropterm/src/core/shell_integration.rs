@@ -619,6 +619,33 @@ mod tests {
     }
 
     #[test]
+    fn the_powershell_launch_words_are_raw() {
+        // The PTY's escaper owns the quoting on Windows; the launch
+        // owns none of its own — the words are P41's, raw, in order:
+        // the flags, then the dot-source word with its single quotes
+        // and its space, unquoted here.
+        let seat = seat_dir("launch-words");
+        let verdict =
+            decide_against_seat(&shell_command("pwsh.exe"), &parts("pwsh.exe", &[]), &seat);
+        match verdict {
+            Injection::Injected(integrated) => {
+                assert_eq!(integrated.program, "pwsh.exe");
+                assert_eq!(
+                    integrated.trailing,
+                    vec![
+                        "-NoLogo".to_owned(),
+                        "-NoExit".to_owned(),
+                        "-Command".to_owned(),
+                        format!(". '{}'", seat.join("dropterm.ps1").display()),
+                    ]
+                );
+            }
+            Injection::Skipped(_) => panic!("a plain PowerShell spawn integrates"),
+        }
+        let _ = std::fs::remove_dir_all(&seat);
+    }
+
+    #[test]
     fn a_powershell_flag_conflict_suppresses_the_injection() {
         // Never fight the user's own PowerShell choice: their
         // `-NoProfile`, their `-Command` bare or joined to its value
