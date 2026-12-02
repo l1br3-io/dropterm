@@ -7,7 +7,7 @@ description: The guided release ritual for DropTerm — the agent as flight guid
      rewritten 2026-11-09 into a guided, interactive ritual — the agent
      drives the preparation and the watching, the maintainer makes every
      decision and types every public act. The committed maintainer guide
-     is docs/development.md#releasing — this skill is the agent's
+     is docs/docs/development.md#releasing — this skill is the agent's
      execution discipline on top of it. The flatpak pin and catalog
      steps were removed 2026-11-09 with the withdrawal of the
      cosmic-flatpak submission plan. -->
@@ -46,7 +46,7 @@ flight stands. At no point should the maintainer have to ask
   outcome you cannot observe (tag SHA on origin, the release page's
   asset set) is not done. A "done" from the maintainer is the claim;
   the evidence is the verification.
-- **`docs/development.md#releasing` is the reference.** If the skill
+- **`docs/docs/development.md#releasing` is the reference.** If the skill
   and it ever disagree, the committed doc wins and the skill gets
   fixed.
 - **This skill supersedes the pack's generic `release-orchestration`**
@@ -97,7 +97,7 @@ every completed gate:
            testing.md, ROADMAP
     [ ] 3. Cut — just release X.Y.Z green, tagged at <short-HEAD>
     [ ] 4. Rehearsal (if chosen) — dry-run green on origin/main
-    [ ] 5. Walk gate — docs/testing.md rows green on the cut tree
+    [ ] 5. Walk gate — docs/docs/testing.md rows green on the cut tree
            (VM or hardware) before any push
     [ ] 6. Publish — tag on origin, release.yml green, assets verified
     [ ] 7. Close of books — trackers dated, tree clean
@@ -134,7 +134,7 @@ commits, the flight checklist, and the opening structured question —
 
 1. the version: proposed, or your override;
 2. has the release-walk on hardware/VM run on this tree
-   (`docs/testing.md` rows)? The walk is a gate, not a record
+   (`docs/docs/testing.md` rows)? The walk is a gate, not a record
    (owner ruling, 2026-11-11: end-to-end green before any release):
    no publish without a green walk on the tree being released —
    "not run" means the flight holds after the cut until the walk
@@ -148,7 +148,7 @@ commits, the flight checklist, and the opening structured question —
   docs pages, and the previous release's sections; the prose is
   compression, not authorship. Never invent content beyond them.
 - Show every piece **in full, before any file is written**: the
-  `docs/releases.md` `## vX.Y.Z (date)` section, both metainfo
+  `docs/docs/releases.md` `## vX.Y.Z (date)` section, both metainfo
   `<release>` descriptions, the README status/URL re-point, the
   testing.md re-versioning, the ROADMAP retirements.
 - One structured question: approve all / edit (name the piece). On
@@ -190,7 +190,7 @@ main, is pushed, and the dry-run repeats.
 ## Phase 5 — Publish (the point of no return)
 
 Gate first: the walk must be green on the cut tree — the
-`docs/testing.md` rows walked in the validation VM or on hardware,
+`docs/docs/testing.md` rows walked in the validation VM or on hardware,
 with every red row fixed on main and the cut re-made if fixes
 landed. A walk that has not run parks the flight here; "not run" is
 not an answer the publish accepts.

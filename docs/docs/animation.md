@@ -1,0 +1,20 @@
+---
+redirect_from:
+  - /animation/
+---
+
+# Slide animation
+
+Showing and hiding slide the whole drawer in from, and back out toward, the anchored screen edge over about 150 ms - pure translation, deliberately cheap for the compositor.
+
+On a layer-shell desktop the drawer is everything you see - terminal, tab bar when one is shown, grab bar, its 1 px frame - sliding as one window over the desktop: the surface is a transparent canvas the size of the resting drawer, and the drawer carries all of its own paint, so the vacated area shows through while it travels. The move is a cubic ease-out curve on the way in, ease-in on the way out, pure translation with no fade. Toggle it with `slide_animation_enabled` (default `false`, the Dropdown page of the [Settings](settings.md)) - `true` opts into the slide, `false` keeps show/hide instant; either way the animation is deliberately cheap: the surface's geometry never changes during the animation, only the content's painted offset does, so the compositor sees no resize traffic. A toggle arriving mid-animation reverses the slide from wherever the content stands - nothing teleports, nothing is dropped or queued - and PTYs keep running throughout: keyboard focus stays with the drawer for the whole slide and is released at the completion destroy, the surface dying with it. A hide that catches the surface still measuring (a toggle within the show's measuring window) skips the animation and destroys immediately.
+
+## On GNOME
+
+On GNOME, with the bundled [Shell extension](known-issues.md) switched on (experimental), the terminal is an ordinary window the extension places at its `edge`, above other windows and on every workspace. **The terminal does not slide there.** The walk on a Debian 13 machine (GNOME 48, Wayland, 2026-11-29) found no animation - the owner's report: "there is no animation, it always below the panel" - and the slide is a limitation of window mode on GNOME, documented rather than worked around ([known issues](known-issues.md)). DropTerm serves the toggle as off there, the extension skips GNOME's own scale-and-fade with it, and the terminal appears and leaves at once, resting inside the work area below the top bar. The **Slide animation** switch in Settings is disabled on GNOME and always reads off; `respect_panel` is pinned on there the same way, the panel always respected. On a layer-shell desktop (COSMIC, sway) neither pin exists and the switch behaves as before.
+
+The [D-Bus contract](dbus.md)'s `SlideAnimationEnabled` keeps its shape: it says whether the extension should animate a window's show and hide, and window mode's answer is always `false`. GNOME's own animation rules stand besides the pin - where GNOME animates no window (a software-rendered session, VNC, a remote desktop, the accessibility setting), nothing animates anyway ([known issues](known-issues.md)).
+
+## On Windows
+
+The app draws the slide inside the window, as on layer-shell desktops: the drop-down is a transparent canvas the size of the resting drawer, and the drawer's painted offset carries the travel while the window itself never moves during the animation. `slide_animation_enabled` (default `false`) opts in; a toggle arriving mid-animation reverses the slide from wherever the content stands, the same rules any slide follows.

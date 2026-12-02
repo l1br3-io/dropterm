@@ -1,0 +1,12 @@
+{
+  "name": "Deploy panel",
+  "panels": [
+    { "id": "deploy", "title": "Deploy", "on_summon": "float" }
+  ],
+  "commands": [
+    { "id": "deploy-float", "description": "Float the Deploy panel" },
+    { "id": "deploy-open", "description": "Open the Deploy panel (its declared act)" },
+    { "id": "deploy-dock", "description": "Dock the Deploy panel back into the rail" }
+  ],
+  "activation": []
+}

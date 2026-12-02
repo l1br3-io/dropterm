@@ -131,6 +131,7 @@ pub const fn settled_without_the_shell(mode: Verdict, asked: bool) -> Option<Dec
         }
         (Verdict::PlainWindow, true) => Some(Decision::Skip("the question was asked before")),
         (Verdict::PlainWindow, false) => None,
+        (Verdict::Windows, _) => Some(Decision::Skip("Windows runs no GNOME Shell to ask")),
     }
 }
 
@@ -554,6 +555,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_windows_boot_skips_the_extension_page_whatever_else_is_true() {
+        // Windows runs no GNOME Shell to ask (windows-boot): the
+        // two boot facts alone settle it, asked or not.
+        for asked in [false, true] {
+            assert_eq!(
+                settled_without_the_shell(Verdict::Windows, asked),
+                Some(Decision::Skip("Windows runs no GNOME Shell to ask"))
+            );
         }
     }
 

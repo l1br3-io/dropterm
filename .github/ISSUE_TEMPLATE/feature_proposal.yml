@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         The feature gate: new features need a maintainer-confirmed issue before a PR - see [CONTRIBUTING.md](https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md). A confirmed issue is a design DropTerm intends to accept.
-        Before proposing, check the scope rules in CONTRIBUTING.md: capabilities the [plugin system](https://github.com/l1br3-io/dropterm/blob/main/docs/plugins.md) provides - script commands, tab titles, status segments, terminal events, dialogs, panel views - will not be merged into core.
+        Before proposing, check the scope rules in CONTRIBUTING.md: capabilities the [plugin system](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/plugins.md) provides - script commands, tab titles, status segments, terminal events, dialogs, panel views - will not be merged into core.
   - type: textarea
     id: behavior
     attributes:

@@ -836,6 +836,9 @@ fn opacity_is_clamped_to_100() {
     assert_eq!(config.opacity, 100);
 }
 
+// The Unix chain's pin (windows-boot, P46): `$SHELL` and `/bin/sh`
+// are Unix answers; Windows's chain has its own table below.
+#[cfg(not(target_os = "windows"))]
 #[test]
 fn shell_falls_back_to_env_then_bin_sh() {
     // The chain keeps only values whose program can exec today — a
@@ -873,6 +876,56 @@ fn shell_falls_back_to_env_then_bin_sh() {
     }
     let no_env = DropTermConfig::default();
     assert_eq!(no_env.resolved_shell(), "/bin/sh");
+}
+
+#[test]
+fn the_windows_shell_chain_prefers_the_configured_then_pwsh_then_powershell() {
+    // P46's table, over the pure core: the configured shell when it
+    // runs, else the first of `pwsh.exe` and `powershell.exe` on
+    // PATH, else the literal `powershell.exe` — the chain always
+    // names a shell. Each row names what PATH holds; the fixture's
+    // `runnable` answers exactly that.
+    fn holds<'a>(held: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |program: &str| held.contains(&program)
+    }
+    // Configured and found: the configured value answers as it is —
+    // a path with either separator or a bare name.
+    assert_eq!(
+        windows_shell_chain(
+            "/custom/shell.exe",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["/custom/shell.exe"]),
+        ),
+        "/custom/shell.exe"
+    );
+    // Configured and missing, pwsh.exe found: the first candidate.
+    assert_eq!(
+        windows_shell_chain(
+            "stale.exe",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["pwsh.exe"]),
+        ),
+        "pwsh.exe"
+    );
+    // Nothing configured with pwsh.exe found.
+    assert_eq!(
+        windows_shell_chain("", &["pwsh.exe", "powershell.exe"], holds(&["pwsh.exe"])),
+        "pwsh.exe"
+    );
+    // Only powershell.exe on PATH: the second candidate answers.
+    assert_eq!(
+        windows_shell_chain(
+            "",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["powershell.exe"]),
+        ),
+        "powershell.exe"
+    );
+    // Neither: the literal, so the chain never comes up empty.
+    assert_eq!(
+        windows_shell_chain("", &["pwsh.exe", "powershell.exe"], holds(&[])),
+        "powershell.exe"
+    );
 }
 
 #[test]
@@ -1242,6 +1295,47 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
+fn start_at_login_defaults_to_false_and_a_missing_key_loads_false() {
+    // The login entry ships off (windows-hotkey P58): the flag
+    // starts `false`, so nothing runs at sign-in until the wizard's
+    // **Start with Windows** page or the Drop-down card's switch
+    // writes it, and a settings section from a version before the
+    // key backfills `false` through the same missing-key leniency
+    // the other flags pin.
+    assert!(!DropTermConfig::default().start_at_login);
+    let dir = TempDir::new("missing-start-at-login");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.start_at_login);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn start_at_login_round_trips_through_the_config_store() {
+    // The key is the user's own bool, so the store carries it
+    // verbatim: a config whose flag reads `true` loads `true` (the
+    // wizard's on answer), and the shipped default survives a
+    // serialize-and-load round trip untouched.
+    let dir = TempDir::new("start-at-login-store-round-trip");
+    write_section(&dir, store::SETTINGS_FILE, "(start_at_login: true)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.start_at_login);
+
+    // The whole default config survives the store's serde
+    // untouched: serialized whole, loaded back whole, the flag
+    // still reading its default (the review's strengthening - a
+    // bare bool's round trip proves nothing about the store).
+    let default = DropTermConfig::default();
+    let serialized = ron::to_string(&default).expect("serialize the default config");
+    let deserialized: DropTermConfig =
+        ron::from_str(&serialized).expect("deserialize the default config");
+    assert!(!deserialized.start_at_login);
+}
+
+#[test]
 fn onboarding_plugins_settled_defaults_to_false() {
     // The plugins page ships unanswered (onboarding-plugins R2 and
     // R5, 2026-12-01): the flag starts `false`, so every existing
@@ -1382,7 +1476,7 @@ fn theme_preference_key_on_disk_is_honored() {
 
 /// Every serialized config key across the store's three section
 /// files — settings, profiles, keybinds — must appear in
-/// `docs/configuration.md`: the docs-as-code drift gate, an
+/// `docs/docs/configuration.md`: the docs-as-code drift gate, an
 /// undocumented key failing `just check`. The key set is
 /// enumerated through serde itself (no hand-kept list to drift),
 /// and the backticked form is required so a bare word elsewhere in
@@ -1417,11 +1511,11 @@ fn every_config_key_is_documented() {
     let keys = serialized_section_keys();
     assert!(!keys.is_empty(), "key enumeration came back empty");
 
-    let docs = include_str!("../../../../docs/configuration.md");
+    let docs = include_str!("../../../../docs/docs/configuration.md");
     for key in keys {
         assert!(
             docs.contains(&format!("`{key}`")),
-            "config key `{key}` is not documented in docs/configuration.md"
+            "config key `{key}` is not documented in docs/docs/configuration.md"
         );
     }
 }
@@ -1436,20 +1530,49 @@ fn the_default_font_is_per_os() {
     // still falls back through the renderer either way.
     #[cfg(target_os = "macos")]
     let expected = "Menlo";
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let expected = "Consolas";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let expected = "Noto Sans Mono";
     assert_eq!(DropTermConfig::default().font_name, expected);
 }
 
 #[test]
 fn hotkey_defaults_to_the_documented_chord() {
-    // macos-hotkey decision 2's pin: one default string on every
-    // OS (inertness is the registration shell's property, not the
-    // value's), and the default is always a spec the parser
-    // accepts — a broken default would leave the summon keyless.
-    assert_eq!(DropTermConfig::default().hotkey, DEFAULT_HOTKEY);
-    assert_eq!(DEFAULT_HOTKEY, "Alt+Space");
+    // macos-hotkey decision 2's pin, P60's per-system arms: Ctrl+`
+    // on Windows, Alt+Space on the Mac and elsewhere (inertness is
+    // the registration shell's property, not the value's), and the
+    // default is always a spec the parser accepts — a broken
+    // default would leave the summon keyless.
+    #[cfg(target_os = "windows")]
+    let expected = "Ctrl+`";
+    #[cfg(target_os = "macos")]
+    let expected = "Alt+Space";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let expected = "Alt+Space";
+    assert_eq!(DropTermConfig::default().hotkey, expected);
+    assert_eq!(DEFAULT_HOTKEY, expected);
     crate::core::hotkey::parse_hotkey(DEFAULT_HOTKEY).expect("the shipped default must parse");
+}
+
+#[test]
+fn the_windows_default_hotkey_round_trips_through_the_config() {
+    // P60's pin: the Windows arm's chord round-trips. The parser
+    // half reads the literal everywhere (green since the Backquote
+    // key, task 1); the config half is Windows-only and its first
+    // run is the Windows job (Checkpoint A) — before P60 the
+    // shipped default was Alt+Space on every OS, so that half fails
+    // against the pre-P60 tree and no Linux run can reach it.
+    let parsed = crate::core::hotkey::parse_hotkey("Ctrl+`").expect("the Windows default parses");
+    assert_eq!(parsed.to_string(), "Ctrl+`");
+    #[cfg(target_os = "windows")]
+    {
+        let default = DropTermConfig::default().hotkey;
+        assert_eq!(default, "Ctrl+`");
+        let through = crate::core::hotkey::parse_hotkey(&default)
+            .expect("the shipped Windows default parses");
+        assert_eq!(through.to_string(), default);
+    }
 }
 
 #[test]
@@ -1477,7 +1600,7 @@ fn missing_hotkey_key_loads_as_the_default() {
     assert_eq!(loaded.height_percent, 70);
 }
 
-/// The pristine-config sample in docs/configuration.md is drift-gated
+/// The pristine-config sample in docs/docs/configuration.md is drift-gated
 /// the same way: every serialized key across the three sections must
 /// appear in the "The default config directory" section, and every
 /// scalar default must ride its key's row as the exact file content
@@ -1492,10 +1615,10 @@ fn every_config_keys_default_is_sampled() {
     let sections = serialized_default_sections();
     assert!(!sections.is_empty(), "default enumeration came back empty");
 
-    let docs = include_str!("../../../../docs/configuration.md");
+    let docs = include_str!("../../../../docs/docs/configuration.md");
     let (_, rest) = docs
         .split_once("## The default config directory")
-        .expect("docs/configuration.md carries the default-config sample section");
+        .expect("docs/docs/configuration.md carries the default-config sample section");
     let section = rest
         .split_once("\n## ")
         .map_or(rest, |(section, _)| section);
@@ -1507,7 +1630,7 @@ fn every_config_keys_default_is_sampled() {
             .find(|line| line.contains(&format!("`{key}`")))
             .unwrap_or_else(|| {
                 panic!(
-                    "config key `{key}` is missing from the default-config sample in docs/configuration.md"
+                    "config key `{key}` is missing from the default-config sample in docs/docs/configuration.md"
                 )
             });
             let literal = match default {
@@ -1797,7 +1920,7 @@ fn a_config_ron_carrying_a_retired_tab_key_still_loads_and_ignores_it() {
 #[test]
 fn the_retired_band_keys_are_absent_from_the_config_and_its_page() {
     let keys = serialized_section_keys();
-    let docs = include_str!("../../../../docs/configuration.md");
+    let docs = include_str!("../../../../docs/docs/configuration.md");
     assert_eq!(retired_band_keys().len(), 22, "eighteen and four");
     for retired in retired_band_keys() {
         assert!(
@@ -1806,7 +1929,7 @@ fn the_retired_band_keys_are_absent_from_the_config_and_its_page() {
         );
         assert!(
             !docs.contains(&retired),
-            "{retired} is still named in docs/configuration.md"
+            "{retired} is still named in docs/docs/configuration.md"
         );
     }
 }
@@ -1942,9 +2065,12 @@ fn the_documented_key_counts_match_the_serialized_keys() {
         "README.md's Configuration entry"
     );
     assert_eq!(
-        advertised_key_count(include_str!("../../../../docs/index.md"), "docs/index.md"),
+        advertised_key_count(
+            include_str!("../../../../docs/docs/index.md"),
+            "docs/docs/index.md"
+        ),
         settings_keys,
-        "docs/index.md's Configuration entry"
+        "docs/docs/index.md's Configuration entry"
     );
 }
 

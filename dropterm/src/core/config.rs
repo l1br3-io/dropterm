@@ -39,15 +39,25 @@ pub const MAX_WIDTH_PERCENT: u8 = 100;
 /// either platform.
 #[cfg(target_os = "macos")]
 pub const DEFAULT_FONT: &str = "Menlo";
-#[cfg(not(target_os = "macos"))]
+// The Windows seat (windows-boot, P30): Consolas, which every
+// Windows has (the code's own fallback walk names it).
+#[cfg(target_os = "windows")]
+pub const DEFAULT_FONT: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_FONT: &str = "Noto Sans Mono";
 
-/// The default summon hotkey, one string on every OS (macos-hotkey
-/// decision 2, iTerm2's familiar default): the same spec everywhere,
-/// because inertness is the registration shell's property, not the
-/// value's — Linux parses the key and registers nothing. The
-/// parser's truth table (`core::hotkey`) always accepts it, and the
-/// docs gates sample this literal.
+// The summon key's default, per system (windows-hotkey P60, W11 as
+// amended): Ctrl+` on Windows; the Mac branch's Alt+Space
+// (macos-hotkey decision 2, iTerm2's familiar default) on the Mac
+// and elsewhere. Inertness is the registration shell's property,
+// not the value's — Linux parses the key and registers nothing.
+// The parser's truth table (`core::hotkey`) always accepts each
+// arm, and the docs gates sample the literals.
+#[cfg(target_os = "windows")]
+pub const DEFAULT_HOTKEY: &str = "Ctrl+`";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_HOTKEY: &str = "Alt+Space";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_HOTKEY: &str = "Alt+Space";
 
 /// Which screen edge the drop-down is anchored to.
@@ -219,13 +229,21 @@ pub struct DropTermConfig {
     pub hide_on_focus_loss: bool,
     /// The summon hotkey, a `Modifier+…+Key` string parsed by
     /// [`crate::core::hotkey::parse_hotkey`] — `"Alt+Space"` by
-    /// default. On macOS the registration shell binds it as the
+    /// default on the Mac and Linux, `` "Ctrl+`" `` on Windows (P60). On
+    /// macOS the registration shell binds it as the
     /// native global summon key and live re-registers on an edit;
     /// on Linux the key parses and is documented as inert (the
     /// compositor's external binding stays the summon path). An
     /// unparsable value keeps the last registered chord and the
     /// drawer's field refuses the edit.
     pub hotkey: String,
+    /// Run at login (windows-hotkey P58): with the switch on, the
+    /// login entry runs the binary `--hidden` at sign-in, so the
+    /// summon key works after a reboot. The setup wizard asks once
+    /// on Windows; the Drop-down card's switch live-edits it. On
+    /// macOS and Linux the key loads, serializes, and does nothing.
+    /// Defaults to `false`.
+    pub start_at_login: bool,
     /// Save the session on change and restore it on launch.
     /// Defaults to `true` — always-on persistence. `false` is
     /// symmetric: saves stop and launch restore is skipped, while the
@@ -546,6 +564,13 @@ pub struct DropTermConfig {
     /// `input_mode`'s to say, whose default stays `native`. Defaults
     /// to `false`.
     pub onboarding_autocomplete_settled: bool,
+    /// The setup wizard's Start with Windows page, settled
+    /// (windows-hotkey P58): the page's answer — switch on or
+    /// **Skip** — sets it, so the page is asked once and never
+    /// again at a cold start. It owns only the question: whether
+    /// the entry stands is `start_at_login`'s to say. Defaults to
+    /// `false`.
+    pub onboarding_start_at_login_settled: bool,
     /// The setup wizard's plugins page, settled
     /// (onboarding-plugins R5, 2026-12-01): the footer's forward
     /// button, **Skip** or **Next**, sets it, so the page is asked
@@ -586,6 +611,7 @@ impl Default for DropTermConfig {
             scrollback_lines: 10_000,
             hide_on_focus_loss: false,
             hotkey: DEFAULT_HOTKEY.to_string(),
+            start_at_login: false,
             session_persistence_enabled: true,
             slide_animation_enabled: false,
             bell_notification_enabled: true,
@@ -624,6 +650,7 @@ impl Default for DropTermConfig {
             onboarding_dismissed: false,
             gnome_extension_asked: false,
             onboarding_autocomplete_settled: false,
+            onboarding_start_at_login_settled: false,
             onboarding_plugins_settled: false,
             shell_integration: true,
         }
@@ -650,17 +677,31 @@ impl DropTermConfig {
     /// today, so a stale or hand-edited value degrades down the chain
     /// instead of arming every spawn to fail. The skip itself is
     /// silent: resolution feeds placeholder text as well as spawns,
-    /// and the spawn-side degradation carries the warning.
+    /// and the spawn-side degradation carries the warning. On Windows
+    /// the chain is the configured shell, else the first of
+    /// `pwsh.exe` and `powershell.exe` on `PATH`, else the literal
+    /// (windows-boot, P46).
     pub fn resolved_shell(&self) -> String {
-        self.shell
-            .clone()
-            .filter(|s| program_is_runnable(s))
-            .or_else(|| {
-                std::env::var("SHELL")
-                    .ok()
-                    .filter(|s| program_is_runnable(s))
-            })
-            .unwrap_or_else(|| "/bin/sh".to_string())
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.shell
+                .clone()
+                .filter(|s| program_is_runnable(s))
+                .or_else(|| {
+                    std::env::var("SHELL")
+                        .ok()
+                        .filter(|s| program_is_runnable(s))
+                })
+                .unwrap_or_else(|| "/bin/sh".to_string())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            windows_shell_chain(
+                self.shell.as_deref().unwrap_or(""),
+                &["pwsh.exe", "powershell.exe"],
+                program_is_runnable,
+            )
+        }
     }
 
     /// Loads the whole config from the three section files under
@@ -835,6 +876,32 @@ pub(crate) fn program_is_runnable_with(
             })
         })
     }
+}
+
+/// The Windows chain's pure core (windows-boot, P46), every input
+/// explicit so the rules are table-testable: the configured shell
+/// when `runnable` holds it, else the first of `candidates` it holds,
+/// else the literal `powershell.exe` — the carried PTY's own Windows
+/// default — so the chain always names a shell.
+#[cfg_attr(
+    all(not(target_os = "windows"), not(test)),
+    expect(
+        dead_code,
+        reason = "only the Windows arm calls it; its pin runs everywhere"
+    )
+)]
+fn windows_shell_chain(
+    configured: &str,
+    candidates: &[&str],
+    runnable: impl Fn(&str) -> bool,
+) -> String {
+    if runnable(configured) {
+        return configured.to_string();
+    }
+    if let Some(found) = candidates.iter().find(|candidate| runnable(candidate)) {
+        return (*found).to_string();
+    }
+    "powershell.exe".to_string()
 }
 
 pub mod store;
