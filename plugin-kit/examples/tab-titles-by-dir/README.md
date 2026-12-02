@@ -69,6 +69,7 @@ end)
 - `dropterm.tab_title` - the naming provider, its ctx and its nil answer
 - `dropterm.tab_chips` - the decoration source, a badge and a tip per
   tab
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Customize
 

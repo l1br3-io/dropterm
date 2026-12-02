@@ -31,6 +31,8 @@ newest 200 lines (the oldest leave first), 4,096 bytes per line.
 - the `output` module - `dropterm.output(name)`
 - `output.line` - `handle:line(text)` appends one row
 - `output.clear` - `handle:clear()` empties the channel
+- `dropterm.command` - `log-run` and `log-clear`
+- the manifest's `name` key; `commands` - `log-run`, `log-clear`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 

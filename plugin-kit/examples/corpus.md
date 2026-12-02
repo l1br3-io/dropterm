@@ -153,7 +153,10 @@ objects, each exactly `selector` and `declarations`: `tab.active` (the
 focused tab in the strip) wears `color: accent` and
 `font-weight: bold`; `chip.scrolled` (the scrolled-back-lines chip)
 wears `color: bright_yellow` and an `icon`. Manifest sheets rebuild on
-every hot reload and need no interpreter.
+every hot reload and need no interpreter. The manifest also declares
+the two commands the script registers, `style-red` and `style-restore`,
+under `activation: []`: the sheet holds from launch with no
+interpreter, and the script loads lazily, on the first command press.
 
 **`plugin.lua`** - the script. `MANIFEST_LOOK` spells the manifest's
 two rules as a Lua sheet (the `font-weight` key needs the bracket
@@ -170,6 +173,8 @@ is re-asserting, not erasing.
 - the style-rule keys - `selector`, `declarations`
 - the `styles` module - `dropterm.styles(rules)`, the runtime sheet's
   replacement discipline
+- `dropterm.command` - `style-red` and `style-restore`, the commands the manifest declares
+- the manifest's `name` key; `commands` - `style-red`, `style-restore`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 
@@ -294,6 +299,7 @@ trust model applies, this is your own config executing.
   start so an event can be heard
 - the `bell` terminal event and its `{ tab }` payload
 - `dropterm.on` - registering a handler on the event bus
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Customize
 
@@ -390,6 +396,8 @@ missing fact hides the chip for that round.
 - the edge word `bottom` (`top` and `free` are the same key's other
   values)
 - seating a view in a declared band - `container` names the band id
+- `dropterm.panel_view` - the view seated in the declared band
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Reading further
 
@@ -487,6 +495,8 @@ newest 200 lines (the oldest leave first), 4,096 bytes per line.
 - the `output` module - `dropterm.output(name)`
 - `output.line` - `handle:line(text)` appends one row
 - `output.clear` - `handle:clear()` empties the channel
+- `dropterm.command` - `log-run` and `log-clear`
+- the manifest's `name` key; `commands` - `log-run`, `log-clear`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 
@@ -613,7 +623,10 @@ argument:
 
 ```lua
 dropterm.on('clipboard-change', function(p, s)
-  ... table.insert(clips, 1, cut(p.text)) ...
+  local cut = p.text
+  ...
+  table.insert(clips, 1, cut)
+  while #clips > cap(s.settings) do table.remove(clips) end
   dropterm.state.set('clips', clips)
 end)
 ```
@@ -654,6 +667,7 @@ cap.
 - `dropterm.panel_view` seated in the `right-rail` container, with rows
   whose presses come back as `slot-event`
 - `dropterm.clipboard.write`
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Privacy, stated plainly
 
@@ -822,6 +836,9 @@ because closing a panel is docking it).
   each answering `true`/`false`
 - the summon words - `float` declared; `reveal` is the same key's
   other value (the default when the key is absent)
+- `dropterm.panel_view` - the view seated in the `right-rail` container that joins the Panel, so it has a member to float
+- `dropterm.command` - `deploy-float`, `deploy-open` and `deploy-dock`
+- the manifest's `name` key; `commands` - `deploy-float`, `deploy-open`, `deploy-dock`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 
@@ -944,8 +961,8 @@ either way.
 
 The deploy is simulated - nothing runs but a counter. Its clock is the
 host's ask of the rail view: once a second while the drop-down stands.
-Hide the terminal mid-run and the remaining steps land in a burst at
-the next show.
+Hide the terminal mid-run and the job pauses with it, one step at the
+next show, then one a second again - each ask advances exactly one step.
 
 ## The files, one by one
 
@@ -997,6 +1014,7 @@ cleared on finish.
 - `dropterm.state.get` and `dropterm.state.set` - the open latch and
   the step counter
 - `dropterm.on` - the cancel listener
+- the manifest's `name` key; `commands` - `deploy-run`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 
@@ -1146,6 +1164,10 @@ pane to write to). `pick:dismiss` adds nothing.
 - the `pick` dialog kind - `kind = 'pick'`, the `items` list
 - the pick's answers - `pick:select` (the row's `id` as
   `element_id`) and `pick:dismiss`
+- `dropterm.command` - `deploy-ask` opens the pick
+- `dropterm.dialog` - raising the pick dialog
+- `dropterm.on` and the `slot-event` answer - the pick's select or dismiss arrives as a `slot-event`
+- the manifest's `name` key; `commands` - `deploy-ask`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 
@@ -1255,6 +1277,8 @@ only to correlate events.
 
 - the terminal event `child-exit` - a command finished, `{ tab, code }`
 - the terminal event `exit` - the shell exited, `{ tab }`
+- `dropterm.on` - registering both handlers
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Reading further
 
@@ -1369,6 +1393,7 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 - the `commands` manifest key - a row's `id` and `description`
 - `dropterm.command` - the registration a declared row dispatches to
 - `dropterm.send_text` - typing into the pane the chord ran on
+- the manifest's `name` key; `commands` - `paste-uptime`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 
@@ -1501,6 +1526,7 @@ exactly; a restart mid-timer resumes from the wall clock.
 - `dropterm.state.get` and `dropterm.state.set` - the start time and the
   latch
 - `dropterm.on` - the press and dialog listener
+- the manifest's `name` key; `commands` - `pomodoro-start`, `pomodoro-stop`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 
@@ -1687,6 +1713,7 @@ end)
 - the band view's ctx mirror - reading `ssh_destination`, and the nil
   answer that hides the chip
 - the chip's `copy` click
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Customize
 
@@ -1806,6 +1833,7 @@ end)
 - the `menu` manifest key - a row's `label`, `command` and `when`, with
   the `selection` word
 - `dropterm.command` and `dropterm.send_text`
+- the manifest's `name` key; `commands` - `selection-upper`, `selection-lower`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 
@@ -1937,6 +1965,7 @@ the command on the card before you add it.
 - the `profiles` manifest key - the `id`, `name`, `command`, `env`,
   `cwd` and `scrollback-lines` row keys
 - a manifest-only plugin: no `plugin.lua`, nothing to load but the offers
+- the manifest's `name` key
 
 ## Customize
 
@@ -2061,6 +2090,7 @@ end)
 - `dropterm.tab_title` - the naming provider, its ctx and its nil answer
 - `dropterm.tab_chips` - the decoration source, a badge and a tip per
   tab
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Customize
 
@@ -2181,6 +2211,14 @@ at one log line, nothing raises.
 - the `tabs` module - `dropterm.tabs`
 - all seven calls - `tabs.new`, `tabs.select`, `tabs.close`,
   `tabs.rename`, `tabs.duplicate`, `tabs.move`, `tabs.pin`
+- `dropterm.tab_chips` - the switcher's badge on the current tab
+- `dropterm.panel_view` seated in the `right-rail` container - the
+  switcher view listing the tabs
+- `dropterm.dialog` - the input dialog `tab-rename` opens, its
+  `input:submit` carrying the name
+- `dropterm.command` - the six chords
+- the `slot-event` answer - the rename dialog's `input:submit`
+- the manifest's `name` key; `commands` - `tab-new`, `tab-close-this`, `tab-pin-this`, `tab-duplicate-this`, `tab-move-first`, `tab-rename`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 
@@ -2402,6 +2440,7 @@ restart.
 - `dropterm.emit` with the reserved `status-refresh` word
 - `dropterm.state.get` and `dropterm.state.set` - the task list
 - `dropterm.on` - the slot-event listener
+- the manifest's `name` key; `commands` - `tasks-add`, `tasks-clear-done`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Customize
 
@@ -2591,7 +2630,9 @@ whose `default` names one of them. `extras`, `type` `array`, whose
 editor. Each row also carries the shape clipboard-history's number row
 has: `key`, `label`, `description`. The rows render grouped by plugin,
 with no interpreter alive; a default outside its row's kind would be
-a row error - logged once, the row skipped.
+a row error - logged once, the row skipped. The manifest closes with
+the one command the script registers, `greet`, under `activation: []`:
+a lazy plugin that loads on its first press.
 
 **`plugin.lua`** - the script. The command's handler takes the second
 argument, `s`, whose `settings` field is the plugin's saved values as
@@ -2610,6 +2651,9 @@ line into the pane the chord ran on.
 - the `array` setting kind - a JSON list, arriving as a Lua sequence
 - the `object` setting kind - a JSON object, arriving as a Lua table
 - the setting-row `enum` key - the choices list itself
+- a settings row's `key`, `type`, `label`, `default` and `description`
+- `dropterm.command` and `dropterm.send_text` - `greet` types the lines
+- the manifest's `name` key; `commands` - `greet`, each row an `id` and a `description`; `activation: []`, a plugin that loads on its first press
 
 ## Reading further
 

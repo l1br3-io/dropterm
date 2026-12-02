@@ -49,6 +49,7 @@ trust model applies, this is your own config executing.
   start so an event can be heard
 - the `bell` terminal event and its `{ tab }` payload
 - `dropterm.on` - registering a handler on the event bus
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
 
 ## Customize
 
