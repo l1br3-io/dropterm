@@ -1324,10 +1324,15 @@ fn start_at_login_round_trips_through_the_config_store() {
     let loaded = load_config(&dir);
     assert!(loaded.start_at_login);
 
-    let serialized =
-        ron::to_string(&DropTermConfig::default().start_at_login).expect("serialize the flag");
-    let deserialized: bool = ron::from_str(&serialized).expect("deserialize the flag");
-    assert!(!deserialized);
+    // The whole default config survives the store's serde
+    // untouched: serialized whole, loaded back whole, the flag
+    // still reading its default (the review's strengthening - a
+    // bare bool's round trip proves nothing about the store).
+    let default = DropTermConfig::default();
+    let serialized = ron::to_string(&default).expect("serialize the default config");
+    let deserialized: DropTermConfig =
+        ron::from_str(&serialized).expect("deserialize the default config");
+    assert!(!deserialized.start_at_login);
 }
 
 #[test]
