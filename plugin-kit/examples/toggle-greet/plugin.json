@@ -6,7 +6,11 @@
       "description": "SHOUT the greeting" },
     { "key": "flavor", "type": "enum", "label": "Flavor", "default": "formal",
       "enum": ["formal", "casual", "kernely"],
-      "description": "How the greeting greets" }
+      "description": "How the greeting greets" },
+    { "key": "extras", "type": "array", "label": "Extra lines", "default": ["Have a good one."],
+      "description": "One line typed per entry, after the greeting" },
+    { "key": "signature", "type": "object", "label": "Signature", "default": { "prefix": "--", "name": "you" },
+      "description": "The sign-off: a prefix and a name" }
   ],
   "commands": [
     { "id": "greet", "description": "Greet the pane" }
