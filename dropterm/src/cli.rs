@@ -125,6 +125,32 @@ pub(crate) enum Action {
     /// nothing to forward into exits 0 — never a boot (the tray
     /// spec's ruling; the tray menu's Quit rides this same verb).
     Quit,
+    /// The offline plugin-authoring verbs (plugin-verbs chunk):
+    /// validate a plugins root or a single plugin dir, or print the
+    /// contract's vocabulary reference. They exit before any surface
+    /// or bus attempt — never forwarded, never a boot.
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
+    },
+}
+
+/// The offline plugin verbs' own subcommands (plugin-verbs chunk):
+/// both run against the filesystem alone — no display server, no bus.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Subcommand)]
+pub(crate) enum PluginCommand {
+    /// Scan plugin dirs, byte-compile every `plugin.lua` (compile
+    /// only — nothing executes), and lint advisory vocabulary usage:
+    /// exit 0 until a fault (a plugin skipped, a script that does not
+    /// compile), warnings never change the code.
+    Validate {
+        /// A plugins root (many plugin dirs) or a single plugin dir;
+        /// defaults to the config dir's `plugins/`.
+        dir: Option<std::path::PathBuf>,
+    },
+    /// Print the vocabulary reference: every closed name of the
+    /// plugin contract, pinned and advisory marked.
+    Docs,
 }
 
 impl std::fmt::Display for Action {
@@ -140,6 +166,7 @@ impl std::fmt::Display for Action {
             Self::DuplicateTab { .. } => "duplicate-tab",
             Self::SwitchProfileTab { .. } => "switch-profile-tab",
             Self::Quit => "quit",
+            Self::Plugin { .. } => "plugin",
         };
         f.write_str(name)
     }
@@ -340,6 +367,62 @@ mod tests {
             .map(ToString::to_string)
             .collect();
         assert_eq!(parse_forwarded_action(&words), None);
+    }
+
+    // ── the plugin verbs (plugin-verbs chunk): parse/dispatch pins ──
+
+    /// `plugin validate` parses bare (the config dir's plugins/ is
+    /// then the default root) and with an explicit DIR.
+    #[test]
+    fn plugins_verb_validate_parses_with_and_without_a_dir() {
+        let bare =
+            Args::try_parse_from(["dropterm", "plugin", "validate"]).expect("bare validate parses");
+        assert_eq!(
+            bare.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Validate { dir: None }
+            })
+        );
+        let with_dir = Args::try_parse_from(["dropterm", "plugin", "validate", "/tmp/plugins"])
+            .expect("validate DIR parses");
+        assert_eq!(
+            with_dir.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Validate {
+                    dir: Some("/tmp/plugins".into())
+                }
+            })
+        );
+    }
+
+    /// `plugin docs` parses bare — no arguments.
+    #[test]
+    fn plugins_verb_docs_parses_bare() {
+        let docs = Args::try_parse_from(["dropterm", "plugin", "docs"]).expect("docs parses");
+        assert_eq!(
+            docs.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Docs
+            })
+        );
+    }
+
+    /// `plugin` alone is rejected (a subcommand is required), the
+    /// verb's wire name is stable, and — though the verbs exit before
+    /// any forwarding happens — the encoder's catch-all forwards no
+    /// payload for them.
+    #[test]
+    fn plugins_verb_never_carries_a_forwarded_payload() {
+        assert!(Args::try_parse_from(["dropterm", "plugin"]).is_err());
+        let action = Action::Plugin {
+            command: PluginCommand::Docs,
+        };
+        assert_eq!(action.to_string(), "plugin");
+        assert!(forward_words(&action).is_empty());
+        assert!(
+            !first_launch_exits_zero(&action),
+            "the verb's own exit code is the contract's"
+        );
     }
 
     #[test]
