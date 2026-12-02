@@ -31,17 +31,34 @@ the panel and dock unless you tell it not to ([theming](theming.md)).
 - [Keybindings](keybindings.md) — every default chord, and how to rebind
 - [CLI reference](cli.md) — script the running instance: new tabs, the tab verbs, `--is-visible`
 - [FAQ](faq.md) — the recurring questions, answered directly
+- [Known issues](known-issues.md) — the current rough edges, each with the upstream link where it is tracked
 
 ## In depth
 
+- [Plugins](plugins.md) — the plugin contract: the manifest, the Lua runtime, dialogs, panels, output channels, and the trust model
+- [Command palette](command-palette.md) — one search box over every app verb, `Ctrl+Shift+P`
+- [Panel containers](panel-containers.md) — the edge rails, the tab strip, and the bands: the shell-side chrome a plugin's views dock into
 - [Settings](settings.md) — the eleven pages, and when each edit applies
 - [Bands and chips](bands.md) — the chips band and any band a plugin declares: chips, what a click does, the tabs' verbs and decorations
+- [Status bar](status-bar.md) — retired: the chips band took its place, and each of its jobs lives on there or a neighbouring page
 - [Session persistence](sessions.md) — what is saved, and how restore behaves
 - [Theming](theming.md) — the theme pin, the 12 built-in schemes, your own scheme files
 - [Slide animation](animation.md) — the 150 ms slide, its reversal rules, and where GNOME gives it
 - [Bell notifications](bell.md) — hidden-terminal bells, and the per-tab latch
 - [Inline images](images.md) — `imgcat` and OSC 1337; images render in the terminal and scroll away with the output
+- [Shell integration](shell-integration.md) — the shell reports the prompt, the exit code, and the working directory; nothing lands in your rc files
+- [Rich input](rich-input.md) — ghost text and a completion menu over the shell's own line, behind `input_mode`
+- [Autosuggestions](autosuggestions.md) — the rest of the most recent matching command from the tab's own history, finished as you type
+- [D-Bus](dbus.md) — drive or query a running instance from another program, without reading Rust
+- [Memory diagnostics](memory-diagnostics.md) — the always-on RAM probe and its rotating log
 - [Release notes](releases.md) — what each tagged release changed
+
+## Scripting
+
+- [Script commands](script-commands.md) — keybindable commands a plugin registers, dispatched at a press
+- [Tab titles](tab-titles.md) — names a plugin derives for the tabs
+- [Status segments](status-segments.md) — retired: a chip in the chips band replaces `dropterm.status_segment`
+- [Styling](styling.md) — the CSS-like cascade a plugin styles the surface with
 
 ## Building and contributing
 
