@@ -372,7 +372,7 @@ docs-serve port='4000':
     exec docker run --rm -i --name dropterm-docs -p 127.0.0.1:"$port":4000 \
         -v "{{justfile_directory()}}/docs:/srv/jekyll" \
         jekyll/jekyll:4 \
-        sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
+        sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher
