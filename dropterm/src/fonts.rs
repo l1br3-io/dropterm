@@ -154,12 +154,12 @@ mod tests {
         // the_default_font_is_per_os — and the bundled family is the
         // resolver's guaranteed terminal fallback, never the
         // configured default; this arm pins the bundle's identity.)
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             assert_eq!(BUNDLED_FAMILY, "Noto Sans Mono");
             assert_ne!(DropTermConfig::default().font_name, BUNDLED_FAMILY);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         assert_eq!(DropTermConfig::default().font_name, BUNDLED_FAMILY);
     }
 

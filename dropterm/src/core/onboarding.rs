@@ -76,12 +76,19 @@ pub enum Origin {
 /// What the shell reads and hands the model (the spec's "Three facts
 /// decide what shows"): the world's state, gathered shell-side, so the
 /// model stays pure.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the facts are the world's seven independent answers, gathered shell-side; a state machine would misstate them"
+    reason = "the facts are the world's eight independent answers, gathered shell-side; a state machine would misstate them"
 )]
 pub struct Facts {
+    /// Whether the summon page can be posed at all (windows-boot,
+    /// P47): the shell answers `false` on Windows, where the page is
+    /// not owed until `windows-hotkey` replaces it with its own.
+    /// `true` by default — every desktop but Windows owes the page,
+    /// R7's old always-true answer become a fact like
+    /// `extension_askable`.
+    pub summon_askable: bool,
     /// Whether a COSMIC custom shortcut summoning this binary is on
     /// disk — the Global row's own snapshot.
     pub summon_bound: bool,
@@ -109,6 +116,25 @@ pub struct Facts {
     /// 2026-12-01). The page's one fact, since nothing but the flag
     /// decides it (R4).
     pub plugins_settled: bool,
+}
+
+impl Default for Facts {
+    /// A Linux first run: the summon page owed and askable
+    /// (`summon_askable: true`, windows-boot P47 — the shell hands
+    /// `false` on Windows), every settled flag and the extension
+    /// look's word off.
+    fn default() -> Self {
+        Self {
+            summon_askable: true,
+            summon_bound: false,
+            summon_settled: false,
+            extension_askable: false,
+            extension_settled: false,
+            suggestions_on: false,
+            suggestions_settled: false,
+            plugins_settled: false,
+        }
+    }
 }
 
 /// The page a cold boot opens the wizard on: the first page that is
@@ -141,15 +167,19 @@ pub fn pages(origin: Origin, facts: &Facts) -> Vec<Page> {
 
 impl Page {
     /// Whether the question can be posed in this session. The summon
-    /// page is always askable (R7: it is answered on every desktop);
-    /// so is the suggestions page (onboarding-autocomplete R8: "Run
-    /// setup again" shows it whatever the facts).
+    /// page is askable per the shell's fact (windows-boot P47: not on
+    /// Windows, until windows-hotkey replaces the page; R7's
+    /// always-askable answer held when the fact was missing); the
+    /// suggestions page is always askable (onboarding-autocomplete
+    /// R8: "Run setup again" shows it whatever the facts).
     pub fn askable(self, facts: &Facts) -> bool {
         match self {
-            // R7 here; R8 (onboarding-autocomplete) for the walk's
-            // third page; onboarding-plugins R4 (2026-12-01) for the
-            // fourth, which nothing hides but its flag.
-            Self::SummonKey | Self::Suggestions | Self::Plugins => true,
+            // P47 here: the shell's summon_askable fact; R8
+            // (onboarding-autocomplete) for the walk's third page;
+            // onboarding-plugins R4 (2026-12-01) for the fourth, which
+            // nothing hides but its flag.
+            Self::SummonKey => facts.summon_askable,
+            Self::Suggestions | Self::Plugins => true,
             // R2: only what the Shell said in this process.
             Self::GnomeExtension => facts.extension_askable,
         }
@@ -741,9 +771,11 @@ mod tests {
 
     /// The other six facts from one cell of their product, for the
     /// pins that walk every cell: bit 0 is `summon_bound` and bit 5 is
-    /// `suggestions_settled`; the plugins flag is the caller's.
+    /// `suggestions_settled`; the plugins flag is the caller's. The
+    /// summon page stays askable — the pins' Linux first run.
     fn six_facts(cell: u8) -> Facts {
         Facts {
+            summon_askable: true,
             summon_bound: cell & 0b0000_0001 != 0,
             summon_settled: cell & 0b0000_0010 != 0,
             extension_askable: cell & 0b0000_0100 != 0,
@@ -1066,6 +1098,58 @@ mod tests {
             };
             assert_eq!(pages(Origin::Replay, &facts), expected, "askable={askable}");
         }
+    }
+
+    #[test]
+    fn a_first_run_with_no_summon_seat_lands_on_suggestions() {
+        // P47's shape (windows-boot): the summon page's askability is
+        // a fact, and the shell hands `false` where the page is not
+        // owed (Windows, until windows-hotkey). A first run then
+        // skips the page entirely: the landing is Suggestions, and a
+        // settled, on suggestions answer owes nothing at all. Replay
+        // lists the askable pages without the summon page.
+        let facts = Facts {
+            summon_askable: false,
+            ..Facts::default()
+        };
+        assert_eq!(landing(&facts), Some(Page::Suggestions));
+        // The walk: the summon page is out, the plugins page rides
+        // owed as its own rule holds (nothing hides it but its flag,
+        // onboarding-plugins R4, 2026-12-01 — after this chunk was
+        // written; the chunk's acceptance row names [Suggestions],
+        // the list of its day).
+        assert_eq!(
+            pages(Origin::FirstRun, &facts),
+            vec![Page::Suggestions, Page::Plugins]
+        );
+        let settled = Facts {
+            summon_askable: false,
+            suggestions_on: true,
+            suggestions_settled: true,
+            ..Facts::default()
+        };
+        // Suggestions settled: what remains owed is the plugins page's
+        // heads-up (its own rule, 2026-12-01 — the chunk's acceptance
+        // row names `None`, written before the page existed).
+        assert_eq!(landing(&settled), Some(Page::Plugins));
+        // And once the plugins flag settles too, nothing is owed: the
+        // landing is `None`, the row's own answer.
+        let all_settled = Facts {
+            summon_askable: false,
+            suggestions_on: true,
+            suggestions_settled: true,
+            plugins_settled: true,
+            ..Facts::default()
+        };
+        assert_eq!(landing(&all_settled), None);
+        // Replay lists the askable pages: the summon page is out (the
+        // fact), the plugins page rides as always-askable (its own R4
+        // rule, 2026-12-01, after this chunk was written — the chunk's
+        // acceptance row names [Suggestions], the list of its day).
+        assert_eq!(
+            pages(Origin::Replay, &facts),
+            vec![Page::Suggestions, Page::Plugins]
+        );
     }
 
     #[test]

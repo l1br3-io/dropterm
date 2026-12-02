@@ -549,6 +549,12 @@ pub enum Verdict {
     /// outside the executor: the clipboard seam routes on it, since
     /// X11 has no data-control protocol to ride.
     X11Window,
+    /// Windows: a plain toplevel window on GPUI's Windows backend,
+    /// driven by the same verbs — the third binding's platform
+    /// (windows-boot, P45). The drop-down shape is
+    /// `windows-surface`'s; until then it is an ordinary window at
+    /// the primary monitor's top-left.
+    Windows,
 }
 
 impl Verdict {
@@ -559,7 +565,9 @@ impl Verdict {
     pub fn is_window_mode(self) -> bool {
         match self {
             Verdict::LayerShell => false,
-            Verdict::PlainWindow | Verdict::X11Window => true,
+            // Windows is window mode until `windows-surface` gives
+            // it the drop-down shape (windows-boot, P45).
+            Verdict::PlainWindow | Verdict::X11Window | Verdict::Windows => true,
         }
     }
 
@@ -572,7 +580,9 @@ impl Verdict {
     pub fn hides_on_window_close(self) -> bool {
         match self {
             Verdict::LayerShell => false,
-            Verdict::PlainWindow | Verdict::X11Window => true,
+            // The same ordinary window: a title bar's close ask
+            // reaches it and the app answers with a hide.
+            Verdict::PlainWindow | Verdict::X11Window | Verdict::Windows => true,
         }
     }
 }
@@ -1074,6 +1084,15 @@ mod tests {
         assert!(Verdict::PlainWindow.is_window_mode());
         assert!(Verdict::X11Window.is_window_mode());
         assert!(!Verdict::LayerShell.is_window_mode());
+    }
+
+    #[test]
+    fn the_windows_verdict_is_window_mode_and_hides_on_a_window_close() {
+        // Windows boots the plain window mode (windows-boot, P45):
+        // a toplevel with the close hook armed, until
+        // `windows-surface` gives it the drop-down shape.
+        assert!(Verdict::Windows.is_window_mode());
+        assert!(Verdict::Windows.hides_on_window_close());
     }
 }
 

@@ -565,7 +565,9 @@ impl GpuiExecutor {
         }
         match self.mode {
             Verdict::LayerShell => {}
-            Verdict::PlainWindow | Verdict::X11Window => {
+            Verdict::PlainWindow | Verdict::X11Window | Verdict::Windows => {
+                // Windows too: the plain window's size is the user's,
+                // and its next show remembers it (P45).
                 self.remembered = Some(RememberedSize {
                     px,
                     height_percent: geometry.height_percent,
@@ -816,7 +818,11 @@ impl SurfaceExecutor for GpuiExecutor {
     fn execute(&mut self, intent: SurfaceIntent) -> Vec<Action> {
         match self.mode {
             Verdict::LayerShell => self.execute_layer_shell(intent),
-            Verdict::PlainWindow | Verdict::X11Window => self.execute_plain_window(intent),
+            // Windows is window mode (P45): the plain translation,
+            // until `windows-surface` shapes the drop-down.
+            Verdict::Windows | Verdict::PlainWindow | Verdict::X11Window => {
+                self.execute_plain_window(intent)
+            }
         }
     }
 }
@@ -1645,7 +1651,7 @@ mod tests {
     /// Both window-mode verdicts. Every pin in this section runs under
     /// each, because the executor routes them to one translation: a
     /// verdict that drifted to the other translation fails its leg.
-    const WINDOW_MODES: [Verdict; 2] = [Verdict::PlainWindow, Verdict::X11Window];
+    const WINDOW_MODES: [Verdict; 3] = [Verdict::PlainWindow, Verdict::X11Window, Verdict::Windows];
 
     #[test]
     fn plain_show_opens_a_normal_window_of_the_configured_size_and_activates() {

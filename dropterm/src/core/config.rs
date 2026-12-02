@@ -39,7 +39,11 @@ pub const MAX_WIDTH_PERCENT: u8 = 100;
 /// either platform.
 #[cfg(target_os = "macos")]
 pub const DEFAULT_FONT: &str = "Menlo";
-#[cfg(not(target_os = "macos"))]
+// The Windows seat (windows-boot, P30): Consolas, which every
+// Windows has (the code's own fallback walk names it).
+#[cfg(target_os = "windows")]
+pub const DEFAULT_FONT: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_FONT: &str = "Noto Sans Mono";
 
 /// The default summon hotkey, one string on every OS (macos-hotkey
@@ -650,17 +654,31 @@ impl DropTermConfig {
     /// today, so a stale or hand-edited value degrades down the chain
     /// instead of arming every spawn to fail. The skip itself is
     /// silent: resolution feeds placeholder text as well as spawns,
-    /// and the spawn-side degradation carries the warning.
+    /// and the spawn-side degradation carries the warning. On Windows
+    /// the chain is the configured shell, else the first of
+    /// `pwsh.exe` and `powershell.exe` on `PATH`, else the literal
+    /// (windows-boot, P46).
     pub fn resolved_shell(&self) -> String {
-        self.shell
-            .clone()
-            .filter(|s| program_is_runnable(s))
-            .or_else(|| {
-                std::env::var("SHELL")
-                    .ok()
-                    .filter(|s| program_is_runnable(s))
-            })
-            .unwrap_or_else(|| "/bin/sh".to_string())
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.shell
+                .clone()
+                .filter(|s| program_is_runnable(s))
+                .or_else(|| {
+                    std::env::var("SHELL")
+                        .ok()
+                        .filter(|s| program_is_runnable(s))
+                })
+                .unwrap_or_else(|| "/bin/sh".to_string())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            windows_shell_chain(
+                self.shell.as_deref().unwrap_or(""),
+                &["pwsh.exe", "powershell.exe"],
+                program_is_runnable,
+            )
+        }
     }
 
     /// Loads the whole config from the three section files under
@@ -835,6 +853,32 @@ pub(crate) fn program_is_runnable_with(
             })
         })
     }
+}
+
+/// The Windows chain's pure core (windows-boot, P46), every input
+/// explicit so the rules are table-testable: the configured shell
+/// when `runnable` holds it, else the first of `candidates` it holds,
+/// else the literal `powershell.exe` — the carried PTY's own Windows
+/// default — so the chain always names a shell.
+#[cfg_attr(
+    all(not(target_os = "windows"), not(test)),
+    expect(
+        dead_code,
+        reason = "only the Windows arm calls it; its pin runs everywhere"
+    )
+)]
+fn windows_shell_chain(
+    configured: &str,
+    candidates: &[&str],
+    runnable: impl Fn(&str) -> bool,
+) -> String {
+    if runnable(configured) {
+        return configured.to_string();
+    }
+    if let Some(found) = candidates.iter().find(|candidate| runnable(candidate)) {
+        return (*found).to_string();
+    }
+    "powershell.exe".to_string()
 }
 
 pub mod store;
