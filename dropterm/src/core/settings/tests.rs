@@ -765,6 +765,48 @@ fn shell_dropdown_selection_mirrors_the_stored_path_and_off_list_selects_none() 
 }
 
 #[test]
+fn the_windows_shell_options_walk_path_in_the_chains_order_and_never_offer_a_unix_path() {
+    // P46's dropdown table, over the pure core: for each of pwsh.exe,
+    // powershell.exe, cmd.exe in the chain's order, the first
+    // directory holding it, as its full path; a missing directory
+    // contributes nothing; with nothing found the two literals, so
+    // the dropdown is never empty; and no row is a Unix path. The
+    // fixture's `runnable` answers exactly the paths a row says exist.
+    let dirs = [
+        PathBuf::from("C:\\pwsh-dir"),
+        PathBuf::from("C:\\holding-nothing"),
+        PathBuf::from("C:\\later-dir"),
+    ];
+    // The held paths and the expected rows are the same joins, spelled
+    // with whatever separator this platform's `join` produces — so the
+    // pin runs here and in the Windows CI job alike.
+    let held: Vec<String> = [
+        dirs[0].join("pwsh.exe"),
+        dirs[2].join("powershell.exe"),
+        dirs[2].join("cmd.exe"),
+    ]
+    .iter()
+    .map(|path| path.to_string_lossy().into_owned())
+    .collect();
+    let runnable = |program: &str| held.iter().any(|held| held == program);
+    // pwsh.exe in the first directory, powershell.exe and cmd.exe in
+    // a later one: the list walks the chain's order, each at the
+    // first directory that holds it; the directory holding nothing
+    // adds no row; and no row is a Unix path.
+    assert_eq!(
+        windows_shell_options_from(&dirs, &["pwsh.exe", "powershell.exe", "cmd.exe"], runnable),
+        held
+    );
+    // An empty PATH (or one holding nothing): the two literals, in
+    // the chain's tail order — never an empty dropdown, never a Unix
+    // path.
+    assert_eq!(
+        windows_shell_options_from(&[], &["pwsh.exe", "powershell.exe", "cmd.exe"], runnable),
+        vec!["powershell.exe".to_string(), "cmd.exe".to_string()]
+    );
+}
+
+#[test]
 fn shell_labels_are_bare_basenames() {
     // OQ-1's default ruling: basename labels, no suffixes — the
     // picker says `zsh`, never `zsh (current)`.
