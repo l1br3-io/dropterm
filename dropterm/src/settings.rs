@@ -773,6 +773,10 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> ShellControl {
+        // The list is read when shown (windows-wsl, P64): the
+        // window's construction is one open — off Windows the read
+        // answers at once.
+        dropterm::core::wsl::refresh_list();
         let shell_rows = shell_dropdown_options();
         let shell_options: Vec<SharedString> = shell_rows
             .iter()
