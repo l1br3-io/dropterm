@@ -6653,6 +6653,25 @@ impl Shell {
             .values()
             .filter_map(|pane| pane.read(cx).shell_pid())
             .collect();
+        // The RAM figure stays dashed on Windows (windows-desktop, P67):
+        // no Windows reader is written — the sampler finds no `/proc`,
+        // every sample answers false, and no memory.log row is ever
+        // written. One line says so, the first time only; the known
+        // issues and the memory-diagnostics pages carry the row.
+        #[cfg(target_os = "windows")]
+        {
+            static MEM_GAP_LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !self.mem.sample(&children)
+                && !MEM_GAP_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                println!(
+                    "dropterm: the memory log is not written on Windows — the RAM figure \
+                     stays dashed"
+                );
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
         self.mem.sample(&children);
     }
 
