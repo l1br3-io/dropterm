@@ -1541,7 +1541,8 @@ fn host_thread(
                             break;
                         }
                     }
-                    query_tab_titles(&generation, token, &tabs, events, &frame);
+                    let scopes = tab_scopes.borrow();
+                    query_tab_titles(&generation, token, &tabs, &scopes, events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1554,7 +1555,8 @@ fn host_thread(
                             break;
                         }
                     }
-                    query_tab_chips(&generation, token, &tabs, events, &frame);
+                    let scopes = tab_scopes.borrow();
+                    query_tab_chips(&generation, token, &tabs, &scopes, events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -4480,11 +4482,14 @@ fn sync_commands(commands: &Table, events: &Sender<HostEvent>) {
 /// one line, the siblings stay quiet (one verdict per trip, not one
 /// per tab). No provider registered sends no reply at all. Past the
 /// soft bound the reply is flagged stale — the drain drops it whole;
-/// a hard-cap abort sends no reply.
+/// a hard-cap abort sends no reply. A tab whose scope leaves the
+/// seat's owner out is left out of the trip and of the reply
+/// (plugin-audience), so it keeps its prior title.
 fn query_tab_titles(
     generation: &Generation,
     token: u64,
     tabs: &[TabTitleAsk],
+    scopes: &TabScopes,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
@@ -4500,11 +4505,19 @@ fn query_tab_titles(
         &generation.manifests,
         events,
     );
+    // The scope gate (plugin-audience), ahead of the interpreter trip:
+    // an excluded tab costs the provider no call. The provider is not
+    // told how many tabs it was not shown; its ctx is the tabs it may
+    // decorate.
+    let asked: Vec<&TabTitleAsk> = tabs
+        .iter()
+        .filter(|ask| scope_admits(scopes, ask.tab, owner.as_deref()))
+        .collect();
     frame.begin(true, format_args!("the tab title query"));
     let _stamp = frame.stamp_plugin(owner);
     let mut values = Vec::new();
     let mut raise_logged = false;
-    for ask in tabs {
+    for ask in asked {
         let mut ctx = serde_json::json!({
             "tab": ask.tab,
             "title": ask.title,
@@ -4557,18 +4570,30 @@ fn query_tab_titles(
 /// its prior decoration, and a label never rides the reply. A
 /// raising trip costs one line and answers nothing. No source
 /// registered sends no reply at all. Past the soft bound the reply
-/// is flagged stale, and a hard-cap abort sends no reply.
+/// is flagged stale, and a hard-cap abort sends no reply. A tab whose
+/// scope leaves the seat's owner out is left out of the list and of
+/// the reply (plugin-audience), so it keeps its prior decoration.
 fn query_tab_chips(
     generation: &Generation,
     token: u64,
     tabs: &[TabTitleAsk],
+    scopes: &TabScopes,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
     let Some(source) = read_provider(&generation.tab_chips, "the tab chips seat", events) else {
         return;
     };
-    let list: Vec<serde_json::Value> = tabs
+    let owner = seat_owner(&generation.tab_chips);
+    // The scope gate (plugin-audience), ahead of the interpreter trip:
+    // the list the source reads is the tabs it may decorate, so a tab
+    // whose scope leaves the seat's owner out lands in no reply and
+    // keeps its prior decoration.
+    let asked: Vec<&TabTitleAsk> = tabs
+        .iter()
+        .filter(|ask| scope_admits(scopes, ask.tab, owner.as_deref()))
+        .collect();
+    let list: Vec<serde_json::Value> = asked
         .iter()
         .map(|ask| {
             let mut row = serde_json::json!({ "id": ask.tab, "title": ask.title });
@@ -4587,7 +4612,7 @@ fn query_tab_chips(
         });
     };
     frame.begin(true, format_args!("the tab chips query"));
-    let _stamp = frame.stamp_plugin(seat_owner(&generation.tab_chips));
+    let _stamp = frame.stamp_plugin(owner);
     let Ok(ctx) = generation.lua.to_value(&list) else {
         // Unreachable for a JSON payload; honest if it ever fires: no
         // reply, every decoration keeps.
@@ -4620,7 +4645,7 @@ fn query_tab_chips(
         }
     };
     let mut values = Vec::new();
-    for ask in tabs {
+    for ask in asked {
         match tab_entry(&generation.lua, answer.as_ref(), ask.tab) {
             Ok(decoration) => values.push(TabChipValue {
                 tab: ask.tab,
@@ -8883,6 +8908,122 @@ end)"
             prints(&lines),
             ["lazy\tran".to_owned()],
             "and the press dispatches on the fresh generation"
+        );
+    }
+
+    #[test]
+    fn a_scoped_tab_is_left_out_of_the_title_ask_and_the_chips_ask() {
+        // What a seat printed after a marker, per ask: the tabs it was
+        // shown, without the host's log prefix.
+        let shown = |events: &[HostEvent], marker: &str| -> Vec<String> {
+            log_lines(events)
+                .iter()
+                .filter_map(|line| bare(line).strip_prefix(marker))
+                .map(str::to_owned)
+                .collect()
+        };
+        let titles_of = |events: &[HostEvent], token: u64| {
+            events
+                .iter()
+                .find_map(|event| match event {
+                    HostEvent::TabTitles {
+                        token: at, values, ..
+                    } if *at == token => Some(values.clone()),
+                    _ => None,
+                })
+                .expect("the reply lands")
+        };
+        let chips_of = |events: &[HostEvent], token: u64| {
+            events
+                .iter()
+                .find_map(|event| match event {
+                    HostEvent::TabChips {
+                        token: at, values, ..
+                    } if *at == token => Some(values.clone()),
+                    _ => None,
+                })
+                .expect("the reply lands")
+        };
+        let dir = TempDir::new("scope-asks");
+        // Both seats belong to `b`, and each prints the tabs it is
+        // shown: the title provider one ctx per call, the chips source
+        // the whole list in one call.
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_title(function(p)\n\
+                 print('title', tostring(p.tab))\n\
+                 return 't' .. p.tab\n\
+                 end)\n\
+                 d.tab_chips(function(tabs)\n\
+                 local seen = {{}}\n\
+                 for _, tab in ipairs(tabs) do seen[#seen + 1] = tostring(tab.id) end\n\
+                 print('chips', table.concat(seen, ','))\n\
+                 return {{}}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        ask_titles(&host, 1, &[(7, "seven"), (8, "eight")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabTitles { token: 1, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            shown(&events, "title\t"),
+            ["8".to_owned()],
+            "the title provider is shown tab 8 alone: {events:?}"
+        );
+        assert_eq!(
+            titles_of(&events, 1),
+            vec![TabTitleValue {
+                tab: 8,
+                title: Some("t8".to_owned()),
+            }],
+            "the reply omits the scoped tab: {events:?}"
+        );
+        ask_chips(&host, 2, &[chips_row(7, "seven"), chips_row(8, "eight")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 2, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            shown(&events, "chips\t"),
+            ["8".to_owned()],
+            "the chips source's list is tab 8 alone: {events:?}"
+        );
+        let asked: Vec<u32> = chips_of(&events, 2).iter().map(|value| value.tab).collect();
+        assert_eq!(asked, [8], "the reply omits the scoped tab: {events:?}");
+        // The control: with the tab unscoped both asks show every tab.
+        host.send(HostCommand::SetTabScopes {
+            scopes: TabScopes::new(),
+        });
+        ask_titles(&host, 3, &[(7, "seven"), (8, "eight")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabTitles { token: 3, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            shown(&events, "title\t"),
+            ["7".to_owned(), "8".to_owned()],
+            "an unscoped tab's entry is asked as before: {events:?}"
+        );
+        ask_chips(&host, 4, &[chips_row(7, "seven"), chips_row(8, "eight")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 4, .. }),
+            LONG_WAIT,
+        );
+        assert_eq!(
+            shown(&events, "chips\t"),
+            ["7,8".to_owned()],
+            "the chips list carries every tab again: {events:?}"
         );
     }
 
