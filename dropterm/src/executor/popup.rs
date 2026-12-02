@@ -382,6 +382,15 @@ impl PopUpExecutor {
         }
     }
 
+    /// Replaces the seeded display list (windows-surface task 9, the
+    /// lifted core's one new line): the show-from-hidden aim re-reads
+    /// the list fresh and seeds it here, so `display_for` picks the
+    /// display the cursor is on; `observe_displays` feeds the same
+    /// line when the list moves while shown.
+    pub(crate) fn set_displays(&mut self, displays: Vec<DisplayArea>) {
+        self.displays = displays;
+    }
+
     /// Registers the window an open action created under its handle —
     /// the apply half of [`Action::OpenShaped`] and
     /// [`Action::SwapWindow`]; a swap re-registers the successor
