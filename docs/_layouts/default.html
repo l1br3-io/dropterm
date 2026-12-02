@@ -8,25 +8,135 @@
   <link rel="icon" href="{{ '/docs/assets/icon.svg' | relative_url }}" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    // Restore the picked scheme before first paint: no flash of the
+    // default. No localStorage (privacy mode, blocked storage): the
+    // docs wear their own classic chrome.
+    try {
+      var s = localStorage.getItem("dropterm-docs-scheme");
+      if (s) document.documentElement.dataset.scheme = s;
+    } catch (e) {}
+  </script>
   <style>
-    /* Palette follows the landing page (index.html, SPEC-site D8): the
-       #0a0a0b dark tiers with the icon green #7cb987 as the only
-       accent. Keep the two files in sync; the docs stay dark-only, so
-       edit this block rather than adding a light mode back. */
+    /* --- the docs' own chrome, plus the twelve registry schemes --
+       The default — no pick, or the Classic dot — is DropTerm's own
+       dark chrome: the #0a0a0b tiers with the icon green #7cb987 as
+       the only accent, the palette the landing page wears and the
+       one the docs have always worn.
+
+       The twelve scheme blocks below lift every registry color
+       verbatim from dropterm/src/core/theme_source.rs — the same
+       table the terminal, the settings pickers, and the cargo-test
+       docs gate read. Their derived tokens follow one uniform rule
+       per token, the way the app derives dims ("one uniform rule
+       for every scheme"):
+         --muted   = text mixed 45% toward the scheme background
+         --border  = text mixed 20% toward the background
+         --panel   = text mixed 7% toward the background
+         --code-bg = text mixed 9% toward the background
+       color-mix does the blending, so the derivations hold in both
+       directions on the five light schemes.
+
+       --accent is the scheme's bright blue slot — the app's own
+       chrome-accent rule. One documented exception: in both
+       Solarized schemes the bright-blue slot is base0 (#839496),
+       the scheme's body-text color, so the accent falls back to
+       the normal blue (#268bd2).
+    ---------------------------------------------------------------- */
     :root {
       color-scheme: dark;
       --bg: #0a0a0b;
-      --bg-panel: #111113;
+      --panel: #111113;
+      --code-bg: #18181b;
       --text: #fafafa;
-      --text-muted: #a1a1aa;
+      --muted: #a1a1aa;
       --border: #27272a;
       --accent: #7cb987;
       --accent-underline: #7cb98759;
-      --code-bg: #18181b;
-      --pre-bg: #111113;
-      --mark: #451a03;
+      --sel: #7cb98729;
     }
+    /* A pick re-themes everything through the registry's own
+       palettes; these derivations replace the classic hand-picked
+       values for as long as the pick stands. */
+    html[data-scheme] {
+      --muted: color-mix(in oklab, var(--text) 55%, var(--bg));
+      --border: color-mix(in oklab, var(--text) 20%, var(--bg));
+      --panel: color-mix(in oklab, var(--text) 7%, var(--bg));
+      --code-bg: color-mix(in oklab, var(--text) 9%, var(--bg));
+      --accent-underline: color-mix(in srgb, var(--accent) 35%, transparent);
+      --sel: color-mix(in srgb, var(--accent) 28%, transparent);
+    }
+    /* The Classic dot is the default as an explicit pick (so the
+       switcher can always be un-picked); it restores the exact
+       hand-picked values above, not the derivations. */
+    html[data-scheme="classic"] {
+      color-scheme: dark;
+      --bg: #0a0a0b; --panel: #111113; --code-bg: #18181b;
+      --text: #fafafa; --muted: #a1a1aa; --border: #27272a;
+      --accent: #7cb987; --accent-underline: #7cb98759;
+      --sel: #7cb98729;
+    }
+    html[data-scheme="github-dark"] {
+      color-scheme: dark;
+      --bg: #0d1117; --text: #e6edf3; --accent: #2f81f7;
+    }
+    html[data-scheme="github-light"] {
+      color-scheme: light;
+      --bg: #ffffff; --text: #1f2328; --accent: #0969da;
+    }
+    html[data-scheme="catppuccin-latte"] {
+      color-scheme: light;
+      --bg: #eff1f5; --text: #4c4f69; --accent: #1e66f5;
+    }
+    html[data-scheme="catppuccin-mocha"] {
+      color-scheme: dark;
+      --bg: #1e1e2e; --text: #cdd6f4; --accent: #89b4fa;
+    }
+    html[data-scheme="dracula"] {
+      color-scheme: dark;
+      --bg: #282a36; --text: #f8f8f2; --accent: #caa9fa;
+    }
+    html[data-scheme="gruvbox-dark"] {
+      color-scheme: dark;
+      --bg: #282828; --text: #ebdbb2; --accent: #83a598;
+    }
+    html[data-scheme="gruvbox-light"] {
+      color-scheme: light;
+      --bg: #fbf1c7; --text: #3c3836; --accent: #076678;
+    }
+    html[data-scheme="nord"] {
+      color-scheme: dark;
+      --bg: #2e3440; --text: #d8dee9; --accent: #81a1c1;
+    }
+    html[data-scheme="solarized-dark"] {
+      color-scheme: dark;
+      --bg: #002b36; --text: #839496; --accent: #268bd2;
+    }
+    html[data-scheme="solarized-light"] {
+      color-scheme: light;
+      --bg: #fdf6e3; --text: #586e75; --accent: #268bd2;
+    }
+    html[data-scheme="tokyo-night-day"] {
+      color-scheme: light;
+      --bg: #e1e2e7; --text: #3760bf; --accent: #358aff;
+    }
+    html[data-scheme="tokyo-night-storm"] {
+      color-scheme: dark;
+      --bg: #24283b; --text: #a9b1d6; --accent: #7da6ff;
+    }
+
+    /* --- derivations (uniform per token, both directions) --- */
+    html {
+      --muted: color-mix(in oklab, var(--text) 55%, var(--bg));
+      --border: color-mix(in oklab, var(--text) 20%, var(--bg));
+      --panel: color-mix(in oklab, var(--text) 7%, var(--bg));
+      --code-bg: color-mix(in oklab, var(--text) 9%, var(--bg));
+      --accent-underline: color-mix(in srgb, var(--accent) 35%, transparent);
+      --sel: color-mix(in srgb, var(--accent) 28%, transparent);
+    }
+
+    /* --- base --- */
     * { box-sizing: border-box; }
     html { scrollbar-gutter: stable; }
     body {
@@ -36,59 +146,72 @@
       min-height: 100vh;
       background: var(--bg);
       color: var(--text);
-      font: 16px/1.65 Inter, system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      font: 18px/1.75 "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
+      transition: background-color 0.2s ease-out, color 0.2s ease-out;
     }
+    ::selection { background: var(--sel); }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; text-decoration-color: var(--accent-underline); text-decoration-thickness: 2px; }
-    a:focus-visible, .nav-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    a:focus-visible, .nav-button:focus-visible, .scheme-dot:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body, .sidebar { transition: none !important; }
+    }
 
-    /* --- sidebar --- */
+    /* --- sidebar: the drawer --------------------------------- */
     .sidebar {
       position: sticky;
       top: 0;
       align-self: start;
       height: 100vh;
       overflow-y: auto;
-      padding: 1.75rem 1.25rem 1.25rem;
-      background: var(--bg-panel);
+      padding: 1.6rem 1.15rem 1.15rem;
+      background: var(--panel);
       border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 0.25rem;
+      gap: 0.2rem;
+      transition: background-color 0.2s ease-out, border-color 0.2s ease-out;
     }
     .wordmark {
-      font-family: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 1.15rem;
-      font-weight: 700;
+      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      font-size: 1.1rem;
+      font-weight: 600;
       color: var(--text);
     }
     .wordmark .chevron { color: var(--accent); }
     .tagline {
-      margin: 0.15rem 0 1.25rem;
+      margin: 0.1rem 0 1.15rem;
       font-size: 0.8rem;
-      color: var(--text-muted);
+      color: var(--muted);
     }
-    .sidebar nav { display: flex; flex-direction: column; gap: 1rem; }
+    .sidebar nav { display: flex; flex-direction: column; gap: 0.9rem; }
     .nav-group { border: 0; margin: 0; padding: 0; }
+    /* Group names carry information (which section of the docs) —
+       sentence case, the machine face, no tracking, no shout. The
+       hairline groups the section the way a rule groups rows. */
     .nav-group h2 {
-      font-size: 0.7rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--text-muted);
-      margin: 0 0 0.35rem 0.5rem;
+      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--muted);
+      margin: 0 0 0.3rem 0.5rem;
+      padding: 0 0 0.3rem;
+      border-bottom: 1px solid var(--border);
     }
     .nav-group ul { list-style: none; margin: 0; padding: 0; }
     .nav-group a {
       display: block;
-      padding: 0.2rem 0.5rem;
-      border-radius: 6px;
+      padding: 0.24rem 0.5rem;
+      border-radius: 5px;
       color: var(--text);
       font-size: 0.9rem;
+      line-height: 1.45;
     }
-    .nav-group a:hover { background: var(--bg); text-decoration: none; }
+    .nav-group a:hover { background: color-mix(in oklab, var(--text) 5%, var(--bg)); text-decoration: none; }
     .nav-group a.active {
-      background: var(--bg);
+      background: color-mix(in oklab, var(--text) 9%, var(--bg));
       color: var(--accent);
       font-weight: 600;
       box-shadow: inset 2px 0 0 var(--accent);
@@ -97,82 +220,120 @@
       margin-top: auto;
       padding-top: 1rem;
       font-size: 0.78rem;
-      color: var(--text-muted);
+      color: var(--muted);
     }
-    .sidebar-foot a { color: var(--text-muted); }
+    .sidebar-foot a { color: var(--muted); }
     .sidebar-foot a:hover { color: var(--accent); }
 
+    /* --- the scheme picker: the docs wear the classic chrome by
+       default, and the twelve registry schemes are one click away
+       in the sidebar foot — a quiet accessory, out of the reading
+       column. --- */
+    .scheme-picker { margin: 0 0 0.8rem; }
+    .scheme-picker .scheme-label {
+      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--muted);
+      display: block;
+      margin-bottom: 0.4rem;
+    }
+    .scheme-dots { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+    .scheme-dot {
+      width: 1.05rem;
+      height: 1.05rem;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--dot);
+      padding: 0;
+      cursor: pointer;
+    }
+    .scheme-dot:hover { border-color: var(--accent); }
+    .scheme-dot[aria-pressed="true"] {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
     /* --- content --- */
-    main { padding: 2.5rem 2rem 4rem; }
+    main { padding: 3rem 2.5rem 4.5rem; }
     .content {
-      max-width: 42rem;
+      max-width: 46rem;
       margin: 0 auto;
     }
     .content > *:first-child { margin-top: 0; }
     /* Headings in the terminal's own monospace: docs for a terminal,
        typeset like one. Mono runs wide, so the scale steps down a
-       notch and carries no letter-spacing. */
+       notch from the landing page's clamp sizes and carries no
+       letter-spacing. */
     h1, h2, h3, h4 {
-      font-family: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
       line-height: 1.3;
     }
-    h1 { font-size: 1.7rem; margin: 0 0 1.25rem; }
-    h2 { font-size: 1.25rem; margin: 2.25rem 0 0.75rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--border); }
-    h3 { font-size: 1.05rem; margin: 1.75rem 0 0.5rem; }
-    p { margin: 0.75rem 0; }
-    ul, ol { padding-left: 1.4rem; }
-    li { margin: 0.25rem 0; }
-    li > p { margin: 0.35rem 0; }
+    h1 { font-size: 2.1rem; font-weight: 600; margin: 0 0 1.4rem; }
+    h2 { font-size: 1.5rem; font-weight: 600; margin: 2.6rem 0 0.9rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--border); }
+    h3 { font-size: 1.2rem; font-weight: 600; margin: 2rem 0 0.6rem; }
+    p { margin: 1rem 0; }
+    ul, ol { padding-left: 1.5rem; }
+    li { margin: 0.45rem 0; }
+    li > p { margin: 0.5rem 0; }
     blockquote {
       margin: 1rem 0;
       padding: 0.35rem 1rem;
       border-left: 3px solid var(--accent-underline);
-      color: var(--text-muted);
+      color: var(--muted);
     }
     code, kbd, samp {
-      font-family: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 0.875em;
+      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      font-size: 0.9em;
     }
     :not(pre) > code {
       background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 5px;
+      border-radius: 4px;
       padding: 0.1em 0.35em;
     }
     pre {
-      background: var(--pre-bg);
+      background: var(--code-bg);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 0.85rem 1rem;
+      padding: 1rem 1.15rem;
       overflow-x: auto;
-      line-height: 1.5;
+      line-height: 1.55;
     }
     pre code { background: none; border: 0; padding: 0; }
+    /* Tables read as terminal output: row hairlines only — no
+       spreadsheet grid, no outer box. Columns separate by gutter,
+       so they carry generous padding. */
     table {
       display: block;
       overflow-x: auto;
       border-collapse: collapse;
-      margin: 1rem 0;
-      font-size: 0.9rem;
-      line-height: 1.5;
+      margin: 1.1rem 0;
+      font-size: 0.95rem;
+      line-height: 1.6;
     }
-    th, td { border: 1px solid var(--border); padding: 0.45rem 0.7rem; text-align: left; vertical-align: top; }
-    th { background: var(--bg-panel); font-weight: 600; }
+    th, td { border: 0; border-bottom: 1px solid var(--border); padding: 0.65rem 1.2rem 0.65rem 0; text-align: left; vertical-align: top; }
+    th {
+      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      font-weight: 600;
+      border-bottom-width: 2px;
+    }
     hr { border: 0; border-top: 1px solid var(--border); margin: 2rem 0; }
     img { max-width: 100%; }
-    mark { background: var(--mark); color: inherit; }
+    mark { background: color-mix(in srgb, var(--accent) 30%, var(--bg)); color: inherit; }
     .edit-link {
-      max-width: 42rem;
-      margin: 3rem auto 0;
+      max-width: 48rem;
+      margin: 3.5rem auto 0;
       padding-top: 1rem;
       border-top: 1px solid var(--border);
-      font-size: 0.82rem;
-      color: var(--text-muted);
+      font-size: 0.85rem;
+      color: var(--muted);
     }
-    .edit-link a { color: var(--text-muted); }
+    .edit-link a { color: var(--muted); }
     .edit-link a:hover { color: var(--accent); }
 
-    /* --- mobile: off-canvas nav, no JS --- */
+    /* --- mobile: off-canvas nav, no JS — the drawer, as on the
+       desktop the app itself draws --- */
     .nav-toggle, .nav-button { display: none; }
     @media (max-width: 860px) {
       body { grid-template-columns: minmax(0, 1fr); }
@@ -196,7 +357,7 @@
         width: 2.4rem;
         height: 2.4rem;
         border-radius: 8px;
-        background: var(--bg-panel);
+        background: var(--panel);
         border: 1px solid var(--border);
         color: var(--text);
         font-size: 1.1rem;
@@ -206,6 +367,9 @@
       .nav-toggle:checked ~ .sidebar { transform: none; }
       .nav-toggle:checked ~ .nav-button { background: var(--bg); }
       main { padding: 3.5rem 1.1rem 3rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .sidebar { transition: none !important; }
     }
   </style>
 </head>
@@ -220,44 +384,62 @@
       <!-- The docs pages live at /docs/<name>/ (the markdown is in
            docs/docs/); the short /<name>/ paths are only the
            redirect_from stubs, so both the href and the active check
-           must carry the /docs segment or no entry ever highlights. -->
+           must carry the /docs segment or no entry ever highlights.
+           Groups and entries mirror docs/docs/index.md — keep the
+           two in sync. -->
       {% assign cur = page.url | default: '/docs/' %}
       <section class="nav-group">
-        <h2>Overview</h2>
+        <h2>Start here</h2>
         <ul>
           <li><a href="{{ '/docs/' | relative_url }}" {% if cur == '/docs/' or cur == '/docs/index.html' %}class="active"{% endif %}>Introduction</a></li>
           <li><a href="{{ '/docs/howto/' | relative_url }}" {% if cur == '/docs/howto/' or cur == '/docs/howto.html' %}class="active"{% endif %}>Common tasks</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Reference</h2>
-        <ul>
           <li><a href="{{ '/docs/configuration/' | relative_url }}" {% if cur == '/docs/configuration/' or cur == '/docs/configuration.html' %}class="active"{% endif %}>Configuration</a></li>
           <li><a href="{{ '/docs/keybindings/' | relative_url }}" {% if cur == '/docs/keybindings/' or cur == '/docs/keybindings.html' %}class="active"{% endif %}>Keybindings</a></li>
           <li><a href="{{ '/docs/cli/' | relative_url }}" {% if cur == '/docs/cli/' or cur == '/docs/cli.html' %}class="active"{% endif %}>CLI reference</a></li>
-          <li><a href="{{ '/docs/known-issues/' | relative_url }}" {% if cur == '/docs/known-issues/' or cur == '/docs/known-issues.html' %}class="active"{% endif %}>Known issues</a></li>
           <li><a href="{{ '/docs/faq/' | relative_url }}" {% if cur == '/docs/faq/' or cur == '/docs/faq.html' %}class="active"{% endif %}>FAQ</a></li>
+          <li><a href="{{ '/docs/known-issues/' | relative_url }}" {% if cur == '/docs/known-issues/' or cur == '/docs/known-issues.html' %}class="active"{% endif %}>Known issues</a></li>
+        </ul>
+      </section>
+      <section class="nav-group">
+        <h2>Using DropTerm</h2>
+        <ul>
+          <li><a href="{{ '/docs/settings/' | relative_url }}" {% if cur == '/docs/settings/' or cur == '/docs/settings.html' %}class="active"{% endif %}>Settings</a></li>
+          <li><a href="{{ '/docs/command-palette/' | relative_url }}" {% if cur == '/docs/command-palette/' or cur == '/docs/command-palette.html' %}class="active"{% endif %}>Command palette</a></li>
+          <li><a href="{{ '/docs/rich-input/' | relative_url }}" {% if cur == '/docs/rich-input/' or cur == '/docs/rich-input.html' %}class="active"{% endif %}>Rich input</a></li>
+          <li><a href="{{ '/docs/autosuggestions/' | relative_url }}" {% if cur == '/docs/autosuggestions/' or cur == '/docs/autosuggestions.html' %}class="active"{% endif %}>Autosuggestions</a></li>
+          <li><a href="{{ '/docs/shell-integration/' | relative_url }}" {% if cur == '/docs/shell-integration/' or cur == '/docs/shell-integration.html' %}class="active"{% endif %}>Shell integration</a></li>
+          <li><a href="{{ '/docs/theming/' | relative_url }}" {% if cur == '/docs/theming/' or cur == '/docs/theming.html' %}class="active"{% endif %}>Theming</a></li>
+          <li><a href="{{ '/docs/sessions/' | relative_url }}" {% if cur == '/docs/sessions/' or cur == '/docs/sessions.html' %}class="active"{% endif %}>Sessions</a></li>
+          <li><a href="{{ '/docs/animation/' | relative_url }}" {% if cur == '/docs/animation/' or cur == '/docs/animation.html' %}class="active"{% endif %}>Slide animation</a></li>
+          <li><a href="{{ '/docs/bell/' | relative_url }}" {% if cur == '/docs/bell/' or cur == '/docs/bell.html' %}class="active"{% endif %}>Bell notifications</a></li>
+          <li><a href="{{ '/docs/images/' | relative_url }}" {% if cur == '/docs/images/' or cur == '/docs/images.html' %}class="active"{% endif %}>Inline images</a></li>
           <li><a href="{{ '/docs/releases/' | relative_url }}" {% if cur == '/docs/releases/' or cur == '/docs/releases.html' %}class="active"{% endif %}>Release notes</a></li>
         </ul>
       </section>
       <section class="nav-group">
-        <h2>In depth</h2>
+        <h2>Plugins</h2>
         <ul>
-          <li><a href="{{ '/docs/settings/' | relative_url }}" {% if cur == '/docs/settings/' or cur == '/docs/settings.html' %}class="active"{% endif %}>Settings window</a></li>
-          <li><a href="{{ '/docs/status-bar/' | relative_url }}" {% if cur == '/docs/status-bar/' or cur == '/docs/status-bar.html' %}class="active"{% endif %}>Status bar</a></li>
-          <li><a href="{{ '/docs/sessions/' | relative_url }}" {% if cur == '/docs/sessions/' or cur == '/docs/sessions.html' %}class="active"{% endif %}>Session persistence</a></li>
-          <li><a href="{{ '/docs/theming/' | relative_url }}" {% if cur == '/docs/theming/' or cur == '/docs/theming.html' %}class="active"{% endif %}>Theming</a></li>
-          <li><a href="{{ '/docs/animation/' | relative_url }}" {% if cur == '/docs/animation/' or cur == '/docs/animation.html' %}class="active"{% endif %}>Slide animation</a></li>
-          <li><a href="{{ '/docs/bell/' | relative_url }}" {% if cur == '/docs/bell/' or cur == '/docs/bell.html' %}class="active"{% endif %}>Bell notifications</a></li>
-          <li><a href="{{ '/docs/images/' | relative_url }}" {% if cur == '/docs/images/' or cur == '/docs/images.html' %}class="active"{% endif %}>Inline images</a></li>
+          <li><a href="{{ '/docs/plugins/' | relative_url }}" {% if cur == '/docs/plugins/' or cur == '/docs/plugins.html' %}class="active"{% endif %}>Plugins</a></li>
+          <li><a href="{{ '/docs/bands/' | relative_url }}" {% if cur == '/docs/bands/' or cur == '/docs/bands.html' %}class="active"{% endif %}>Bands and chips</a></li>
+          <li><a href="{{ '/docs/panel-containers/' | relative_url }}" {% if cur == '/docs/panel-containers/' or cur == '/docs/panel-containers.html' %}class="active"{% endif %}>Panel containers</a></li>
+          <li><a href="{{ '/docs/script-commands/' | relative_url }}" {% if cur == '/docs/script-commands/' or cur == '/docs/script-commands.html' %}class="active"{% endif %}>Script commands</a></li>
+          <li><a href="{{ '/docs/tab-titles/' | relative_url }}" {% if cur == '/docs/tab-titles/' or cur == '/docs/tab-titles.html' %}class="active"{% endif %}>Tab titles</a></li>
+          <li><a href="{{ '/docs/styling/' | relative_url }}" {% if cur == '/docs/styling/' or cur == '/docs/styling.html' %}class="active"{% endif %}>Styling</a></li>
         </ul>
       </section>
       <section class="nav-group">
-        <h2>Contributing</h2>
+        <h2>Building</h2>
         <ul>
           <li><a href="{{ '/docs/development/' | relative_url }}" {% if cur == '/docs/development/' or cur == '/docs/development.html' %}class="active"{% endif %}>Development</a></li>
           <li><a href="{{ '/docs/testing/' | relative_url }}" {% if cur == '/docs/testing/' or cur == '/docs/testing.html' %}class="active"{% endif %}>Testing</a></li>
           <li><a href="{{ '/docs/architecture/' | relative_url }}" {% if cur == '/docs/architecture/' or cur == '/docs/architecture.html' %}class="active"{% endif %}>Architecture</a></li>
+          <li><a href="{{ '/docs/memory-diagnostics/' | relative_url }}" {% if cur == '/docs/memory-diagnostics/' or cur == '/docs/memory-diagnostics.html' %}class="active"{% endif %}>Memory diagnostics</a></li>
+        </ul>
+      </section>
+      <section class="nav-group">
+        <h2>Integrators</h2>
+        <ul>
+          <li><a href="{{ '/docs/dbus/' | relative_url }}" {% if cur == '/docs/dbus/' or cur == '/docs/dbus.html' %}class="active"{% endif %}>The D-Bus contract</a></li>
         </ul>
       </section>
       <section class="nav-group">
@@ -268,7 +450,32 @@
       </section>
     </nav>
     <div class="sidebar-foot">
-      <a href="{{ site.github_repo_url }}">GitHub</a> · GPL-3.0-only · Rust + GPUI
+      <div class="scheme-picker" role="group" aria-label="Docs color scheme">
+        <span class="scheme-label">Scheme</span>
+        <div class="scheme-dots">
+          <!-- The first dot is the docs' own classic chrome (painted
+               its accent green); the rest are the twelve registry
+               schemes, each dot the scheme's true background, in the
+               app's picker order: the GitHub pair, then alphabetical. -->
+          <button type="button" class="scheme-dot" data-scheme="classic" style="--dot:#7cb987" title="DropTerm classic" aria-label="DropTerm classic" aria-pressed="true"></button>
+          <button type="button" class="scheme-dot" data-scheme="github-dark" style="--dot:#0d1117" title="GitHub Dark" aria-label="GitHub Dark" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="github-light" style="--dot:#ffffff" title="GitHub Light" aria-label="GitHub Light" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="catppuccin-latte" style="--dot:#eff1f5" title="Catppuccin Latte" aria-label="Catppuccin Latte" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="catppuccin-mocha" style="--dot:#1e1e2e" title="Catppuccin Mocha" aria-label="Catppuccin Mocha" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="dracula" style="--dot:#282a36" title="Dracula" aria-label="Dracula" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="gruvbox-dark" style="--dot:#282828" title="Gruvbox Dark" aria-label="Gruvbox Dark" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="gruvbox-light" style="--dot:#fbf1c7" title="Gruvbox Light" aria-label="Gruvbox Light" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="nord" style="--dot:#2e3440" title="Nord" aria-label="Nord" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="solarized-dark" style="--dot:#002b36" title="Solarized Dark" aria-label="Solarized Dark" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="solarized-light" style="--dot:#fdf6e3" title="Solarized Light" aria-label="Solarized Light" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="tokyo-night-day" style="--dot:#e1e2e7" title="Tokyo Night Day" aria-label="Tokyo Night Day" aria-pressed="false"></button>
+          <button type="button" class="scheme-dot" data-scheme="tokyo-night-storm" style="--dot:#24283b" title="Tokyo Night Storm" aria-label="Tokyo Night Storm" aria-pressed="false"></button>
+        </div>
+      </div>
+      <p style="margin:0;">
+        <a href="{{ site.github_repo_url }}">GitHub</a>
+      </p>
+      <p style="margin:0.15rem 0 0;">GPL-3.0-only, Rust + GPUI</p>
     </div>
   </aside>
 
@@ -280,5 +487,29 @@
       <a href="{{ site.github_repo_url }}/blob/main/docs/{{ page.path }}">Improve this page on GitHub</a>
     </p>
   </main>
+  <script>
+    // The scheme picker: one click re-themes the docs through the
+    // registry's own palettes; the pick rides localStorage like the
+    // app's scheme pin rides the config.
+    (function () {
+      var root = document.documentElement;
+      var dots = Array.prototype.slice.call(document.querySelectorAll(".scheme-dot"));
+      function apply(name) {
+        root.dataset.scheme = name;
+        dots.forEach(function (d) {
+          d.setAttribute("aria-pressed", d.dataset.scheme === name ? "true" : "false");
+        });
+      }
+      dots.forEach(function (d) {
+        d.addEventListener("click", function () {
+          apply(d.dataset.scheme);
+          try { localStorage.setItem("dropterm-docs-scheme", d.dataset.scheme); } catch (e) {}
+        });
+      });
+      var saved = null;
+      try { saved = localStorage.getItem("dropterm-docs-scheme"); } catch (e) {}
+      if (saved && saved !== root.dataset.scheme) apply(saved);
+    })();
+  </script>
 </body>
 </html>
