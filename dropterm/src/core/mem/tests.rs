@@ -465,6 +465,10 @@ fn smoke_the_tick_loop_produces_the_bounded_log() {
     let expected_rollups = 68;
     #[cfg(target_os = "macos")]
     let expected_rollups = 0;
+    // The Windows arm reads the same dashed degrade as macOS (no
+    // rollup reader exists there).
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let expected_rollups = 0;
     assert_eq!(
         rollups, expected_rollups,
         "the rollup count matches the platform's read"

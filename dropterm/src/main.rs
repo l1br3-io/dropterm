@@ -54,7 +54,9 @@ mod executor;
 mod fonts;
 mod images_panel;
 // Stays Linux-gated by decision (macos-surface ms-6): a dev harness
-// bound to LayerShell scenarios — no mac port.
+// bound to LayerShell scenarios — no mac port. The walk harnesses are
+// the layer shell's (windows-build, W8): each boots a layer surface,
+// and no layer shell exists off Linux.
 #[cfg(target_os = "linux")]
 mod kit_check;
 // The mac summon-hotkey registration shell (macos-hotkey): the
@@ -125,8 +127,11 @@ mod cli;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckMode {
     /// kit-pass C2b: Root + Kit overlays through the reshape cadence.
+    /// The harnesses are Linux's (windows-build, W8).
+    #[cfg(target_os = "linux")]
     KitC2b,
     /// gpui-terminal Task 1: the live pane's render + resize walk.
+    #[cfg(target_os = "linux")]
     TerminalGrid,
 }
 
@@ -137,7 +142,10 @@ enum CheckMode {
 #[cfg(target_os = "linux")]
 fn check_mode_from_env(raw: Option<&str>) -> Option<CheckMode> {
     match raw?.trim() {
+        // Windows has no harness to arm: the enum is empty there.
+        #[cfg(target_os = "linux")]
         "kit-c2b" => Some(CheckMode::KitC2b),
+        #[cfg(target_os = "linux")]
         "terminal-grid" => Some(CheckMode::TerminalGrid),
         _ => None,
     }
@@ -216,6 +224,9 @@ fn main() {
                 None
             }
         };
+        // Windows has no bus to ask (windows-build, W8; the wire is
+        // `windows-transport`'s): not running, `false` and exit 1, the
+        // decision core's own answer for a stale or absent owner.
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let answer = None;
         let (visible, code) = dbus_state::is_visible_decision(answer);
@@ -423,7 +434,9 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
             // tofu lands in the log instead of a walk's blind spot).
             std::mem::forget(fonts::wire_missing_glyph_log(cx));
             match check {
+                #[cfg(target_os = "linux")]
                 Some(CheckMode::KitC2b) => kit_check::boot(cx, exit_after),
+                #[cfg(target_os = "linux")]
                 Some(CheckMode::TerminalGrid) => terminal_walk::boot(cx, exit_after),
                 None => app_shell::boot(
                     cx,
@@ -562,6 +575,7 @@ mod tests {
     // grows an edge to the Kit's aggregates — so a careless bump fails
     // `just check` instead of shipping.
 
+    // The one pin it feeds is Linux's (windows-build, W8).
     #[cfg(target_os = "linux")]
     use super::check_mode_from_env;
     use super::setup_pane_env;
@@ -685,6 +699,7 @@ mod tests {
         );
     }
 
+    // It names the two harness scenarios: Linux's (windows-build, W8).
     #[cfg(target_os = "linux")]
     #[test]
     fn check_mode_arms_only_the_exact_scenario_name() {
@@ -708,6 +723,63 @@ mod tests {
         assert_eq!(check_mode_from_env(Some("KIT-C2B")), None);
         assert_eq!(check_mode_from_env(Some("kitc2b")), None);
         assert_eq!(check_mode_from_env(Some("terminal_grid")), None);
+    }
+
+    #[test]
+    fn the_ci_windows_job_builds_lints_and_hands_the_exe_to_the_walks() {
+        // The Windows gate (windows-build, P21) as text: the job
+        // builds, lints both ways, and uploads the exe the owner's
+        // walks use. Its test step is `windows-tests`'s to add, so
+        // none may ride in before it.
+        let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
+        let ci = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = ci.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| *line == "  windows:")
+            .expect("a `windows:` job");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        for command in [
+            "cargo build --locked",
+            "cargo clippy --all-targets --workspace --locked -- -D warnings",
+            "cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings",
+        ] {
+            let step = format!("run: {command}");
+            assert!(
+                job.iter().any(|line| line.trim() == step),
+                "the windows job lacks `{step}`"
+            );
+        }
+        let tests: Vec<&str> = job
+            .iter()
+            .copied()
+            .filter(|line| !line.trim_start().starts_with('#') && line.contains("cargo test"))
+            .collect();
+        assert!(
+            tests.is_empty(),
+            "the test step is `windows-tests`'s: {tests:?}"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim().starts_with("uses: actions/upload-artifact@")),
+            "the job uploads the exe"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "path: target/debug/dropterm.exe"),
+            "the artifact is the debug exe"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "if-no-files-found: error"),
+            "a missing exe fails the job"
+        );
     }
 
     #[test]
@@ -1009,6 +1081,40 @@ mod tests {
         assert_eq!(
             elsewhere, 0,
             "the uuid is spelled nowhere else in the justfile"
+        );
+    }
+
+    #[test]
+    fn check_windows_recipe_cross_checks_every_target_outside_check() {
+        // The Windows cross-check recipe (windows-build, W9): checks
+        // every target for `x86_64-pc-windows-gnu` and stays out of
+        // `check` so the Linux gate never requires the cross tools.
+        let path = format!("{}/../justfile", env!("CARGO_MANIFEST_DIR"));
+        let justfile = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = justfile.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| line.starts_with("check-windows:"))
+            .expect("a `check-windows:` recipe");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| !line.is_empty() && !line.starts_with(' ') && !line.starts_with('\t'))
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let body = &lines[start + 1..end];
+        assert!(
+            body.iter().any(|line| {
+                line.contains("--target x86_64-pc-windows-gnu") && line.contains("--all-targets")
+            }),
+            "the `check-windows` body names `--target x86_64-pc-windows-gnu` and `--all-targets`"
+        );
+        let check_line = lines
+            .iter()
+            .copied()
+            .find(|line| line.starts_with("check:"))
+            .expect("a `check:` recipe");
+        assert!(
+            !check_line.contains("check-windows"),
+            "`check:` must not depend on `check-windows`: {check_line}"
         );
     }
 
