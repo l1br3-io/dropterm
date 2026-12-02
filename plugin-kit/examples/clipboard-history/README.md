@@ -12,7 +12,7 @@ with clickable rows, a settings row, and `dropterm.clipboard.write`.
 
 ```sh
 mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r examples/clipboard-history ~/.config/io.github.l1br3_io.dropterm/plugins/
+cp -r plugin-kit/examples/clipboard-history ~/.config/io.github.l1br3_io.dropterm/plugins/
 ```
 
 ## Try it
@@ -88,7 +88,7 @@ plain JSON under your config dir; nothing here protects a secret.
 
 ## Details
 
-- [Clipboard change](../../docs/docs/plugins.md#clipboard-change) - the event and its caps
-- [Panel views](../../docs/docs/plugins.md#panel-views) - seats, rows, presses
-- [State](../../docs/docs/plugins.md#state) - the store, its shapes, its caps
-- [Settings in ctx](../../docs/docs/plugins.md#settings-in-ctx) - the settings rows on every dispatch
+- [Clipboard change](../../../docs/docs/plugins.md#clipboard-change) - the event and its caps
+- [Panel views](../../../docs/docs/plugins.md#panel-views) - seats, rows, presses
+- [State](../../../docs/docs/plugins.md#state) - the store, its shapes, its caps
+- [Settings in ctx](../../../docs/docs/plugins.md#settings-in-ctx) - the settings rows on every dispatch
