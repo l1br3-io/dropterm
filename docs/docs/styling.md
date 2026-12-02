@@ -10,7 +10,7 @@ specificity-ordered cascade of declarations over the whole surface -
 app chrome included. The model reads like CSS on purpose: element
 names, classes, ids, specificity, source order - with DropTerm's
 own fail-by-rule culture: one log line, the declaration drops,
-nothing ever raises into the terminal.
+nothing raises into the terminal.
 
 ## Declarations
 

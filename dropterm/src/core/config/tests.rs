@@ -929,6 +929,91 @@ fn the_windows_shell_chain_prefers_the_configured_then_pwsh_then_powershell() {
 }
 
 #[test]
+fn a_configured_wsl_value_stays_whole_when_its_loader_runs() {
+    // The keep-whole guard's table (windows-wsl): the value kept as
+    // it is when the fixture's runnable holds the loader word, and
+    // the chain's business again when it does not.
+    fn holds<'a>(held: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |program: &str| held.contains(&program)
+    }
+    assert_eq!(
+        windows_shell_chain(
+            "wsl.exe -d Ubuntu",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["wsl.exe"]),
+        ),
+        "wsl.exe -d Ubuntu"
+    );
+    // No loader on the fixture path: the value falls to the chain.
+    assert_eq!(
+        windows_shell_chain(
+            "wsl.exe -d Ubuntu",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["pwsh.exe"]),
+        ),
+        "pwsh.exe"
+    );
+}
+
+#[test]
+fn a_wsl_value_whose_grammar_refuses_falls_to_the_chain() {
+    // `wsl.exe --user root` is not kept, whatever runs: the value
+    // grammar's refusal is the chain's signal — the fixture holds no
+    // candidate, so the fall lands on the literal.
+    fn holds<'a>(held: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |program: &str| held.contains(&program)
+    }
+    assert_eq!(
+        windows_shell_chain(
+            "wsl.exe --user root",
+            &["pwsh.exe", "powershell.exe"],
+            holds(&["wsl.exe"]),
+        ),
+        "powershell.exe"
+    );
+}
+
+/// One fixture for the keep-whole guard's real-`runnable` pin: a
+/// scratch `wsl.exe` carrying the execute bit on Unix, its path
+/// checked directly (never a `PATH` search).
+fn wsl_loader_fixture() -> (TempDir, PathBuf) {
+    let dir = TempDir::new("wsl-loader");
+    let loader = dir.join("wsl.exe");
+    std::fs::write(&loader, b"#!/bin/sh\n").expect("write the fixture loader");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755))
+            .expect("the loader carries the execute bit");
+    }
+    (dir, loader)
+}
+
+#[test]
+fn the_keep_whole_guard_holds_a_runnable_loader_and_falls_without_one() {
+    // The Linux arm's own expression, over the real
+    // `program_is_runnable`: the loader checked as the direct path
+    // it is.
+    let (dir, loader) = wsl_loader_fixture();
+    let value = format!("{} -d Ubuntu", loader.display());
+    assert_eq!(
+        wsl_value_kept(&value, program_is_runnable),
+        Some(value.clone())
+    );
+    // A loader this machine does not carry: the value falls to the
+    // chain.
+    let missing = format!(
+        "{} -d Ubuntu",
+        dir.join("missing").join("wsl.exe").display()
+    );
+    assert_eq!(wsl_value_kept(&missing, program_is_runnable), None);
+    // The grammar's refusal stands even beside a runnable loader.
+    let refused = format!("{} --user root", loader.display());
+    assert_eq!(wsl_value_kept(&refused, program_is_runnable), None);
+}
+
+#[test]
 fn program_is_runnable_checks_a_path_directly() {
     // `/bin/sh` is POSIX-guaranteed present and executable.
     assert!(program_is_runnable("/bin/sh"));
@@ -1295,6 +1380,47 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 }
 
 #[test]
+fn start_at_login_defaults_to_false_and_a_missing_key_loads_false() {
+    // The login entry ships off (windows-hotkey P58): the flag
+    // starts `false`, so nothing runs at sign-in until the wizard's
+    // **Start with Windows** page or the Drop-down card's switch
+    // writes it, and a settings section from a version before the
+    // key backfills `false` through the same missing-key leniency
+    // the other flags pin.
+    assert!(!DropTermConfig::default().start_at_login);
+    let dir = TempDir::new("missing-start-at-login");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(!loaded.start_at_login);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn start_at_login_round_trips_through_the_config_store() {
+    // The key is the user's own bool, so the store carries it
+    // verbatim: a config whose flag reads `true` loads `true` (the
+    // wizard's on answer), and the shipped default survives a
+    // serialize-and-load round trip untouched.
+    let dir = TempDir::new("start-at-login-store-round-trip");
+    write_section(&dir, store::SETTINGS_FILE, "(start_at_login: true)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.start_at_login);
+
+    // The whole default config survives the store's serde
+    // untouched: serialized whole, loaded back whole, the flag
+    // still reading its default (the review's strengthening - a
+    // bare bool's round trip proves nothing about the store).
+    let default = DropTermConfig::default();
+    let serialized = ron::to_string(&default).expect("serialize the default config");
+    let deserialized: DropTermConfig =
+        ron::from_str(&serialized).expect("deserialize the default config");
+    assert!(!deserialized.start_at_login);
+}
+
+#[test]
 fn onboarding_plugins_settled_defaults_to_false() {
     // The plugins page ships unanswered (onboarding-plugins R2 and
     // R5, 2026-12-01): the flag starts `false`, so every existing
@@ -1498,13 +1624,40 @@ fn the_default_font_is_per_os() {
 
 #[test]
 fn hotkey_defaults_to_the_documented_chord() {
-    // macos-hotkey decision 2's pin: one default string on every
-    // OS (inertness is the registration shell's property, not the
-    // value's), and the default is always a spec the parser
-    // accepts — a broken default would leave the summon keyless.
-    assert_eq!(DropTermConfig::default().hotkey, DEFAULT_HOTKEY);
-    assert_eq!(DEFAULT_HOTKEY, "Alt+Space");
+    // macos-hotkey decision 2's pin, P60's per-system arms: Ctrl+`
+    // on Windows, Alt+Space on the Mac and elsewhere (inertness is
+    // the registration shell's property, not the value's), and the
+    // default is always a spec the parser accepts — a broken
+    // default would leave the summon keyless.
+    #[cfg(target_os = "windows")]
+    let expected = "Ctrl+`";
+    #[cfg(target_os = "macos")]
+    let expected = "Alt+Space";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let expected = "Alt+Space";
+    assert_eq!(DropTermConfig::default().hotkey, expected);
+    assert_eq!(DEFAULT_HOTKEY, expected);
     crate::core::hotkey::parse_hotkey(DEFAULT_HOTKEY).expect("the shipped default must parse");
+}
+
+#[test]
+fn the_windows_default_hotkey_round_trips_through_the_config() {
+    // P60's pin: the Windows arm's chord round-trips. The parser
+    // half reads the literal everywhere (green since the Backquote
+    // key, task 1); the config half is Windows-only and its first
+    // run is the Windows job (Checkpoint A) — before P60 the
+    // shipped default was Alt+Space on every OS, so that half fails
+    // against the pre-P60 tree and no Linux run can reach it.
+    let parsed = crate::core::hotkey::parse_hotkey("Ctrl+`").expect("the Windows default parses");
+    assert_eq!(parsed.to_string(), "Ctrl+`");
+    #[cfg(target_os = "windows")]
+    {
+        let default = DropTermConfig::default().hotkey;
+        assert_eq!(default, "Ctrl+`");
+        let through = crate::core::hotkey::parse_hotkey(&default)
+            .expect("the shipped Windows default parses");
+        assert_eq!(through.to_string(), default);
+    }
 }
 
 #[test]
