@@ -471,7 +471,10 @@ mod tests {
         assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
         assert_eq!(
             verdict.logs,
-            vec!["bare: no plugin.json manifest; loading eager (see docs/plugins.md)".to_owned()],
+            vec![
+                "bare: no plugin.json manifest; loading eager (see docs/docs/plugins.md)"
+                    .to_owned()
+            ],
             "the nudge passes through verbatim"
         );
         assert_eq!(verdict.plugins, 1);
