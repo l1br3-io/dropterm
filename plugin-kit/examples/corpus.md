@@ -41,7 +41,7 @@ map](../coverage.md).
 | the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/docs/plugins.md#output-channels) |
 | a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
 | to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
-| a settings row that flips behavior | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
+| settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
 | to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
@@ -71,7 +71,7 @@ map](../coverage.md).
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
 | [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
-| [toggle-greet](toggle-greet/README.md) | a toggle and a choice strip that steer a command | the `boolean` and `enum` setting kinds, the `enum` row key |
+| [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
 
 Start with paste-uptime - it is the whole loop (declare, register,
@@ -2540,41 +2540,51 @@ end)
 ```markdown
 # Toggle greet
 
-Settings rows that change behavior: a boolean toggle and an enum
-choice strip, both rendering on Settings' Plugins page, both read back
-by the dispatch that uses them.
+Settings rows that change behavior: a boolean toggle, an enum choice
+strip, an array and an object, all rendering on Settings' Plugins page,
+all read back by the dispatch that uses them.
 
 **What you should see:** Settings → Plugins shows the plugin's group
-with two rows - **Loud greetings** (a toggle) and **Flavor** (a choice
-strip: formal, casual, kernely) - standing the moment the plugin is
-copied, no interpreter needed. Bind or palette-pick `greet` and the
-pane types the formal greeting. Flip **Loud** on and `greet` SHOUTS.
-Pick **kernely** and the greeting dawns in kernel-speak. No reload:
-the next dispatch reads the saved values.
+with four rows - **Loud greetings** (a toggle), **Flavor** (a choice
+strip: formal, casual, kernely), **Extra lines** (a JSON text area
+holding a list) and **Signature** (a JSON text area holding an object)
+- standing the moment the plugin is copied, no interpreter needed.
+Bind or palette-pick `greet` and the pane types the formal greeting,
+then each extra line, then the sign-off. Flip **Loud** on and `greet`
+SHOUTS. Pick **kernely** and the greeting dawns in kernel-speak. Add a
+line to **Extra lines** or change the name in **Signature** and the
+next `greet` types it. No reload: the next dispatch reads the saved
+values.
 
 ## The files, one by one
 
-**`plugin.json`** - the manifest. Two settings rows: `loud`, `type`
-`boolean`, default `false` - the page renders a toggle; `flavor`,
+**`plugin.json`** - the manifest. Four settings rows. `loud`, `type`
+`boolean`, default `false` - the page renders a toggle. `flavor`,
 `type` `enum`, whose required `enum` list carries the three words and
-whose `default` names one of them. Each row also carries the shape
-clipboard-history's number row has: `key`, `label`, `description`. The
-rows render grouped by plugin, with no interpreter alive; an enum
-default outside its list would be a row error - logged once, the row
-skipped.
+whose `default` names one of them. `extras`, `type` `array`, whose
+`default` is a list - the page renders a JSON text area. `signature`,
+`type` `object`, whose `default` is an object with two keys - the same
+editor. Each row also carries the shape clipboard-history's number row
+has: `key`, `label`, `description`. The rows render grouped by plugin,
+with no interpreter alive; a default outside its row's kind would be
+a row error - logged once, the row skipped.
 
 **`plugin.lua`** - the script. The command's handler takes the second
 argument, `s`, whose `settings` field is the plugin's saved values as
 they ride every dispatch. The `flavor` value picks a line from the
 `GREETINGS` table (with a fallback if the key is somehow absent); the
 `loud` boolean, read as a plain `true`/`false`, upper-cases it and
-adds the exclamation. `send_text` types the result into the pane the
-chord ran on.
+adds the exclamation. The `extras` array arrives as a Lua sequence and
+is typed one line per entry; the `signature` object arrives as a hash
+table and is typed as its prefix and name. `send_text` types each
+line into the pane the chord ran on.
 
 ## Surfaces this demonstrates
 
 - the `boolean` setting kind - a toggle row driving behavior
 - the `enum` setting kind - a choose-one row, its `enum` list required
+- the `array` setting kind - a JSON list, arriving as a Lua sequence
+- the `object` setting kind - a JSON object, arriving as a Lua table
 - the setting-row `enum` key - the choices list itself
 
 ## Reading further
@@ -2598,7 +2608,11 @@ chord ran on.
       "description": "SHOUT the greeting" },
     { "key": "flavor", "type": "enum", "label": "Flavor", "default": "formal",
       "enum": ["formal", "casual", "kernely"],
-      "description": "How the greeting greets" }
+      "description": "How the greeting greets" },
+    { "key": "extras", "type": "array", "label": "Extra lines", "default": ["Have a good one."],
+      "description": "One line typed per entry, after the greeting" },
+    { "key": "signature", "type": "object", "label": "Signature", "default": { "prefix": "--", "name": "you" },
+      "description": "The sign-off: a prefix and a name" }
   ],
   "commands": [
     { "id": "greet", "description": "Greet the pane" }
@@ -2610,19 +2624,20 @@ chord ran on.
 ### plugin.lua
 
 ```lua
--- Settings rows that change behavior: a boolean toggle and an enum
--- choice strip, read back from the dispatch.
+-- Settings rows that change behavior: a boolean toggle, an enum
+-- choice strip, an array and an object, read back from the dispatch.
 --
--- The manifest declares two rows - `loud` (a boolean, the Plugins
--- page renders a toggle) and `flavor` (an enum, the row carries the
--- closed `enum` list and the page renders a choice strip). Both
--- render with no interpreter alive; a save writes the store and
--- pushes the values to the host.
+-- The manifest declares four rows - `loud` (a boolean, the Plugins
+-- page renders a toggle), `flavor` (an enum, the row carries the
+-- closed `enum` list and the page renders a choice strip), `extras`
+-- (an array, a JSON text area) and `signature` (an object, a JSON
+-- text area). All render with no interpreter alive; a save writes the
+-- store and pushes the values to the host.
 --
 -- Every dispatch carries the dispatching plugin's settings: the
 -- greet command reads them and greets accordingly. Flip the toggle or
--- the strip on Settings' Plugins page - no reload needed, the next
--- dispatch sees the new values.
+-- the strip, or edit the JSON areas, on Settings' Plugins page - no
+-- reload needed, the next dispatch sees the new values.
 
 local dropterm = require('dropterm')
 
@@ -2642,6 +2657,15 @@ dropterm.command('greet', 'Greet the pane', function(p, s)
     line = string.upper(line) .. '!'
   end
   dropterm.send_text(line .. '\n')
+  -- An array row arrives as a Lua sequence and an object row as a
+  -- hash table: the JSON text areas, parsed.
+  for _, extra in ipairs(settings['extras'] or {}) do
+    dropterm.send_text(tostring(extra) .. '\n')
+  end
+  local signature = settings['signature']
+  if type(signature) == 'table' and signature.name then
+    dropterm.send_text((signature.prefix or '--') .. ' ' .. signature.name .. '\n')
+  end
 end)
 ```
 
