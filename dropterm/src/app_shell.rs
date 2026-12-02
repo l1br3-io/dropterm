@@ -785,6 +785,13 @@ pub(crate) struct Shell {
     hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
     #[cfg(target_os = "macos")]
     hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
+    /// The display list's live re-read (windows-surface task 9, fact
+    /// 9): the subscription `observe_displays` returns, held so it
+    /// stays armed — its callback re-seeds the executor's list. Boot
+    /// arms it; the test scaffolds run without one, and Linux and
+    /// mac compile none of it.
+    #[cfg(target_os = "windows")]
+    _display_events: Option<gpui::Subscription>,
     /// The registration verdict the drawer's field reads (mh-4's
     /// honest state) — pub(crate) for the settings window's row.
     #[cfg(target_os = "macos")]
@@ -1475,6 +1482,8 @@ impl Shell {
             hotkey_registrar: None,
             #[cfg(target_os = "macos")]
             hotkey_events: None,
+            #[cfg(target_os = "windows")]
+            _display_events: None,
             #[cfg(target_os = "macos")]
             hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
             #[cfg(target_os = "macos")]
@@ -1953,7 +1962,7 @@ impl Shell {
                     self.machine.state,
                     SurfaceState::Hidden | SurfaceState::Hiding(_)
                 ) {
-                    self.show_intent(actions);
+                    self.show_intent(cx, actions);
                 }
                 println!(
                     "dropterm: tray about -> the card at +{}ms",
@@ -3193,6 +3202,11 @@ impl Shell {
                 self.dump_visible_grid(label, cx);
                 match self.machine.state {
                     SurfaceState::Hidden => {
+                        // The aim (windows-surface task 9, P52): the
+                        // monitor the mouse is on, before the
+                        // decision — the Toggle's own show-from-hidden.
+                        #[cfg(target_os = "windows")]
+                        self.aim_show_at_cursor(cx);
                         let intents = self.machine.decide_show(self.inputs);
                         self.execute_into(intents, actions);
                     }
@@ -3213,7 +3227,7 @@ impl Shell {
                     self.boot.elapsed().as_millis()
                 );
                 self.dump_visible_grid("show", cx);
-                self.show_intent(actions);
+                self.show_intent(cx, actions);
             }
             cli::Action::Hide => {
                 println!(
@@ -3300,14 +3314,60 @@ impl Shell {
         writeln!(file, "{block}")
     }
 
+    /// The show-from-hidden's aim (windows-surface task 9, P52): the
+    /// display list is read again into the executor, the cursor's
+    /// display picked — the monitor the mouse is on — and the
+    /// machine's retained output set to its usable size, so
+    /// `decide_show`'s intent carries it and `display_for` opens
+    /// there. A failed cursor read falls back to the primary; an
+    /// empty list is boot's business (it quits) and leaves the
+    /// retained output alone. A mid-slide reversal keeps its live
+    /// window and never runs this (plan decision).
+    #[cfg(target_os = "windows")]
+    fn aim_show_at_cursor(&mut self, cx: &Context<Self>) {
+        let areas = crate::executor::popup::display_areas(cx);
+        let whole: Vec<gpui::Bounds<gpui::Pixels>> = cx
+            .displays()
+            .iter()
+            .map(|display| display.bounds())
+            .collect();
+        let point = crate::executor::windows::cursor_point();
+        let index = point
+            .map(|point| crate::executor::windows::display_under_the_point(point, &whole))
+            .unwrap_or(0);
+        let Some(picked) = areas.get(index) else {
+            return;
+        };
+        println!(
+            "dropterm: popup backend: show aims at display {index} (usable {:?})",
+            picked.usable.size
+        );
+        let output = picked.usable.size;
+        self.executor.set_displays(areas);
+        self.machine.output_size = Some(output);
+    }
+
     /// The show half every tab-facing verb rides (the libcosmic
     /// `show_intent_surface`): show-from-hidden, a mid-slide-out
     /// reversal on the live surface, and nothing while already on its
     /// way — the machine's own guards decide.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    fn show_intent(&mut self, actions: &mut Vec<Action>) {
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(
+            unused_variables,
+            reason = "the aim is the Windows arm's (windows-surface task 9); Linux and mac read no display list on the show path"
+        )
+    )]
+    fn show_intent(&mut self, cx: &Context<Self>, actions: &mut Vec<Action>) {
         match self.machine.state {
             SurfaceState::Hidden => {
+                // The aim (windows-surface task 9, P52): before the
+                // decision, the monitor the mouse is on — the display
+                // list read fresh, the cursor's display picked, the
+                // machine's retained output set to its usable size.
+                #[cfg(target_os = "windows")]
+                self.aim_show_at_cursor(cx);
                 let intents = self.machine.decide_show(self.inputs);
                 self.execute_into(intents, actions);
             }
@@ -5808,7 +5868,7 @@ impl Shell {
                 self.open_remote_tab(cwd.as_ref(), cmd, profile, actions, cx);
             }
             cli::Action::CloseTab { tab_index } => self.close_remote_tab(tab_index, cx),
-            cli::Action::SelectTab { index } => self.select_remote_tab(index, actions),
+            cli::Action::SelectTab { index } => self.select_remote_tab(index, cx, actions),
             cli::Action::RenameTab { title, tab_index } => {
                 self.rename_remote_tab(&title, tab_index, cx);
             }
@@ -5890,7 +5950,7 @@ impl Shell {
                 self.boot.elapsed().as_millis()
             );
         }
-        self.show_intent(actions);
+        self.show_intent(cx, actions);
     }
 
     /// The remote `close-tab` (the libcosmic `close_remote_tab`
@@ -5955,7 +6015,12 @@ impl Shell {
     /// script's failed select must not disturb what the user is
     /// looking at).
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    fn select_remote_tab(&mut self, one_based: usize, actions: &mut Vec<Action>) {
+    fn select_remote_tab(
+        &mut self,
+        one_based: usize,
+        cx: &Context<Self>,
+        actions: &mut Vec<Action>,
+    ) {
         match dropterm::core::tabs::select_tab_target(self.tabs.records().len(), one_based) {
             Some(index) => {
                 let id = self.tabs.records()[index].id;
@@ -5965,7 +6030,7 @@ impl Shell {
                         self.boot.elapsed().as_millis()
                     );
                 }
-                self.show_intent(actions);
+                self.show_intent(cx, actions);
             }
             None => println!(
                 "dropterm: select-tab: no tab at index {one_based} ({} open)",
@@ -6030,7 +6095,7 @@ impl Shell {
         if let Some(source) = source {
             self.duplicate_tab(source, cx);
         }
-        self.show_intent(actions);
+        self.show_intent(cx, actions);
     }
 
     /// The remote `switch-profile-tab`: the name resolves exactly and
@@ -6054,7 +6119,7 @@ impl Shell {
             .position(|candidate| candidate.name == profile)
         else {
             println!("dropterm: switch-profile-tab: no profile named {profile}");
-            self.show_intent(actions);
+            self.show_intent(cx, actions);
             return;
         };
         let len = self.tabs.records().len();
@@ -6065,12 +6130,12 @@ impl Shell {
                 "dropterm: switch-profile-tab: no tab at --tab-index {tab_index:?} \
                  ({len} open)"
             );
-            self.show_intent(actions);
+            self.show_intent(cx, actions);
             return;
         };
         let id = self.tabs.records()[target].id;
         self.switch_tab_profile(id, profile_index, cx);
-        self.show_intent(actions);
+        self.show_intent(cx, actions);
     }
 
     /// The in-place profile respawn (py-5, the libcosmic
@@ -10934,6 +10999,24 @@ pub(crate) fn boot(
         cx.quit();
         return;
     }
+    // The display list's live re-read (windows-surface task 9, fact
+    // 9): the subscription stays armed on the shell, its callback
+    // re-seeding the executor's list when a display connects,
+    // disconnects, or changes — the show-from-hidden aim reads fresh
+    // anyway; this keeps a SHOWN surface's later edits honest.
+    #[cfg(target_os = "windows")]
+    {
+        let shell_weak = shell.downgrade();
+        shell.update(cx, |shell, cx| {
+            shell._display_events = Some(cx.observe_displays(move |_event, cx| {
+                let Some(shell) = shell_weak.upgrade() else {
+                    return;
+                };
+                let areas = crate::executor::popup::display_areas(cx);
+                shell.update(cx, |shell, _| shell.executor.set_displays(areas));
+            }));
+        });
+    }
     // Window mode's retained output: display metadata stands in for
     // the measuring pass (spec open question 3's ruling — no
     // measuring surface exists for a toplevel, and the layer path's
@@ -12795,7 +12878,7 @@ mod tests {
     fn show_and_apply(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) {
         let actions = cx.update(|_window, cx| {
             let mut actions = Vec::new();
-            shell.update(cx, |shell, _| shell.show_intent(&mut actions));
+            shell.update(cx, |shell, cx| shell.show_intent(cx, &mut actions));
             actions
         });
         cx.update(|_, cx| {
@@ -31459,11 +31542,11 @@ mod drag_tests {
         };
         let store_dir = store.0.clone();
         cx.update(|cx| {
-            shell.update(cx, |shell, _| {
+            shell.update(cx, |shell, cx| {
                 shell.settings_dir = Some(store_dir);
                 shell.machine.output_size = Some(output);
                 let mut actions = Vec::new();
-                shell.show_intent(&mut actions);
+                shell.show_intent(cx, &mut actions);
             });
         });
         (shell, store)

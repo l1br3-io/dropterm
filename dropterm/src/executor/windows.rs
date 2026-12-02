@@ -13,6 +13,7 @@
 
 use dropterm::core::geometry::{self, Geometry};
 use dropterm::core::intent::ShapeHeight;
+use gpui::{Bounds, Pixels};
 
 use super::popup::{Creation, DisplayArea, ShapePlan, display_for, height_px};
 
@@ -35,6 +36,51 @@ pub(crate) fn reconcile(
         origin: bounds.origin,
         size: bounds.size,
     }
+}
+
+/// The display a screen point falls on (windows-surface task 9,
+/// P52): the index of the first display whose *whole* bounds hold
+/// the point — the toolkit's `PlatformDisplay::bounds()` unit,
+/// logical pixels in display-frame coordinates — else `0`, the
+/// primary (the shell seeds the list primary-first). Pure: the
+/// `GetCursorPos` read sits alone behind it, `cfg(windows)` in
+/// [`cursor_point`].
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "display px are < 2^24, exact in f32"
+)]
+pub(crate) fn display_under_the_point(point: (i32, i32), displays: &[Bounds<Pixels>]) -> usize {
+    displays
+        .iter()
+        .position(|bounds| {
+            let x = bounds.origin.x.as_f32();
+            let y = bounds.origin.y.as_f32();
+            let width = bounds.size.width.as_f32();
+            let height = bounds.size.height.as_f32();
+            point.0 as f32 >= x
+                && (point.0 as f32) < x + width
+                && point.1 as f32 >= y
+                && (point.1 as f32) < y + height
+        })
+        .unwrap_or(0)
+}
+
+/// The cursor's screen position (windows-surface task 9, P52): the
+/// Win32 `GetCursorPos` read, device pixels — the same numbers as
+/// the display bounds' logical ones at 100% scale, the VM's (the
+/// unit gap above 100% is [`display_under_the_point`]'s known
+/// limit; `WS-w9` asks for the scale setting). `None` on a failed
+/// read: the caller falls back to the primary.
+#[cfg(target_os = "windows")]
+pub(crate) fn cursor_point() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: the call fills this caller-owned, initialized POINT
+    // and touches nothing else.
+    let filled = unsafe { GetCursorPos(&mut point) };
+    (filled != 0).then_some((point.x, point.y))
 }
 
 #[cfg(test)]
@@ -233,6 +279,51 @@ mod tests {
         };
         assert_eq!(origin, (0, 0));
         assert_eq!(size, (1920, 432));
+    }
+
+    /// Two whole bounds side by side (the toolkit's `bounds()` unit,
+    /// logical px): the primary 1512×982 at the origin, a second
+    /// 1920×1080 to its right.
+    fn two_displays() -> Vec<Bounds<Pixels>> {
+        vec![
+            Bounds {
+                origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+                size: gpui::Size::new(gpui::px(1512.), gpui::px(982.)),
+            },
+            Bounds {
+                origin: gpui::point(gpui::px(1512.), gpui::px(0.)),
+                size: gpui::Size::new(gpui::px(1920.), gpui::px(1080.)),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_point_in_the_second_displays_bounds_picks_it() {
+        // P52: the monitor the mouse is on — a point inside the
+        // second display's whole bounds answers its index, not the
+        // primary's.
+        assert_eq!(
+            display_under_the_point((2000, 100), &two_displays()),
+            1,
+            "a point in the second display picks the second"
+        );
+    }
+
+    #[test]
+    fn a_point_on_no_display_picks_the_primary() {
+        // The fallback: a point no display holds — beyond both, or
+        // left of everything — answers 0, the primary, the list's
+        // first.
+        assert_eq!(
+            display_under_the_point((5000, 100), &two_displays()),
+            0,
+            "a point on no display falls back to the primary"
+        );
+        assert_eq!(
+            display_under_the_point((-5, 100), &two_displays()),
+            0,
+            "a point left of everything falls back to the primary"
+        );
     }
 
     /// The executor-level pin (windows-surface task 8): through the
