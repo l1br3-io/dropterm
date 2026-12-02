@@ -428,14 +428,14 @@ struct WindowsSeat {
     _icon: Option<tray_icon::TrayIcon>,
 }
 
-/// The seat (windows-desktop, P69): the sink and the icon handle live
-/// here from `present` to `poll_windows`. The seat is the
-/// message-loop thread's, and that is the process-global seat in
-/// effect: the crate wants its icons created on the thread that runs
-/// the event loop (P69 — GPUI owns that thread, so the creation rides
-/// the run callback), the shell's pump drains on the same thread, and
-/// the crate's `TrayIcon` handle is not `Send`, so a `thread_local`
-/// is the only honest seat.
+// The seat (windows-desktop, P69): the sink and the icon handle live
+// here from `present` to `poll_windows`. The seat is the
+// message-loop thread's, and that is the process-global seat in
+// effect: the crate wants its icons created on the thread that runs
+// the event loop (P69 — GPUI owns that thread, so the creation rides
+// the run callback), the shell's pump drains on the same thread, and
+// the crate's `TrayIcon` handle is not `Send`, so a `thread_local`
+// is the only honest seat.
 #[cfg(target_os = "windows")]
 thread_local! {
     static SEAT: std::cell::RefCell<Option<WindowsSeat>> =
