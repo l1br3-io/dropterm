@@ -1777,6 +1777,15 @@ impl Shell {
             // onboarding-plugins R2, R4 (2026-12-01): the flag alone
             // decides the page, read shell-side so the model stays pure.
             plugins_settled: self.config.onboarding_plugins_settled,
+            // windows-hotkey P58: the settled flag read shell-side.
+            start_at_login_settled: self.config.onboarding_start_at_login_settled,
+            // The platform's word (the spec's Amendments, 4): the
+            // page is owed where the entry can exist and nowhere
+            // else.
+            #[cfg(target_os = "windows")]
+            start_at_login_askable: true,
+            #[cfg(not(target_os = "windows"))]
+            start_at_login_askable: false,
         }
     }
 
