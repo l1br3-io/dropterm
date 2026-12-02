@@ -3258,6 +3258,10 @@ pub(crate) struct PaneRequest {
     /// The profile id this spawn runs under, `None` on every plain
     /// and degraded arm.
     pub profile_id: Option<String>,
+    /// The distribution's seed facts, when the spawn named WSL and
+    /// the reads answered (windows-wsl, P62) — the engine's history
+    /// seed reads through them.
+    pub spawn_wsl: Option<dropterm::core::wsl::WslTab>,
     pub appearance: PaneAppearance,
 }
 
@@ -3323,6 +3327,7 @@ impl PaneRequest {
             env: parts.env,
             spawned_as: dropterm::core::spawn::spawned_as_program(command, config),
             profile_id: parts.profile_id,
+            spawn_wsl: decision.spawn_wsl,
             appearance,
         }
     }
@@ -3388,6 +3393,7 @@ pub(crate) fn boot_pane(
     };
     let mut options = suggest::pane_options(config, specs_table);
     options.spawned_program = request.spawned_as;
+    options.spawn_wsl = request.spawn_wsl;
     options.font_size = request.appearance.font_size;
     let term_config = alacritty_terminal::term::Config {
         scrolling_history: request.appearance.scrollback as usize,

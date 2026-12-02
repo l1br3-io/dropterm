@@ -1214,6 +1214,37 @@ fn autosuggest_records_a_run_command_and_suggests_its_prefix() {
 }
 
 #[test]
+fn the_wsl_history_seed_drains_once_its_thread_finishes() {
+    // P62's drain: nothing waits on a cold distribution — a finished
+    // seed thread's line enters the ring at the update that finds it,
+    // and a typed prefix suggests from it.
+    let mut terminal = autosuggest_terminal();
+    terminal.wsl_history_seed = Some(std::thread::spawn(|| vec!["sleep 30".to_string()]));
+    resize_cols(&mut terminal, 100); // the grant applied first
+    terminal.settle_spawn_grid_now(); // the funnel's close, after
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggest.anchored(),
+        "the settle prompt anchors at the top of the empty grid",
+    );
+    poll_update_until(
+        &mut terminal,
+        |t| t.wsl_history_seed.is_none(),
+        "the finished seed drained and its handle retired",
+    );
+    terminal.input_no_scroll(&b"slee"[..]);
+    poll_update_until(
+        &mut terminal,
+        |t| t.suggestion() == Some("p 30"),
+        "the drained seed suggests",
+    );
+    assert!(
+        terminal.wsl_history_seed.is_none(),
+        "the drained handle retires"
+    );
+}
+
+#[test]
 fn a_fresh_terminal_suggests_without_pushing_the_prompt_off_the_top() {
     // The hardware report (2026-10-24): a fresh app start's tabs
     // never suggested at all. Two stacked causes, both exercised

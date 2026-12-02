@@ -8,16 +8,6 @@
 //! Every word built here stands raw: the carried Windows PTY's escaper
 //! quotes the arguments at join time (`escape_args: true`, P77) and
 //! the quoting is its job alone (windows-powershell task 3's ruling).
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the pure half stands first: its callers land with the \
-                  decision arm (task 2), the list read (task 3), and the \
-                  history seed (task 6); the expect fails itself off once \
-                  every item has one"
-    )
-)]
 
 use crate::core::shell_integration::integration_cache_dir;
 use crate::core::terminal::suggest::shell_history_file;
@@ -56,7 +46,7 @@ pub(crate) fn parse_list(bytes: &[u8]) -> Vec<String> {
 /// Linux three, `Other` for everything else (the bare line, as on
 /// Linux).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InnerShell {
+pub enum InnerShell {
     Bash,
     Zsh,
     Fish,
@@ -299,6 +289,16 @@ pub(crate) struct WslFacts {
     pub(crate) zdotdir: String,
 }
 
+/// A WSL tab's seed facts (windows-wsl, P62): the distribution its
+/// `-d` pair named and the inner shell the reads answered — carried
+/// on the decision, the pane request, and the engine options, and
+/// consumed by the history seed's thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WslTab {
+    pub distro: String,
+    pub inner: InnerShell,
+}
+
 /// One read's deadline (windows-wsl, Amendment 4, tuned after
 /// WW-w2): a distribution slower than this contributes no facts to
 /// that spawn — the tab opens bare and the next spawn reads again.
@@ -421,6 +421,51 @@ pub fn refresh_list() {
 /// The last list [`refresh_list`] read, in list order.
 pub fn listed() -> Vec<String> {
     LIST.lock().map(|list| list.clone()).unwrap_or_default()
+}
+
+/// The distribution's history seed (windows-wsl, P62): the home the
+/// reads answered, joined through [`history_path`], the file read
+/// through the injected `read`, parsed under the inner shell's own
+/// format. No name, no home, or an inner shell off the three seeds
+/// nothing — silence, never a guess.
+pub(crate) fn wsl_history_seed(
+    distro: &str,
+    inner: InnerShell,
+    home: Option<&str>,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Vec<String> {
+    // The seed's gates, in the order the pin names them: no name (a
+    // bare `wsl.exe` names no share), no home (the read missed), an
+    // inner shell off the three (no standard file everyone agrees
+    // on) — silence, never a guess.
+    let name = match inner {
+        InnerShell::Bash => "bash",
+        InnerShell::Zsh => "zsh",
+        InnerShell::Fish => "fish",
+        InnerShell::Other => return Vec::new(),
+    };
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    let Some(path) = history_path(distro, home, inner) else {
+        return Vec::new();
+    };
+    read(&path)
+        .map(|contents| crate::core::terminal::suggest::parse_shell_history(name, &contents))
+        .unwrap_or_default()
+}
+
+/// The seed thread's body (windows-wsl, P62): the home read under the
+/// deadline, then the file read through the `\\wsl$` path — the
+/// engine's one call. Any miss seeds nothing.
+pub(crate) fn wsl_history_read(distro: &str, inner: InnerShell) -> Vec<String> {
+    let deadline = Instant::now() + READ_TIMEOUT;
+    let home = run_read_text(&home_request(distro), deadline)
+        .map(|home| home.trim().to_owned())
+        .filter(|home| !home.is_empty());
+    wsl_history_seed(distro, inner, home.as_deref(), |path| {
+        std::fs::read_to_string(path).ok()
+    })
 }
 
 /// The configured value's WSL form (windows-wsl, the value grammar):
@@ -853,5 +898,60 @@ mod tests {
         assert_eq!(split("bash"), None);
         assert_eq!(split("pwsh.exe -d Ubuntu"), None);
         assert_eq!(split(""), None);
+    }
+
+    // --- the history seed (windows-wsl, task 6) ---
+
+    #[test]
+    fn the_seed_reads_through_the_share_and_parses_the_inner_shell_s_format() {
+        // The home and the name build the `\\wsl$` path; the
+        // injected reader — the thread's file read — hands the
+        // fixture's bytes back, parsed under the inner shell's own
+        // format.
+        let seed = wsl_history_seed("Ubuntu", InnerShell::Bash, Some("/home/u"), |path| {
+            assert_eq!(
+                path,
+                Path::new(r"\\wsl$\Ubuntu\home/u\.bash_history"),
+                "the seed reads through the share"
+            );
+            Some("# a comment line\nls -la\necho done\n".to_owned())
+        });
+        assert_eq!(seed, ["ls -la", "echo done"]);
+    }
+
+    #[test]
+    fn no_home_seeds_nothing() {
+        // The home read missed its deadline: the seed stays silent —
+        // the reader is never consulted.
+        assert_eq!(
+            wsl_history_seed("Ubuntu", InnerShell::Bash, None, |_| {
+                Some("ls -la".to_owned())
+            }),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn another_inner_shell_seeds_nothing() {
+        // The bare shells have no standard file everyone agrees on:
+        // the seed stays silent.
+        assert_eq!(
+            wsl_history_seed("Ubuntu", InnerShell::Other, Some("/home/u"), |_| {
+                Some("ls -la".to_owned())
+            }),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn no_name_seeds_nothing() {
+        // A bare `wsl.exe` names no share: the seed stays silent
+        // (P62 needs a name).
+        assert_eq!(
+            wsl_history_seed("", InnerShell::Bash, Some("/home/u"), |_| {
+                Some("ls -la".to_owned())
+            }),
+            Vec::<String>::new()
+        );
     }
 }

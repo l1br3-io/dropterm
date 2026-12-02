@@ -431,6 +431,8 @@ fn a_dispatched_tab_reaches_the_pane_under_the_kit_root(cx: &mut gpui::TestAppCo
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -627,6 +629,7 @@ fn prompt_then_cat(
         cwd: None,
         env: std::collections::HashMap::default(),
         spawned_as: "sh".to_string(),
+        spawn_wsl: None,
         profile_id: None,
         appearance: PaneAppearance {
             colors: boot_colors(config, &[]),
@@ -770,6 +773,8 @@ fn every_shell_key_reaches_the_shell_in_rich_mode(cx: &mut gpui::TestAppContext)
         env: std::collections::HashMap::default(),
         spawned_as: "sh".to_string(),
         profile_id: None,
+
+        spawn_wsl: None,
         appearance: PaneAppearance {
             colors: boot_colors(&config, &[]),
             font_size: config.font_size,
@@ -1196,6 +1201,8 @@ fn ctrl_space_is_the_shells_nul_byte_in_native_mode(cx: &mut gpui::TestAppContex
         env: std::collections::HashMap::default(),
         spawned_as: "sh".to_string(),
         profile_id: None,
+
+        spawn_wsl: None,
         appearance: PaneAppearance {
             colors: boot_colors(&config, &[]),
             font_size: config.font_size,
@@ -1858,6 +1865,8 @@ fn pane_over(
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(config, &[]),
                     font_size: config.font_size,
@@ -2261,6 +2270,8 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
                 ]),
                 spawned_as: "bash".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -2548,6 +2559,8 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
                 ]),
                 spawned_as: "bash".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -2929,6 +2942,8 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3207,6 +3222,8 @@ fn staged_pane_over(
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3493,6 +3510,8 @@ fn the_grids_caret_is_the_only_one(cx: &mut gpui::TestAppContext) {
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3770,6 +3789,8 @@ fn boot_quiet_pane(cx: &mut gpui::TestAppContext) -> gpui::Entity<TerminalPane> 
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
