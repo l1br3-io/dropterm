@@ -135,10 +135,22 @@ fn schema_pin_vocabulary() {
     );
 
     // The manifest keys: the vocabulary's ManifestKey rows are the
-    // schema's top-level properties, both directions.
+    // schema's top-level properties, both directions, beside `$schema`
+    // itself: the editor's pointer to this file, which no contract row
+    // names and every manifest may carry.
+    let mut top_level = property_names(&schema, &[]);
+    assert!(
+        top_level.iter().any(|name| name == "$schema"),
+        "the schema allows the `$schema` key"
+    );
+    assert_eq!(
+        schema["properties"]["$schema"]["type"], "string",
+        "`$schema` is a string: the schema's URL"
+    );
+    top_level.retain(|name| name != "$schema");
     assert_set_equal(
         group_names(VocabGroup::ManifestKey),
-        property_names(&schema, &[]),
+        top_level,
         "manifest keys",
     );
 
