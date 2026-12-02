@@ -55,10 +55,10 @@ The handler receives `{ tab }` - the pane the chord landed on - and
 - Replace `uptime -p` with any quick command whose first line is worth
   typing: `git rev-parse --abbrev-ref HEAD` (the branch), `date`,
   `wl-copy`-style pipelines.
-- Declare a [menu row](../../../docs/plugins.md#menu-rows) to reach the same
+- Declare a [menu row](../../../docs/docs/plugins.md#menu-rows) to reach the same
   command from the terminal's context menu.
 
 ## Details
 
-- [Plugins](../../../docs/plugins.md) - the runtime, the manifest, the trust model
-- [Script commands](../../../docs/script-commands.md) - binding, dispatch, `send_text`
+- [Plugins](../../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../../../docs/docs/script-commands.md) - binding, dispatch, `send_text`

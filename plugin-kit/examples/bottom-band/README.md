@@ -40,9 +40,9 @@ missing fact hides the chip for that round.
 
 ## Reading further
 
-- [Declaring a band](../../../docs/bands.md#declaring-a-band) - the
+- [Declaring a band](../../../docs/docs/bands.md#declaring-a-band) - the
   manifest key, the checks, what the user controls
-- [Seating a view in a band](../../../docs/bands.md#seating-a-view-in-a-band) -
+- [Seating a view in a band](../../../docs/docs/bands.md#seating-a-view-in-a-band) -
   the container words
-- [The band view's ctx](../../../docs/bands.md#the-band-views-ctx) - the
+- [The band view's ctx](../../../docs/docs/bands.md#the-band-views-ctx) - the
   status mirror's facts

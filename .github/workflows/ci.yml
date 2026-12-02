@@ -179,6 +179,9 @@ jobs:
       - name: Clippy (x86_64, dev-identity)
         run: cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings
 
+      - name: Test
+        run: cargo test --locked
+
       - name: Upload dropterm.exe
         uses: actions/upload-artifact@v4
         with:

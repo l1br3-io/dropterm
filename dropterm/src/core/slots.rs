@@ -3169,14 +3169,14 @@ end)";
     /// the words from it in the bands page, each in its own page.
     const BANDS_PAGE_KEYS_FROM: usize = 58;
 
-    /// The typed-answers section of docs/plugins.md, split to its own
+    /// The typed-answers section of docs/docs/plugins.md, split to its own
     /// H2 — a key named like prose elsewhere in the file cannot
     /// satisfy the check from outside the contract's own section.
     fn typed_answers_section() -> &'static str {
-        let docs = include_str!("../../../docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugins.md");
         let (_, rest) = docs
             .split_once("## Typed answers")
-            .expect("docs/plugins.md carries the typed-answers section");
+            .expect("docs/docs/plugins.md carries the typed-answers section");
         rest
     }
 
@@ -3193,12 +3193,12 @@ end)";
         assert_eq!(
             undocumented_in(typed_answers_section(), typed_answers),
             None,
-            "a vocabulary key ships undocumented in docs/plugins.md's typed-answers section"
+            "a vocabulary key ships undocumented in docs/docs/plugins.md's typed-answers section"
         );
         assert_eq!(
             undocumented_in(bands_page(), bands),
             None,
-            "a chip, band, or tabs word ships undocumented in docs/bands.md"
+            "a chip, band, or tabs word ships undocumented in docs/docs/bands.md"
         );
     }
 
@@ -3929,7 +3929,7 @@ dropterm.clipboard.write('chosen', { primary = true })";
     /// The bands page: the author's page for bands, chips, and tabs,
     /// the second doc source beside the typed-answers section.
     fn bands_page() -> &'static str {
-        include_str!("../../../docs/bands.md")
+        include_str!("../../../docs/docs/bands.md")
     }
 
     /// The bands spec's clock example, verbatim from its first line
@@ -4057,7 +4057,7 @@ end)";
     fn the_bands_page_carries_the_clock_example_verbatim() {
         assert!(
             bands_page().contains(CLOCK_EXAMPLE),
-            "docs/bands.md must carry the clock example verbatim"
+            "docs/docs/bands.md must carry the clock example verbatim"
         );
     }
 
@@ -4065,7 +4065,7 @@ end)";
     fn the_bands_page_carries_the_scrolled_example_verbatim() {
         assert!(
             bands_page().contains(SCROLLED_EXAMPLE),
-            "docs/bands.md must carry the scrolled example verbatim"
+            "docs/docs/bands.md must carry the scrolled example verbatim"
         );
     }
 
@@ -4073,7 +4073,7 @@ end)";
     fn the_bands_page_carries_the_build_widget_example_verbatim() {
         assert!(
             bands_page().contains(BUILD_WIDGET_EXAMPLE),
-            "docs/bands.md must carry the build-widget example verbatim"
+            "docs/docs/bands.md must carry the build-widget example verbatim"
         );
     }
 
@@ -4081,7 +4081,7 @@ end)";
     fn the_bands_page_carries_the_command_chip_example_verbatim() {
         assert!(
             bands_page().contains(COMMAND_CHIP_EXAMPLE),
-            "docs/bands.md must carry the command-chip example verbatim"
+            "docs/docs/bands.md must carry the command-chip example verbatim"
         );
     }
 
@@ -4089,7 +4089,7 @@ end)";
     fn the_bands_page_carries_the_shell_title_example_verbatim() {
         assert!(
             bands_page().contains(SHELL_TITLE_EXAMPLE),
-            "docs/bands.md must carry the `Shell`-mode title recipe verbatim"
+            "docs/docs/bands.md must carry the `Shell`-mode title recipe verbatim"
         );
     }
 
@@ -4097,7 +4097,7 @@ end)";
     fn the_bands_page_carries_the_tab_chips_example_verbatim() {
         assert!(
             bands_page().contains(TAB_CHIPS_EXAMPLE),
-            "docs/bands.md must carry the tab-chips example verbatim"
+            "docs/docs/bands.md must carry the tab-chips example verbatim"
         );
     }
 
@@ -4105,7 +4105,7 @@ end)";
     fn the_typed_answers_section_carries_its_chip_example_verbatim() {
         assert!(
             typed_answers_section().contains(TYPED_CHIP_EXAMPLE),
-            "docs/plugins.md's typed-answers section must carry its chip example verbatim"
+            "docs/docs/plugins.md's typed-answers section must carry its chip example verbatim"
         );
     }
 

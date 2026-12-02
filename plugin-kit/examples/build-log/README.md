@@ -34,9 +34,9 @@ newest 200 lines (the oldest leave first), 4,096 bytes per line.
 
 ## Reading further
 
-- [Output channels](../../../docs/plugins.md#output-channels) - the
+- [Output channels](../../../docs/docs/plugins.md#output-channels) - the
   handle, the caps, what survives what
-- [Panel views](../../../docs/plugins.md#panel-views) - the rail the
+- [Panel views](../../../docs/docs/plugins.md#panel-views) - the rail the
   channel stands in
-- [Script commands](../../../docs/script-commands.md) - binding and
+- [Script commands](../../../docs/docs/script-commands.md) - binding and
   dispatch

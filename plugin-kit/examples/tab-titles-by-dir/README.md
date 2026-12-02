@@ -83,5 +83,5 @@ registrations in place at launch.
 
 ## Details
 
-- [Script tab titles](../../../docs/tab-titles.md) - the provider contract, the asks, the stale ladder
-- [Decorating tabs](../../../docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys
+- [Script tab titles](../../../docs/docs/tab-titles.md) - the provider contract, the asks, the stale ladder
+- [Decorating tabs](../../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys

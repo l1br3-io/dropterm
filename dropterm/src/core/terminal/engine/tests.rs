@@ -5420,7 +5420,7 @@ fn an_image_pastes_its_path_visible_at_the_bash_prompt() {
     // regression here blanks the prompt line under the user's hand.
     // A real interactive bash on the engine's own PTY drives the
     // echo (the toggle-churn pin's harness); the owner walk covers
-    // the render on real hardware (docs/testing.md).
+    // the render on real hardware (docs/docs/testing.md).
     use alacritty_terminal::tty::Shell as PtyShell;
     use std::collections::HashMap;
 
