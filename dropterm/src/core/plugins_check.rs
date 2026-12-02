@@ -11,12 +11,14 @@
 //! safe-stdlib state, and the loaded function is dropped uncalled.
 //!
 //! The classification contract (the chunk's): a **fault** is a plugin
-//! skipped or a script that does not compile; a **warning** is
-//! unknown keys, row-level faults, or advisory-name usage. Warnings
-//! never change the exit code — exit 0 means every dir scans as a
-//! plugin and every script byte-compiles, exit 1 means any fault. An
-//! agent's green means "it will load and run", with the warnings
-//! telling it what got dropped.
+//! skipped or a script that does not compile; a **warning** is unknown
+//! keys, row-level faults the scan skips, or a script name the runtime
+//! does not install; an **advisory note** is
+//! advisory-name usage, legal and dropping nothing. Only a fault
+//! changes the exit code — exit 0 means every dir scans as a plugin
+//! and every script byte-compiles, exit 1 means any fault. An author's
+//! bar is exit 0 with `0 warning(s)`: the advisory notes are counted
+//! apart, so one summary line states the bar.
 //!
 //! The input is either a plugins root (the scan walks it one level,
 //! the `examples/` shape) or a single plugin dir carrying
@@ -29,20 +31,36 @@ use std::path::Path;
 
 use mlua::Lua;
 
-use crate::core::plugins_manifest::{self, PluginScan, SCRIPT_FILE_NAME};
+use crate::core::plugins_manifest::{
+    self, Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin,
+};
 use crate::core::plugins_vocabulary::{self, VocabGroup, VocabPin};
 
 // The reference renderer's `write!` target is a `String`: infallible.
 use std::fmt::Write as _;
 
-/// How severe one finding is (the chunk's two classes).
+/// How severe one finding is: the three classes the verb prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindingClass {
     /// A plugin skipped, or a script that does not compile: exit 1.
     Fault,
-    /// Unknown keys, row-level faults, advisory-name usage: printed,
-    /// never fatal.
+    /// Unknown keys, row-level faults the scan skips, and the
+    /// script-side lints' findings: printed, never fatal.
     Warning,
+    /// An advisory vocabulary word used: legal, nothing dropped.
+    /// Counted apart from the warnings so `0 warning(s)` is the bar.
+    Advisory,
+}
+
+impl FindingClass {
+    /// The verb's `[...]` line prefix for the class.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fault => "fault",
+            Self::Warning => "warning",
+            Self::Advisory => "advisory",
+        }
+    }
 }
 
 /// One classified finding. A scan-derived finding's message is that
@@ -85,6 +103,14 @@ impl PluginVerdict {
         self.findings
             .iter()
             .filter(|f| f.class == FindingClass::Warning)
+            .count()
+    }
+
+    /// How many advisory notes the verdict carries.
+    pub fn advisory_count(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.class == FindingClass::Advisory)
             .count()
     }
 }
@@ -165,11 +191,14 @@ fn classify_log(line: &str) -> Option<FindingClass> {
 
 /// The compile-and-lint pass over one scanned plugin: read the
 /// script as raw bytes, hand it to `Lua::load(...).into_function()`
-/// (compile only — the function is dropped uncalled), then lint the
-/// text for advisory vocabulary usage. A plugin without a script
-/// (the `ssh-profiles` shape) compiles and lints nothing.
-fn script_findings(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) -> Vec<Finding> {
-    if !has_script {
+/// (compile only — the function is dropped uncalled), then lint it:
+/// advisory words over the text, unknown names over its tokens, the
+/// command cross-check and the activation rule over its tokens and the
+/// plugin's manifest. A plugin without a script (the `ssh-profiles`
+/// shape) compiles and lints nothing.
+fn script_findings(lua: &Lua, root: &Path, plugin: &ScannedPlugin) -> Vec<Finding> {
+    let plugin_id = plugin.id.as_str();
+    if !plugin.has_script {
         return Vec::new();
     }
     let script = root.join(plugin_id).join(SCRIPT_FILE_NAME);
@@ -192,32 +221,40 @@ fn script_findings(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) ->
         .into_function()
     {
         Ok(_loaded) => {}
-        Err(err) => findings.push(Finding {
-            class: FindingClass::Fault,
-            message: format!("{plugin_id}: {SCRIPT_FILE_NAME} does not compile: {err}"),
-        }),
+        Err(err) => {
+            // The fault is the finding: the text lints read a script
+            // that parses, so a broken one speaks once.
+            findings.push(Finding {
+                class: FindingClass::Fault,
+                message: format!("{plugin_id}: {SCRIPT_FILE_NAME} does not compile: {err}"),
+            });
+            return findings;
+        }
     }
-    findings.extend(lint_script(plugin_id, &String::from_utf8_lossy(&bytes)));
+    let text = String::from_utf8_lossy(&bytes);
+    findings.extend(lint_script(plugin_id, &text));
+    findings.extend(unknown_name_findings(plugin_id, &text));
+    findings.extend(command_findings(plugin_id, plugin, &text));
     findings
 }
 
-/// The vocabulary lint (decision 9): the table's advisory rows warn,
-/// never fault. It reads each plugin's script text and warns once per
-/// advisory row used whole-word — the advisory rows are the runtime
-/// container words, whose legal set is open, so usage is a nudge and
-/// the word stands. `on(<event>)` arguments are never findings: the
-/// lint searches advisory names alone, and custom event names are
-/// legal.
+/// The vocabulary lint (decision 9): the table's advisory rows are
+/// noted, never faulted. It reads each plugin's script text and notes
+/// once per advisory row used whole-word — the advisory rows are the
+/// runtime container words, whose legal set is open, so usage is a
+/// note and the word stands. `on(<event>)` arguments are never
+/// findings: the lint searches advisory names alone, and custom event
+/// names are legal.
 fn lint_script(plugin_id: &str, script: &str) -> Vec<Finding> {
     plugins_vocabulary::rows()
         .iter()
         .filter(|row| matches!(row.pin, VocabPin::Advisory { .. }))
         .filter(|row| whole_word_used(script, row.name))
         .map(|row| Finding {
-            class: FindingClass::Warning,
+            class: FindingClass::Advisory,
             message: format!(
                 "{plugin_id}: advisory vocabulary word '{}' used in \
-                 {SCRIPT_FILE_NAME} — advisory names warn, never fail; \
+                 {SCRIPT_FILE_NAME} - advisory names are noted, never fail; \
                  the word is legal",
                 row.name
             ),
@@ -246,6 +283,344 @@ fn whole_word_used(text: &str, name: &str) -> bool {
     false
 }
 
+/// One token of a plugin script, as far as the script-side lints read
+/// it: enough of Lua's lexer to tell code from comments and string
+/// literals. Numbers are swallowed and never inspected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Token<'a> {
+    /// A name or keyword.
+    Name(&'a str),
+    /// A string literal's content, escapes left as written.
+    Text(&'a str),
+    /// One other byte of code.
+    Punct(u8),
+}
+
+/// A long bracket opening at `at` (`[`, then `level` `=` signs, then
+/// `[`): its level and the first byte of its body.
+fn long_bracket_open(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    if bytes.get(at) != Some(&b'[') {
+        return None;
+    }
+    let mut level = 0;
+    while bytes.get(at + 1 + level) == Some(&b'=') {
+        level += 1;
+    }
+    (bytes.get(at + 1 + level) == Some(&b'[')).then_some((level, at + level + 2))
+}
+
+/// Where a long bracket's body ends: the `]` of its closing bracket,
+/// or the end of the input when it never closes.
+fn long_bracket_body_end(bytes: &[u8], from: usize, level: usize) -> usize {
+    let mut at = from;
+    while let Some(offset) = bytes[at..].iter().position(|&byte| byte == b']') {
+        let close = at + offset;
+        let after = close + 1 + level;
+        if bytes.get(after) == Some(&b']') && bytes[close + 1..after].iter().all(|&b| b == b'=') {
+            return close;
+        }
+        at = close + 1;
+    }
+    bytes.len()
+}
+
+/// The script's tokens. Comments are dropped and each string literal
+/// becomes one `Text` token, so a name inside either can never pose
+/// as code while `require('dropterm')` still shows its argument.
+/// Every offset the walk produces sits on an ASCII byte or on the end
+/// of the input, so the slices stay on char boundaries.
+fn lua_tokens(script: &str) -> Vec<Token<'_>> {
+    let bytes = script.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'-' if bytes.get(at + 1) == Some(&b'-') => {
+                at = match long_bracket_open(bytes, at + 2) {
+                    Some((level, body)) => long_bracket_body_end(bytes, body, level) + level + 2,
+                    None => bytes[at..]
+                        .iter()
+                        .position(|&byte| byte == b'\n')
+                        .map_or(bytes.len(), |offset| at + offset),
+                };
+            }
+            b'[' => {
+                if let Some((level, body)) = long_bracket_open(bytes, at) {
+                    let end = long_bracket_body_end(bytes, body, level);
+                    tokens.push(Token::Text(&script[body..end]));
+                    at = end + level + 2;
+                } else {
+                    tokens.push(Token::Punct(byte));
+                    at += 1;
+                }
+            }
+            quote @ (b'\'' | b'"') => {
+                let mut end = at + 1;
+                while let Some(&inner) = bytes.get(end) {
+                    match inner {
+                        b'\\' => end += 2,
+                        b'\n' => break,
+                        q if q == quote => break,
+                        _ => end += 1,
+                    }
+                }
+                let end = end.min(bytes.len());
+                tokens.push(Token::Text(&script[at + 1..end]));
+                at = if bytes.get(end) == Some(&quote) {
+                    end + 1
+                } else {
+                    end
+                };
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = at;
+                while bytes
+                    .get(at)
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                {
+                    at += 1;
+                }
+                tokens.push(Token::Name(&script[start..at]));
+            }
+            b if b.is_ascii_digit() => {
+                while bytes.get(at).is_some_and(|byte| {
+                    byte.is_ascii_alphanumeric() || *byte == b'.' || *byte == b'_'
+                }) {
+                    at += 1;
+                }
+            }
+            b if b.is_ascii_whitespace() => at += 1,
+            b => {
+                tokens.push(Token::Punct(b));
+                at += 1;
+            }
+        }
+    }
+    tokens
+}
+
+/// The names the script binds to `require('dropterm')`, the
+/// `dropterm` spelling first: `local NAME = require('dropterm')` and
+/// `require 'dropterm'` both bind NAME.
+fn module_aliases<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
+    let mut aliases = vec!["dropterm"];
+    for (at, token) in tokens.iter().enumerate() {
+        let Token::Name("require") = token else {
+            continue;
+        };
+        let argument = match tokens.get(at + 1) {
+            Some(Token::Punct(b'(')) => tokens.get(at + 2),
+            _ => tokens.get(at + 1),
+        };
+        let binding = tokens.get(at.wrapping_sub(2)..at);
+        if let (Some(Token::Text("dropterm")), Some([Token::Name(name), Token::Punct(b'=')])) =
+            (argument, binding)
+            && !aliases.contains(name)
+        {
+            aliases.push(*name);
+        }
+    }
+    aliases
+}
+
+/// The `dropterm.` paths the script names through its aliases, each
+/// once, in order of first use: a module alone (`tabs`) or a module
+/// and one more name (`tabs.pinn`).
+fn module_paths(tokens: &[Token<'_>], aliases: &[&str]) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        let Token::Name(name) = token else {
+            continue;
+        };
+        if !aliases.contains(name) || !matches!(tokens.get(at + 1), Some(Token::Punct(b'.'))) {
+            continue;
+        }
+        let Some(Token::Name(module)) = tokens.get(at + 2) else {
+            continue;
+        };
+        let path = match (tokens.get(at + 3), tokens.get(at + 4)) {
+            (Some(Token::Punct(b'.')), Some(Token::Name(call))) => format!("{module}.{call}"),
+            _ => (*module).to_owned(),
+        };
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The unknown-name lint (plugin-kit-hardening A2): a path the
+/// vocabulary carries neither as a module nor as a nested call under
+/// its module warns once, by its full name. The runtime installs no
+/// such name, so the call raises the first time it runs.
+fn unknown_name_findings(plugin_id: &str, script: &str) -> Vec<Finding> {
+    let tokens = lua_tokens(script);
+    let is_module = |path: &str| {
+        plugins_vocabulary::rows_in(VocabGroup::ModuleName).any(|row| row.name == path)
+    };
+    let is_call = |path: &str| {
+        plugins_vocabulary::rows_in(VocabGroup::NestedCall).any(|row| row.name == path)
+    };
+    module_paths(&tokens, &module_aliases(&tokens))
+        .into_iter()
+        .filter(|path| {
+            let known = if path.contains('.') {
+                is_call(path)
+            } else {
+                is_module(path)
+            };
+            !known
+        })
+        .map(|path| Finding {
+            class: FindingClass::Warning,
+            message: format!(
+                "{plugin_id}: unknown name 'dropterm.{path}' used in {SCRIPT_FILE_NAME} - \
+                 the runtime installs no such name (dropterm plugin docs lists every one); \
+                 the call raises when it runs"
+            ),
+        })
+        .collect()
+}
+
+/// Whether a script uses `name` as a module, a nested call, an event
+/// name, or a container word, read through the same tokens the lints
+/// read: a spelling inside a comment or a string is not a use. The
+/// kit's coverage map is pinned against this, so the map and the lints
+/// agree on what "used" means. Groups whose names live in the manifest
+/// answer `false`.
+pub fn script_uses(script: &str, group: VocabGroup, name: &str) -> bool {
+    let tokens = lua_tokens(script);
+    let aliases = module_aliases(&tokens);
+    match group {
+        VocabGroup::ModuleName => module_paths(&tokens, &aliases)
+            .iter()
+            .any(|path| path.split('.').next() == Some(name)),
+        VocabGroup::NestedCall => nested_call_used(&tokens, &aliases, name),
+        VocabGroup::TerminalEvent => calls_into(&tokens, &aliases, "on").contains(&Some(name)),
+        VocabGroup::BusEvent => {
+            calls_into(&tokens, &aliases, "on").contains(&Some(name))
+                || calls_into(&tokens, &aliases, "emit").contains(&Some(name))
+        }
+        VocabGroup::ContainerWord => tokens
+            .iter()
+            .any(|token| matches!(token, Token::Text(text) if *text == name)),
+        // A style rule written in Lua names its keys as table keys.
+        VocabGroup::StyleRuleKey => tokens.windows(2).any(|pair| {
+            matches!((&pair[0], &pair[1]), (Token::Name(key), Token::Punct(b'=' | b':')) if *key == name)
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a nested call is used: written as its path
+/// (`dropterm.tabs.pin`), or reached through a handle the module
+/// returns (`dropterm.output(...)` hands back a handle the script
+/// calls `log:line(text)` on): then the module is used and a `.leaf`
+/// or `:leaf` access stands somewhere.
+fn nested_call_used(tokens: &[Token<'_>], aliases: &[&str], name: &str) -> bool {
+    let paths = module_paths(tokens, aliases);
+    let Some((module, leaf)) = name.split_once('.') else {
+        return false;
+    };
+    paths.iter().any(|path| path == name)
+        || (paths
+            .iter()
+            .any(|path| path.split('.').next() == Some(module))
+            && tokens.windows(2).any(|pair| {
+                matches!((&pair[0], &pair[1]), (Token::Punct(b'.' | b':'), Token::Name(call)) if *call == leaf)
+            }))
+}
+
+/// The calls the script makes into `module` through its aliases, each
+/// as the literal it passes first or `None` when the first argument is
+/// anything else (a name built at run time, most often).
+fn calls_into<'a>(tokens: &[Token<'a>], aliases: &[&str], module: &str) -> Vec<Option<&'a str>> {
+    tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(at, token)| {
+            let Token::Name(name) = token else {
+                return None;
+            };
+            if !aliases.contains(name)
+                || !matches!(tokens.get(at + 1), Some(Token::Punct(b'.')))
+                || !matches!(tokens.get(at + 2), Some(Token::Name(target)) if *target == module)
+                || !matches!(tokens.get(at + 3), Some(Token::Punct(b'(')))
+            {
+                return None;
+            }
+            Some(match tokens.get(at + 4) {
+                Some(Token::Text(literal)) => Some(*literal),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// The command cross-check and the activation lint
+/// (plugin-kit-hardening A3). A command declared but never registered
+/// dispatches to nobody; one registered but never declared can be
+/// neither bound nor shown. A registration whose name is built at run
+/// time hides the declared side, since the lint cannot see what it
+/// registers. A listener warns only when nothing can load the script:
+/// no startup activation and no command whose press would.
+fn command_findings(plugin_id: &str, plugin: &ScannedPlugin, script: &str) -> Vec<Finding> {
+    let tokens = lua_tokens(script);
+    let aliases = module_aliases(&tokens);
+    let declared: Vec<&str> = plugin
+        .commands
+        .iter()
+        .map(|command| command.id.as_str())
+        .collect();
+    let registrations = calls_into(&tokens, &aliases, "command");
+    let mut registered: Vec<&str> = Vec::new();
+    for id in registrations.iter().flatten() {
+        if !registered.contains(id) {
+            registered.push(*id);
+        }
+    }
+    let mut findings = Vec::new();
+    if registrations.iter().all(Option::is_some) {
+        for id in &declared {
+            if !registered.contains(id) {
+                findings.push(Finding {
+                    class: FindingClass::Warning,
+                    message: format!(
+                        "{plugin_id}: command '{id}' is declared in plugin.json but never \
+                         registered by dropterm.command in {SCRIPT_FILE_NAME} - a press \
+                         dispatches to nobody"
+                    ),
+                });
+            }
+        }
+    }
+    for id in &registered {
+        if !declared.contains(id) {
+            findings.push(Finding {
+                class: FindingClass::Warning,
+                message: format!(
+                    "{plugin_id}: command '{id}' is registered by dropterm.command in \
+                     {SCRIPT_FILE_NAME} but not declared in plugin.json - nothing can bind \
+                     or show it"
+                ),
+            });
+        }
+    }
+    if !calls_into(&tokens, &aliases, "on").is_empty()
+        && matches!(plugin.activation, Activation::Lazy)
+        && declared.is_empty()
+    {
+        findings.push(Finding {
+            class: FindingClass::Warning,
+            message: format!(
+                "{plugin_id}: the script registers a dropterm.on listener but plugin.json \
+                 declares no on_startup activation and no command - nothing ever loads it"
+            ),
+        });
+    }
+    findings
+}
+
 /// Build the verdict from a scan over `root`: classify the scan's own
 /// lines, then compile and lint each standing plugin's script.
 fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
@@ -260,7 +635,7 @@ fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
     }
     let lua = Lua::new();
     for plugin in &scan.plugins {
-        findings.extend(script_findings(&lua, root, &plugin.id, plugin.has_script));
+        findings.extend(script_findings(&lua, root, plugin));
     }
     PluginVerdict {
         findings,
@@ -299,7 +674,7 @@ pub fn vocabulary_reference() -> String {
     ];
     let mut out = String::from(
         "dropterm plugin vocabulary — the contract's closed names\n\
-         docs/docs/plugins.md is the contract; advisory names warn, never fail\n",
+         docs/docs/plugins.md is the contract; advisory names are noted, never fail\n",
     );
     for (group, title) in groups {
         let count = plugins_vocabulary::rows_in(group).count();
@@ -602,52 +977,43 @@ mod tests {
         );
     }
 
-    // ── the vocabulary lint (decision 9: advisory warns, never
+    // ── the vocabulary lint (decision 9: advisory notes, never
     // faults; on(<event>) is never flagged) ──
 
-    /// Advisory usage warns and names the row: the warning carries
-    /// the plugin id, the word, and its file, and is the verdict's
-    /// only finding.
+    /// Advisory usage is the advisory class and names the row: the
+    /// note carries the plugin id, the word, and its file, is the
+    /// verdict's only finding, and counts as no warning.
     #[test]
-    fn plugins_check_lint_advisory_usage_warns_and_names_the_row() {
+    fn plugins_check_lint_advisory_usage_is_advisory_and_names_the_row() {
         let root = fixture_root("lint-advisory");
         write_plugin(
             &root,
             "railed",
-            Some(CLEAN_MANIFEST),
+            Some(NO_COMMANDS_MANIFEST),
             Some("dropterm.panel_view({ id = 'rail', container = 'right-rail' })\n"),
         );
         let verdict = check(&root);
-        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.advisory_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.warning_count(), 0, "{:?}", verdict.findings);
         assert_eq!(verdict.fault_count(), 0, "{:?}", verdict.findings);
         let finding = &verdict.findings[0];
-        assert_eq!(finding.class, FindingClass::Warning);
-        assert!(
-            finding.message.starts_with("railed: "),
-            "the warning names its plugin: {:?}",
-            finding.message
-        );
-        assert!(
-            finding.message.contains("'right-rail'"),
-            "the warning names the advisory row: {:?}",
-            finding.message
-        );
-        assert!(
-            finding.message.contains(SCRIPT_FILE_NAME),
-            "the warning names where the word is used: {:?}",
-            finding.message
+        assert_eq!(finding.class, FindingClass::Advisory);
+        assert_eq!(
+            finding.message,
+            "railed: advisory vocabulary word 'right-rail' used in plugin.lua - \
+             advisory names are noted, never fail; the word is legal"
         );
     }
 
-    /// A plugin using only advisory names — all three container
-    /// words, nothing else — exits 0: warnings never fail.
+    /// A plugin using only advisory names, all three container words,
+    /// exits 0 with one advisory note per word and no warning.
     #[test]
     fn plugins_check_lint_a_plugin_using_only_advisory_names_exits_zero() {
         let root = fixture_root("lint-advisory-only");
         write_plugin(
             &root,
             "railed",
-            Some(CLEAN_MANIFEST),
+            Some(NO_COMMANDS_MANIFEST),
             Some(
                 "dropterm.panel_view({ id = 'l', container = 'left-rail' })\n\
                  dropterm.panel_view({ id = 'r', container = 'right-rail' })\n\
@@ -659,8 +1025,14 @@ mod tests {
         assert_eq!(verdict.fault_count(), 0);
         assert_eq!(
             verdict.warning_count(),
+            0,
+            "an advisory note is no warning: {:?}",
+            verdict.findings
+        );
+        assert_eq!(
+            verdict.advisory_count(),
             3,
-            "one warning per advisory row used: {:?}",
+            "one note per advisory row used: {:?}",
             verdict.findings
         );
     }
@@ -674,7 +1046,11 @@ mod tests {
             &root,
             "listener",
             Some(CLEAN_MANIFEST),
-            Some("dropterm.on('my-custom-event', function(ctx) return nil end)\n"),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('greet', 'Say hello', function() end)\n",
+                "dropterm.on('my-custom-event', function(ctx) return nil end)\n",
+            )),
         );
         let verdict = check(&root);
         assert_eq!(verdict.exit_code(), 0, "{:?}", verdict.findings);
@@ -721,7 +1097,7 @@ mod tests {
         write_plugin(
             &root,
             "chipster",
-            Some(CLEAN_MANIFEST),
+            Some(NO_COMMANDS_MANIFEST),
             Some("local t = dropterm.tab_chips\nlocal u = tab_chips\n"),
         );
         let verdict = check(&root);
@@ -732,5 +1108,307 @@ mod tests {
             "an identifier-bound word is not usage: {:?}",
             verdict.findings
         );
+    }
+
+    // ── the script-side lint: unknown names (plugin-kit-hardening A2) ──
+
+    /// The lint fixtures' manifest: no commands, so the fixtures speak
+    /// to the name lint alone.
+    const NO_COMMANDS_MANIFEST: &str = r#"{ "name": "Lint Fixture" }"#;
+
+    /// A module name the vocabulary does not carry warns once, naming
+    /// the full path, and the warning is the verdict's only finding.
+    #[test]
+    fn plugins_check_lint_an_unknown_module_name_warns_once() {
+        let root = fixture_root("lint-unknown-module");
+        write_plugin(
+            &root,
+            "typo",
+            Some(CLEAN_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('greet', 'Say hello', function()\n",
+                "  dropterm.sned_text('hi')\n",
+                "  dropterm.sned_text('again')\n",
+                "end)\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.fault_count(), 0);
+        assert_eq!(
+            verdict.findings[0].message,
+            "typo: unknown name 'dropterm.sned_text' used in plugin.lua - the runtime \
+             installs no such name (dropterm plugin docs lists every one); the call \
+             raises when it runs"
+        );
+    }
+
+    /// A nested call the vocabulary does not carry under its module
+    /// warns with the full path.
+    #[test]
+    fn plugins_check_lint_an_unknown_nested_call_warns() {
+        let root = fixture_root("lint-unknown-call");
+        write_plugin(
+            &root,
+            "pinner",
+            Some(NO_COMMANDS_MANIFEST),
+            Some("dropterm.tabs.pinn(1)\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert!(
+            verdict.findings[0]
+                .message
+                .starts_with("pinner: unknown name 'dropterm.tabs.pinn' used in plugin.lua"),
+            "{:?}",
+            verdict.findings[0].message
+        );
+    }
+
+    /// The lint reads the names behind every alias the script binds to
+    /// `require('dropterm')`.
+    #[test]
+    fn plugins_check_lint_the_names_behind_an_alias_are_read() {
+        let root = fixture_root("lint-alias");
+        write_plugin(
+            &root,
+            "aliased",
+            Some(NO_COMMANDS_MANIFEST),
+            Some("local dt = require('dropterm')\ndt.sned_text('hi')\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert!(
+            verdict.findings[0].message.contains("'dropterm.sned_text'"),
+            "{:?}",
+            verdict.findings[0].message
+        );
+    }
+
+    /// A name inside a comment or a string literal is not code: the
+    /// same typo in each of those places draws nothing, while the
+    /// alias declared through a string still counts.
+    #[test]
+    fn plugins_check_lint_names_inside_comments_and_strings_are_not_code() {
+        let root = fixture_root("lint-commented-names");
+        write_plugin(
+            &root,
+            "quiet",
+            Some(NO_COMMANDS_MANIFEST),
+            Some(concat!(
+                "-- dropterm.sned_text('in a line comment')\n",
+                "--[[ dropterm.sned_text('in a long comment') ]]\n",
+                "--[==[ dropterm.sned_text('in a level-two comment') ]==]\n",
+                "local said = \"dropterm.sned_text('in a string')\"\n",
+                "local escaped = \"a \\\"quoted\\\" dropterm.sned_text: one string\"\n",
+                "local block = [[dropterm.sned_text('in a long string')]]\n",
+                "local dt = require('dropterm')\n",
+                "dt.send_text(said .. escaped .. block)\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
+    }
+
+    /// Every name the vocabulary carries draws nothing: the modules,
+    /// their nested calls, and the plain functions.
+    #[test]
+    fn plugins_check_lint_the_vocabulary_names_draw_nothing() {
+        let root = fixture_root("lint-known-names");
+        write_plugin(
+            &root,
+            "spoken",
+            Some(NO_COMMANDS_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.tabs.pin(1)\n",
+                "dropterm.tabs.move(1, 2)\n",
+                "dropterm.state.get('runs')\n",
+                "dropterm.styles({ { selector = 'terminal' } })\n",
+                "dropterm.send_text(dropterm.state.get('k') or '')\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
+    }
+
+    // ── the script-side lints: the command cross-check and the
+    // activation lint (plugin-kit-hardening A3) ──
+
+    const STARTUP_FINISHED_MANIFEST: &str =
+        r#"{ "name": "Lint Fixture", "activation": ["on_startup_finished"] }"#;
+
+    /// A command the manifest declares that the script never
+    /// registers warns: a press would dispatch to nobody.
+    #[test]
+    fn plugins_check_lint_a_command_declared_but_never_registered_warns() {
+        let root = fixture_root("lint-declared-unregistered");
+        write_plugin(
+            &root,
+            "silent",
+            Some(CLEAN_MANIFEST),
+            Some("local dropterm = require('dropterm')\ndropterm.send_text('hi')\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings[0].message,
+            "silent: command 'greet' is declared in plugin.json but never registered by \
+             dropterm.command in plugin.lua - a press dispatches to nobody"
+        );
+    }
+
+    /// A command the script registers that the manifest never declares
+    /// warns: nothing can bind or show it.
+    #[test]
+    fn plugins_check_lint_a_command_registered_but_never_declared_warns() {
+        let root = fixture_root("lint-registered-undeclared");
+        write_plugin(
+            &root,
+            "orphan",
+            Some(NO_COMMANDS_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('wave', 'Wave', function() end)\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings[0].message,
+            "orphan: command 'wave' is registered by dropterm.command in plugin.lua but not \
+             declared in plugin.json - nothing can bind or show it"
+        );
+    }
+
+    /// A registration whose name is built at run time hides the
+    /// declared side: the lint cannot say the declared command is
+    /// missing.
+    #[test]
+    fn plugins_check_lint_a_runtime_built_registration_hides_the_declared_side() {
+        let root = fixture_root("lint-dynamic-registration");
+        write_plugin(
+            &root,
+            "dynamic",
+            Some(CLEAN_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "local id = 'gre' .. 'et'\n",
+                "dropterm.command(id, 'Say hello', function() end)\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
+    }
+
+    /// A listener nothing can wake warns: no startup activation, and
+    /// no command whose press would load the script.
+    #[test]
+    fn plugins_check_lint_a_listener_nothing_can_wake_warns() {
+        let root = fixture_root("lint-dead-listener");
+        write_plugin(
+            &root,
+            "deaf",
+            Some(NO_COMMANDS_MANIFEST),
+            Some("local dropterm = require('dropterm')\ndropterm.on('bell', function() end)\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings[0].message,
+            "deaf: the script registers a dropterm.on listener but plugin.json declares no \
+             on_startup activation and no command - nothing ever loads it"
+        );
+    }
+
+    /// A script that does not compile speaks once: the fault stands
+    /// alone, and the text lints stay quiet over a file they cannot
+    /// read.
+    #[test]
+    fn plugins_check_lint_a_script_that_does_not_compile_speaks_once() {
+        let root = fixture_root("lint-broken-speaks-once");
+        write_plugin(
+            &root,
+            "broken",
+            Some(CLEAN_MANIFEST),
+            Some("local dropterm = require('dropterm'\ndropterm.sned_text('hi')\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings.len(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.findings[0].class, FindingClass::Fault);
+    }
+
+    /// `script_uses` reads the same tokens the lints read: a module, a
+    /// nested call, an event and a container word count as uses, and
+    /// the same names inside a comment do not. A bus event is used by
+    /// a listener or by an emit; a nested call also counts through the
+    /// handle its module returns.
+    #[test]
+    fn plugins_check_script_uses_reads_names_as_the_lints_do() {
+        let script = "local dropterm = require('dropterm')\n\
+                      -- dropterm.tabs.move(1, 2) and dropterm.on('bell')\n\
+                      dropterm.tabs.pin(1)\n\
+                      dropterm.on('slot-event', function() end)\n\
+                      dropterm.emit('status-refresh')\n\
+                      local log = dropterm.output('log')\n\
+                      log:line('built')\n\
+                      dropterm.panel_view('v', { container = 'chips' }, function() end)\n\
+                      dropterm.styles({ { selector = 'terminal', declarations = { color = 'red' } } })\n";
+        assert!(script_uses(script, VocabGroup::ModuleName, "tabs"));
+        assert!(script_uses(script, VocabGroup::ModuleName, "on"));
+        assert!(script_uses(script, VocabGroup::ModuleName, "output"));
+        assert!(script_uses(script, VocabGroup::NestedCall, "tabs.pin"));
+        assert!(
+            !script_uses(script, VocabGroup::NestedCall, "tabs.move"),
+            "a commented call is not a use"
+        );
+        assert!(
+            script_uses(script, VocabGroup::NestedCall, "output.line"),
+            "a call through the handle the module returns"
+        );
+        assert!(
+            !script_uses(script, VocabGroup::NestedCall, "output.clear"),
+            "the handle never clears"
+        );
+        assert!(script_uses(script, VocabGroup::BusEvent, "slot-event"));
+        assert!(script_uses(script, VocabGroup::BusEvent, "status-refresh"));
+        assert!(
+            !script_uses(script, VocabGroup::TerminalEvent, "bell"),
+            "a commented event is not a use"
+        );
+        assert!(script_uses(script, VocabGroup::ContainerWord, "chips"));
+        assert!(script_uses(script, VocabGroup::StyleRuleKey, "selector"));
+        assert!(!script_uses(
+            script,
+            VocabGroup::StyleRuleKey,
+            "font-weight"
+        ));
+    }
+
+    /// A lazy plugin with a command wakes on its first press, so its
+    /// listener is live after that press; a startup activation loads it
+    /// outright. Neither draws the activation warning.
+    #[test]
+    fn plugins_check_lint_a_listener_something_can_wake_is_left_alone() {
+        let root = fixture_root("lint-live-listeners");
+        write_plugin(
+            &root,
+            "lazy",
+            Some(CLEAN_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('greet', 'Say hello', function() end)\n",
+                "dropterm.on('bell', function() end)\n",
+            )),
+        );
+        write_plugin(
+            &root,
+            "deferred",
+            Some(STARTUP_FINISHED_MANIFEST),
+            Some("local dropterm = require('dropterm')\ndropterm.on('bell', function() end)\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
     }
 }

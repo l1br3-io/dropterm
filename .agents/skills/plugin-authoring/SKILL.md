@@ -1,53 +1,45 @@
 ---
 name: plugin-authoring
-description: >
-  Routes an authoring agent to DropTerm's plugin kit: the loop, the
-  artifacts, and the referee. Use when asked to write, fix, extend, or
-  validate a DropTerm plugin, when a `plugin.json` or `plugin.lua` of
-  DropTerm's is in play, or when someone says "plugin kit", "plugin
-  validate", or "author a DropTerm plugin".
+description: >-
+  Write a DropTerm plugin (a new one, or a new surface for an existing one) or
+  fix one that misses the bar (`dropterm plugin validate` exits 0 with 0
+  warnings) or misbehaves once installed. Also whenever a DropTerm plugin dir
+  is in play: a `plugin.lua`, or a `plugin.json` carrying commands, activation,
+  menu, panels, bands, or styles.
 ---
 
-# Plugin authoring (DropTerm)
+# DropTerm plugin authoring
 
-A router, not a brain: this skill carries no authoring knowledge of
-its own. Everything the work needs is already shipped as artifacts.
-Paths are repo-root-relative.
+The kit owns the knowledge; this skill routes to it and names the finish line.
+Each path is repo-relative in a checkout; the URL beside it is the same file on
+`main`, for everywhere else.
+
+## The kit
+
+- `plugin-kit/README.md`: the loop, the bar, and what green does not cover.
+  https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/README.md
+- `plugin-kit/examples/README.md`: the index, "I want a chip" to the example.
+  https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/examples/README.md
+- `plugin-kit/examples/corpus.md`: every example in one file.
+  https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/examples/corpus.md
+- `plugin-kit/coverage.md`: every name mapped to its example or its waiver.
+  https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/coverage.md
+- `plugin-kit/dropterm.lua` and `plugin-kit/plugin.schema.json`: the runtime's
+  names and the manifest's shape.
+  https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/dropterm.lua
+  https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json
 
 ## The route
 
-1. **Read `plugin-kit/README.md` first.** It is the single entry
-   point: the kit's map and the whole loop — start from an example,
-   edit against the schema and the stub, validate until exit `0`,
-   install by copying, watch the `dropterm: plugins:` log.
-2. **Run the loop as the README states it.** The referee is
-   `dropterm plugin validate <dir>`: offline, compile-only, its exit
-   code the pass/fail line — `0` green, `1` any fault, warnings never
-   move it. Iterate to green; that is the bar. Nothing here claims
-   one-shot generation, and none should.
-3. **Few-shot material:** `plugin-kit/examples/` — one concept per
-   dir, each README walking its files. `plugin-kit/examples/corpus.md`
-   is the whole gallery in one file; read it once before writing
-   anything novel. `plugin-kit/coverage.md` says which surfaces have
-   an example and which are explicitly waived — never invent an
-   example for a waived surface.
+1. **Read the kit's README.** Done when you can state the bar and the hand-off.
+2. **Run its loop** on the plugin dir. Done at the bar: `dropterm plugin
+   validate <dir>` exits 0 with `0 warning(s)`, each warning fixed at its
+   cause. Advisory notes are information. An existing plugin enters here:
+   start from the referee's output, where each warning names what was dropped
+   and each fault names the line.
+3. **Hand off.** Give the user one copy command and what they will see. The
+   copy is the plugin's first execution, as the user, unsandboxed; it is the
+   user's to run.
 
-## When to use
-
-- Writing a new DropTerm plugin or a new surface for one.
-- Fixing a plugin that fails `dropterm plugin validate`, or that
-  loads but misbehaves (read its README's claims against its code).
-- Checking a manifest or a script's names against the contract.
-
-## Do not
-
-- **Never execute a plugin to validate it.** The verb byte-compiles;
-   running a plugin's Lua is DropTerm's job, after install, as the
-   user. Compiling is checking; executing is not.
-- **Never invent manifest keys or module names.** The vocabulary is
-   closed (`plugin-kit/dropterm.lua` is the runtime's full surface,
-   `plugin-kit/plugin.schema.json` the manifest's shape); an invented
-   name buys only a warning and a dropped row.
-- **Never promise or stage a live agent walk** ("an agent session
-   reaches a working plugin"). It is an owner-run candidate, not part
-   of this work; the offline loop is the whole contract.
+A plugin at the bar that still misbehaves is in the README's "what green does
+not cover"; the `dropterm: plugins:` log lines say what the host did.

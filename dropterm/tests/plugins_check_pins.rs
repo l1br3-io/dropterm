@@ -50,7 +50,8 @@ const CLEAN_MANIFEST: &str = r#"{ "name": "Pins Fixture", "commands": [
 
 /// The corpus shape the verbs run over: a clean plugins root checks
 /// green — every dir a plugin, every script byte-compiled, zero
-/// findings — and the faulted twin of the same corpus checks red.
+/// findings, every declared command registered — and the faulted twin
+/// of the same corpus checks red.
 #[test]
 fn plugins_check_pin_the_exit_code_contract_over_a_corpus() {
     let clean = fixture_root("clean-corpus");
@@ -58,7 +59,10 @@ fn plugins_check_pin_the_exit_code_contract_over_a_corpus() {
         &clean,
         "greeter",
         Some(CLEAN_MANIFEST),
-        Some("dropterm.on('bell', function(ctx) return nil end)\n"),
+        Some(concat!(
+            "dropterm.command('greet', 'Say hello', function() end)\n",
+            "dropterm.on('bell', function(ctx) return nil end)\n",
+        )),
     );
     write_plugin(&clean, "ssh-profiles", Some(CLEAN_MANIFEST), None);
     let verdict = plugins_check::check(&clean);
@@ -79,7 +83,12 @@ fn plugins_check_pin_the_exit_code_contract_over_a_corpus() {
         Some(CLEAN_MANIFEST),
         Some("local ok = function( end\n"),
     );
-    write_plugin(&faulted, "sound", Some(CLEAN_MANIFEST), Some("return 1\n"));
+    write_plugin(
+        &faulted,
+        "sound",
+        Some(CLEAN_MANIFEST),
+        Some("dropterm.command('greet', 'Say hello', function() end)\n"),
+    );
     let verdict = plugins_check::check(&faulted);
     assert_eq!(verdict.exit_code(), 1, "{:?}", verdict.findings);
     assert_eq!(

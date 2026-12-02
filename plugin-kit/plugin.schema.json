@@ -2,7 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "maxLength": 64
+    },
+    "nonBlank": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
   "properties": {
+    "$schema": {
+      "type": "string"
+    },
     "name": {
       "type": "string"
     },
@@ -13,9 +27,7 @@
         "additionalProperties": false,
         "required": ["id", "description"],
         "properties": {
-          "id": {
-            "type": "string"
-          },
+          "id": { "$ref": "#/$defs/slug" },
           "description": {
             "type": "string"
           }
@@ -64,6 +76,108 @@
             "then": {
               "required": ["enum"]
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "boolean"
+                }
+              },
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "string"
+                }
+              },
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "number"
+                }
+              },
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "enum"
+                }
+              },
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "array"
+                }
+              },
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "array"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "object"
+                }
+              },
+              "required": ["type"]
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "object"
+                }
+              }
+            }
           }
         ]
       }
@@ -75,9 +189,7 @@
         "additionalProperties": false,
         "required": ["id", "name", "command"],
         "properties": {
-          "id": {
-            "type": "string"
-          },
+          "id": { "$ref": "#/$defs/slug" },
           "name": {
             "type": "string"
           },
@@ -97,10 +209,14 @@
             "type": "string"
           },
           "font-size": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
           },
           "scrollback-lines": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
           }
         }
       }
@@ -113,7 +229,10 @@
         "required": ["id"],
         "properties": {
           "id": {
-            "type": "string"
+            "allOf": [
+              { "$ref": "#/$defs/slug" },
+              { "not": { "const": "tab-strip" } }
+            ]
           },
           "edge": {
             "type": "string",
@@ -129,12 +248,8 @@
         "additionalProperties": false,
         "required": ["id", "title"],
         "properties": {
-          "id": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
+          "id": { "$ref": "#/$defs/slug" },
+          "title": { "$ref": "#/$defs/nonBlank" },
           "on_summon": {
             "type": "string",
             "enum": ["reveal", "float"]
@@ -149,9 +264,7 @@
         "additionalProperties": false,
         "required": ["label", "command"],
         "properties": {
-          "label": {
-            "type": "string"
-          },
+          "label": { "$ref": "#/$defs/nonBlank" },
           "command": {
             "type": "string"
           },
