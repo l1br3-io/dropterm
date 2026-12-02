@@ -32,7 +32,8 @@ use dropterm::core::config::InputMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
-use dropterm::core::lua_host::PanelSeat;
+use dropterm::core::lua_host::{PanelSeat, TabScopes};
+use dropterm::core::profile::{PluginScope, plugin_scope};
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
@@ -1002,6 +1003,12 @@ pub(crate) struct Shell {
     /// in row order as they last crossed to the host, the diff the
     /// push reads, `tabs_mirror`'s shape.
     panels_mirror: Vec<String>,
+    /// The scope map (profile-plugin-scope): each scoped tab's allowed
+    /// plugin ids as they last crossed to the host, the diff
+    /// [`Shell::sync_tab_scopes`] reads. Empty by construction, which
+    /// is the host's own initial map, so an unscoped fleet never
+    /// pushes.
+    tab_scopes_pushed: TabScopes,
     /// The live script-command set (script-commands spec): the
     /// declared + runtime merge, one seat per slug (plugin-manifest
     /// advertising) — the keybind editor's rows and the palette's
@@ -1577,6 +1584,7 @@ impl Shell {
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
             panels_mirror: Vec::new(),
+            tab_scopes_pushed: TabScopes::new(),
             script_commands,
             hostname: hostname(),
             exit_at: exit_after.map(|after| boot + after),
@@ -1987,12 +1995,17 @@ impl Shell {
         self.write_settings(&dropterm::core::settings::PlannedWrite::GnomeExtensionAsked(true));
     }
 
-    /// The two followers of a swapped-in config (the served
-    /// placement's `Edge`/`HAlign` on the bus, and the context menu's
-    /// rows): one call after `apply_config_reload` lands the config.
+    /// The followers of a swapped-in config (the served placement's
+    /// `Edge`/`HAlign` on the bus, the context menu's rows, and the
+    /// scope map a profile edit may have changed): one call after
+    /// `apply_config_reload` lands the config.
     fn after_config_swap(&mut self) {
         self.publish_placement();
         self.note_menu_rows();
+        // A profile edit holds from the next dispatch: the swap is
+        // the moment the live profiles change, so the map crosses
+        // here instead of waiting for the tick.
+        self.sync_tab_scopes();
     }
 
     /// Publishes the config's placement for the served-state mirror,
@@ -2334,6 +2347,32 @@ impl Shell {
         }
     }
 
+    /// The startup mark (plugin-manifest spec): the first painted
+    /// frame's pump is the anchor — boot-to-frame milliseconds, the
+    /// 50 ms window's measure, sent once and in every session
+    /// (panel-bands decision 11 ended the plugins-dir gate on the
+    /// bus; the bus always stands). The mark is the host's first
+    /// work item, so `on_startup_finished` plugins load past this
+    /// point in either direction of the ruled branch. Whatever the
+    /// mark's loads must already find in the host crosses before this
+    /// call: the scope map's push in [`Self::pump`], the settings push
+    /// inside.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn send_startup_mark(&mut self) {
+        if self.lua_bus.is_some() && !self.startup_marked {
+            self.startup_marked = true;
+            // The settings push rides the mark's guard (plugin-manifest
+            // PM4): the values cross first, so the mark's own loads —
+            // an `on_startup` handler's first dispatch included —
+            // resolve against them.
+            self.push_plugin_settings();
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::StartupMark {
+                    elapsed_ms: u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX),
+                });
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
@@ -2361,25 +2400,11 @@ impl Shell {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.dispatch(cx, startup, &mut actions, &mut tab_verbs);
         }
-        // The startup mark (plugin-manifest spec): the first painted
-        // frame's pump is the anchor — boot-to-frame milliseconds, the
-        // 50 ms window's measure, sent once and in every session
-        // (panel-bands decision 11 ended the plugins-dir gate on the
-        // bus; the bus always stands). The mark is the host's first
-        // work item, so `on_startup_finished` plugins load past this
-        // point in either direction of the ruled branch.
-        if self.lua_bus.is_some() && !self.startup_marked {
-            self.startup_marked = true;
-            // The settings push rides the mark's guard (plugin-manifest
-            // PM4): the values cross first, so the mark's own loads —
-            // an `on_startup` handler's first dispatch included —
-            // resolve against them.
-            self.push_plugin_settings();
-            self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::StartupMark {
-                    elapsed_ms: u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX),
-                });
-        }
+        // The scope map's push, ahead of the mark (the host's first
+        // per-tab dispatches) and so of the drain: a restored session's
+        // scoped tabs are scoped before the first event. Change-gated.
+        self.sync_tab_scopes();
+        self.send_startup_mark();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             while let Ok(action) = self.verbs.try_recv() {
@@ -7628,6 +7653,43 @@ impl Shell {
                 .send(dropterm::core::lua_host::HostCommand::TabsSync {
                     tabs: self.tabs_mirror.clone(),
                 });
+        }
+    }
+
+    /// The plugin scope of the tab `id`, resolved from the live
+    /// config at the call: the per-tab lookup every shell-side filter
+    /// reads. Nothing is baked at spawn, so a profile edit holds from
+    /// the next dispatch.
+    fn tab_scope(&self, id: TabId) -> PluginScope {
+        plugin_scope(&self.config.profiles, self.tabs.profile_id_of(id))
+    }
+
+    /// The scope map over the live tabs, the shape
+    /// [`dropterm::core::lua_host::HostCommand::SetTabScopes`]
+    /// carries: a tab stands in it only under [`PluginScope::Only`],
+    /// since an absent tab runs every plugin.
+    fn tab_scopes(&self) -> TabScopes {
+        self.tabs
+            .records()
+            .iter()
+            .filter_map(|tab| match self.tab_scope(tab.id) {
+                PluginScope::Only(plugins) => Some((tab.id.0, plugins)),
+                PluginScope::Every => None,
+            })
+            .collect()
+    }
+
+    /// The scope map's push, [`Self::push_tabs_mirror`]'s shape: the
+    /// whole map crosses to the host whenever it differs from the
+    /// last one sent. The gate opens on the host's own initial state
+    /// (an empty map), so an unscoped fleet never pushes and never
+    /// spawns the host over it.
+    fn sync_tab_scopes(&mut self) {
+        let scopes = self.tab_scopes();
+        if scopes != self.tab_scopes_pushed {
+            self.tab_scopes_pushed = scopes.clone();
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::SetTabScopes { scopes });
         }
     }
 
@@ -18652,6 +18714,291 @@ deploy:line('deploy started')";
                 .lines()
                 .all(|line| line.trim().is_empty() || line.trim_start().starts_with("//")),
             "right after the session save's pump, comments alone between: {between:?}"
+        );
+    }
+
+    // --- a profile scopes its plugins: the scope map (profile-plugin-scope P2) ---
+
+    use dropterm::core::profile::Profile;
+
+    /// `["git"]` as a plugin set.
+    fn git_only() -> std::collections::BTreeSet<String> {
+        ["git".to_owned()].into_iter().collect()
+    }
+
+    /// A profile running `command` that lets only `plugins` reach its
+    /// tabs; none listed, every plugin.
+    fn plugin_profile(name: &str, command: &str, plugins: &[&str]) -> Profile {
+        Profile {
+            name: name.to_owned(),
+            command: command.to_owned(),
+            plugins: (!plugins.is_empty())
+                .then(|| plugins.iter().map(|id| (*id).to_owned()).collect()),
+            ..sh_profile()
+        }
+    }
+
+    /// A paneless Shell over two profiles, `ssh` letting only `git`
+    /// reach its tabs and `top` every plugin, with three tabs: the
+    /// first under `ssh`, the second plain, the third under `top`.
+    fn shell_with_a_scoped_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new(tag);
+        std::fs::create_dir_all(dir.0.join("plugins")).expect("the plugins dir");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![
+                    plugin_profile("ssh", "ssh web-prod", &["git"]),
+                    plugin_profile("top", "htop", &[]),
+                ];
+                for profile in [Some("ssh"), None, Some("top")] {
+                    let id = shell.tabs.spawn(false);
+                    shell
+                        .tabs
+                        .note_spawn_facts(id, profile.map(str::to_owned), false);
+                }
+            });
+        });
+        shell
+    }
+
+    /// A scratch store whose `profiles.ron` carries `profiles`, the
+    /// store an echo reads.
+    fn store_with_profiles(tag: &str, profiles: Vec<Profile>) -> ScratchDir {
+        let store = ScratchDir::new(tag);
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::PROFILES_FILE),
+            &dropterm::core::config::ProfilesSection {
+                profiles,
+                default_profile: None,
+            },
+        )
+        .expect("the fixture writes the profiles section");
+        store
+    }
+
+    /// One config echo off `store`, the tick's own call.
+    fn echo_the_store(shell: &Entity<Shell>, store: &ScratchDir, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+    }
+
+    /// The map the shell last pushed to the host.
+    fn pushed_scopes(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> TabScopes {
+        cx.update(|cx| shell.read(cx).tab_scopes_pushed.clone())
+    }
+
+    /// Whether anything has crossed to the host so far: `send` spawns
+    /// a dormant host, so a host still dormant received nothing.
+    fn host_still_dormant(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> bool {
+        !cx.update(|cx| shell.read(cx).lua_host.spawned())
+    }
+
+    /// The scope map holds a tab only under a scoped profile: the
+    /// `ssh` tab stands with its plugin alone, and the plain tab and
+    /// the `top` tab (every plugin) stay out of it.
+    #[gpui::test]
+    fn the_scope_map_holds_only_scoped_tabs(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-map");
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let [ssh, plain, top] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+            assert_eq!(shell.tab_scope(ssh), PluginScope::Only(git_only()));
+            assert_eq!(shell.tab_scope(plain), PluginScope::Every);
+            assert_eq!(shell.tab_scope(top), PluginScope::Every);
+            assert_eq!(
+                shell.tab_scopes(),
+                TabScopes::from([(ssh.0, git_only())]),
+                "the scoped tab alone stands in the map"
+            );
+        });
+    }
+
+    /// The push sends the map when it changes and nothing when it
+    /// does not: an unscoped fleet never spawns the host, a scoped
+    /// tab's map crosses whole, a tab leaving its scope (closed, or
+    /// respawned under another profile) empties what crosses next,
+    /// and a fleet already standing as the last map sent sends
+    /// nothing.
+    #[gpui::test]
+    fn sync_tab_scopes_sends_only_on_change(cx: &mut gpui::TestAppContext) {
+        let unscoped = shell_with_tabs(cx, "scope-push-unscoped", 2);
+        cx.update(|cx| unscoped.update(cx, |shell, _| shell.sync_tab_scopes()));
+        assert!(
+            host_still_dormant(&unscoped, cx),
+            "an unscoped fleet pushes nothing: the host stays dormant"
+        );
+
+        let shell = shell_with_a_scoped_tab(cx, "scope-push");
+        let ssh = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                shell.tabs.records()[0].id
+            })
+        });
+        assert!(
+            !host_still_dormant(&shell, cx),
+            "the change crossed: the push is the host's first work item"
+        );
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(ssh.0, git_only())]),
+            "the whole map crossed"
+        );
+
+        // A respawn under the unscoped profile: the tab leaves the map.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .tabs
+                    .note_spawn_facts(ssh, Some("top".to_owned()), false);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert!(
+            pushed_scopes(&shell, cx).is_empty(),
+            "a tab respawned under an unscoped profile left the map that crossed"
+        );
+
+        // A scoped tab closed: the map empties, and the push follows.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .tabs
+                    .note_spawn_facts(ssh, Some("ssh".to_owned()), false);
+                shell.sync_tab_scopes();
+                shell.tabs.close(ssh);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert!(
+            pushed_scopes(&shell, cx).is_empty(),
+            "the closed tab left the map that crossed"
+        );
+
+        let unchanged = shell_with_a_scoped_tab(cx, "scope-push-unchanged");
+        cx.update(|cx| {
+            unchanged.update(cx, |shell, _| {
+                shell.tab_scopes_pushed = shell.tab_scopes();
+                shell.sync_tab_scopes();
+            });
+        });
+        assert!(
+            host_still_dormant(&unchanged, cx),
+            "no change, no send: the host stays dormant"
+        );
+    }
+
+    /// A profile edit's echo pushes the new map at once: the tab ran
+    /// every plugin, the edit scopes its profile, and the swap's own
+    /// follower sends the map with the tab in it, no tick required.
+    #[gpui::test]
+    fn a_profile_edit_echo_pushes_the_new_map(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-echo");
+        let ssh = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles[0].plugins = None;
+                shell.sync_tab_scopes();
+                shell.tabs.records()[0].id
+            })
+        });
+        assert!(
+            host_still_dormant(&shell, cx),
+            "before the edit the profile lets every plugin: nothing crosses"
+        );
+        let store = store_with_profiles(
+            "scope-echo-store",
+            vec![
+                plugin_profile("ssh", "ssh web-prod", &["git"]),
+                plugin_profile("top", "htop", &[]),
+            ],
+        );
+        echo_the_store(&shell, &store, cx);
+        keep_scratch(store);
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(ssh.0, git_only())]),
+            "the echo pushed the edited profile's map"
+        );
+        assert!(!host_still_dormant(&shell, cx), "and it crossed");
+    }
+
+    /// A deleted profile returns its tabs to every plugin without a
+    /// respawn: the tab's id dangles after the echo, its scope is
+    /// `Every`, and the push that crosses drops it from the map.
+    #[gpui::test]
+    fn a_deleted_profile_returns_its_tabs_to_every_plugin(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-deleted");
+        let ssh = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                shell.tabs.records()[0].id
+            })
+        });
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(ssh.0, git_only())])
+        );
+        // The Profiles page's delete: the list without `ssh`.
+        let store = store_with_profiles(
+            "scope-deleted-store",
+            vec![plugin_profile("top", "htop", &[])],
+        );
+        echo_the_store(&shell, &store, cx);
+        keep_scratch(store);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).tab_scope(ssh)),
+            PluginScope::Every,
+            "a dangling profile id is every plugin"
+        );
+        assert!(
+            pushed_scopes(&shell, cx).is_empty(),
+            "the push that crossed dropped the tab from the map"
+        );
+    }
+
+    /// The scope push rides the tick ahead of the startup mark and of
+    /// the host drain: the mark's loads are the host's first per-tab
+    /// dispatches, so a restored session's scoped tabs must already
+    /// stand in the map when it fires. The mark leaves `pump` through
+    /// `send_startup_mark`, so the pin reads the order of the calls.
+    #[test]
+    fn the_boot_push_precedes_the_startup_mark() {
+        let source = include_str!("app_shell.rs");
+        let pump = source
+            .split("    fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {")
+            .nth(1)
+            .expect("pump stands")
+            .split("\n    }\n")
+            .next()
+            .expect("pump's body");
+        let push = pump
+            .find("self.sync_tab_scopes();")
+            .expect("the tick's scope push");
+        let mark = pump
+            .find("self.send_startup_mark();")
+            .expect("the startup mark's send");
+        let drain = pump
+            .find("self.drain_lua_host(cx);")
+            .expect("the host drain");
+        assert!(push < mark, "the push precedes the mark");
+        assert!(mark < drain, "the mark precedes the drain");
+        let send = source
+            .split("    fn send_startup_mark(&mut self) {")
+            .nth(1)
+            .expect("the mark's send stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the send's body");
+        assert!(
+            send.contains("HostCommand::StartupMark"),
+            "the call the push precedes is the mark's own send"
         );
     }
 
