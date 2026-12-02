@@ -1731,11 +1731,8 @@ impl Shell {
     /// P53 pins the panel alone there, the slide's switch free.
     /// Linux compiles the arm and never sees the verdict (its boot
     /// picks among the layer-shell and plain windows), and mac has
-    /// no mode field at all.
-    #[cfg_attr(
-        any(target_os = "linux", target_os = "macos"),
-        allow(clippy::unused_self)
-    )]
+    /// no mode field at all — where `self` reads nothing.
+    #[cfg_attr(target_os = "macos", allow(clippy::unused_self))]
     pub(crate) fn is_windows_drop_down(&self) -> bool {
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         return matches!(self.mode, Verdict::Windows);
@@ -4044,6 +4041,11 @@ fn set_bounds_in_place(
             panic!("the Windows drop-down's window is a Win32 window");
         };
         let hwnd = raw.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+        // The scaling reads the window's own factor: a `SetBounds`
+        // lands within one monitor (the machine's output changes only
+        // at hidden shows, which ride the open, not this arm), so the
+        // window's factor is the target display's. A cross-monitor
+        // `SetBounds` would need the target display's factor instead.
         #[expect(
             clippy::cast_precision_loss,
             reason = "px of a <= 2^24 display share: exact in f32"
