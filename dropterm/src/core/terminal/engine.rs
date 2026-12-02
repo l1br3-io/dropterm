@@ -520,6 +520,13 @@ fn read_comm(pid: i32) -> Option<String> {
 /// engine never boots on Windows today; `windows-boot` revisits if
 /// a comm source lands).
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    expect(
+        dead_code,
+        reason = "the engine never boots on Windows today; the arm keeps read_comm total (windows-boot revisits if a comm source lands)"
+    )
+)]
 fn read_comm(_pid: i32) -> Option<String> {
     None
 }
