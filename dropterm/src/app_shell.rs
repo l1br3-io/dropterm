@@ -244,6 +244,18 @@ const STATUS_REFUSAL_FLASH: Duration = Duration::from_secs(3);
 /// handle's footprint rather than chrome.
 const DRAG_EDGE_PX: f32 = 8.0;
 
+/// The drag edge's resting pointer: the platform's vertical-resize
+/// arrow, the reference bar's `ResizingVertically` — the strip
+/// resizes the height and nothing else, and says so before it is
+/// pressed.
+const DRAG_EDGE_CURSOR: gpui::CursorStyle = gpui::CursorStyle::ResizeUpDown;
+
+/// The pointer an armed drag wears: the closed hand, the reference
+/// bar's `Grabbing`, held for the whole window for as long as the
+/// machine's drag stands — the strip is `DRAG_EDGE_PX` tall, so a
+/// drag leaves its hover behind on the first pixel.
+const DRAG_HELD_CURSOR: gpui::CursorStyle = gpui::CursorStyle::ClosedHand;
+
 fn grab_bar_at_rest(machine: &SurfaceMachine) -> bool {
     dropterm::core::surface_lifecycle::grab_bar_acts_on(&machine.state, machine.slide.is_some())
 }
@@ -8244,6 +8256,8 @@ impl Shell {
     /// ride) — an unpainted slot would show the desktop behind
     /// the drawer through the border as a free-edge gap, and the
     /// adjacent band's border hairline still draws the chrome seam.
+    /// At rest it wears `DRAG_EDGE_CURSOR`, announcing what it
+    /// resizes before it is pressed.
     fn drag_edge_strip(cx: &mut Context<Self>, strip: gpui::Hsla) -> gpui::AnyElement {
         let shell = cx.entity();
         gpui::div()
@@ -8251,6 +8265,7 @@ impl Shell {
             .flex_none()
             .h(gpui::px(DRAG_EDGE_PX))
             .bg(strip)
+            .cursor(DRAG_EDGE_CURSOR)
             .on_mouse_down(gpui::MouseButton::Left, move |event, _window, cx| {
                 queue_shell_actions(&shell, cx, |shell, actions| {
                     shell.drag_edge_press(event.position.y.as_f32(), actions);
@@ -8266,13 +8281,24 @@ impl Shell {
     /// listeners (re-registered each paint by this canvas) ride the
     /// wayland implicit grab: every move and the release reach the
     /// pressed window wherever the pointer roams, hitboxes be damned
-    /// — the reference bar's own capture shape.
+    /// — the reference bar's own capture shape. The same canvas holds
+    /// the drag's pointer (`DRAG_HELD_CURSOR`, window-wide, on every
+    /// frame the drag is armed): the reference bar's "an active drag
+    /// grabs the cursor wherever it roams".
     fn drag_capture(cx: &mut Context<Self>) -> gpui::AnyElement {
         let move_shell = cx.entity();
         let up_shell = move_shell.clone();
         gpui::canvas(
             move |_, _, _| (),
-            move |_, (), window: &mut Window, _: &mut App| {
+            move |_, (), window: &mut Window, cx: &mut App| {
+                // A window-wide style can be asked for in paint alone,
+                // so it is re-asked on every frame the drag stands —
+                // the press, each move, and the release all notify the
+                // shell through `queue_shell_actions`, so the armed
+                // frames and the first one after them are painted.
+                if move_shell.read(cx).machine.drag.is_some() {
+                    window.set_window_cursor_style(DRAG_HELD_CURSOR);
+                }
                 window.on_mouse_event(
                     move |event: &gpui::MouseMoveEvent,
                           phase: gpui::DispatchPhase,
@@ -31358,5 +31384,59 @@ mod drag_tests {
         else {
             panic!("the release is one recreate at the anchored bounds: {actions:?}");
         };
+    }
+
+    /// One item of the shell's own source — from its signature to the
+    /// next method — read the way the manifest pins read theirs. The
+    /// pointer is a GPUI-side fact with no headless readback here: the
+    /// resolved style lives behind the pinned GPUI's own `cfg(test)`
+    /// (`TestPlatform::cursor_style`), so a test outside that crate
+    /// can only pin the wiring.
+    fn shell_item_body(signature: &str) -> String {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find(signature)
+            .unwrap_or_else(|| panic!("{signature} stands in the shell source"));
+        source[start..]
+            .find("\n    fn ")
+            .map(|at| source[start..start + at].to_owned())
+            .expect("the next method closes the item's slice")
+    }
+
+    #[test]
+    fn the_drag_edge_strip_wears_the_resize_pointer_at_rest() {
+        // The reference bar announced what it resizes: its strip
+        // returned `ResizingVertically` under a resting pointer. The
+        // port's strip declared no pointer at all, so the arrow stood
+        // over it (the owner's mac report, 2026-12-02) — on every
+        // target, the strip being shell code. The strip wears the
+        // vertical-resize arrow again, and it is that arrow: the strip
+        // resizes the height and nothing else.
+        assert_eq!(DRAG_EDGE_CURSOR, gpui::CursorStyle::ResizeUpDown);
+        let body = shell_item_body("fn drag_edge_strip(");
+        assert!(
+            body.contains(".cursor(DRAG_EDGE_CURSOR)"),
+            "the grab strip declares its pointer:\n{body}"
+        );
+    }
+
+    #[test]
+    fn an_armed_drag_holds_the_grabbing_pointer_wherever_the_pointer_roams() {
+        // The reference bar's other half: an active drag grabbed the
+        // cursor wherever it roamed (`Grabbing`). The strip is
+        // `DRAG_EDGE_PX` tall, so a drag leaves its hover behind on
+        // the first pixel — a strip pointer alone would fall back to
+        // the arrow mid-drag. The capture canvas holds the closed hand
+        // over the whole window on every frame the machine's drag is
+        // armed, GPUI's own route for a drag's pointer, and the
+        // release's frame drops it.
+        assert_eq!(DRAG_HELD_CURSOR, gpui::CursorStyle::ClosedHand);
+        let body = shell_item_body("fn drag_capture(");
+        assert!(
+            body.contains("set_window_cursor_style(DRAG_HELD_CURSOR)"),
+            "the capture holds the drag's pointer window-wide:\n{body}"
+        );
     }
 }
