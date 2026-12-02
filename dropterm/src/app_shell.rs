@@ -49,7 +49,7 @@ use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::ContextMenuExt as _;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use notify::Watcher as _;
 
 use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
@@ -5711,7 +5711,7 @@ impl Shell {
     /// quiet state edits (nothing re-shows), while new-tab, select,
     /// duplicate, and switch-profile show the surface through the
     /// same show path a `new-tab` takes (mid-slide-out included).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_tab_verb(
         &mut self,
         action: cli::Action,
@@ -5747,7 +5747,7 @@ impl Shell {
     /// the configured default owns. The cwd composes per arm — the
     /// explicit live directory over the preset's over the active
     /// tab's — and the spawn rides the one spawning body.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn open_remote_tab(
         &mut self,
         cwd: Option<&std::path::PathBuf>,
@@ -5869,7 +5869,7 @@ impl Shell {
     /// unresolvable target is a quiet no-op (nothing re-shows; a
     /// script's failed select must not disturb what the user is
     /// looking at).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn select_remote_tab(&mut self, one_based: usize, actions: &mut Vec<Action>) {
         match dropterm::core::tabs::select_tab_target(self.tabs.records().len(), one_based) {
             Some(index) => {
@@ -5922,7 +5922,7 @@ impl Shell {
     /// same source the warning names). The spawn rides the menu's own
     /// `duplicate_tab` body (after-active landing, activation, the
     /// fresh-shell-in-cwd rule), and the surface shows.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn duplicate_remote_tab(
         &mut self,
         tab_index: Option<usize>,
@@ -5954,7 +5954,7 @@ impl Shell {
     /// body. Unresolvable inputs warn and edit nothing — unlike
     /// duplicate-tab there is no sensible bare fallback — while the
     /// surface half still shows.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn switch_remote_profile_tab(
         &mut self,
         profile: &str,
@@ -10559,7 +10559,7 @@ fn boot_tab_fleet(
     clippy::too_many_arguments,
     reason = "one line and two params over; re-bucketing is its own refactor"
 )]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn boot(
     cx: &mut App,
     exit_after: Option<Duration>,
