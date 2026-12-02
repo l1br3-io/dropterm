@@ -8,7 +8,7 @@
 
 use crate::core::config::DropTermConfig;
 use crate::core::spawn::{SpawnCommand, SpawnParts};
-use crate::core::wsl::{self, InnerShell, WslFacts, WslShell, wsl_launch, wsl_shell};
+use crate::core::wsl::{self, InnerShell, WslFacts, WslShell, WslTab, wsl_launch, wsl_shell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -377,6 +377,11 @@ pub struct Decision {
     /// The folder the PTY may take: the tab's own for a plain spawn,
     /// `None` for a WSL row (its folder rides the line's `--cd`).
     pub cwd: Option<PathBuf>,
+    /// The distribution's seed facts, when the reads answered and a
+    /// name rode the spawn (windows-wsl, P62): the history seed's
+    /// thread reads through them. `None` on every plain spawn and on
+    /// a WSL row whose facts never landed.
+    pub spawn_wsl: Option<WslTab>,
 }
 
 /// The parts, field-cloned — `SpawnParts` carries no derive; the
@@ -410,6 +415,7 @@ pub fn decide_in(
             injection,
             parts: spawned,
             cwd,
+            spawn_wsl: None,
         };
     };
     decide_wsl(command, parts, config, &wsl, cwd.as_deref())
@@ -434,17 +440,17 @@ fn decide_wsl(
         cwd
     };
     if !config.shell_integration {
-        return bare_decision(SkipReason::KillSwitch, wsl, parts, folder);
+        return bare_decision(SkipReason::KillSwitch, wsl, parts, folder, None);
     }
     if matches!(command, SpawnCommand::CommandLine(_)) {
-        return bare_decision(SkipReason::CommandSpawn, wsl, parts, folder);
+        return bare_decision(SkipReason::CommandSpawn, wsl, parts, folder, None);
     }
     if wsl_conflict(&parts.trailing) {
         log::warn!(
             "shell integration suppressed: the WSL spawn's own arguments \
              already carry a wsl.exe flag"
         );
-        return bare_decision(SkipReason::UserFlagConflict, wsl, parts, folder);
+        return bare_decision(SkipReason::UserFlagConflict, wsl, parts, folder, None);
     }
     let seat = materialize();
     let facts = seat
@@ -523,17 +529,19 @@ fn bare_wsl_parts(wsl: &WslShell, original: &SpawnParts, folder: Option<&Path>) 
 }
 
 /// A skip row's verdict: the reason, the bare line, the PTY no
-/// working directory.
+/// working directory, the facts the row used.
 fn bare_decision(
     reason: SkipReason,
     wsl: &WslShell,
     original: &SpawnParts,
     folder: Option<&Path>,
+    spawn_wsl: Option<WslTab>,
 ) -> Decision {
     Decision {
         injection: Injection::Skipped(reason),
         parts: bare_wsl_parts(wsl, original, folder),
         cwd: None,
+        spawn_wsl,
     }
 }
 
@@ -556,20 +564,30 @@ fn wsl_arm(
     } else {
         cwd
     };
+    // The seed facts, when the reads answered and a name rode the
+    // spawn (windows-wsl, P62): every row carries them — a bare
+    // inner shell's seed stays silent at the read.
+    let spawn_wsl = match (&wsl.distro, facts) {
+        (Some(distro), Some(used)) => Some(WslTab {
+            distro: distro.clone(),
+            inner: used.inner,
+        }),
+        _ => None,
+    };
     if matches!(command, SpawnCommand::CommandLine(_)) {
-        return bare_decision(SkipReason::CommandSpawn, wsl, parts, folder);
+        return bare_decision(SkipReason::CommandSpawn, wsl, parts, folder, spawn_wsl);
     }
     if wsl_conflict(&parts.trailing) {
-        return bare_decision(SkipReason::UserFlagConflict, wsl, parts, folder);
+        return bare_decision(SkipReason::UserFlagConflict, wsl, parts, folder, spawn_wsl);
     }
     if seat.is_none() {
-        return bare_decision(SkipReason::Unmaterialized, wsl, parts, folder);
+        return bare_decision(SkipReason::Unmaterialized, wsl, parts, folder, spawn_wsl);
     }
     let Some(facts) = facts else {
-        return bare_decision(SkipReason::Unanswered, wsl, parts, folder);
+        return bare_decision(SkipReason::Unanswered, wsl, parts, folder, spawn_wsl);
     };
     if facts.inner == InnerShell::Other {
-        return bare_decision(SkipReason::UnsupportedShell, wsl, parts, folder);
+        return bare_decision(SkipReason::UnsupportedShell, wsl, parts, folder, spawn_wsl);
     }
     let mut line = wsl_launch(
         facts.inner,
@@ -584,6 +602,7 @@ fn wsl_arm(
         injection: Injection::Injected(clone_parts(&spawned)),
         parts: spawned,
         cwd: None,
+        spawn_wsl,
     }
 }
 
