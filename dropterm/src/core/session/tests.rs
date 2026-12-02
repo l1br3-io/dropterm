@@ -1048,8 +1048,8 @@ fn the_state_seat_resolves_by_the_windows_rules() {
         "the native base seats the state files"
     );
     assert_eq!(
-        state_dir_with(os("/custom/state"), Some(local.clone())),
-        PathBuf::from("/custom/state").join(&app),
+        state_dir_with(os("C:\\custom\\state"), Some(local.clone())),
+        PathBuf::from("C:\\custom\\state").join(&app),
         "an absolute XDG_STATE_HOME still wins"
     );
     assert_eq!(
