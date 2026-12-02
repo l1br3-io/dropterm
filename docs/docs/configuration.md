@@ -382,6 +382,7 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `scrollback_lines` | unset | Scrollback capacity; capacity is fixed when the terminal is created. | next spawn |
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
+| `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
 
 The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value - and each decides on its own. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
 

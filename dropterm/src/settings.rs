@@ -4212,6 +4212,7 @@ mod tests {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
         }
     }
 

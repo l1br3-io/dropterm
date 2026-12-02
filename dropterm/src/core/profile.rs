@@ -6,7 +6,7 @@
 //! spawn side effects, no UI, no app wiring; behavior changes begin
 //! in `profile-launch`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,20 @@ pub struct Profile {
     /// config-apply pass (the `color_scheme` pattern).
     #[serde(default)]
     pub input_mode: Option<crate::core::config::InputMode>,
+    /// The ids of the plugins whose per-tab output (chips and titles,
+    /// terminal events, script commands, context-menu rows) reaches
+    /// the profile's tabs. Ids are plugin directory names, stored
+    /// verbatim: the editor writes the list sorted and deduplicated,
+    /// and load tolerates any strings, so an id nothing declares only
+    /// costs one quiet log line and never a store rewrite. `None`
+    /// (the default) runs every plugin. No global key exists to
+    /// follow, so `None` is the whole pre-field behavior, and the key
+    /// is skipped on serialize to keep a profile that never sets it
+    /// stored as the pre-field bytes. Resolved from the live config
+    /// at every dispatch through [`plugin_scope`], never baked at
+    /// spawn, so an edit holds from the next dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugins: Option<Vec<String>>,
 }
 
 impl Profile {
@@ -182,6 +196,44 @@ pub fn effective_input_mode(
         .unwrap_or(global)
 }
 
+/// Which plugins' per-tab output a tab runs with: the one rule every
+/// shell-side filter (the scope map pushed to the host, the palette
+/// and the context-menu row filters) resolves through, so it can
+/// never fork.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PluginScope {
+    /// Every plugin: the tab's profile is unset, absent, or dangling.
+    #[default]
+    Every,
+    /// Only the listed plugin ids.
+    Only(BTreeSet<String>),
+}
+
+impl PluginScope {
+    /// Whether `plugin` reaches the tab under this scope. `Every`
+    /// allows all; `Only` allows a listed id and refuses an
+    /// ownerless row (`None`), because nothing vouches for it.
+    pub fn allows(&self, plugin: Option<&str>) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Only(ids) => plugin.is_some_and(|id| ids.contains(id)),
+        }
+    }
+}
+
+/// The plugin scope of the tab under the profile named `profile_id`:
+/// no profile, a dangling id (deleted, or hand-edited away), or a
+/// profile without the field is [`PluginScope::Every`]; a list is
+/// [`PluginScope::Only`] its ids.
+pub fn plugin_scope(profiles: &[Profile], profile_id: Option<&str>) -> PluginScope {
+    profile_id
+        .and_then(|name| find(profiles, name))
+        .and_then(|profile| profile.plugins.as_deref())
+        .map_or(PluginScope::Every, |ids| {
+            PluginScope::Only(ids.iter().cloned().collect())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +248,7 @@ mod tests {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
         }
     }
 
@@ -564,5 +617,143 @@ mod tests {
         };
         assert_eq!(effective_font_size(Some(&only_scrollback), 14), 14);
         assert_eq!(effective_scrollback(Some(&only_scrollback), 10_000), 2_000);
+    }
+
+    // --- the plugin-scope field and seam (profile-plugin-scope P1) ---
+
+    fn scoped(name: &str, ids: &[&str]) -> Profile {
+        Profile {
+            plugins: Some(ids.iter().map(|id| (*id).to_string()).collect()),
+            ..profile(name, "ssh web-prod")
+        }
+    }
+
+    fn only(ids: &[&str]) -> PluginScope {
+        PluginScope::Only(ids.iter().map(|id| (*id).to_string()).collect())
+    }
+
+    fn listed(profile: &Profile) -> Option<&[String]> {
+        profile.plugins.as_deref()
+    }
+
+    #[test]
+    fn a_pre_initiative_profile_loads_with_plugins_unset() {
+        // The pre-initiative on-disk shape, no `plugins` key at all,
+        // loads as "run every plugin", never an error: the same
+        // additive-field leniency as every other Profile field.
+        let loaded: Profile =
+            ron::from_str(r#"(name: "ssh", command: "ssh web")"#).expect("old shape loads");
+        assert_eq!(loaded.plugins, None);
+    }
+
+    #[test]
+    fn a_profile_with_a_plugin_list_round_trips_through_ron() {
+        let stored = scoped("ssh-prod", &["git", "core-chips"]);
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back, stored);
+    }
+
+    #[test]
+    fn an_unknown_plugin_id_survives_verbatim() {
+        // An id nothing declares is the user's to keep: the store
+        // hands it back as written, so uninstalling and reinstalling
+        // a plugin never costs the profile its list.
+        let stored = scoped("ssh-prod", &["git", "not-installed"]);
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(
+            listed(&back),
+            Some(&["git".to_string(), "not-installed".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn an_unset_plugin_list_is_skipped_on_serialize() {
+        // A profile that never set the field stores the pre-field
+        // bytes: the unset key is left out, not written as `None`.
+        let text = ron::to_string(&profile("ssh", "ssh web-prod")).expect("serialize");
+        assert!(!text.contains("plugins"), "serialized as {text}");
+    }
+
+    #[test]
+    fn no_profile_is_every_plugin() {
+        let profiles = [scoped("ssh", &["git"])];
+        assert_eq!(plugin_scope(&profiles, None), PluginScope::Every);
+    }
+
+    #[test]
+    fn a_dangling_profile_id_is_every_plugin() {
+        // The tab records a profile the list no longer carries
+        // (deleted, or hand-edited away): every plugin, the same as a
+        // plain tab.
+        let profiles = [scoped("ssh", &["git"])];
+        assert_eq!(plugin_scope(&profiles, Some("ghost")), PluginScope::Every);
+    }
+
+    #[test]
+    fn an_unset_plugin_list_is_every_plugin() {
+        let profiles = [profile("ssh", "ssh web-prod")];
+        assert_eq!(plugin_scope(&profiles, Some("ssh")), PluginScope::Every);
+    }
+
+    #[test]
+    fn a_plugin_list_is_only_its_ids() {
+        let profiles = [scoped("ssh", &["git", "core-chips"])];
+        assert_eq!(
+            plugin_scope(&profiles, Some("ssh")),
+            only(&["git", "core-chips"])
+        );
+    }
+
+    #[test]
+    fn every_plugin_allows_every_plugin_and_an_ownerless_row() {
+        assert!(PluginScope::Every.allows(Some("git")));
+        assert!(PluginScope::Every.allows(None));
+    }
+
+    #[test]
+    fn only_allows_a_listed_plugin() {
+        assert!(only(&["git", "core-chips"]).allows(Some("git")));
+    }
+
+    #[test]
+    fn only_refuses_an_unlisted_plugin() {
+        assert!(!only(&["git"]).allows(Some("core-chips")));
+    }
+
+    #[test]
+    fn only_refuses_an_ownerless_row() {
+        // Under a list nothing vouches for a row with no plugin, so
+        // it is refused like an unlisted one.
+        assert!(!only(&["git"]).allows(None));
+    }
+
+    /// Every `Profile` field. Hand-kept because the config docs gate
+    /// enumerates section defaults and `ProfilesSection::default()`
+    /// carries an empty list, so it cannot see a `Profile` field; a
+    /// later module appends its field here.
+    const PROFILE_FIELDS: [&str; 9] = [
+        "name",
+        "command",
+        "cwd",
+        "color_scheme",
+        "font_size",
+        "scrollback_lines",
+        "input_mode",
+        "env",
+        "plugins",
+    ];
+
+    #[test]
+    fn profile_fields_are_documented() {
+        let docs = include_str!("../../../docs/docs/configuration.md");
+        for field in PROFILE_FIELDS {
+            assert!(
+                docs.contains(&format!("| `{field}` |")),
+                "profile field `{field}` has no row in the profile field table of \
+                 docs/docs/configuration.md"
+            );
+        }
     }
 }
