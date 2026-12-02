@@ -27,6 +27,18 @@ const ZSH_ZSHRC: &str = include_str!("shell-integration/zsh/.zshrc");
 /// event hooks, installed after fish's config has run.
 const FISH_EMITTER: &str = include_str!("shell-integration/dropterm.fish");
 
+/// The PowerShell half: the `-Command` dot-source emitter — the marks
+/// printed from PowerShell's own `prompt` function and `PSReadLine`'s
+/// read line, after the user's profiles have run.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "pin-carried only until SEAT_FILES wires it (windows-powershell task 2)"
+    )
+)]
+const POWERSHELL_EMITTER: &str = include_str!("shell-integration/dropterm.ps1");
+
 /// Every script the seat carries: its path under the seat and its
 /// embedded bytes, in materialization order.
 const SEAT_FILES: &[(&str, &str)] = &[
@@ -363,6 +375,50 @@ mod tests {
             assert!(
                 script.contains(r"\033]7;file://%s%s\007"),
                 "the OSC 7 cwd report"
+            );
+        }
+        // The PowerShell half (windows-powershell): the same four
+        // marks, the script's own spellings fixed for this pin, in the
+        // script's own order — D with the code, A, the OSC 7 report,
+        // then C behind the read line.
+        let mut cursor = 0;
+        for (mark, what) in [
+            (
+                "$__droptermEsc]133;D;$code$__droptermBel",
+                "the D mark with its code",
+            ),
+            ("$__droptermEsc]133;A$__droptermBel", "the A mark"),
+            ("$__droptermEsc]7;file://", "the OSC 7 cwd report"),
+            ("$__droptermEsc]133;C$__droptermBel", "the C mark"),
+        ] {
+            let Some(at) = POWERSHELL_EMITTER[cursor..].find(mark) else {
+                panic!("the PowerShell script's {what}, in order");
+            };
+            cursor += at + mark.len();
+        }
+    }
+
+    #[test]
+    fn the_powershell_script_installs_nothing_and_titles_nothing() {
+        // The kill switch's PowerShell half (windows-powershell): the
+        // seat's script is the run's only artifact — nothing installs
+        // into a profile, nothing writes a file or sets an
+        // environment variable, and no title escape (]0; / ]2;) and
+        // no 133;B ever prints.
+        for banned in [
+            "133;B",
+            "]0;",
+            "]2;",
+            "$PROFILE",
+            "Set-Content",
+            "Add-Content",
+            "Out-File",
+            "New-Item",
+            "SetEnvironmentVariable",
+        ] {
+            assert!(
+                !POWERSHELL_EMITTER.contains(banned),
+                "the PowerShell script must not carry {banned}"
             );
         }
     }
