@@ -3770,6 +3770,7 @@ fn command_search_rows_carry_the_name_description_and_id() {
     let commands = [crate::core::keybinds::CommandRow {
         name: "deploy".to_string(),
         description: "Ship the build".to_string(),
+        plugin: Some("ship".to_string()),
     }];
     let rows = command_search_rows(&commands);
     assert_eq!(rows.len(), 1, "one row per command");

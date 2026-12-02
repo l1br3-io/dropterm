@@ -1306,15 +1306,21 @@ fn chip_vm(
 
 /// The manifest-declared commands as advertising rows, in dir order —
 /// the scan's registry speaking, no interpreter (plugin-manifest).
+/// Each row names the plugin whose manifest declares it.
 fn declared_command_rows_of(
     manifests: &[dropterm::core::plugins_manifest::ScannedPlugin],
 ) -> Vec<dropterm::core::keybinds::CommandRow> {
     manifests
         .iter()
-        .flat_map(|plugin| plugin.commands.iter())
-        .map(|command| dropterm::core::keybinds::CommandRow {
-            name: command.id.clone(),
-            description: command.description.clone(),
+        .flat_map(|plugin| {
+            plugin
+                .commands
+                .iter()
+                .map(move |command| dropterm::core::keybinds::CommandRow {
+                    name: command.id.clone(),
+                    description: command.description.clone(),
+                    plugin: Some(plugin.id.clone()),
+                })
         })
         .collect()
 }
@@ -20902,6 +20908,7 @@ deploy:line('deploy started')";
                     vec![dropterm::core::keybinds::CommandRow {
                         name: "greet".to_owned(),
                         description: "Say hello".to_owned(),
+                        plugin: Some("greeter".to_owned()),
                     }],
                     cx,
                 );
@@ -22313,6 +22320,7 @@ deploy:line('deploy started')";
             vec![dropterm::core::keybinds::CommandRow {
                 name: "ping".to_owned(),
                 description: "Ping the pane".to_owned(),
+                plugin: Some("cmd".to_owned()),
             }],
             "the load's registry landed through a drain that also walked the SendText drop"
         );
@@ -22620,6 +22628,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
                     vec![dropterm::core::keybinds::CommandRow {
                         name: "go".to_owned(),
                         description: "Go places".to_owned(),
+                        plugin: Some("lazy".to_owned()),
                     }],
                     "the declared row renders from launch"
                 );
@@ -22823,10 +22832,12 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
                 dropterm::core::keybinds::CommandRow {
                     name: "go".to_owned(),
                     description: "manifest one".to_owned(),
+                    plugin: Some("declared".to_owned()),
                 },
                 dropterm::core::keybinds::CommandRow {
                     name: "other".to_owned(),
                     description: "runtime only".to_owned(),
+                    plugin: Some("declared".to_owned()),
                 },
             ],
             "declared rows lead, runtime-only seats follow, the both-seat slug reads the manifest"
@@ -22861,6 +22872,69 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             });
         });
     }
+
+    /// Each declared row names the plugin whose manifest declares it
+    /// (plugin-audience): the dir id, the scope vocabulary.
+    #[test]
+    fn declared_command_rows_carry_their_plugin() {
+        let dir = ScratchDir::new("declared-owner");
+        let plugins = dir.0.join("plugins");
+        write_manifest(
+            &plugins,
+            "toolkit",
+            r#"{ "commands": [
+                  { "id": "deploy", "description": "Ship the build" },
+                  { "id": "rollback", "description": "Undo the last deploy" } ] }"#,
+        );
+        let scan = dropterm::core::plugins_manifest::scan(&plugins);
+        let rows = declared_command_rows_of(&scan.plugins);
+        assert_eq!(
+            rows,
+            vec![
+                dropterm::core::keybinds::CommandRow {
+                    name: "deploy".to_owned(),
+                    description: "Ship the build".to_owned(),
+                    plugin: Some("toolkit".to_owned()),
+                },
+                dropterm::core::keybinds::CommandRow {
+                    name: "rollback".to_owned(),
+                    description: "Undo the last deploy".to_owned(),
+                    plugin: Some("toolkit".to_owned()),
+                },
+            ],
+            "every declared row carries its declaring plugin's id"
+        );
+    }
+
+    /// The owner field leaves the merge unchanged (plugin-audience):
+    /// one seat per slug, and the seat carries the manifest's row
+    /// whole, its `plugin` included, so a runtime registration by
+    /// another plugin does not re-own the slug.
+    #[test]
+    fn the_merge_keeps_the_manifest_row_and_its_plugin() {
+        let row =
+            |name: &str, description: &str, plugin: &str| dropterm::core::keybinds::CommandRow {
+                name: name.to_owned(),
+                description: description.to_owned(),
+                plugin: Some(plugin.to_owned()),
+            };
+        let merged = merge_script_command_rows(
+            &[row("go", "manifest one", "declared")],
+            vec![
+                row("go", "runtime one", "rival"),
+                row("other", "runtime only", "rival"),
+            ],
+        );
+        assert_eq!(
+            merged,
+            vec![
+                row("go", "manifest one", "declared"),
+                row("other", "runtime only", "rival"),
+            ],
+            "one seat per slug; the manifest's row, its plugin included, wins the both-seat slug"
+        );
+    }
+
     #[gpui::test]
     fn a_settings_push_reaches_the_next_dispatch_ctx(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
