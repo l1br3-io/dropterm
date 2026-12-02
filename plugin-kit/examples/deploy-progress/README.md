@@ -1,25 +1,16 @@
-# deploy-progress - report a job's progress
+# Deploy progress
 
 Run **deploy-run** and a chip takes the lead of the chips band:
 `◐ Deploying 30%`. A small **Deploy** section in the right panel names
 the current step. At step 10 the chip leaves and the section reports
-**Deployed**. Click the chip mid-run to cancel.
+**Deployed**. Click the chip mid-run to cancel. It demonstrates
+`dropterm.progress` - the open/advance/finish calls, the chip they
+paint, the cancel intent - and the honest answer to "how does a plugin
+without threads know time passed?"
 
-**What it teaches:** `dropterm.progress` - the open/advance/finish
-calls, the chip they paint, the cancel intent - and the honest answer
-to "how does a plugin without threads know time passed?"
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/deploy-progress ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-The rail section needs the right side panel on (Settings → Side Panel →
-**Show the right side panel**); the chip works either way.
-
-## Try it
+**What you should see:** the rail section needs the right side panel on
+(Settings → Side Panel → **Show the right side panel**); the chip works
+either way.
 
 1. Run **Start a 10-step demo deploy** from the palette (or bind
    `deploy-run` to a chord). The `◐ Deploying 10%` chip leads the
@@ -36,10 +27,13 @@ host's ask of the rail view: once a second while the drop-down stands.
 Hide the terminal mid-run and the remaining steps land in a burst at
 the next show.
 
-## How it works
+## The files, one by one
 
-**Three calls, one id.** The id (`deploy`) addresses one live item
-across all of them:
+**`plugin.json`** - the manifest declares the one command, `deploy-run`,
+the script wakes on.
+
+**`plugin.lua`** - the script. Three calls, one id: the id (`deploy`)
+addresses one live item across all of them.
 
 ```lua
 dropterm.progress.open('deploy', { title = 'Deploying', total = 10, cancellable = true })
@@ -52,24 +46,37 @@ title or total - the open set them. Reaching the total does **not**
 finish the item (wrap-up work is still work); the script finishes it,
 which is why the done line and the chip's exit are deliberate moments.
 
-**The clock.** A panel view's handler is asked at each show and once a
+The clock. A panel view's handler is asked at each show and once a
 second while shown, and each ask is a dispatch - so the rail section
 doubles as the driver: every ask advances one step. A real plugin
 advances from wherever its job reports instead: each line of a build's
 output, a poll of a log, each step's `child-exit`. The chip follows
 whatever the script reports, wherever that comes from.
 
-**The cancel.** `cancellable = true` makes the chip's click emit a
+The cancel. `cancellable = true` makes the chip's click emit a
 `slot-event` - `{ kind = 'cancel', element_id = 'deploy' }` - and the
 chip stays put: the script decides what stopping means and calls
 `finish` when the work has stopped. This demo has nothing to wind down,
 so it finishes at once. A chip without `cancellable` would copy its
 text on click, like every other segment.
 
-**One item at a time.** A second `open` naming the standing id costs a
+One item at a time. A second `open` naming the standing id costs a
 log line and changes nothing, so `deploy-run` checks its own `open`
 latch first. The latch lives in `state` alongside the step counter,
 cleared on finish.
+
+## Surfaces this demonstrates
+
+- the `commands` manifest key - `deploy-run`, registered by the script
+- `dropterm.progress.open`, `dropterm.progress.advance` and
+  `dropterm.progress.finish`
+- the progress chip's cancel intent, arriving as a `slot-event` of kind
+  `cancel`
+- `dropterm.panel_view` seated in the `right-rail` container, its ask
+  cadence driving the job
+- `dropterm.state.get` and `dropterm.state.set` - the open latch and
+  the step counter
+- `dropterm.on` - the cancel listener
 
 ## Customize
 
@@ -80,7 +87,7 @@ cleared on finish.
 - Give the job a second command that pauses it - `state` is where the
   pause latch lives.
 
-## Details
+## Reading further
 
 - [Progress](../../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
 - [Panel views](../../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo

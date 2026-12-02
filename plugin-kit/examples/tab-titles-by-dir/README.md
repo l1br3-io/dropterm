@@ -1,22 +1,13 @@
-# tab-titles-by-dir - name and decorate the tabs
+# Tab titles by directory
 
 Tabs stop reading `Terminal 1` and take the name of the directory they
 work in - `ced`, `docs`, `deploy` - and any tab running under a profile
 wears the profile's name as a badge. Rename a tab by hand and your name
-wins until you clear it.
+wins until you clear it. It demonstrates the tab strip's two plugin
+seats - `tab_title`, the one naming provider, and `tab_chips`, the
+decoration source - and how the asks are gated.
 
-**What it teaches:** the tab strip's two plugin seats - `tab_title`,
-the one naming provider, and `tab_chips`, the decoration source - and
-how the asks are gated.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/tab-titles-by-dir ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Open a few tabs and `cd` around. Each tab's name follows the
    directory: `projects`, `deploy`, `tmp`.
@@ -28,10 +19,16 @@ cp -r plugin-kit/examples/tab-titles-by-dir ~/.config/io.github.l1br3_io.dropter
 4. The strip keeps its titles across the drop-down's hide and show,
    and a `cd` in a hidden tab renames it in the background too.
 
-## How it works
+## The files, one by one
 
-**The naming provider.** One seat, globally: the handler derives every
-tab's title from what the tab offers it.
+**`plugin.json`** - the manifest says `on_startup`, and that is the
+point: the provider's arrival is what asks every tab once, in one
+batched dispatch - and a lazy plugin with no commands never loads.
+`activation: ["on_startup"]` puts both registrations in place at launch.
+
+**`plugin.lua`** - the script takes both seats. The naming provider: one
+seat, globally; the handler derives every tab's title from what the tab
+offers it.
 
 ```lua
 dropterm.tab_title(function(tab)
@@ -50,7 +47,7 @@ when it spawns - never per tick. A raise or a slow answer costs one log
 line and the tab keeps the title it had: the strip never blocks on a
 script.
 
-**The decoration source.** `tab_chips` receives the whole tab list and
+The decoration source: `tab_chips` receives the whole tab list and
 answers a badge, a class, and a tip per tab id - the label is never
 its to change:
 
@@ -66,10 +63,12 @@ dropterm.tab_chips(function(tabs)
 end)
 ```
 
-**Why the manifest says `on_startup`.** The provider's arrival is what
-asks every tab once, in one batched dispatch - and a lazy plugin with
-no commands never loads. `activation: ["on_startup"]` puts both
-registrations in place at launch.
+## Surfaces this demonstrates
+
+- the `activation` manifest key with `on_startup`
+- `dropterm.tab_title` - the naming provider, its ctx and its nil answer
+- `dropterm.tab_chips` - the decoration source, a badge and a tip per
+  tab
 
 ## Customize
 
@@ -81,7 +80,7 @@ registrations in place at launch.
 - Pin titles per directory in `dropterm.state` and the names follow
   the folder, not the tab.
 
-## Details
+## Reading further
 
 - [Script tab titles](../../../docs/docs/tab-titles.md) - the provider contract, the asks, the stale ladder
 - [Decorating tabs](../../../docs/docs/bands.md#decorating-tabs-droptermtab_chips) - the badge, class, tip keys

@@ -1,22 +1,13 @@
-# remote-chip - read what the terminal knows
+# Remote chip
 
 A chip in the chips band - beside the clock and the git branch - that
 shows the ssh session the pane is in, and disappears when there is
-none. Click it to copy the destination.
+none. Click it to copy the destination. It demonstrates the band view's
+**ctx** - the status mirror the host already gathers (cwd, branch,
+foreground process, ssh destination, clock, and more) - and the nil
+answer that hides a chip when its fact is absent.
 
-**What it teaches:** the band view's **ctx** - the status mirror the
-host already gathers (cwd, branch, foreground process, ssh destination,
-clock, and more) - and the nil answer that hides a chip when its fact is
-absent.
-
-## Install
-
-```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r plugin-kit/examples/remote-chip ~/.config/io.github.l1br3_io.dropterm/plugins/
-```
-
-## Try it
+**What you should see:**
 
 1. Summon the drop-down. No new chip - you are local.
 2. Run `ssh somewhere` (any host that answers). The `⇅ somewhere` chip
@@ -27,10 +18,15 @@ The chip paints in the same band as DropTerm's own chips, updates on
 the band's ask cadence (at each show, once a second while shown), and
 never changes the terminal's behavior.
 
-## How it works
+## The files, one by one
 
-A view seated in a band receives the status mirror flattened into its
-ctx beside `settings`. The plugin reads one key of it:
+**`plugin.json`** - the manifest carries `activation: ["on_startup"]`
+on purpose: a lazy plugin with no commands never loads, and a view
+nothing asks never paints.
+
+**`plugin.lua`** - the script. A view seated in a band receives the
+status mirror flattened into its ctx beside `settings`. The plugin reads
+one key of it:
 
 ```lua
 dropterm.panel_view('remote', { container = 'chips', title = 'Remote' }, function(ctx)
@@ -51,9 +47,13 @@ end)
 - The chip sets `copy`, so a click copies the value - the one-click
   verb every chip shares, needing no handler of your own.
 
-The manifest carries `activation: ["on_startup"]` on purpose: a lazy
-plugin with no commands never loads, and a view nothing asks never
-paints.
+## Surfaces this demonstrates
+
+- the `activation` manifest key with `on_startup`
+- `dropterm.panel_view` seated in the `chips` container
+- the band view's ctx mirror - reading `ssh_destination`, and the nil
+  answer that hides the chip
+- the chip's `copy` click
 
 ## Customize
 
@@ -67,7 +67,7 @@ paints.
 - Use `spans` instead of `text` for a multi-colored label, or `badge`
   for a trailing count.
 
-## Details
+## Reading further
 
 - [Bands and chips](../../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
 - [Typed answers](../../../docs/docs/plugins.md#typed-answers) - spans, classes, the style vocabulary
