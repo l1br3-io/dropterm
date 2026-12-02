@@ -488,11 +488,11 @@ pub enum HostEvent {
     TabVerb(TabVerb),
     /// The live script-command set, in registration order, at every
     /// load/reload (script-commands spec), one report at every
-    /// registry change, for the keybind editor's runtime rows: name + description
-    /// (the handlers stay host-side; the shell never calls them
-    /// itself). Empty included — a reload into no commands clears the
-    /// row set with it, while any persisted `script/<name>` bindings
-    /// stay in the file, inert.
+    /// registry change, for the keybind editor's runtime rows: name,
+    /// description, and the owning plugin (the handlers stay
+    /// host-side; the shell never calls them itself). Empty included —
+    /// a reload into no commands clears the row set with it, while any
+    /// persisted `script/<name>` bindings stay in the file, inert.
     CommandsSync { commands: Vec<CommandRow> },
     /// One `dropterm.styles(rules)` call (style-engine SE3): the
     /// caller's whole runtime sheet, parsed host-side by the shared
@@ -4294,11 +4294,12 @@ fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
     let _ = events.send(HostEvent::TabChipsProvider { present });
 }
 
-/// Report the live command registry — name + description per entry,
-/// registration order — at every load/reload (script-commands spec):
-/// the keybind editor's runtime rows read this and nothing else, so
-/// rows exist only for live commands (a persisted binding for a dead
-/// command stays in the file, inert). The handlers stay host-side.
+/// Report the live command registry — name, description, and owning
+/// plugin per entry, registration order — at every load/reload
+/// (script-commands spec): the keybind editor's runtime rows read this
+/// and nothing else, so rows exist only for live commands (a persisted
+/// binding for a dead command stays in the file, inert). The handlers
+/// stay host-side.
 fn sync_commands(commands: &Table, events: &Sender<HostEvent>) {
     let mut rows = Vec::new();
     for slot in 1..=commands.raw_len() {
@@ -4306,10 +4307,15 @@ fn sync_commands(commands: &Table, events: &Sender<HostEvent>) {
             Ok((
                 entry.get::<String>("name")?,
                 entry.get::<String>("description")?,
+                entry.get::<Option<String>>("owner")?,
             ))
         });
         match read {
-            Ok((name, description)) => rows.push(CommandRow { name, description }),
+            Ok((name, description, plugin)) => rows.push(CommandRow {
+                name,
+                description,
+                plugin,
+            }),
             Err(err) => log(
                 events,
                 format!("the command registry would not read: {err}"),
@@ -7911,10 +7917,12 @@ end)"
                 CommandRow {
                     name: "paste-uptime".to_owned(),
                     description: "Paste system uptime".to_owned(),
+                    plugin: Some("cmds".to_owned()),
                 },
                 CommandRow {
                     name: "git-status".to_owned(),
                     description: "Show git status".to_owned(),
+                    plugin: Some("cmds".to_owned()),
                 },
             ],
             "the sync carries name + description in registration order: {events:?}"
@@ -7934,6 +7942,64 @@ end)"
                 .count(),
             1,
             "each registration costs exactly one line: {lines:?}"
+        );
+    }
+
+    /// The sync names the plugin behind each row (plugin-audience): a
+    /// load-time registration reports its script's id, and an entry no
+    /// scan stamped reports `None` — the ownerless shape stays
+    /// representable, never a read error.
+    #[test]
+    fn the_commands_sync_reports_each_owner() {
+        let dir = TempDir::new("command-owner");
+        script(
+            &dir,
+            "owned.lua",
+            &format!("{PORT}\nd.command('greet', 'Greet', function(p) end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::CommandsSync { .. }),
+            LONG_WAIT,
+        );
+        let commands = command_sync(&events).expect("the load must report the live command set");
+        assert_eq!(
+            commands,
+            vec![CommandRow {
+                name: "greet".to_owned(),
+                description: "Greet".to_owned(),
+                plugin: Some("owned".to_owned()),
+            }],
+            "a load-time registration carries its script's id: {events:?}"
+        );
+        // An entry with no owner field (the registry's shape for a
+        // handler registered from inside a handler) syncs as `None`.
+        let lua = Lua::new();
+        let registry = lua.create_table().expect("the registry table");
+        let entry = lua.create_table().expect("the entry");
+        entry.set("name", "ghost").expect("the name");
+        entry
+            .set("description", "Ownerless")
+            .expect("the description");
+        let handler = lua.create_function(|_, ()| Ok(())).expect("the handler");
+        entry.set("handler", handler).expect("the handler seat");
+        registry.set(1, entry).expect("the seat");
+        let (events_tx, events_rx) = mpsc::channel();
+        sync_commands(&registry, &events_tx);
+        let report = events_rx.recv_timeout(LONG_WAIT).expect("the report lands");
+        let HostEvent::CommandsSync { commands } = report else {
+            panic!("the sync sends one CommandsSync and nothing else: {report:?}");
+        };
+        assert_eq!(
+            commands,
+            vec![CommandRow {
+                name: "ghost".to_owned(),
+                description: "Ownerless".to_owned(),
+                plugin: None,
+            }],
+            "an ownerless entry reports None, never an error"
         );
     }
 
@@ -8083,6 +8149,7 @@ end)"
             vec![CommandRow {
                 name: "greet".to_owned(),
                 description: "second description".to_owned(),
+                plugin: Some("twice".to_owned()),
             }],
             "one live seat per name, the last registration's description: {events:?}"
         );
@@ -8131,6 +8198,7 @@ end)"
             vec![CommandRow {
                 name: "good-name".to_owned(),
                 description: "the one that lands".to_owned(),
+                plugin: Some("bad".to_owned()),
             }],
             "only the valid name registers: {events:?}"
         );
