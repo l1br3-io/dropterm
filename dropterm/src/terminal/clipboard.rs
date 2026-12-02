@@ -40,6 +40,12 @@ pub(crate) enum Backend {
     Wayland,
     /// X11: GPUI for every text road.
     X11,
+    /// Windows: GPUI for the focused regular write and every read
+    /// (Windows has no primary selection, so a primary paste reads
+    /// the clipboard); a primary write has no road (the no-op
+    /// data-control arm answers it); pictures are
+    /// `windows-desktop`'s (P15).
+    Windows,
 }
 
 impl Backend {
@@ -49,6 +55,7 @@ impl Backend {
         match verdict {
             Verdict::LayerShell | Verdict::PlainWindow => Backend::Wayland,
             Verdict::X11Window => Backend::X11,
+            Verdict::Windows => Backend::Windows,
         }
     }
 }
@@ -82,6 +89,10 @@ pub(crate) fn write_rides_gpui(backend: Backend, focused: bool, primary: bool) -
     match backend {
         Backend::X11 => true,
         Backend::Wayland => focused && !primary,
+        // Windows: the focused regular write rides GPUI; a primary
+        // write takes the no-op data-control arm (Windows has no
+        // primary selection, windows-boot P78).
+        Backend::Windows => !primary,
     }
 }
 
@@ -94,7 +105,9 @@ pub(crate) fn write_rides_gpui(backend: Backend, focused: bool, primary: bool) -
 fn image_copy_rides_data_control(backend: Backend) -> bool {
     match backend {
         Backend::Wayland => true,
-        Backend::X11 => false,
+        // Windows as X11: GPUI's Windows clipboard writes text only at
+        // this pin, so pictures wait for `windows-desktop` (P15).
+        Backend::Windows | Backend::X11 => false,
     }
 }
 
@@ -134,7 +147,11 @@ pub(crate) fn copy_image_file(path: std::path::PathBuf) {
 /// a second predicate and not [`write_rides_gpui`] reused.
 pub(crate) fn read_rides_gpui(backend: Backend, primary: bool) -> bool {
     match backend {
-        Backend::X11 => true,
+        // Windows and X11 read everything through GPUI: Windows has
+        // no primary selection, so a primary paste reads the
+        // clipboard (windows-boot P78, `Shift+Insert`).
+        Backend::Windows | Backend::X11 => true,
+        // On Wayland the primary read keeps its data-control road.
         Backend::Wayland => !primary,
     }
 }
@@ -557,6 +574,22 @@ mod tests {
         assert!(!rides_gpui(true, true));
         assert!(!rides_gpui(false, false));
         assert!(!rides_gpui(false, true));
+    }
+
+    #[test]
+    fn the_windows_backend_rides_gpui_for_the_regular_roads_alone() {
+        // Windows (windows-boot, P30/P78): GPUI rides the regular read
+        // and the focused regular write; a primary write has no road
+        // (Windows has no primary selection — the no-op data-control
+        // arm answers it), and a primary PASTE reads the clipboard,
+        // which is what `Shift+Insert` means there. Pictures wait for
+        // `windows-desktop` (P15).
+        assert_eq!(Backend::for_verdict(Verdict::Windows), Backend::Windows);
+        assert!(read_rides_gpui(Backend::Windows, false));
+        assert!(read_rides_gpui(Backend::Windows, true));
+        assert!(write_rides_gpui(Backend::Windows, true, false));
+        assert!(!write_rides_gpui(Backend::Windows, true, true));
+        assert!(!image_copy_rides_data_control(Backend::Windows));
     }
 
     // --- the backend split (x11-window Task 5) ---
