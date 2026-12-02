@@ -106,6 +106,11 @@ impl Section {
                 // behavior card, the summon being its front door.
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 ConfigKey::Hotkey,
+                // The login entry's switch (windows-hotkey P58):
+                // Start with Windows asks once in the wizard and
+                // live-edits here; Windows only (W10).
+                #[cfg(target_os = "windows")]
+                ConfigKey::StartAtLogin,
             ],
             Section::Terminal => &[
                 ConfigKey::Shell,
@@ -166,6 +171,10 @@ pub enum ConfigKey {
     /// the UI surface, absent on linux where the row never shows.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
+    /// Run at login (windows-hotkey P58): the Drop-down card's
+    /// switch on Windows writes it; on macOS and Linux the key
+    /// loads and no row shows.
+    StartAtLogin,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
@@ -282,6 +291,11 @@ pub enum ConfigKey {
     /// by the footer's forward button, **Skip** or **Next**; never a
     /// Settings row.
     OnboardingPluginsSettled,
+    /// The setup wizard's Start with Windows page, settled
+    /// (windows-hotkey P58): written programmatically from the
+    /// page's answer — switch on or **Skip** — never a Settings
+    /// row.
+    OnboardingStartAtLoginSettled,
     /// The side panel's gate (rail-settings spec): the Side panel
     /// page's switch writes it, and the rail stands or leaves on the
     /// config echo's next view pass.
@@ -605,6 +619,7 @@ impl ConfigKey {
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "hotkey",
+            ConfigKey::StartAtLogin => "start_at_login",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
             ConfigKey::BellNotificationEnabled => "bell_notification_enabled",
@@ -644,6 +659,7 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
+            ConfigKey::OnboardingStartAtLoginSettled => "onboarding_start_at_login_settled",
             ConfigKey::OnboardingPluginsSettled => "onboarding_plugins_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
@@ -674,6 +690,9 @@ pub enum PlannedWrite {
     /// the shell's echo path.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey(String),
+    /// The login entry's switch write (windows-hotkey P58): the
+    /// wizard's answer or the Drop-down card's switch sets it.
+    StartAtLogin(bool),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
     BellNotificationEnabled(bool),
@@ -731,6 +750,12 @@ pub enum PlannedWrite {
     /// Not a Settings row (it is written programmatically), so it
     /// sits outside the section map like the flags before it.
     OnboardingAutocompleteSettled(bool),
+    /// The setup wizard's Start with Windows page, settled
+    /// (windows-hotkey P58): either of the page's answers — switch
+    /// on or **Skip** — sets it. Not a Settings row (it is written
+    /// programmatically), so it sits outside the section map like
+    /// the flags before it.
+    OnboardingStartAtLoginSettled(bool),
     /// The setup wizard's plugins page, settled
     /// (onboarding-plugins R5, 2026-12-01): the footer's forward
     /// button, **Skip** or **Next**, sets it. Not a Settings row (it
@@ -765,6 +790,7 @@ impl PlannedWrite {
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(_) => ConfigKey::Hotkey,
+            PlannedWrite::StartAtLogin(_) => ConfigKey::StartAtLogin,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
             PlannedWrite::BellNotificationEnabled(_) => ConfigKey::BellNotificationEnabled,
@@ -811,6 +837,9 @@ impl PlannedWrite {
             PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
                 ConfigKey::OnboardingAutocompleteSettled
+            }
+            PlannedWrite::OnboardingStartAtLoginSettled(_) => {
+                ConfigKey::OnboardingStartAtLoginSettled
             }
             PlannedWrite::OnboardingPluginsSettled(_) => ConfigKey::OnboardingPluginsSettled,
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
@@ -949,6 +978,7 @@ impl PlannedWrite {
             PlannedWrite::Shell(value) => section.shell = Some(value.clone()),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(value) => section.hotkey.clone_from(value),
+            PlannedWrite::StartAtLogin(value) => section.start_at_login = *value,
             PlannedWrite::Args(value) => section.args.clone_from(value),
             // `Option<PathBuf>` serializes like `default_profile`'s
             // `Option<String>` — absent/None merges cleanly with a
@@ -969,6 +999,9 @@ impl PlannedWrite {
             }
             PlannedWrite::OnboardingAutocompleteSettled(value) => {
                 section.onboarding_autocomplete_settled = *value;
+            }
+            PlannedWrite::OnboardingStartAtLoginSettled(value) => {
+                section.onboarding_start_at_login_settled = *value;
             }
             PlannedWrite::OnboardingPluginsSettled(value) => {
                 section.onboarding_plugins_settled = *value;
@@ -1255,6 +1288,14 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // The hide button's switch (close-button spec, R3): the
         // button leaves or returns on the strip's next frame.
         | ConfigKey::HideButtonEnabled
+        // The login entry's flip writes the entry (or removes it)
+        // on the echo itself (windows-hotkey task 7): the switch's
+        // effect lands at once, no restart.
+        | ConfigKey::StartAtLogin
+        // The Start-with-Windows page's settled flag rides the same
+        // live pass (windows-hotkey P58): the page's answer
+        // persists at once, and the next cold boot reads it.
+        | ConfigKey::OnboardingStartAtLoginSettled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -2792,6 +2833,10 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::OnboardingAutocompleteSettled => {
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
+        ConfigKey::OnboardingStartAtLoginSettled => {
+            Some(PlannedWrite::OnboardingStartAtLoginSettled(checked))
+        }
+        ConfigKey::StartAtLogin => Some(PlannedWrite::StartAtLogin(checked)),
         ConfigKey::OnboardingPluginsSettled => {
             Some(PlannedWrite::OnboardingPluginsSettled(checked))
         }
@@ -2820,6 +2865,8 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
             ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
+            ConfigKey::OnboardingStartAtLoginSettled => "Start with Windows page answered",
+            ConfigKey::StartAtLogin => "Start with Windows",
             ConfigKey::OnboardingPluginsSettled => "Plugins page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",

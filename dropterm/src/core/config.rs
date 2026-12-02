@@ -237,6 +237,13 @@ pub struct DropTermConfig {
     /// unparsable value keeps the last registered chord and the
     /// drawer's field refuses the edit.
     pub hotkey: String,
+    /// Run at login (windows-hotkey P58): with the switch on, the
+    /// login entry runs the binary `--hidden` at sign-in, so the
+    /// summon key works after a reboot. The setup wizard asks once
+    /// on Windows; the Drop-down card's switch live-edits it. On
+    /// macOS and Linux the key loads, serializes, and does nothing.
+    /// Defaults to `false`.
+    pub start_at_login: bool,
     /// Save the session on change and restore it on launch.
     /// Defaults to `true` — always-on persistence. `false` is
     /// symmetric: saves stop and launch restore is skipped, while the
@@ -557,6 +564,13 @@ pub struct DropTermConfig {
     /// `input_mode`'s to say, whose default stays `native`. Defaults
     /// to `false`.
     pub onboarding_autocomplete_settled: bool,
+    /// The setup wizard's Start with Windows page, settled
+    /// (windows-hotkey P58): the page's answer — switch on or
+    /// **Skip** — sets it, so the page is asked once and never
+    /// again at a cold start. It owns only the question: whether
+    /// the entry stands is `start_at_login`'s to say. Defaults to
+    /// `false`.
+    pub onboarding_start_at_login_settled: bool,
     /// The setup wizard's plugins page, settled
     /// (onboarding-plugins R5, 2026-12-01): the footer's forward
     /// button, **Skip** or **Next**, sets it, so the page is asked
@@ -597,6 +611,7 @@ impl Default for DropTermConfig {
             scrollback_lines: 10_000,
             hide_on_focus_loss: false,
             hotkey: DEFAULT_HOTKEY.to_string(),
+            start_at_login: false,
             session_persistence_enabled: true,
             slide_animation_enabled: false,
             bell_notification_enabled: true,
@@ -635,6 +650,7 @@ impl Default for DropTermConfig {
             onboarding_dismissed: false,
             gnome_extension_asked: false,
             onboarding_autocomplete_settled: false,
+            onboarding_start_at_login_settled: false,
             onboarding_plugins_settled: false,
             shell_integration: true,
         }
