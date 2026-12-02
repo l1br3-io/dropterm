@@ -36,6 +36,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::stepper::{Stepper, StepperItem};
+use gpui_component::switch::Switch;
 use gpui_component::{IconName, Sizable, h_flex, v_flex};
 
 use dropterm::core::global_shortcut as gs;
@@ -114,7 +115,7 @@ pub(crate) struct WizardInput {
 /// shell's actions live behind the report.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "view state: each bool is its own render concern (the session family, the writer's seat, the not-found line)"
+    reason = "view state: each bool is its own render concern (the session family, the writer's seat, the not-found line, the login switch)"
 )]
 pub(crate) struct WizardView {
     session: Session,
@@ -148,6 +149,9 @@ pub(crate) struct WizardView {
     plugins_dir: String,
     /// The guide button's opener (onboarding-plugins R8; POPL7).
     open_guide: Rc<dyn Fn(&str)>,
+    /// The Start with Windows page's switch (windows-hotkey P58):
+    /// ships on (W10), the confirm press reads it.
+    start_at_login_on: bool,
 }
 
 impl WizardView {
@@ -171,6 +175,7 @@ impl WizardView {
             example_font: input.font,
             plugins_dir: input.plugins_dir,
             open_guide: input.open_guide,
+            start_at_login_on: true,
         }
     }
 
@@ -284,6 +289,75 @@ impl WizardView {
             (self.report)(Request::Write(write), cx);
         }
         cx.notify();
+    }
+
+    /// The Start with Windows page's confirming press
+    /// (windows-hotkey task 6): the entry's flag write first — the
+    /// seam the model owns — then the settled flag the answer
+    /// carries, and the session advances. Skip is the footer's
+    /// forward button: it settles the question alone.
+    fn answer_start_with_windows(&mut self, cx: &mut Context<Self>) {
+        self.disarm();
+        let answer = Answer::StartAtLogin(self.start_at_login_on);
+        if let Some(write) = answer.own_write() {
+            (self.report)(Request::Write(write), cx);
+        }
+        if let Some(write) = self.session.complete(answer) {
+            (self.report)(Request::Write(write), cx);
+        }
+        cx.notify();
+    }
+
+    /// The Start with Windows page (windows-hotkey P58): the
+    /// ask-once sentence, the switch defaulting to on, and the
+    /// page's one completing press. Skip is the footer's forward
+    /// button, as on every page.
+    fn render_start_with_windows(&self, cx: &mut Context<Self>) -> AnyElement {
+        let confirm = cx.listener(
+            |view: &mut Self,
+             _: &gpui::ClickEvent,
+             _window: &mut Window,
+             cx: &mut Context<Self>| {
+                view.answer_start_with_windows(cx);
+            },
+        );
+        let switch = cx.listener(
+            |view: &mut Self, next: &bool, _window: &mut Window, cx: &mut Context<Self>| {
+                view.start_at_login_on = *next;
+                cx.notify();
+            },
+        );
+        v_flex()
+            .gap_2()
+            .child(
+                gpui::div()
+                    .text_xl()
+                    .child("Start DropTerm when you sign in?"),
+            )
+            .child(gpui::div().text_color(cx.theme().muted_foreground).child(
+                "With this on, DropTerm starts hidden when you sign in, so the summon \
+                         key works right away after a reboot. Asked once; change your mind \
+                         later in Settings, the Drop-down card.",
+            ))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(gpui::div().child("Start with Windows"))
+                    .child(
+                        Switch::new("onboarding-start-at-login-switch")
+                            .checked(self.start_at_login_on)
+                            .on_click(switch),
+                    ),
+            )
+            .child(wrapped(
+                "onboarding-start-at-login-confirm",
+                Button::new("onboarding-start-at-login-confirm")
+                    .label("Confirm")
+                    .small()
+                    .primary()
+                    .on_click(confirm),
+            ))
+            .into_any_element()
     }
 
     /// The GNOME Shell extension's page (onboarding-extension, the
@@ -1048,6 +1122,10 @@ impl Render for WizardView {
                 // heads-up with no completing press, the same in
                 // every origin.
                 Some(Page::Plugins) => self.render_plugins(cx),
+                // The Start with Windows page (windows-hotkey P58):
+                // the switch and its confirm, the walk's last
+                // question.
+                Some(Page::StartWithWindows) => self.render_start_with_windows(cx),
                 // The summon page; also the summon-only origin's ended
                 // instant, whose window is already on its way out.
                 _ => self.render_ask(cx),

@@ -41,6 +41,11 @@ pub enum Page {
     /// answer. Nothing satisfies it early, so it is owed until the flag
     /// settles it.
     Plugins,
+    /// The Start with Windows page (windows-hotkey P58): run the
+    /// binary at sign-in, or skip it. Offered only on Windows
+    /// (the spec's Amendments, 4 — the shell sets the askable fact
+    /// from the platform); the switch ships on (W10).
+    StartWithWindows,
 }
 
 /// The wizard's pages in their walk order (R12) — the cold boot walks
@@ -50,6 +55,7 @@ pub const PAGES: &[Page] = &[
     Page::GnomeExtension,
     Page::Suggestions,
     Page::Plugins,
+    Page::StartWithWindows,
 ];
 
 /// The step indicator's label for the wizard's tail (PW4): the final
@@ -79,7 +85,7 @@ pub enum Origin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the facts are the world's eight independent answers, gathered shell-side; a state machine would misstate them"
+    reason = "the facts are the world's ten independent answers, gathered shell-side; a state machine would misstate them"
 )]
 pub struct Facts {
     /// Whether the summon page can be posed at all (windows-boot,
@@ -116,6 +122,15 @@ pub struct Facts {
     /// 2026-12-01). The page's one fact, since nothing but the flag
     /// decides it (R4).
     pub plugins_settled: bool,
+    /// Whether the Start with Windows page was answered on an
+    /// earlier run: the `onboarding_start_at_login_settled` flag
+    /// (windows-hotkey P58).
+    pub start_at_login_settled: bool,
+    /// Whether the Start with Windows page can be posed at all
+    /// (windows-hotkey P58, the spec's Amendments, 4): the shell
+    /// answers `true` on Windows and `false` elsewhere, straight
+    /// from the platform.
+    pub start_at_login_askable: bool,
 }
 
 impl Default for Facts {
@@ -133,6 +148,10 @@ impl Default for Facts {
             suggestions_on: false,
             suggestions_settled: false,
             plugins_settled: false,
+            start_at_login_settled: false,
+            // A Linux first run: the page is never owed where the
+            // entry cannot exist (the spec's Amendments, 4).
+            start_at_login_askable: false,
         }
     }
 }
@@ -182,6 +201,9 @@ impl Page {
             Self::Suggestions | Self::Plugins => true,
             // R2: only what the Shell said in this process.
             Self::GnomeExtension => facts.extension_askable,
+            // P58, the spec's Amendments, 4: the platform's word,
+            // carried shell-side.
+            Self::StartWithWindows => facts.start_at_login_askable,
         }
     }
 
@@ -198,7 +220,13 @@ impl Page {
             // plugins page is a heads-up that turns nothing on
             // (onboarding-plugins R4, 2026-12-01), so nothing holds it
             // early either — it is owed until the flag settles it.
-            Self::GnomeExtension | Self::Plugins => false,
+            // Never by themselves: the extension already on is
+            // settled by the boot's Retire arm (onboarding-extension
+            // R5), the plugins page turns nothing on
+            // (onboarding-plugins R4), and Start with Windows holds
+            // no early truth — the entry stands or not by the flag
+            // alone (windows-hotkey P58).
+            Self::GnomeExtension | Self::Plugins | Self::StartWithWindows => false,
             Self::Suggestions => facts.suggestions_on,
         }
     }
@@ -211,6 +239,7 @@ impl Page {
             Self::GnomeExtension => facts.extension_settled,
             Self::Suggestions => facts.suggestions_settled,
             Self::Plugins => facts.plugins_settled,
+            Self::StartWithWindows => facts.start_at_login_settled,
         }
     }
 
@@ -232,6 +261,7 @@ impl Page {
             // (onboarding-plugins R3, R5, 2026-12-01): the footer's
             // forward button is its only answer, and it writes this.
             Self::Plugins => PlannedWrite::OnboardingPluginsSettled(true),
+            Self::StartWithWindows => PlannedWrite::OnboardingStartAtLoginSettled(true),
         }
     }
 
@@ -243,6 +273,8 @@ impl Page {
             Self::Suggestions => "Suggestions",
             // onboarding-plugins assumption 8 (2026-12-01).
             Self::Plugins => "Plugins",
+            // windows-hotkey P58.
+            Self::StartWithWindows => "Start with Windows",
         }
     }
 }
@@ -265,6 +297,24 @@ pub enum Answer {
     /// (onboarding-autocomplete R4): the mode write is the press's
     /// own, answered by the view before this settles the flag.
     SuggestionsOn,
+    /// The Start with Windows page's confirming press
+    /// (windows-hotkey P58): carries the switch's word — on writes
+    /// the entry, off removes it.
+    StartAtLogin(bool),
+}
+
+impl Answer {
+    /// The press's own write, before the settled flag's
+    /// (windows-hotkey task 6): the Start with Windows answer
+    /// writes the entry's flag first, and `complete` settles the
+    /// page's question second — the suggestions press's mode write
+    /// is this seam's shape (onboarding-autocomplete R4).
+    pub fn own_write(&self) -> Option<PlannedWrite> {
+        match self {
+            Self::StartAtLogin(on) => Some(PlannedWrite::StartAtLogin(*on)),
+            _ => None,
+        }
+    }
 }
 
 /// Where one page of a standing session stands (R3, PW1): still owed,
@@ -573,6 +623,13 @@ impl Session {
                     PageState::Answered(Answer::SuggestionsOn) => {
                         format!("{}: on", slot.page.label())
                     }
+                    // The Start with Windows page's line reads the
+                    // switch (windows-hotkey task 6): on or off is
+                    // the whole answer.
+                    PageState::Answered(Answer::StartAtLogin(on)) => {
+                        let word = if *on { "on" } else { "off" };
+                        format!("{}: {word}", slot.page.label())
+                    }
                     // An open page cannot stand at the final page — a page
                     // is passed only by an answer — so this arm answers
                     // the skipped line; it is unreachable. The suggestions
@@ -638,9 +695,65 @@ mod tests {
                 Page::SummonKey,
                 Page::GnomeExtension,
                 Page::Suggestions,
-                Page::Plugins
+                Page::Plugins,
+                Page::StartWithWindows
             ]
         );
+    }
+
+    #[test]
+    fn the_start_at_login_page_is_owed_once_on_windows_and_never_elsewhere() {
+        // P58's pin, the spec's Amendments 4: the askable fact is the
+        // platform's — true on Windows, false elsewhere, the shell
+        // sets it — so the page is owed once where the entry can
+        // exist and never where it cannot; the settled flag keeps an
+        // answered page from coming back.
+        let facts = Facts {
+            start_at_login_askable: true,
+            ..Facts::default()
+        };
+        assert!(Page::StartWithWindows.askable(&facts));
+        assert!(Page::StartWithWindows.owed(&facts));
+        let settled = Facts {
+            start_at_login_askable: true,
+            start_at_login_settled: true,
+            ..Facts::default()
+        };
+        assert!(!Page::StartWithWindows.owed(&settled));
+        let facts = Facts::default();
+        assert!(!Page::StartWithWindows.askable(&facts));
+        assert!(!Page::StartWithWindows.owed(&facts));
+    }
+
+    #[test]
+    fn the_start_at_login_answer_writes_both_keys() {
+        // The press's two writes in order (windows-hotkey task 6):
+        // the entry's flag first, by the seam the model owns; the
+        // settled flag second, the page's own; and a second answer
+        // at the tail writes nothing.
+        assert_eq!(
+            Answer::StartAtLogin(true).own_write(),
+            Some(PlannedWrite::StartAtLogin(true))
+        );
+        assert_eq!(
+            Answer::StartAtLogin(false).own_write(),
+            Some(PlannedWrite::StartAtLogin(false))
+        );
+        let facts = Facts {
+            summon_settled: true,
+            suggestions_settled: true,
+            plugins_settled: true,
+            start_at_login_askable: true,
+            ..Facts::default()
+        };
+        let mut session = Session::new(Origin::FirstRun, &facts);
+        assert_eq!(session.current(), Some(Page::StartWithWindows));
+        assert_eq!(
+            session.complete(Answer::StartAtLogin(true)),
+            Some(PlannedWrite::OnboardingStartAtLoginSettled(true))
+        );
+        assert_eq!(session.current(), None);
+        assert_eq!(session.complete(Answer::StartAtLogin(false)), None);
     }
 
     #[test]
@@ -772,7 +885,9 @@ mod tests {
     /// The other six facts from one cell of their product, for the
     /// pins that walk every cell: bit 0 is `summon_bound` and bit 5 is
     /// `suggestions_settled`; the plugins flag is the caller's. The
-    /// summon page stays askable — the pins' Linux first run.
+    /// summon page stays askable — the pins' Linux first run — and
+    /// the Start with Windows page never is (the Linux defaults; the
+    /// entry cannot exist here, windows-hotkey P58).
     fn six_facts(cell: u8) -> Facts {
         Facts {
             summon_askable: true,
@@ -783,6 +898,8 @@ mod tests {
             suggestions_on: cell & 0b0001_0000 != 0,
             suggestions_settled: cell & 0b0010_0000 != 0,
             plugins_settled: false,
+            start_at_login_settled: false,
+            start_at_login_askable: false,
         }
     }
 
