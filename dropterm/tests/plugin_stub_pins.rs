@@ -8,7 +8,10 @@
 //! and the host's validators use. Paths from `CARGO_MANIFEST_DIR`, the
 //! lib through `dropterm::core` — the house shape of the sibling pins.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use dropterm::core::plugins_vocabulary::{self, VocabGroup, VocabPin};
 
 /// The stub's path: the kit file beside the schema, from the package
 /// manifest dir up to the repo root.
@@ -328,4 +331,125 @@ fn stub_pin_the_stub_byte_compiles_with_the_vendored_interpreter() {
         .set_name("dropterm.lua")
         .into_function()
         .expect("plugin-kit/dropterm.lua byte-compiles as Lua 5.4");
+}
+
+/// The table classes and the vocabulary prefix each carries: the
+/// module's five tables and the channel handle, whose leaves are the
+/// vocabulary's nested calls (`state.get`, `output.line`, …). A
+/// class added for a new table, or a nested-call group renamed in
+/// the vocabulary, must update this map — the pin below holds both
+/// sides to it.
+const TABLE_CLASSES: &[(&str, &str)] = &[
+    ("dropterm.State", "state"),
+    ("dropterm.Progress", "progress"),
+    ("dropterm.Tabs", "tabs"),
+    ("dropterm.Clipboard", "clipboard"),
+    ("dropterm.Panels", "panels"),
+    ("dropterm.OutputHandle", "output"),
+];
+
+/// The stub's module surface and the vocabulary's module names are
+/// held equal, both directions (chunk Task 3): the sixteen names the
+/// port installs, and not one beside them. A name added to the stub
+/// without the table — or dropped from either — fails here.
+#[test]
+fn stub_pin_the_module_names_are_held_equal_to_the_vocabulary() {
+    let stub = stub_source();
+    let mut stub_names =
+        class_fields(&stub, "dropterm").expect("the stub declares the `dropterm` module class");
+    stub_names.sort();
+    let mut vocabulary: Vec<&str> = plugins_vocabulary::rows_in(VocabGroup::ModuleName)
+        .map(|row| row.name)
+        .collect();
+    vocabulary.sort();
+    assert_eq!(
+        stub_names, vocabulary,
+        "the stub's module fields are exactly the vocabulary's module names"
+    );
+}
+
+/// The stub's nested calls and the vocabulary's are held equal, both
+/// directions: each table class's leaves are exactly the
+/// `<prefix>.` rows the table carries — a leaf added to the stub
+/// without a row, a row without a leaf, a class without a group, or
+/// a group without a class fails here.
+#[test]
+fn stub_pin_the_nested_calls_are_held_equal_to_the_vocabulary() {
+    let stub = stub_source();
+    let mut by_prefix: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for row in plugins_vocabulary::rows_in(VocabGroup::NestedCall) {
+        let (prefix, leaf) = row
+            .name
+            .split_once('.')
+            .expect("a nested call is a dotted name");
+        by_prefix.entry(prefix).or_default().push(leaf);
+    }
+    for (prefix, leaves) in &by_prefix {
+        let Some((class, _)) = TABLE_CLASSES.iter().find(|(_, p)| p == prefix) else {
+            panic!("the vocabulary's `{prefix}.` calls name no stub class");
+        };
+        let mut stub_leaves =
+            class_fields(&stub, class).unwrap_or_else(|| panic!("the stub declares `{class}`"));
+        stub_leaves.sort();
+        let mut want: Vec<&str> = leaves.clone();
+        want.sort();
+        assert_eq!(
+            stub_leaves, want,
+            "`{class}`'s leaves are exactly the `{prefix}.` calls"
+        );
+    }
+    for (class, prefix) in TABLE_CLASSES {
+        assert!(
+            by_prefix.contains_key(prefix),
+            "the stub's `{class}` carries `{prefix}.` calls the vocabulary does not name"
+        );
+    }
+}
+
+/// The table's advisory rows appear in the stub with their advisory
+/// marking (chunk Task 3; decision 9 — the lint warns, never
+/// errors): today the three container words, on the container
+/// field's doc.
+#[test]
+fn stub_pin_the_advisory_rows_appear_marked_advisory() {
+    let stub = stub_source();
+    let advisory: Vec<&str> = plugins_vocabulary::rows()
+        .iter()
+        .filter(|row| matches!(row.pin, VocabPin::Advisory { .. }))
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(
+        advisory.len(),
+        3,
+        "the table's advisory rows are the three container words: {advisory:?}"
+    );
+    for name in advisory {
+        assert!(
+            stub.lines()
+                .any(|line| line.contains(name) && line.contains("advisory")),
+            "the advisory row `{name}` appears in the stub with its advisory marking"
+        );
+    }
+}
+
+/// `status_segment` appears only as its explicitly retired
+/// annotation (chunk Task 1's criterion): the module class names it
+/// — the port still registers it — and the annotation is no live
+/// signature, the retirement recorded beside it.
+#[test]
+fn stub_pin_status_segment_is_only_a_retired_annotation() {
+    let stub = stub_source();
+    let field = stub
+        .lines()
+        .find(|line| line.starts_with("---@field status_segment"))
+        .expect("the module class names status_segment");
+    assert!(
+        field.ends_with(" nil"),
+        "status_segment carries no live signature, only the retirement: {field}"
+    );
+    assert!(
+        stub.lines()
+            .any(|line| line.contains("status_segment") && line.contains("retired")),
+        "the annotation records the retirement"
+    );
 }
