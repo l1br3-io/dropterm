@@ -299,7 +299,7 @@ pub fn vocabulary_reference() -> String {
     ];
     let mut out = String::from(
         "dropterm plugin vocabulary — the contract's closed names\n\
-         docs/plugins.md is the contract; advisory names warn, never fail\n",
+         docs/docs/plugins.md is the contract; advisory names warn, never fail\n",
     );
     for (group, title) in groups {
         let count = plugins_vocabulary::rows_in(group).count();
@@ -471,7 +471,10 @@ mod tests {
         assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
         assert_eq!(
             verdict.logs,
-            vec!["bare: no plugin.json manifest; loading eager (see docs/plugins.md)".to_owned()],
+            vec![
+                "bare: no plugin.json manifest; loading eager (see docs/docs/plugins.md)"
+                    .to_owned()
+            ],
             "the nudge passes through verbatim"
         );
         assert_eq!(verdict.plugins, 1);

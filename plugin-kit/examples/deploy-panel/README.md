@@ -45,8 +45,8 @@ because closing a panel is docking it).
 
 ## Reading further
 
-- [Panels](../../../docs/plugins.md#panels) - membership, summoning, the
+- [Panels](../../../docs/docs/plugins.md#panels) - membership, summoning, the
   floating window, the three calls
-- [Panel views](../../../docs/plugins.md#panel-views) - the seating verb
-- [Script commands](../../../docs/script-commands.md) - binding and
+- [Panel views](../../../docs/docs/plugins.md#panel-views) - the seating verb
+- [Script commands](../../../docs/docs/script-commands.md) - binding and
   dispatch

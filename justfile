@@ -311,10 +311,12 @@ docs-check:
     from pathlib import Path
     files = [
         f
-        for f in [Path("README.md"), Path("ROADMAP.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md"))]
+        for f in [Path("README.md"), Path("ROADMAP.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md")), *sorted(Path("examples").rglob("*.md")), *sorted(Path("keys").rglob("*.md")), Path("carried/README.md")]
         # A local `just docs-serve` leaves its build output under
-        # docs/_site/ — gitignored, and not source to lint.
-        if "/_site/" not in f.as_posix()
+        # docs/_site/ — gitignored, and not source to lint. carried/
+        # beyond its README is the vendored gpui-component tree; its
+        # docs mentions are its own.
+        if "/_site/" not in f.as_posix() and "carried/gpui-component/" not in f.as_posix()
     ]
     link = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
     def anchors(text):
@@ -372,7 +374,7 @@ docs-serve port='4000':
     exec docker run --rm -i --name dropterm-docs -p 127.0.0.1:"$port":4000 \
         -v "{{justfile_directory()}}/docs:/srv/jekyll" \
         jekyll/jekyll:4 \
-        sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
+        sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher
@@ -740,7 +742,7 @@ uninstall:
 #
 # Host-side plumbing for walking the manual checklist's runtime rows
 # inside a clean Pop!_OS COSMIC VM (the item-5 evidence route; the
-# full recipe lives at docs/development.md#the-cosmic-validation-vm).
+# full recipe lives at docs/docs/development.md#the-cosmic-validation-vm).
 # Delegates to scripts/vm.sh — ported from cosmic-ext-airlock's CP4
 # harness — which drives the guest through the QEMU guest agent (no
 # SSH): `just vm-status` is the preflight doctor, `just vm-list` names
@@ -836,7 +838,7 @@ vm-restore name vm=vm-name:
 # ── Release ──
 #
 # The release is one command and a push. The whole runbook lives at
-# docs/development.md#releasing.
+# docs/docs/development.md#releasing.
 #
 # `just release X.Y.Z` cuts the release: it verifies the curated
 # release edits (the releases.md section, both metainfo entries, the
@@ -874,7 +876,7 @@ release version:
     # Only release files may be in flight — anything else would ride
     # into the release commit silently. Untracked files are fine;
     # they are never added.
-    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/releases\.md|docs/testing\.md|res/[^/]+\.metainfo\.xml|gnome-extension/metadata\.json)$' || true)
+    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/docs/releases.md|docs/docs/testing.md|res/[^/]+\.metainfo\.xml|gnome-extension/metadata\.json)$' || true)
     [ -z "$bad" ] || {
         echo "release: unrelated changes in the tree — commit or stash them first:" >&2
         echo "$bad" | sed 's/^/  /' >&2
@@ -893,18 +895,18 @@ release version:
     # behind by missing notes.
     for f in {{metainfo-src}}; do
         grep -q "<release version=\"$ver\" date=\"$today\">" "$f" || {
-            echo "release: $f carries no <release version=\"$ver\" date=\"$today\"> entry — write it first (docs/development.md#releasing)" >&2
+            echo "release: $f carries no <release version=\"$ver\" date=\"$today\"> entry — write it first (docs/docs/development.md#releasing)" >&2
             exit 1
         }
     done
-    grep -q "^## v$ver ($today)$" docs/releases.md || {
-        echo "release: docs/releases.md carries no '## v$ver ($today)' section — write it first" >&2
+    grep -q "^## v$ver ($today)$" docs/docs/releases.md || {
+        echo "release: docs/docs/releases.md carries no '## v$ver ($today)' section — write it first" >&2
         exit 1
     }
     # Every living download URL must already point at the new version.
     # releases.md keeps its history sections — excluded.
     stale=$(grep -rn --exclude-dir=_site 'releases/download/v[0-9]' README.md docs res 2>/dev/null \
-        | grep -v "releases/download/v$ver/" | grep -v '^docs/releases\.md:' || true)
+        | grep -v "releases/download/v$ver/" | grep -v '^docs/docs/releases.md:' || true)
     [ -z "$stale" ] || {
         echo "release: stale release URLs still point elsewhere than v$ver:" >&2
         echo "$stale" | sed 's/^/  /' >&2
@@ -940,7 +942,7 @@ release version:
     fi
 
     git add dropterm/Cargo.toml Cargo.lock README.md ROADMAP.md \
-        docs/releases.md docs/testing.md {{metainfo-src}} gnome-extension/metadata.json
+        docs/docs/releases.md docs/docs/testing.md {{metainfo-src}} gnome-extension/metadata.json
     git commit -m "chore: release hygiene for v$ver — versions, release notes, install URLs"
     git tag -a "v$ver" -m "Release $ver"
 

@@ -87,7 +87,7 @@ pub enum PanelContainer {
     Edge(EdgeRail),
     Overlay(OverlayPanel),
     #[cfg_attr(
-        not(test),
+        all(not(test), any(target_os = "linux", target_os = "macos")),
         expect(
             dead_code,
             reason = "the column constructs bands once a view seats into one"

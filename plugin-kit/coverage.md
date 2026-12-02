@@ -133,8 +133,8 @@ appears below covered, waived, or a gap.
 | Surface | Demonstrated by |
 |---|---|
 | `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.json`) |
-| `on_startup_finished` | waived — incidental: a load-timing variant of `on_startup` (docs/plugins.md: the first-frame rule); no honest one-concept plugin centers on it |
-| `on_command:<id>` | [paste-uptime](examples/paste-uptime/README.md) — implicit: every declared command derives it (docs/plugins.md, Activation) |
+| `on_startup_finished` | waived — incidental: a load-timing variant of `on_startup` (docs/docs/plugins.md: the first-frame rule); no honest one-concept plugin centers on it |
+| `on_command:<id>` | [paste-uptime](examples/paste-uptime/README.md) — implicit: every declared command derives it (docs/docs/plugins.md, Activation) |
 
 ## Style-rule keys
 

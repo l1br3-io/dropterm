@@ -66,7 +66,7 @@ pub enum VocabGroup {
     ActivationToken,
     /// The keys of one `styles[]` rule object.
     StyleRuleKey,
-    /// The terminal's own bus events (docs/plugins.md, Terminal
+    /// The terminal's own bus events (docs/docs/plugins.md, Terminal
     /// events).
     TerminalEvent,
     /// The bus events outside the terminal's seven.

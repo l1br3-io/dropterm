@@ -82,6 +82,6 @@ cleared on finish.
 
 ## Details
 
-- [Progress](../../../docs/plugins.md#progress) - the three calls, the chip, the cancel intent
-- [Panel views](../../../docs/plugins.md#panel-views) - the ask cadence that drives this demo
-- [State](../../../docs/plugins.md#state) - the latch and the counters
+- [Progress](../../../docs/docs/plugins.md#progress) - the three calls, the chip, the cancel intent
+- [Panel views](../../../docs/docs/plugins.md#panel-views) - the ask cadence that drives this demo
+- [State](../../../docs/docs/plugins.md#state) - the latch and the counters

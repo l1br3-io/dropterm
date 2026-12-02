@@ -65,6 +65,6 @@ trust model applies, this is your own config executing.
 
 ## Details
 
-- [Terminal events](../../../docs/plugins.md#terminal-events) - the seven events and their payloads
-- [Activation](../../../docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
-- [Bell](../../../docs/bell.md) - the bell itself and the per-tab latch
+- [Terminal events](../../../docs/docs/plugins.md#terminal-events) - the seven events and their payloads
+- [Activation](../../../docs/docs/plugins.md#activation) - lazy, `on_startup`, `on_startup_finished`
+- [Bell](../../../docs/docs/bell.md) - the bell itself and the per-tab latch

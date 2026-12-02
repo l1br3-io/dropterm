@@ -35,9 +35,9 @@ pane to write to). `pick:dismiss` adds nothing.
 
 ## Reading further
 
-- [Input and pick kinds](../../../docs/plugins.md#input-and-pick-kinds) -
+- [Input and pick kinds](../../../docs/docs/plugins.md#input-and-pick-kinds) -
   both asking kinds, the per-kind keysets, the answer words
-- [Dialogs](../../../docs/plugins.md#dialogs) - the one live seat,
+- [Dialogs](../../../docs/docs/plugins.md#dialogs) - the one live seat,
   `request_id`, presses and dismisses
-- [Script commands](../../../docs/script-commands.md) - binding and
+- [Script commands](../../../docs/docs/script-commands.md) - binding and
   dispatch

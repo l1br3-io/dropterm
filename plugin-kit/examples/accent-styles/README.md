@@ -39,9 +39,9 @@ is re-asserting, not erasing.
 
 ## Reading further
 
-- [The two sources](../../../docs/styling.md#the-two-sources) - manifest
+- [The two sources](../../../docs/docs/styling.md#the-two-sources) - manifest
   sheets and the runtime verb
-- [Declarations](../../../docs/styling.md#declarations) - the closed
+- [Declarations](../../../docs/docs/styling.md#declarations) - the closed
   property vocabulary, the color tokens
-- [The addressable tree](../../../docs/styling.md#the-addressable-tree) -
+- [The addressable tree](../../../docs/docs/styling.md#the-addressable-tree) -
   what `tab.active` and `chip.scrolled` name

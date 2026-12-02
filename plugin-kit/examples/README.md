@@ -3,7 +3,7 @@
 A set of small, complete DropTerm plugins, each one folder, each
 copy-paste runnable: drop it into your plugins dir and it works. Each
 folder's README says what you should see, file by file, and which part
-of the [plugin API](../../docs/plugins.md) it is demonstrating. Scan
+of the [plugin API](../../docs/docs/plugins.md) it is demonstrating. Scan
 the index below by what you want; read the set and you have read the
 API once, one surface per plugin.
 
@@ -17,26 +17,26 @@ map](../coverage.md).
 
 | I want | Example | The surface's docs |
 |---|---|---|
-| a chord that types into the pane | [paste-uptime](paste-uptime/README.md) | [commands and send_text](../../docs/plugins.md#commands-and-send_text) |
-| a context-menu row | [selection-tools](selection-tools/README.md) | [menu rows](../../docs/plugins.md#menu-rows) |
-| a chip in the chips band | [remote-chip](remote-chip/README.md) | [the band view's ctx](../../docs/bands.md#the-band-views-ctx) |
-| a chip with a click, and a dialog | [pomodoro](pomodoro/README.md) | [dialogs](../../docs/plugins.md#dialogs) |
-| a side-panel view with rows | [clipboard-history](clipboard-history/README.md) | [panel views](../../docs/plugins.md#panel-views) |
-| a filter field and row presses | [tasks-panel](tasks-panel/README.md) | [panel fields](../../docs/plugins.md#panel-fields) |
-| a declared Panel that floats | [deploy-panel](deploy-panel/README.md) | [panels](../../docs/plugins.md#panels) |
-| a progress item with a cancel | [deploy-progress](deploy-progress/README.md) | [progress](../../docs/plugins.md#progress) |
-| the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/plugins.md#output-channels) |
-| a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/plugins.md#terminal-events) |
-| to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/plugins.md#terminal-events) |
-| a settings row that flips behavior | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/plugins.md#settings-rows) |
-| tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/tab-titles.md) |
-| to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/bands.md#acting-on-tabs-droptermtabs) |
-| a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/bands.md#declaring-a-band) |
-| to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/styling.md#the-two-sources) |
-| a pick-one dialog | [deploy-where](deploy-where/README.md) | [input and pick kinds](../../docs/plugins.md#input-and-pick-kinds) |
-| clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/plugins.md#clipboard-change) |
-| `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/plugins.md#state) |
-| offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/plugins.md#profiles) |
+| a chord that types into the pane | [paste-uptime](paste-uptime/README.md) | [commands and send_text](../../docs/docs/plugins.md#commands-and-send_text) |
+| a context-menu row | [selection-tools](selection-tools/README.md) | [menu rows](../../docs/docs/plugins.md#menu-rows) |
+| a chip in the chips band | [remote-chip](remote-chip/README.md) | [the band view's ctx](../../docs/docs/bands.md#the-band-views-ctx) |
+| a chip with a click, and a dialog | [pomodoro](pomodoro/README.md) | [dialogs](../../docs/docs/plugins.md#dialogs) |
+| a side-panel view with rows | [clipboard-history](clipboard-history/README.md) | [panel views](../../docs/docs/plugins.md#panel-views) |
+| a filter field and row presses | [tasks-panel](tasks-panel/README.md) | [panel fields](../../docs/docs/plugins.md#panel-fields) |
+| a declared Panel that floats | [deploy-panel](deploy-panel/README.md) | [panels](../../docs/docs/plugins.md#panels) |
+| a progress item with a cancel | [deploy-progress](deploy-progress/README.md) | [progress](../../docs/docs/plugins.md#progress) |
+| the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/docs/plugins.md#output-channels) |
+| a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
+| to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
+| a settings row that flips behavior | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
+| tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
+| to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
+| a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
+| to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
+| a pick-one dialog | [deploy-where](deploy-where/README.md) | [input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) |
+| clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/docs/plugins.md#clipboard-change) |
+| `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
+| offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
 
 ## Every example
 
@@ -107,8 +107,8 @@ processes, and block. Treat a plugin the way you treat a shell rc file
 
 ## Reading further
 
-- [Plugins](../../docs/plugins.md) - the runtime, the manifest, the trust model
-- [Script commands](../../docs/script-commands.md) - binding and dispatch
-- [Bands and chips](../../docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
-- [Script tab titles](../../docs/tab-titles.md) - the naming provider
-- [Styling](../../docs/styling.md) - restyling what plugins paint, from the manifest
+- [Plugins](../../docs/docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../../docs/docs/script-commands.md) - binding and dispatch
+- [Bands and chips](../../docs/docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
+- [Script tab titles](../../docs/docs/tab-titles.md) - the naming provider
+- [Styling](../../docs/docs/styling.md) - restyling what plugins paint, from the manifest
