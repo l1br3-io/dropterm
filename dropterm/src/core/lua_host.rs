@@ -1584,6 +1584,27 @@ fn host_thread(
                             break;
                         }
                     }
+                    // The scope gate (plugin-audience), ahead of the
+                    // activation gate so an excluded command never
+                    // wakes the lazy plugin that declares it. A name
+                    // nobody would answer is not gated here: there is
+                    // no owner to hold to a scope, and the run below
+                    // logs its own nobody line.
+                    let scopes = tab_scopes.borrow();
+                    if let CommandOwner::Plugin(owner) =
+                        command_owner(&generation.commands, &state, &name)
+                        && !scope_admits(&scopes, tab, owner.as_deref())
+                    {
+                        let who = match owner.as_deref() {
+                            Some(owner) => format!("{owner} is outside"),
+                            None => "an ownerless command is outside".to_owned(),
+                        };
+                        log(
+                            events,
+                            format!("command '{name}' dropped: {who} tab {tab}'s plugin scope"),
+                        );
+                        continue;
+                    }
                     // The activation gate (plugin-manifest spec): a
                     // name a not-yet-active lazy plugin declares
                     // activates that plugin — the ruled recreation
@@ -4052,13 +4073,65 @@ impl<'a> Audience<'a> {
     }
 }
 
-/// The scope the dispatch on the frame is under (plugin-audience): the
-/// allowed set for the frame's ctx tab, or `None` when the dispatch
-/// carries no tab or the map does not list it. The one lookup every
-/// per-tab dispatch resolves through, so the rule (a tab absent from
-/// the map is the bus) cannot fork between the dispatch sites.
+/// The scope `tab` is under (plugin-audience): the plugins allowed to
+/// reach it, or `None` when the map does not list the tab and it stands
+/// on the bus. The one lookup: no dispatch site reads the map itself,
+/// so the rule cannot fork between them.
+fn tab_scope(scopes: &TabScopes, tab: u32) -> Option<&BTreeSet<String>> {
+    scopes.get(&tab)
+}
+
+/// The scope the dispatch on the frame is under: [`tab_scope`] for the
+/// frame's ctx tab, `None` too when the dispatch carries no tab.
 fn tab_audience<'a>(scopes: &'a TabScopes, frame: &TimeoutFrame) -> Option<&'a BTreeSet<String>> {
-    frame.ctx_tab.get().and_then(|tab| scopes.get(&tab))
+    frame.ctx_tab.get().and_then(|tab| tab_scope(scopes, tab))
+}
+
+/// Whether `tab`'s scope lets `owner` reach it, for a dispatch site
+/// that holds a tab id and an owner instead of a frame (the run gate,
+/// the asks). An unscoped tab admits everyone; a scoped tab admits a
+/// listed owner alone, so an ownerless entry, in no set, is left out.
+fn scope_admits(scopes: &TabScopes, tab: u32, owner: Option<&str>) -> bool {
+    match tab_scope(scopes, tab) {
+        None => true,
+        Some(allowed) => owner.is_some_and(|owner| allowed.contains(owner)),
+    }
+}
+
+/// Who a command run of `name` would answer under (plugin-audience):
+/// the run gate's resolution, which has to tell three cases apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CommandOwner {
+    /// A plugin: the registry entry's owner when an entry stands, else
+    /// the lazy plugin whose manifest declares the name, the one the
+    /// activation gate would wake. `None` for a registered entry no
+    /// scan stamped: ownerless, in no scope.
+    Plugin(Option<String>),
+    /// No registry entry and no lazy declarer: nobody would answer, so
+    /// there is no owner to hold to a scope, and the ungated run logs
+    /// its own nobody line.
+    Nobody,
+}
+
+/// The plugin a command run of `name` would run under (plugin-audience),
+/// as [`CommandOwner`] spells the three cases.
+fn command_owner(commands: &Table, state: &ActivationState, name: &str) -> CommandOwner {
+    for slot in 1..=commands.raw_len() {
+        let Ok(entry) = commands.get::<Table>(slot) else {
+            continue;
+        };
+        let Ok(entry_name) = entry.get::<String>("name") else {
+            continue;
+        };
+        if entry_name == name {
+            return CommandOwner::Plugin(entry.get::<Option<String>>("owner").ok().flatten());
+        }
+    }
+    state
+        .lazy_plugin_declaring(name)
+        .map_or(CommandOwner::Nobody, |plugin| {
+            CommandOwner::Plugin(Some(plugin))
+        })
 }
 
 #[expect(
@@ -8700,6 +8773,116 @@ end)"
             prints(&logs_until_quiet(&host)),
             ["a\tsaw".to_owned()],
             "the scope outlives the interpreter that stood when it was pushed"
+        );
+    }
+
+    /// Run `name` from `tab`, a chord press's shape.
+    fn press_tab(host: &LuaHost, name: &str, tab: u32) {
+        host.send(HostCommand::RunCommand {
+            name: name.to_owned(),
+            tab,
+        });
+    }
+
+    #[test]
+    fn a_command_run_outside_the_tab_scope_is_dropped_with_one_line() {
+        let dir = TempDir::new("scope-run");
+        script(
+            &dir,
+            "a.lua",
+            &format!("{PORT}\nd.command('a-run', 'A', function() print('a', 'ran') end)"),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!("{PORT}\nd.command('b-run', 'B', function() print('b', 'ran') end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        press_tab(&host, "b-run", 7);
+        let lines = logs_until_quiet(&host);
+        assert!(
+            prints(&lines).is_empty(),
+            "b's command never runs on a tab scoped to a: {lines:?}"
+        );
+        assert_eq!(
+            lines.iter().filter(|line| line.contains("dropped")).count(),
+            1,
+            "the drop costs exactly one line: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| bare(line)
+                    == "command 'b-run' dropped: b is outside tab 7's plugin scope"),
+            "the line names the command, its plugin, and the tab: {lines:?}"
+        );
+        press_tab(&host, "a-run", 7);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["a\tran".to_owned()],
+            "the allowed plugin's command runs on the scoped tab"
+        );
+        press_tab(&host, "b-run", 8);
+        assert_eq!(
+            prints(&logs_until_quiet(&host)),
+            ["b\tran".to_owned()],
+            "an unscoped tab runs b's command as before"
+        );
+    }
+
+    #[test]
+    fn an_excluded_command_never_activates_its_lazy_plugin() {
+        let dir = TempDir::new("scope-lazy");
+        manifest(
+            &dir,
+            "lazy",
+            r#"{ "commands": [ { "id": "go", "description": "Go" } ] }"#,
+        );
+        script(
+            &dir,
+            "lazy.lua",
+            &format!("{PORT}\nd.command('go', 'Go', function() print('lazy', 'ran') end)"),
+        );
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 1, &["someone-else"]);
+        press_tab(&host, "go", 1);
+        let lines = logs_until_quiet(&host);
+        assert!(prints(&lines).is_empty(), "nothing runs: {lines:?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("activating for command")),
+            "the drop comes ahead of the activation gate, so no activation line: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("loaded lazy")),
+            "the lazy plugin's script never loads for a dropped run: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| bare(line)
+                    == "command 'go' dropped: lazy is outside tab 1's plugin scope"),
+            "the line names the lazy declarer as the owner: {lines:?}"
+        );
+        // The control: the same press on an unscoped tab pays the
+        // activation, so the fixture would have activated.
+        host.send(HostCommand::SetTabScopes {
+            scopes: TabScopes::new(),
+        });
+        press_tab(&host, "go", 1);
+        let lines = logs_until_quiet(&host);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("lazy: activating for command 'go'")),
+            "unscoped, the press activates the declarer: {lines:?}"
+        );
+        assert_eq!(
+            prints(&lines),
+            ["lazy\tran".to_owned()],
+            "and the press dispatches on the fresh generation"
         );
     }
 
