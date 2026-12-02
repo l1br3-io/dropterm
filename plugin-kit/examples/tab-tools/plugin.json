@@ -1,0 +1,12 @@
+{
+  "name": "Tab tools",
+  "commands": [
+    { "id": "tab-new", "description": "Open a new tab" },
+    { "id": "tab-close-this", "description": "Close the tab the chord ran on" },
+    { "id": "tab-pin-this", "description": "Pin or unpin the tab the chord ran on" },
+    { "id": "tab-duplicate-this", "description": "Duplicate the tab the chord ran on" },
+    { "id": "tab-move-first", "description": "Move the tab the chord ran on to first" },
+    { "id": "tab-rename", "description": "Rename the tab the chord ran on" }
+  ],
+  "activation": []
+}
