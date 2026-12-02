@@ -126,7 +126,7 @@ pub(crate) fn windows_refusal() -> String {
 
 /// The docs page the refusal links, spelled as `core::transport`'s
 /// refusals spell it.
-const KNOWN_ISSUES_URL: &str = "https://l1br3-io.github.io/dropterm/known-issues/";
+const KNOWN_ISSUES_URL: &str = "https://l1br3-io.github.io/dropterm/docs/known-issues/";
 
 /// The startup dispatch: read the session, decide, and return the
 /// surface strategy it boots under. This is the launch path's one
@@ -170,9 +170,10 @@ mod tests {
     // Core's wording is platform-independent; the module-level
     // `transport` import is Linux-only (the mac probe arm never
     // formats it), so the tests carry their own path. The glob serves
-    // the pins that read this module's arms: the mac pin and the
-    // Windows refusal pin; Linux reads nothing of this module here.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    // the mac pin, the one reader of this module's arms here; Linux
+    // reads nothing of this module, and the Windows refusal has no
+    // pin — the exit is not testable headless.
+    #[cfg(target_os = "macos")]
     use super::*;
     use dropterm::core::transport;
 
@@ -193,7 +194,7 @@ mod tests {
             let message = refusal.message();
             assert!(message.starts_with("dropterm: "), "{message}");
             assert!(
-                message.ends_with("https://l1br3-io.github.io/dropterm/known-issues/"),
+                message.ends_with("https://l1br3-io.github.io/dropterm/docs/known-issues/"),
                 "{message}"
             );
         }
@@ -225,7 +226,7 @@ mod tests {
         let message = super::windows_refusal();
         assert!(message.starts_with("dropterm: "), "{message}");
         assert!(
-            message.ends_with("https://l1br3-io.github.io/dropterm/known-issues/"),
+            message.ends_with("https://l1br3-io.github.io/dropterm/docs/known-issues/"),
             "{message}"
         );
         assert!(message.contains("Windows"), "{message}");

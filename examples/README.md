@@ -3,7 +3,7 @@
 A set of small, complete DropTerm plugins, each one folder, each
 copy-paste runnable: drop it into your plugins dir and it works. Each
 folder's README says what you should see, file by file, and which part
-of the [plugin API](../docs/plugins.md) it is demonstrating - read the
+of the [plugin API](../docs/docs/plugins.md) it is demonstrating - read the
 set and you have read the API once, one surface per plugin.
 
 | Folder | What you get | Surfaces it demonstrates |
@@ -65,8 +65,8 @@ processes, and block. Treat a plugin the way you treat a shell rc file
 
 ## Reading further
 
-- [Plugins](../docs/plugins.md) - the runtime, the manifest, the trust model
-- [Script commands](../docs/script-commands.md) - binding and dispatch
-- [Bands and chips](../docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
-- [Script tab titles](../docs/tab-titles.md) - the naming provider
-- [Styling](../docs/styling.md) - restyling what plugins paint, from the manifest
+- [Plugins](../docs/docs/plugins.md) - the runtime, the manifest, the trust model
+- [Script commands](../docs/docs/script-commands.md) - binding and dispatch
+- [Bands and chips](../docs/docs/bands.md) - the chip's keys, the ctx mirror, `dropterm.tabs`
+- [Script tab titles](../docs/docs/tab-titles.md) - the naming provider
+- [Styling](../docs/docs/styling.md) - restyling what plugins paint, from the manifest

@@ -246,6 +246,19 @@ xkbcommon = "0.8"
 # data-control protocol, so it does not compile for Windows.
 wl-clipboard-rs = "0.9"
 
+# The control socket's Windows road (windows-transport, W20): zbus's
+# async-io backend is the one that reaches Windows sockets — with the
+# tokio feature alone, `Builder::unix_stream` does not exist there and
+# a unix address answers Unsupported (zbus 5.19, connection/builder.rs
+# and address/transport/mod.rs). The socket type the Windows arms name
+# is uds_windows: already in the lock through zbus, declared here
+# because zbus does not re-export it. The version line matches the
+# main table's zbus, so the target's features unify (tokio, p2p,
+# async-io on Windows).
+[target.'cfg(target_os = "windows")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+uds_windows = "1.1"
+
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
 # its own single-instance slot, bus name, config file, state

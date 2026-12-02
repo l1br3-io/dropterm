@@ -75,7 +75,7 @@ type Report = Box<dyn Fn(Request, &mut App)>;
 /// The online plugin guide the plugins page's button opens
 /// (onboarding-plugins R8, assumption 9, 2026-12-01): the published
 /// docs site, which follows `main`.
-pub(crate) const PLUGIN_GUIDE_URL: &str = "https://l1br3-io.github.io/dropterm/plugins/";
+pub(crate) const PLUGIN_GUIDE_URL: &str = "https://l1br3-io.github.io/dropterm/docs/plugins/";
 
 /// Everything a session needs, read before the window opens: the
 /// shell gathers it at App level (the boot consult's rule), and a

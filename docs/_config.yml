@@ -4,8 +4,8 @@
 # plain `jekyll build` (just docs-serve) activate them.
 title: DropTerm
 description: >-
-  A native, Yakuake/Guake-style drop-down terminal for every platform:
-  COSMIC, GNOME, X11, macOS, and Windows. Written in Rust on GPUI.
+  A native, Yakuake/Guake-style drop-down terminal for COSMIC, GNOME,
+  X11, and macOS, written in Rust on GPUI; a Windows port is under way.
 
 # Project pages serve under the repository subpath.
 baseurl: /dropterm
@@ -23,6 +23,7 @@ plugins:
   - jekyll-titles-from-headings
   - jekyll-readme-index
   - jekyll-optional-front-matter
+  - jekyll-redirect-from
 
 # Pages here carry no front matter (the docs are plain markdown);
 # optional-front-matter converts them — and drops the raw .md copies

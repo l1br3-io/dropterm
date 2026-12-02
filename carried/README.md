@@ -3,7 +3,7 @@
 Private source copies that replace a published crate through the root
 manifest's `[patch.crates-io]` — never public forks. The ledger, the
 upgrade ritual, and the verification every bump re-runs live in
-[docs/development.md](../docs/development.md)'s carried-patches
+[docs/docs/development.md](../docs/docs/development.md)'s carried-patches
 section.
 
 | Copy | Replaces | The change |

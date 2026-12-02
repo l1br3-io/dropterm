@@ -1375,7 +1375,7 @@ fn the_guide_button_calls_the_opener_once_writes_nothing_and_stays_on_the_page(
     cx.run_until_parked();
     assert_eq!(
         *opened.lock().expect("opener lock"),
-        vec!["https://l1br3-io.github.io/dropterm/plugins/"],
+        vec!["https://l1br3-io.github.io/dropterm/docs/plugins/"],
         "the opener ran once, with the guide's URL"
     );
     assert!(

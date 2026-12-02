@@ -11,7 +11,7 @@
 //!
 //! Armed with `DROPTERM_CHECK=kit-c2b` beside the shell's own
 //! `DROPTERM_EXIT_AFTER_MS`; the procedure lives in
-//! docs/development.md's carried-patches section.
+//! docs/docs/development.md's carried-patches section.
 
 use std::time::{Duration, Instant};
 

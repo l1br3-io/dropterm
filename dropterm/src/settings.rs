@@ -994,7 +994,7 @@ impl SettingsWindow {
                         .text_size(gpui::px(12.))
                         .text_color(cx.theme().muted_foreground)
                         .child(
-                            "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/plugins.md.",
+                            "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
                         ),
                 )
                 .into_any_element();
@@ -4019,7 +4019,7 @@ mod tests {
 
     /// The Side panel page's class word (rail-settings spec), the
     /// `page_slug` rule's spelling: the addressable tree's
-    /// `settings-page.side-panel`, the word `docs/styling.md` names.
+    /// `settings-page.side-panel`, the word `docs/docs/styling.md` names.
     #[test]
     fn the_side_panel_page_s_class_word_is_side_panel() {
         assert_eq!(page_word(SettingsPage::SidePanel), "side-panel");
