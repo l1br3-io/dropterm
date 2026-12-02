@@ -423,6 +423,42 @@ pub fn listed() -> Vec<String> {
     LIST.lock().map(|list| list.clone()).unwrap_or_default()
 }
 
+/// The configured value's WSL form (windows-wsl, the value grammar):
+/// `wsl` or `wsl.exe`, then nothing — the default distribution — or
+/// one `-d` pair in any spelling (`-d <name>`, `-d=<name>`,
+/// `--distribution <name>`, `--distribution=<name>`). Any other word
+/// refuses the whole value, as any shell string with flags does
+/// today; the program word returns as written.
+pub(crate) fn split(value: &str) -> Option<(String, Option<String>)> {
+    let mut words = value.split_whitespace();
+    let program = words.next()?;
+    let base = Path::new(program).file_name()?.to_str()?;
+    if !matches!(base, "wsl" | "wsl.exe") {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    match rest.as_slice() {
+        // The loader alone: the default distribution.
+        [] => Some((program.to_owned(), None)),
+        // One spelled pair: `-d=<name>` or `--distribution=<name>`.
+        [word] => {
+            let distro = word
+                .strip_prefix("-d=")
+                .or_else(|| word.strip_prefix("--distribution="))
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+            distro.map(|distro| (program.to_owned(), Some(distro)))
+        }
+        // One split pair: `-d <name>` or `--distribution <name>`.
+        [word, name] if *word == "-d" || *word == "--distribution" => {
+            Some((program.to_owned(), Some((*name).to_owned())))
+        }
+        // Anything else — a second pair, a flag, a dangling `-d` —
+        // refuses the whole value.
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +809,49 @@ mod tests {
         assert!(!is_allowlisted_shell("wsl"));
         assert!(shell_history_file("wsl.exe").is_none());
         assert!(shell_history_file("wsl").is_none());
+    }
+
+    // --- the configured value's WSL form (windows-wsl, task 4) ---
+
+    #[test]
+    fn the_value_grammar_takes_the_loader_alone_or_one_pair() {
+        // `wsl` or `wsl.exe`, then nothing — the default
+        // distribution — or one `-d` pair in any spelling; the
+        // program word returns as written.
+        assert_eq!(split("wsl.exe"), Some(("wsl.exe".to_owned(), None)));
+        assert_eq!(split("wsl"), Some(("wsl".to_owned(), None)));
+        assert_eq!(
+            split("wsl.exe -d Ubuntu"),
+            Some(("wsl.exe".to_owned(), Some("Ubuntu".to_owned())))
+        );
+        assert_eq!(
+            split("wsl.exe --distribution Debian"),
+            Some(("wsl.exe".to_owned(), Some("Debian".to_owned())))
+        );
+        assert_eq!(
+            split("wsl.exe -d=Kali"),
+            Some(("wsl.exe".to_owned(), Some("Kali".to_owned())))
+        );
+        assert_eq!(
+            split("wsl.exe --distribution=openSUSE"),
+            Some(("wsl.exe".to_owned(), Some("openSUSE".to_owned())))
+        );
+    }
+
+    #[test]
+    fn any_other_word_refuses_the_value() {
+        // The grammar's whole point: a value this module does not
+        // keep falls to the chain, the loader never half-parsed.
+        assert_eq!(split("wsl.exe --user root"), None);
+        assert_eq!(split("wsl.exe -d Ubuntu -d Debian"), None);
+        assert_eq!(split("wsl.exe -d"), None);
+        assert_eq!(split("wsl.exe --exec bash"), None);
+    }
+
+    #[test]
+    fn a_non_loader_refuses_the_value() {
+        assert_eq!(split("bash"), None);
+        assert_eq!(split("pwsh.exe -d Ubuntu"), None);
+        assert_eq!(split(""), None);
     }
 }
