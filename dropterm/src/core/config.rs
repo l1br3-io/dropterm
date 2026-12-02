@@ -39,7 +39,11 @@ pub const MAX_WIDTH_PERCENT: u8 = 100;
 /// either platform.
 #[cfg(target_os = "macos")]
 pub const DEFAULT_FONT: &str = "Menlo";
-#[cfg(not(target_os = "macos"))]
+// The Windows seat (windows-boot, P30): Consolas, which every
+// Windows has (the code's own fallback walk names it).
+#[cfg(target_os = "windows")]
+pub const DEFAULT_FONT: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_FONT: &str = "Noto Sans Mono";
 
 /// The default summon hotkey, one string on every OS (macos-hotkey
