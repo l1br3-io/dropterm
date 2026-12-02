@@ -361,16 +361,21 @@ pub(crate) struct PopUpExecutor {
 }
 
 impl PopUpExecutor {
-    /// How this backend's surface takes a drag: release-only
-    /// (macos-surface ms-5's ruling, the degraded drag). [`reconcile`]
-    /// recreates on a top-anchored height change, and a recreate
-    /// destroys the window that took the press — the release with
-    /// it — so nothing may apply between the press and the release.
-    /// The bottom edge's in-place resize rides the same mode: both
-    /// edges drag alike, one swap per drag. The layer-shell twin
-    /// answers live; the shell hands whichever it compiled to the
-    /// machine at construction, and the machine keeps the drag to it.
+    /// How this backend's surface takes a drag, the per-system rule
+    /// (W19): on mac, release-only — macos-surface ms-5's ruling, the
+    /// degraded drag (the mac [`reconcile`] recreates on a
+    /// top-anchored height change, and a recreate destroys the window
+    /// that took the press — the release with it — so nothing may
+    /// apply between the press and the release; the bottom edge's
+    /// in-place resize rides the same mode). From windows-surface
+    /// task 8 the Windows rule answers every shape with one in-place
+    /// move-and-size, so Windows drags live, like the layer shell.
+    /// The shell hands whichever it compiled to the machine at
+    /// construction, and the machine keeps the drag to it.
+    #[cfg(target_os = "macos")]
     pub(crate) const DRAG_MODE: DragMode = DragMode::ReleaseOnly;
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) const DRAG_MODE: DragMode = DragMode::Live;
 
     /// The executor for a seeded display list, primary first (the
     /// shell's boot read of `cx.displays()`; the retained output the

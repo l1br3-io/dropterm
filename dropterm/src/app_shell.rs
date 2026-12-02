@@ -2717,12 +2717,14 @@ impl Shell {
         // apply is no cadence at all). Moves track the pointer
         // through the machine's pure tracking; the release settles
         // once, exactly as a live drag's would have.
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(target_os = "macos")]
         {
             self.machine.drag_pointer(pointer_y);
         }
-        // Linux: the live cadence, unchanged.
-        #[cfg(target_os = "linux")]
+        // Linux and Windows: the live cadence — Windows riding its
+        // task 8 rule (every shape one in-place `SetBounds`, nothing
+        // recreates), the W19 ruling the window drags like Wayland.
+        #[cfg(not(target_os = "macos"))]
         {
             let outcome = self
                 .machine
@@ -2735,7 +2737,7 @@ impl Shell {
             }
             self.execute_into(outcome.intents, actions);
         }
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(target_os = "macos")]
         let _ = actions;
     }
 
@@ -11294,6 +11296,68 @@ mod tests {
         assert!(
             body.contains(".bg("),
             "the grab strip paints chrome — a transparent slot shows what is behind the drawer:\n{body}"
+        );
+    }
+
+    #[test]
+    fn the_windows_drag_edge_move_is_the_live_path() {
+        // W19 (windows-surface task 10): the Windows rule answers
+        // every shape with one in-place `SetBounds` (task 8), so the
+        // drag arm's Windows path is the machine's live cadence —
+        // `drag_move` — and the mac degraded `drag_pointer` tracks
+        // under a mac-only gate, its cfg naming no windows; the
+        // compiled `DRAG_MODE` the shell hands the machine answers
+        // Live off mac. The source is pinned, the manifest pins' own
+        // idiom.
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+                .expect("the shell source beside the crate root");
+        let start = source
+            .find("fn drag_edge_move(")
+            .expect("the drag edge's move beside its doc");
+        let body = &source[start
+            ..source[start..]
+                .find("\n    fn ")
+                .map(|at| start + at)
+                .expect("the next method closes the move's slice")];
+        let gate_of = |marker: &str| {
+            let at = body.find(marker).expect("the call the arm's gate decides");
+            let before = &body[..at];
+            let gate_at = before
+                .rfind("#[cfg(")
+                .expect("every arm's cfg gate names itself");
+            let end = before[gate_at..]
+                .find(")]")
+                .map(|at| gate_at + at + 2)
+                .expect("the cfg attr closes");
+            &before[gate_at..end]
+        };
+        let pointer_gate = gate_of("self.machine.drag_pointer(");
+        assert!(
+            pointer_gate.contains("macos") && !pointer_gate.contains("windows"),
+            "drag_pointer is the mac arm's, its cfg naming no windows: {pointer_gate}"
+        );
+        let live_gate = gate_of(".drag_move(");
+        assert!(
+            !live_gate.contains("linux"),
+            "the live cadence is not a linux-only arm — Windows drags live: {live_gate}"
+        );
+        let executor_source = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/executor/popup.rs"
+        ))
+        .expect("the popup core beside the crate root");
+        assert!(
+            executor_source.contains(
+                "#[cfg(target_os = \"macos\")]\n    pub(crate) const DRAG_MODE: DragMode = DragMode::ReleaseOnly;"
+            ),
+            "the mac executor's drag stays release-only"
+        );
+        assert!(
+            executor_source.contains(
+                "#[cfg(not(target_os = \"macos\"))]\n    pub(crate) const DRAG_MODE: DragMode = DragMode::Live;"
+            ),
+            "the Windows executor's drag mode is the live one"
         );
     }
 
