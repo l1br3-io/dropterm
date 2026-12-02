@@ -11,10 +11,10 @@
 //! luminance-readable foreground), and its rows keep the reference
 //! bar's shape. The strip is the strip band's section (panel-bands
 //! decision 12): the band's frame owns the height, the hairline, and
-//! the side (`band.rs`); the rows, the `+`, and the gear lay from two
-//! tabs on (ruling 23), so at one tab the section lays nothing of its
-//! own; and the chips of the views docked in the band lay after the
-//! last row. A row wears the decoration the strip's source answered
+//! the side (`band.rs`); the rows, the `+`, and the gear lay from one
+//! tab on (ruling 23, superseded 2026-12-02 at the owner's call); and
+//! the chips of the views docked in the band lay after the last row.
+//! A row wears the decoration the strip's source answered
 //! for its tab (panel-bands decision 13): a badge, a class its style
 //! node carries, and a hover tip. The label is always the record's
 //! title. The hide button (close-button spec) is the shell's to hand

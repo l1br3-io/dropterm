@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Host-side plumbing for the COSMIC validation VM (docs/development.md
+# Host-side plumbing for the COSMIC validation VM (docs/docs/development.md
 # has the walkthrough this serves; the just vm-* recipes delegate here).
 # Ported from cosmic-ext-airlock's CP4 harness (scripts/vm.sh there,
 # same structure and guards) — that repo's research record
-# (docs/research/cosmic-vm-environment.md) is why the VM is what it is:
+# (docs/docs/research/cosmic-vm-environment.md) is why the VM is what it is:
 # virt-manager + virtio-gpu/virgl, because cosmic-comp renders GLES and
 # needs no guest Vulkan.
 #
@@ -377,7 +377,7 @@ cmd_status() {
 
 cmd_help() {
     cat <<'EOF'
-vm — COSMIC validation-VM plumbing (scripts/vm.sh; guide: docs/development.md)
+vm — COSMIC validation-VM plumbing (scripts/vm.sh; guide: docs/docs/development.md)
 
 Ported from cosmic-ext-airlock's CP4 harness; drives the guest through
 the QEMU guest agent (no SSH) — the guest needs qemu-guest-agent once.
@@ -415,7 +415,7 @@ Commands:
   restore <name>                  revert to a snapshot (VM left running)
   snapshots                       list them
 
-The store walk, in order — docs/development.md has the full recipe:
+The store walk, in order — docs/docs/development.md has the full recipe:
   just vm-status                  preflight
   scripts/vm.sh restore pre-airlock            clean point (stock guest)
   ... native tarball install (vm exec), relogin/reboot ...

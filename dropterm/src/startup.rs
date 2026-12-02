@@ -126,7 +126,7 @@ pub(crate) fn windows_refusal() -> String {
 
 /// The docs page the refusal links, spelled as `core::transport`'s
 /// refusals spell it.
-const KNOWN_ISSUES_URL: &str = "https://l1br3-io.github.io/dropterm/known-issues/";
+const KNOWN_ISSUES_URL: &str = "https://l1br3-io.github.io/dropterm/docs/known-issues/";
 
 /// The startup dispatch: read the session, decide, and return the
 /// surface strategy it boots under. This is the launch path's one
@@ -193,7 +193,7 @@ mod tests {
             let message = refusal.message();
             assert!(message.starts_with("dropterm: "), "{message}");
             assert!(
-                message.ends_with("https://l1br3-io.github.io/dropterm/known-issues/"),
+                message.ends_with("https://l1br3-io.github.io/dropterm/docs/known-issues/"),
                 "{message}"
             );
         }
@@ -225,7 +225,7 @@ mod tests {
         let message = super::windows_refusal();
         assert!(message.starts_with("dropterm: "), "{message}");
         assert!(
-            message.ends_with("https://l1br3-io.github.io/dropterm/known-issues/"),
+            message.ends_with("https://l1br3-io.github.io/dropterm/docs/known-issues/"),
             "{message}"
         );
         assert!(message.contains("Windows"), "{message}");

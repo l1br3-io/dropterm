@@ -950,7 +950,7 @@ mod socket_service_tests {
 
     #[test]
     fn every_verb_delivers_over_the_socket_and_reconstructs() {
-        // mt-4's parity pin, the docs/cli.md table over the socket:
+        // mt-4's parity pin, the docs/docs/cli.md table over the socket:
         // every verb's forward delivers (the second launch exits 0,
         // the outcome decision's Delivered), and the receiving
         // instance reconstructs the exact action through the same
