@@ -5,7 +5,7 @@ redirect_from:
 
 # Bell notifications
 
-A bell that rings while the terminal is hidden posts a desktop notification naming the tab - the one desktop-environment feature a hidden drop-down uniquely needs.
+A bell that rings while the terminal is hidden posts a desktop notification naming the tab - the one desktop-environment feature a hidden drop-down uniquely needs. On Windows the toast is posted under DropTerm's own identity, so it says DropTerm, not PowerShell.
 
 A bell that rings while the terminal is *hidden* posts a desktop notification naming the tab's title - the one DE feature a hidden drop-down uniquely needs (`printf '\a'` in a long-running build now finds you). Delivery goes straight to the freedesktop notification interface over D-Bus, which cosmic-notifications serves on COSMIC; COSMIC implements no Notification portal, so no portal is involved. The rules:
 
