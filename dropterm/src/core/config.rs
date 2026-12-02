@@ -197,6 +197,7 @@ pub struct DropTermConfig {
     /// the cursor).
     pub output: Option<String>,
     /// Shell binary to run. `None` falls back to `$SHELL`, then `/bin/sh`.
+    /// A PowerShell path integrates, on Windows.
     pub shell: Option<String>,
     /// Extra arguments passed to the shell.
     pub args: Vec<String>,
@@ -558,8 +559,9 @@ pub struct DropTermConfig {
     /// `false`.
     pub onboarding_plugins_settled: bool,
     /// The shell-integration kill switch (shell-integration spec):
-    /// with it on — the default — every spawned bash/zsh/fish is
-    /// injected with `DropTerm`'s own emitters (argv/env only, never an
+    /// with it on — the default — every spawned bash/zsh/fish, and a
+    /// PowerShell path on Windows, is injected with `DropTerm`'s own
+    /// emitters (argv/env only, never an
     /// rc file edited), so prompt marks, exit codes, and cwd reports
     /// arrive with no user configuration and the rich-input prompt
     /// truth reads the shell's own marks. `false` skips the whole

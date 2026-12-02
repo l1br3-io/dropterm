@@ -243,7 +243,8 @@ pub enum ConfigKey {
     /// deferred; `inline=0` renders nothing whatever the key says.
     ImagesEnabled,
     /// The shell-integration kill switch (shell-integration spec) —
-    /// the Terminal card's toggle: on, spawned bash/zsh/fish carry
+    /// the Terminal card's toggle: on, spawned bash/zsh/fish — and
+    /// PowerShell, on Windows — carry
     /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd);
     /// `false` spawns every shell untouched. Read once per spawn.
     ShellIntegration,
@@ -2667,7 +2668,8 @@ pub fn shell_dropdown_options() -> Vec<String> {
 /// the chain's order, the first directory of `dirs` holding it, as
 /// its full path; a missing directory contributes nothing; with
 /// nothing found the two literals `powershell.exe` and `cmd.exe`, so
-/// the dropdown is never empty.
+/// the dropdown is never empty. The PowerShell entries carry the
+/// extras, cmd does not (windows-powershell).
 #[cfg_attr(
     all(not(target_os = "windows"), not(test)),
     expect(
