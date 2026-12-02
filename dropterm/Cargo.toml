@@ -281,6 +281,13 @@ windows-sys = { version = "0.59", features = [
 # version the lock already carries through gpui-component, so the
 # declaration adds no package.
 raw-window-handle = "0.6"
+# The tray (windows-desktop, P68, P69): the notification-area icon and
+# its menu, created on the message loop's thread and polled by the
+# shell's pump. Licenses (W16), read at the pinned sources: `MIT OR
+# Apache-2.0` (tray-icon 0.24.2), and `muda` rides in with it at
+# 0.19.3, `Apache-2.0 OR MIT` — `tray_icon::menu` re-exports it, so it
+# is no direct dependency.
+tray-icon = "0.24"
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —
