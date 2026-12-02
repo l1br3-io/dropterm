@@ -1828,4 +1828,67 @@ mod tests {
             "a missing exe fails the job"
         );
     }
+
+    // --- README's Windows words (windows-release Task 5) ---
+    //
+    // The docs say Windows is available and how, and stop planning
+    // it. The pins read README and the two site pages; every claim
+    // in the section is one a WR row or a marked row names, and
+    // none names a walk result or a version.
+
+    /// README carries its Windows section.
+    #[test]
+    fn the_readme_carries_its_windows_section() {
+        let path = format!("{}/../README.md", env!("CARGO_MANIFEST_DIR"));
+        let readme = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let installing = readme
+            .find("## Installing")
+            .expect("README's Installing section");
+        let next_section = readme[installing + 1..]
+            .find("\n## ")
+            .map_or(readme.len(), |offset| installing + 1 + offset);
+        readme[installing..next_section]
+            .find("### On Windows")
+            .expect("an `### On Windows` section inside Installing");
+        // The two asset names, the installer's and the zip's.
+        assert!(
+            readme.contains("DropTerm-Setup-"),
+            "README names the installer asset"
+        );
+        assert!(
+            readme.contains("x86_64-windows.zip"),
+            "README names the zip asset"
+        );
+        // The non-goal names Linux (windows-hotkey's narrowing, kept
+        // here so it cannot revert).
+        let non_goals = readme
+            .find("## Non-goals")
+            .expect("README's Non-goals section");
+        assert!(
+            readme[non_goals..].contains("Built-in global hotkey registration on Linux"),
+            "the hotkey non-goal names Linux, Windows's own registration beside it"
+        );
+    }
+
+    /// No doc says Windows is still planned.
+    #[test]
+    fn no_doc_says_windows_is_planned() {
+        // The Windows port ships with this module (W17's
+        // Linux-only releases end when every module has merged):
+        // the availability pages stop planning it. The macOS half
+        // stays — the Mac work is the owner's (W4).
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        for (name, path) in [
+            ("README", "README.md"),
+            ("the FAQ", "docs/docs/faq.md"),
+            ("the index", "docs/docs/index.md"),
+        ] {
+            let full = format!("{root}/{path}");
+            let text = std::fs::read_to_string(&full).unwrap_or_else(|err| panic!("{full}: {err}"));
+            let lowered = text.to_lowercase();
+            for phrase in ["windows is planned", "windows are planned"] {
+                assert!(!lowered.contains(phrase), "{name} still says `{phrase}`");
+            }
+        }
+    }
 }
