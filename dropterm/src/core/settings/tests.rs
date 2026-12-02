@@ -174,9 +174,9 @@ fn the_exactly_once_count_is_42() {
     // One planned-write variant per exposed key, each in exactly one
     // section: forty-two rows across the eleven pages; macOS's summon
     // hotkey row (macos-hotkey mh-4) adds the one more.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     assert_eq!(section_keys().len(), 43);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(section_keys().len(), 42);
 }
 
@@ -246,8 +246,9 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::ColorSchemeDark(String::new()),
         PlannedWrite::ColorSchemeLight(String::new()),
         PlannedWrite::ThemePreference(ThemePreference::System),
-        // The summon hotkey's write (macos-hotkey mh-4, mac only).
-        #[cfg(target_os = "macos")]
+        // The summon hotkey's write (macos-hotkey mh-4; Windows's
+        // twin is windows-hotkey task 4's).
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         PlannedWrite::Hotkey(String::new()),
     ];
     let keys = section_keys();
@@ -1024,7 +1025,7 @@ fn the_dropdown_card_hosts_the_dropdown_mechanics() {
     // row (macos-hotkey mh-4). The drawer's click-close row retired
     // with the drawer (settings-window SW6), and the Settings
     // window's coexist sever with the window (settings-popup R5).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     assert_eq!(
         Section::Dropdown.keys(),
         &[
@@ -1033,7 +1034,7 @@ fn the_dropdown_card_hosts_the_dropdown_mechanics() {
             ConfigKey::Hotkey
         ]
     );
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(
         Section::Dropdown.keys(),
         &[ConfigKey::HideOnFocusLoss, ConfigKey::SlideAnimationEnabled]
@@ -3946,7 +3947,7 @@ fn an_offers_write_lands_on_the_profile_file_and_replans_as_added() {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
 fn the_hotkey_draft_refuses_through_the_parsers_own_verdict() {
     // The field's refusal (macos-hotkey mh-4): submit_write runs the
