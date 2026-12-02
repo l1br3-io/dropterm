@@ -8,9 +8,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DropTerm — the drop-down terminal, native on every desktop</title>
-<meta name="description" content="A native, Yakuake/Guake-style drop-down terminal for COSMIC, GNOME, X11, macOS, and Windows. Written in Rust on GPUI.">
-<meta property="og:title" content="DropTerm — the drop-down terminal, native on every desktop">
+<title>DropTerm — the drop-down terminal for Linux and macOS</title>
+<meta name="description" content="A native, Yakuake/Guake-style drop-down terminal for COSMIC, GNOME, X11, and macOS. Written in Rust on GPUI; a Windows port is under way.">
+<meta property="og:title" content="DropTerm — the drop-down terminal for Linux and macOS">
 <meta property="og:description" content="Summon a full terminal at a keypress: tabs, profiles, rich input, and a Lua plugin system over a Rust/GPUI core.">
 <meta property="og:type" content="website">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='34' rx='6' fill='%231b1b1b'/%3E%3Cpath d='M13 15 L23 21 L13 27' fill='none' stroke='%237cb987' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='27' y='24' width='14' height='3' rx='1.5' fill='%23bebebe'/%3E%3Cpath d='M8 42 L32 54 L56 42 Z' fill='%23494f5c'/%3E%3C/svg%3E">
@@ -25,7 +25,7 @@
   --border:#27272a;
   --font-body:"Inter",system-ui,-apple-system,sans-serif;
   --font-mono:"JetBrains Mono",ui-monospace,"Cascadia Code",monospace;
-  --space-md:1rem;--space-lg:2rem;--space-xl:4rem;--space-2xl:6rem;--space-3xl:8rem;
+  --space-xs:.25rem;--space-sm:.5rem;--space-md:1rem;--space-lg:2rem;--space-xl:4rem;--space-2xl:6rem;--space-3xl:8rem;
   --max-width:72rem;
   --radius-md:.5rem;--radius-lg:.75rem;
 }
@@ -88,6 +88,7 @@ nav.site-nav{z-index:100;backdrop-filter:blur(12px);border-bottom:1px solid var(
 .read-more{margin-top:var(--space-lg);color:var(--accent);font-size:.875rem;font-weight:500;display:inline-block}
 .read-more:hover{opacity:.8}
 
+.how .header{text-align:center}
 .how .subtitle{max-width:36rem;margin:var(--space-md) auto 0;color:var(--text-muted);text-align:center}
 .pipeline{gap:var(--space-lg);margin-top:var(--space-xl);justify-content:center;display:flex;position:relative}
 .stage{text-align:center;max-width:15rem;padding:var(--space-lg);background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-lg);flex:1;transition:border-color .2s,box-shadow .2s;position:relative}
@@ -139,7 +140,7 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
 <body>
 <nav class="site-nav">
   <div class="container nav-inner">
-    <a href="/" class="wordmark">dropterm</a>
+    <a href="/dropterm/" class="wordmark">dropterm</a>
     <a href="/dropterm/docs/" class="nav-link">Docs</a>
     <a href="https://github.com/l1br3-io/dropterm" class="github-link" aria-label="GitHub repository">
       <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.63 7.63 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -149,16 +150,16 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
 <main>
 <section class="hero">
   <div class="container">
-    <h1>The drop-down terminal,<br>native on every desktop.</h1>
-    <p class="subtitle">DropTerm slides down at a keypress — tabs, profiles, rich input, and a Lua plugin system over a Rust and GPUI core. COSMIC, GNOME, X11, macOS, and Windows.</p>
+    <h1>One keypress to your terminal.</h1>
+    <p class="subtitle">DropTerm slides a full terminal over your work — tabs, profiles, rich input, and a Lua plugin system — on a Rust and GPUI core. COSMIC, GNOME, X11, and macOS today; Windows under way.</p>
     <div class="cta-row">
       <a href="#get-started" class="cta">Install now &rarr;</a>
       <a href="https://github.com/l1br3-io/dropterm" class="cta-quiet">View on GitHub</a>
     </div>
-    <div class="terminal" aria-label="A DropTerm session">
+    <div class="terminal" role="img" aria-label="A DropTerm session: a chips band showing the directory, git branch, last command, and clock, above a prompt running dropterm commands">
       <div class="terminal-header">
         <span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span>
-        <span class="terminal-title">dropterm — summoned with Alt+Space</span>
+        <span class="terminal-title">dropterm — summoned with F12</span>
       </div>
       <div class="chips-band">
         <span class="chip"><b>~/src/dropterm</b></span>
@@ -167,7 +168,6 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
         <span class="chip"><b>12:47</b></span>
       </div>
       <div class="terminal-body"><pre><code><span class="prompt">$</span> dropterm new-tab --profile "ssh web-prod"
-<span class="out">tab 2: ssh web-prod</span>
 <span class="prompt">$</span> dropterm --is-visible
 <span class="out">true</span>
 <span class="prompt">$</span> systemctl <span class="ghost">status</span></code></pre></div>
@@ -180,8 +180,8 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
     <h2>Why DropTerm?</h2>
     <div class="grid">
       <div class="card"><h3>A terminal you summon, not manage</h3><p>The panel anchors to a screen edge, stays out of Alt-Tab and the dock, and returns focus where it was when it hides. The session stays alive while it is hidden — only the surface goes.</p></div>
-      <div class="card"><h3>Rust on GPUI, no web view</h3><p>The render stack is GPUI over each platform's native surfaces. A memory-diagnostics page and an always-on RAM log ship in the box, so the footprint is measured, not claimed.</p></div>
-      <div class="card"><h3>The same key everywhere</h3><p>Layer-shell on COSMIC and Wayland; a GNOME Shell extension and an X11 window mode where layer-shell is missing; builds for macOS and Windows. Where a desktop can't do something — the slide on GNOME — it's pinned off, not faked.</p></div>
+      <div class="card"><h3>Rust on GPUI, no web view</h3><p>The render stack is GPUI over each platform's native surfaces. An always-on RAM log and a memory-diagnostics page ship in the box, so the footprint is published where you can read it.</p></div>
+      <div class="card"><h3>The same key everywhere</h3><p>Layer-shell on COSMIC and Wayland; a GNOME Shell extension and an X11 window mode where layer-shell is missing; source builds on macOS, a Windows port under way. Where a desktop can't do something — the slide on GNOME — DropTerm switches it off and the docs say so.</p></div>
       <div class="card"><h3>Extend it in Lua</h3><p>A plugin is a Lua 5.4 script in your config directory: commands for the keybindings editor, tab titles, chips, dialogs, panel views, state that survives restarts. Hot-reloaded, with the full-trust model stated plainly.</p></div>
     </div>
   </div>
@@ -191,8 +191,8 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
   <div class="container">
     <h2>The terminal you don't organize</h2>
     <div class="prose">
-      <p>A windowed terminal asks you to place it, switch to it, and clean it up. The drop-down pattern — Yakuake and Guake wrote it — says the terminal is one keypress away and never in the way: it drops over your work, takes input, and returns the screen when you're done.</p>
-      <p>The pattern's implementations mostly ride on web views or tie to one desktop. DropTerm keeps the shape and rebuilds the stack natively per platform, so the panel behaves like the desktop's own surfaces: anchored to the work area, compositor-animated where the compositor animates, honest about what a desktop can't do. Sessions survive restarts, profiles carry the setup, and everything the UI does is also a CLI verb over D-Bus.</p>
+      <p>The windowed terminal asks you to place it, switch to it, and clean it up. The drop-down pattern — Yakuake and Guake wrote it — says the terminal is one keypress away and never in the way: it drops over your work, takes input, and returns the screen when you're done.</p>
+      <p>The pattern's implementations mostly ride on web views or tie to one desktop. DropTerm keeps the shape and rebuilds the stack natively per platform, so the panel behaves like the desktop's own surfaces: anchored to the work area, compositor-animated where the compositor animates, honest about what a desktop can't do. Sessions survive restarts, profiles carry the setup, and the everyday actions are CLI verbs over D-Bus.</p>
       <a href="/dropterm/docs/architecture/" class="read-more">The module map &rarr;</a>
     </div>
   </div>
@@ -200,15 +200,15 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
 
 <section class="how">
   <div class="container">
-    <div class="how header" style="text-align:center">
+    <div class="header">
       <h2>How it works</h2>
       <p class="subtitle">One keypress, four moving parts — all local, no daemon you administer.</p>
     </div>
     <div class="pipeline">
-      <div class="stage"><span class="stage-label">Step 1</span><span class="stage-icon">⌘</span><h3>Summon</h3><p>A global key drops the panel from the edge: a layer surface on Wayland, the Shell extension or a plain window where a desktop lacks layer-shell.</p></div>
-      <div class="stage"><span class="stage-label">Step 2</span><span class="stage-icon">⌨️</span><h3>Work</h3><p>Tabs, rename, drag reorder, profiles that respawn a tab under <code>ssh web-prod</code> in place. Rich input ghosts the rest of your command from the tab's own history.</p></div>
-      <div class="stage"><span class="stage-label">Step 3</span><span class="stage-icon">⚙️</span><h3>Script</h3><p>Every verb is also a CLI call over D-Bus — <code>new-tab</code>, <code>switch-profile-tab</code>, <code>send-text</code> — and Lua plugins hear the terminal's events as they happen.</p></div>
-      <div class="stage"><span class="stage-label">Step 4</span><span class="stage-icon">↩️</span><h3>Return</h3><p>Focus loss hides the panel and hands focus back. Open tabs, their titles, and scrollback save across restarts; restore is automatic.</p></div>
+      <div class="stage"><span class="stage-label">Step 1</span><span class="stage-icon" aria-hidden="true">⌘</span><h3>Summon</h3><p>A global key drops the panel from the edge: a layer surface on Wayland, the Shell extension or a plain window where a desktop lacks layer-shell.</p></div>
+      <div class="stage"><span class="stage-label">Step 2</span><span class="stage-icon" aria-hidden="true">⌨️</span><h3>Work</h3><p>Tabs, rename, drag reorder, profiles that respawn a tab under <code>ssh web-prod</code> in place. Rich input, once enabled, ghosts the rest of your command from the tab's own history.</p></div>
+      <div class="stage"><span class="stage-label">Step 3</span><span class="stage-icon" aria-hidden="true">⚙️</span><h3>Script</h3><p>Everyday actions are CLI verbs over D-Bus — <code>new-tab</code>, <code>switch-profile-tab</code>, <code>rename-tab</code> — and Lua plugins hear the terminal's events as they happen.</p></div>
+      <div class="stage"><span class="stage-label">Step 4</span><span class="stage-icon" aria-hidden="true">↩️</span><h3>Return</h3><p>Focus loss hides the panel and hands focus back. Open tabs and their titles save across restarts; restore is automatic.</p></div>
     </div>
     <a href="/dropterm/docs/architecture/" class="docs-link">Learn more &rarr;</a>
   </div>
@@ -218,12 +218,12 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
   <div class="container">
     <h2>Features</h2>
     <div class="grid">
-      <div class="feature"><span class="feature-icon">👻</span><h3>Rich input</h3><p>Fish-style ghost text from the tab's own history. Right accepts, Alt+Right takes a word, and your shell's own editing and history stay intact.</p></div>
-      <div class="feature"><span class="feature-icon">🌙</span><h3>Lua plugins</h3><p>Hot-reloaded Lua 5.4 in your config directory: keybindable commands, derived tab titles, chips, dialogs, panel views, output channels, state, clipboard, menu rows.</p></div>
-      <div class="feature"><span class="feature-icon">📊</span><h3>The chips band</h3><p>A slim narrating strip: foreground process, directory with git branch, last command and its cost, scrolled-back lines, clock. Most chips copy on click.</p></div>
-      <div class="feature"><span class="feature-icon">🎭</span><h3>Profiles</h3><p>Named presets — command, working directory, scheme, font, scrollback, environment. Switch a tab's profile in place from the context menu.</p></div>
-      <div class="feature"><span class="feature-icon">🎨</span><h3>Theming &amp; sessions</h3><p>Twelve built-in schemes, your own theme files in CSS-convention syntax, and sessions that save and restore across shutdowns.</p></div>
-      <div class="feature"><span class="feature-icon">🔌</span><h3>Scriptable over D-Bus</h3><p>A documented V1 contract: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise. Drive it from anything.</p></div>
+      <div class="feature"><span class="feature-icon" aria-hidden="true">👻</span><h3>Rich input</h3><p>Opt in with <code>input_mode</code> and the tab's own history ghosts the rest of your command. Right accepts, Alt+Right takes a word, and your shell's own editing and history stay intact.</p></div>
+      <div class="feature"><span class="feature-icon" aria-hidden="true">🌙</span><h3>Lua plugins</h3><p>Hot-reloaded Lua 5.4 in your config directory: keybindable commands, derived tab titles, chips, dialogs, panel views, output channels, state, clipboard, menu rows.</p></div>
+      <div class="feature"><span class="feature-icon" aria-hidden="true">📊</span><h3>The chips band</h3><p>A slim narrating strip: foreground process, directory with git branch, last command and its cost, scrolled-back lines, clock. Most chips copy on click.</p></div>
+      <div class="feature"><span class="feature-icon" aria-hidden="true">🎭</span><h3>Profiles</h3><p>Named presets — command, working directory, scheme, font, scrollback, environment. Switch a tab's profile in place from the context menu.</p></div>
+      <div class="feature"><span class="feature-icon" aria-hidden="true">🎨</span><h3>Theming &amp; sessions</h3><p>Twelve built-in schemes, your own scheme files in RON, and sessions that save and restore across shutdowns.</p></div>
+      <div class="feature"><span class="feature-icon" aria-hidden="true">🔌</span><h3>Scriptable over D-Bus</h3><p>A documented V1 contract: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise. Drive it from anything.</p></div>
     </div>
     <a href="/dropterm/docs/" class="docs-link">Explore the docs &rarr;</a>
   </div>
@@ -235,9 +235,9 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
     <p class="subtitle">Three ways in. The one-liner verifies checksums before it writes.</p>
     <div class="code-wrapper">
       <div class="tabs" role="tablist" aria-label="Install methods">
-        <button class="tab" role="tab" id="tab-one" aria-selected="true" aria-controls="panel-one">One command</button>
-        <button class="tab" role="tab" id="tab-release" aria-selected="false" aria-controls="panel-release" tabindex="-1">From a release</button>
-        <button class="tab" role="tab" id="tab-source" aria-selected="false" aria-controls="panel-source" tabindex="-1">From source</button>
+        <button type="button" class="tab" role="tab" id="tab-one" aria-selected="true" aria-controls="panel-one">One command</button>
+        <button type="button" class="tab" role="tab" id="tab-release" aria-selected="false" aria-controls="panel-release" tabindex="-1">From a release</button>
+        <button type="button" class="tab" role="tab" id="tab-source" aria-selected="false" aria-controls="panel-source" tabindex="-1">From source</button>
       </div>
       <div class="code-block" role="tabpanel" id="panel-one" aria-labelledby="tab-one">
         <div class="code-header"><span class="code-lang">sh</span></div>
@@ -250,13 +250,14 @@ curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/inst
       </div>
       <div class="code-block" role="tabpanel" id="panel-release" aria-labelledby="tab-release" hidden>
         <div class="code-header"><span class="code-lang">sh</span></div>
-        <pre class="code-body"><code><span class="comment"># Grab the tarball for your architecture from the releases page,</span>
-<span class="comment"># verify it (signed checksums since v0.6.0), then lay down the usr/ tree:</span>
-curl -LO https://github.com/l1br3-io/dropterm/releases/latest/download/dropterm-0.6.0-x86_64.tar.gz
-tar xzf dropterm-0.6.0-x86_64.tar.gz
-cp -r usr/. ~/.local/
+        <pre class="code-body"><code>curl -LO https://github.com/l1br3-io/dropterm/releases/download/v0.5.0/dropterm-0.5.0-x86_64.tar.gz
+curl -LO https://github.com/l1br3-io/dropterm/releases/download/v0.5.0/sha256sums
+sha256sum -c --ignore-missing sha256sums
+tar -xzf dropterm-0.5.0-x86_64.tar.gz
+sudo cp -a usr/. /usr/
 
-<span class="comment"># Full verification steps: keys/README.md in the repository.</span></code></pre>
+<span class="comment"># ARM: the aarch64 asset instead. From v0.6.0 on, checksums carry an</span>
+<span class="comment"># SSH signature — the ssh-keygen -Y verify step is in keys/README.md.</span></code></pre>
       </div>
       <div class="code-block" role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden>
         <div class="code-header"><span class="code-lang">sh</span></div>
@@ -281,10 +282,8 @@ just build-all</code></pre>
 </footer>
 <script>
 document.querySelectorAll(".tabs").forEach(function (tabs) {
-  tabs.addEventListener("click", function (e) {
-    var tab = e.target.closest('[role="tab"]');
-    if (!tab) return;
-    var section = tabs.closest("section");
+  var section = tabs.closest("section");
+  function select(tab, focus) {
     section.querySelectorAll('[role="tab"]').forEach(function (t) {
       t.setAttribute("aria-selected", "false");
       t.setAttribute("tabindex", "-1");
@@ -294,6 +293,23 @@ document.querySelectorAll(".tabs").forEach(function (tabs) {
     tab.setAttribute("tabindex", "0");
     var panel = section.querySelector("#" + tab.getAttribute("aria-controls"));
     if (panel) panel.hidden = false;
+    if (focus) tab.focus();
+  }
+  tabs.addEventListener("click", function (e) {
+    var tab = e.target.closest('[role="tab"]');
+    if (tab) select(tab, false);
+  });
+  // ARIA APG tabs: arrow keys move focus and selection, Home/End jump.
+  tabs.addEventListener("keydown", function (e) {
+    var tabsAll = Array.prototype.slice.call(tabs.querySelectorAll('[role="tab"]'));
+    var i = tabsAll.indexOf(document.activeElement);
+    if (i < 0) return;
+    var next = null;
+    if (e.key === "ArrowRight") next = tabsAll[(i + 1) % tabsAll.length];
+    else if (e.key === "ArrowLeft") next = tabsAll[(i - 1 + tabsAll.length) % tabsAll.length];
+    else if (e.key === "Home") next = tabsAll[0];
+    else if (e.key === "End") next = tabsAll[tabsAll.length - 1];
+    if (next) { e.preventDefault(); select(next, true); }
   });
 });
 </script>
