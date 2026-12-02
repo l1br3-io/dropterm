@@ -1426,7 +1426,7 @@ mod tests {
         // (methods and properties — neither interface serves a
         // signal, and the helpers below would not see one) the
         // served surface exposes on the two DropTerm interfaces must
-        // appear backticked in docs/dbus.md. The expectation is
+        // appear backticked in docs/docs/dbus.md. The expectation is
         // enumerated from a live introspection of the served pair —
         // no hand-kept member list to drift — so a member added to
         // either interface fails `just check` until the page carries
@@ -1474,7 +1474,7 @@ mod tests {
                     );
                 }
 
-                let docs = include_str!("../../../docs/dbus.md");
+                let docs = include_str!("../../../docs/docs/dbus.md");
                 for (interface, block) in served {
                     if interface != INTERFACE && interface != "org.freedesktop.DbusActivation" {
                         continue;
@@ -1482,13 +1482,13 @@ mod tests {
                     for (method, _) in methods(block) {
                         assert!(
                             docs.contains(&format!("`{method}`")),
-                            "method `{method}` of `{interface}` is not documented in docs/dbus.md"
+                            "method `{method}` of `{interface}` is not documented in docs/docs/dbus.md"
                         );
                     }
                     for (property, _, _) in properties(block) {
                         assert!(
                             docs.contains(&format!("`{property}`")),
-                            "property `{property}` of `{interface}` is not documented in docs/dbus.md"
+                            "property `{property}` of `{interface}` is not documented in docs/docs/dbus.md"
                         );
                     }
                 }

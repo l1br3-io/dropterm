@@ -734,13 +734,13 @@ mod registry_tests {
         );
     }
 
-    /// The defaults table in docs/keybindings.md names every registry
+    /// The defaults table in docs/docs/keybindings.md names every registry
     /// row's action id — the docs gate's twin of
     /// `every_config_key_is_documented`: a registry row without a doc
     /// row fails here.
     #[test]
     fn every_binding_row_is_documented() {
-        let docs = include_str!("../../../docs/keybindings.md");
+        let docs = include_str!("../../../docs/docs/keybindings.md");
         // The numbered activation family ships one collapsed doc row
         // (`activate_tab_1` … `activate_tab_8`), so the family's
         // endpoints stand in for its middle ids.
@@ -753,7 +753,7 @@ mod registry_tests {
             let id = row.id;
             assert!(
                 docs.contains(&format!("`{id}`")) || collapsed(id),
-                "binding row `{id}` is not documented in docs/keybindings.md"
+                "binding row `{id}` is not documented in docs/docs/keybindings.md"
             );
         }
     }

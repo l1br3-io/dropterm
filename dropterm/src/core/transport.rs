@@ -480,7 +480,7 @@ const LAYER_SHELL_GLOBAL: &str = "zwlr_layer_shell_v1";
 
 /// The docs page both refusals link: the known-issues rows that
 /// explain them.
-const UNSUPPORTED_DOCS_URL: &str = "https://l1br3-io.github.io/dropterm/known-issues/";
+const UNSUPPORTED_DOCS_URL: &str = "https://l1br3-io.github.io/dropterm/docs/known-issues/";
 
 /// Which surface strategy this session's compositor satisfies (the
 /// dispatch decision the startup probe hands the executor — the
