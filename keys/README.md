@@ -6,8 +6,8 @@ repository's `RELEASE_SIGN_KEY` secret, and publishes the signature as
 against this directory's `allowed_signers` before trusting the tarballs.
 The signing step itself lives in
 [release.yml](../.github/workflows/release.yml) (`Sign sha256sums`); the
-release reference is [Releasing](../docs/development.md) in
-`docs/development.md`.
+release reference is [Releasing](../docs/docs/development.md) in
+`docs/docs/development.md`.
 
 ## One-time setup (maintainer)
 
