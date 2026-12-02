@@ -31,7 +31,9 @@ use std::path::Path;
 
 use mlua::Lua;
 
-use crate::core::plugins_manifest::{self, PluginScan, SCRIPT_FILE_NAME};
+use crate::core::plugins_manifest::{
+    self, Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin,
+};
 use crate::core::plugins_vocabulary::{self, VocabGroup, VocabPin};
 
 // The reference renderer's `write!` target is a `String`: infallible.
@@ -190,11 +192,13 @@ fn classify_log(line: &str) -> Option<FindingClass> {
 /// The compile-and-lint pass over one scanned plugin: read the
 /// script as raw bytes, hand it to `Lua::load(...).into_function()`
 /// (compile only — the function is dropped uncalled), then lint it:
-/// advisory words over the text, unknown names over its tokens. A
-/// plugin without a script
-/// (the `ssh-profiles` shape) compiles and lints nothing.
-fn script_findings(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) -> Vec<Finding> {
-    if !has_script {
+/// advisory words over the text, unknown names over its tokens, the
+/// command cross-check and the activation rule over its tokens and the
+/// plugin's manifest. A plugin without a script (the `ssh-profiles`
+/// shape) compiles and lints nothing.
+fn script_findings(lua: &Lua, root: &Path, plugin: &ScannedPlugin) -> Vec<Finding> {
+    let plugin_id = plugin.id.as_str();
+    if !plugin.has_script {
         return Vec::new();
     }
     let script = root.join(plugin_id).join(SCRIPT_FILE_NAME);
@@ -217,14 +221,20 @@ fn script_findings(lua: &Lua, root: &Path, plugin_id: &str, has_script: bool) ->
         .into_function()
     {
         Ok(_loaded) => {}
-        Err(err) => findings.push(Finding {
-            class: FindingClass::Fault,
-            message: format!("{plugin_id}: {SCRIPT_FILE_NAME} does not compile: {err}"),
-        }),
+        Err(err) => {
+            // The fault is the finding: the text lints read a script
+            // that parses, so a broken one speaks once.
+            findings.push(Finding {
+                class: FindingClass::Fault,
+                message: format!("{plugin_id}: {SCRIPT_FILE_NAME} does not compile: {err}"),
+            });
+            return findings;
+        }
     }
     let text = String::from_utf8_lossy(&bytes);
     findings.extend(lint_script(plugin_id, &text));
     findings.extend(unknown_name_findings(plugin_id, &text));
+    findings.extend(command_findings(plugin_id, plugin, &text));
     findings
 }
 
@@ -472,6 +482,96 @@ fn unknown_name_findings(plugin_id: &str, script: &str) -> Vec<Finding> {
         .collect()
 }
 
+/// The calls the script makes into `module` through its aliases, each
+/// as the literal it passes first or `None` when the first argument is
+/// anything else (a name built at run time, most often).
+fn calls_into<'a>(tokens: &[Token<'a>], aliases: &[&str], module: &str) -> Vec<Option<&'a str>> {
+    tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(at, token)| {
+            let Token::Name(name) = token else {
+                return None;
+            };
+            if !aliases.contains(name)
+                || !matches!(tokens.get(at + 1), Some(Token::Punct(b'.')))
+                || !matches!(tokens.get(at + 2), Some(Token::Name(target)) if *target == module)
+                || !matches!(tokens.get(at + 3), Some(Token::Punct(b'(')))
+            {
+                return None;
+            }
+            Some(match tokens.get(at + 4) {
+                Some(Token::Text(literal)) => Some(*literal),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// The command cross-check and the activation lint
+/// (plugin-kit-hardening A3). A command declared but never registered
+/// dispatches to nobody; one registered but never declared can be
+/// neither bound nor shown. A registration whose name is built at run
+/// time hides the declared side, since the lint cannot see what it
+/// registers. A listener warns only when nothing can load the script:
+/// no startup activation and no command whose press would.
+fn command_findings(plugin_id: &str, plugin: &ScannedPlugin, script: &str) -> Vec<Finding> {
+    let tokens = lua_tokens(script);
+    let aliases = module_aliases(&tokens);
+    let declared: Vec<&str> = plugin
+        .commands
+        .iter()
+        .map(|command| command.id.as_str())
+        .collect();
+    let registrations = calls_into(&tokens, &aliases, "command");
+    let mut registered: Vec<&str> = Vec::new();
+    for id in registrations.iter().flatten() {
+        if !registered.contains(id) {
+            registered.push(*id);
+        }
+    }
+    let mut findings = Vec::new();
+    if registrations.iter().all(Option::is_some) {
+        for id in &declared {
+            if !registered.contains(id) {
+                findings.push(Finding {
+                    class: FindingClass::Warning,
+                    message: format!(
+                        "{plugin_id}: command '{id}' is declared in plugin.json but never \
+                         registered by dropterm.command in {SCRIPT_FILE_NAME} - a press \
+                         dispatches to nobody"
+                    ),
+                });
+            }
+        }
+    }
+    for id in &registered {
+        if !declared.contains(id) {
+            findings.push(Finding {
+                class: FindingClass::Warning,
+                message: format!(
+                    "{plugin_id}: command '{id}' is registered by dropterm.command in \
+                     {SCRIPT_FILE_NAME} but not declared in plugin.json - nothing can bind \
+                     or show it"
+                ),
+            });
+        }
+    }
+    if !calls_into(&tokens, &aliases, "on").is_empty()
+        && matches!(plugin.activation, Activation::Lazy)
+        && declared.is_empty()
+    {
+        findings.push(Finding {
+            class: FindingClass::Warning,
+            message: format!(
+                "{plugin_id}: the script registers a dropterm.on listener but plugin.json \
+                 declares no on_startup activation and no command - nothing ever loads it"
+            ),
+        });
+    }
+    findings
+}
+
 /// Build the verdict from a scan over `root`: classify the scan's own
 /// lines, then compile and lint each standing plugin's script.
 fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
@@ -486,7 +586,7 @@ fn verdict_from_scan(scan: PluginScan, root: &Path) -> PluginVerdict {
     }
     let lua = Lua::new();
     for plugin in &scan.plugins {
-        findings.extend(script_findings(&lua, root, &plugin.id, plugin.has_script));
+        findings.extend(script_findings(&lua, root, plugin));
     }
     PluginVerdict {
         findings,
@@ -840,7 +940,7 @@ mod tests {
         write_plugin(
             &root,
             "railed",
-            Some(CLEAN_MANIFEST),
+            Some(NO_COMMANDS_MANIFEST),
             Some("dropterm.panel_view({ id = 'rail', container = 'right-rail' })\n"),
         );
         let verdict = check(&root);
@@ -864,7 +964,7 @@ mod tests {
         write_plugin(
             &root,
             "railed",
-            Some(CLEAN_MANIFEST),
+            Some(NO_COMMANDS_MANIFEST),
             Some(
                 "dropterm.panel_view({ id = 'l', container = 'left-rail' })\n\
                  dropterm.panel_view({ id = 'r', container = 'right-rail' })\n\
@@ -897,7 +997,11 @@ mod tests {
             &root,
             "listener",
             Some(CLEAN_MANIFEST),
-            Some("dropterm.on('my-custom-event', function(ctx) return nil end)\n"),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('greet', 'Say hello', function() end)\n",
+                "dropterm.on('my-custom-event', function(ctx) return nil end)\n",
+            )),
         );
         let verdict = check(&root);
         assert_eq!(verdict.exit_code(), 0, "{:?}", verdict.findings);
@@ -944,7 +1048,7 @@ mod tests {
         write_plugin(
             &root,
             "chipster",
-            Some(CLEAN_MANIFEST),
+            Some(NO_COMMANDS_MANIFEST),
             Some("local t = dropterm.tab_chips\nlocal u = tab_chips\n"),
         );
         let verdict = check(&root);
@@ -1075,6 +1179,138 @@ mod tests {
                 "dropterm.styles({ { selector = 'terminal' } })\n",
                 "dropterm.send_text(dropterm.state.get('k') or '')\n",
             )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
+    }
+
+    // ── the script-side lints: the command cross-check and the
+    // activation lint (plugin-kit-hardening A3) ──
+
+    const STARTUP_FINISHED_MANIFEST: &str =
+        r#"{ "name": "Lint Fixture", "activation": ["on_startup_finished"] }"#;
+
+    /// A command the manifest declares that the script never
+    /// registers warns: a press would dispatch to nobody.
+    #[test]
+    fn plugins_check_lint_a_command_declared_but_never_registered_warns() {
+        let root = fixture_root("lint-declared-unregistered");
+        write_plugin(
+            &root,
+            "silent",
+            Some(CLEAN_MANIFEST),
+            Some("local dropterm = require('dropterm')\ndropterm.send_text('hi')\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings[0].message,
+            "silent: command 'greet' is declared in plugin.json but never registered by \
+             dropterm.command in plugin.lua - a press dispatches to nobody"
+        );
+    }
+
+    /// A command the script registers that the manifest never declares
+    /// warns: nothing can bind or show it.
+    #[test]
+    fn plugins_check_lint_a_command_registered_but_never_declared_warns() {
+        let root = fixture_root("lint-registered-undeclared");
+        write_plugin(
+            &root,
+            "orphan",
+            Some(NO_COMMANDS_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('wave', 'Wave', function() end)\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings[0].message,
+            "orphan: command 'wave' is registered by dropterm.command in plugin.lua but not \
+             declared in plugin.json - nothing can bind or show it"
+        );
+    }
+
+    /// A registration whose name is built at run time hides the
+    /// declared side: the lint cannot say the declared command is
+    /// missing.
+    #[test]
+    fn plugins_check_lint_a_runtime_built_registration_hides_the_declared_side() {
+        let root = fixture_root("lint-dynamic-registration");
+        write_plugin(
+            &root,
+            "dynamic",
+            Some(CLEAN_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "local id = 'gre' .. 'et'\n",
+                "dropterm.command(id, 'Say hello', function() end)\n",
+            )),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
+    }
+
+    /// A listener nothing can wake warns: no startup activation, and
+    /// no command whose press would load the script.
+    #[test]
+    fn plugins_check_lint_a_listener_nothing_can_wake_warns() {
+        let root = fixture_root("lint-dead-listener");
+        write_plugin(
+            &root,
+            "deaf",
+            Some(NO_COMMANDS_MANIFEST),
+            Some("local dropterm = require('dropterm')\ndropterm.on('bell', function() end)\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.warning_count(), 1, "{:?}", verdict.findings);
+        assert_eq!(
+            verdict.findings[0].message,
+            "deaf: the script registers a dropterm.on listener but plugin.json declares no \
+             on_startup activation and no command - nothing ever loads it"
+        );
+    }
+
+    /// A script that does not compile speaks once: the fault stands
+    /// alone, and the text lints stay quiet over a file they cannot
+    /// read.
+    #[test]
+    fn plugins_check_lint_a_script_that_does_not_compile_speaks_once() {
+        let root = fixture_root("lint-broken-speaks-once");
+        write_plugin(
+            &root,
+            "broken",
+            Some(CLEAN_MANIFEST),
+            Some("local dropterm = require('dropterm'\ndropterm.sned_text('hi')\n"),
+        );
+        let verdict = check(&root);
+        assert_eq!(verdict.findings.len(), 1, "{:?}", verdict.findings);
+        assert_eq!(verdict.findings[0].class, FindingClass::Fault);
+    }
+
+    /// A lazy plugin with a command wakes on its first press, so its
+    /// listener is live after that press; a startup activation loads it
+    /// outright. Neither draws the activation warning.
+    #[test]
+    fn plugins_check_lint_a_listener_something_can_wake_is_left_alone() {
+        let root = fixture_root("lint-live-listeners");
+        write_plugin(
+            &root,
+            "lazy",
+            Some(CLEAN_MANIFEST),
+            Some(concat!(
+                "local dropterm = require('dropterm')\n",
+                "dropterm.command('greet', 'Say hello', function() end)\n",
+                "dropterm.on('bell', function() end)\n",
+            )),
+        );
+        write_plugin(
+            &root,
+            "deferred",
+            Some(STARTUP_FINISHED_MANIFEST),
+            Some("local dropterm = require('dropterm')\ndropterm.on('bell', function() end)\n"),
         );
         let verdict = check(&root);
         assert_eq!(verdict.findings, Vec::new(), "{:?}", verdict.findings);
