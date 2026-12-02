@@ -1818,22 +1818,30 @@ impl SettingsWindow {
             .gap_4()
             .min_w_0()
             .child(
-                side_panel_card(cx, "settings-rail-switch").child(self.control_row(
-                    ConfigKey::PanelRailEnabled,
-                    config,
-                    window,
-                    cx,
-                )),
+                // The row's inset: `control_row`'s card carries no
+                // padding of its own, and the group pages' rows take
+                // px_4 py_3 inside their card, so the words and the
+                // switch clear the border. `rail_sections`' rows take
+                // theirs at each row, which is why the card stays bare
+                // here too.
+                side_panel_card(cx, "settings-rail-switch").child(
+                    gpui::div().px_4().py_3().child(self.control_row(
+                        ConfigKey::PanelRailEnabled,
+                        config,
+                        window,
+                        cx,
+                    )),
+                ),
             )
             .child(rail_sections(&self.shell, PanelSeat::RightRail, &rows, cx))
-            .child(
-                side_panel_card(cx, "settings-left-rail-switch").child(self.control_row(
+            .child(side_panel_card(cx, "settings-left-rail-switch").child(
+                gpui::div().px_4().py_3().child(self.control_row(
                     ConfigKey::LeftRailEnabled,
                     config,
                     window,
                     cx,
                 )),
-            )
+            ))
             .child(rail_sections(
                 &self.shell,
                 PanelSeat::LeftRail,
@@ -2231,6 +2239,18 @@ fn small_button(
         .small()
         .secondary()
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
+}
+
+/// A verb standing on its own row under a column group: the wrapper
+/// opts out of the column's cross-axis stretch (`self_start`), so the
+/// button hugs its label the way the rows' chips do. The hook names
+/// the verb for the test platform, because the Kit's Button puts no
+/// selector of its own on the frame.
+fn standalone_button(selector: &'static str, button: Button) -> gpui::Div {
+    h_flex()
+        .self_start()
+        .debug_selector(move || selector.to_string())
+        .child(button)
 }
 
 /// `small_button` in the primary style — a page's one standard verb.
@@ -3073,10 +3093,9 @@ impl SettingsWindow {
             );
         }
         if summon.environment == dropterm::core::global_shortcut::Environment::Cosmic {
-            group = group.child(small_button(
+            group = group.child(standalone_button(
                 "summon-open-keyboard",
-                "Open keyboard settings",
-                |_, _| {
+                small_button("summon-open-keyboard", "Open keyboard settings", |_, _| {
                     // The COSMIC deep link: the keyboard page the walk
                     // describes. A detached spawn — the settings app
                     // outlives DropTerm as a matter of course, and a
@@ -3087,7 +3106,7 @@ impl SettingsWindow {
                     {
                         eprintln!("dropterm: cosmic-settings spawn failed: {err}");
                     }
-                },
+                }),
             ));
         }
         if summon.marker {
@@ -3104,21 +3123,20 @@ impl SettingsWindow {
         // Global group's chord through the snapshot this popup already
         // reads.
         let shell = self.shell.clone();
-        group = group.child(
-            gpui::div()
-                .debug_selector(|| "summon-open-onboarding".to_string())
-                .child(small_button(
-                    "summon-open-onboarding",
-                    "Set up the summon key…",
-                    move |_, cx| {
-                        crate::onboarding::open_onboarding(
-                            cx,
-                            &shell,
-                            crate::onboarding::Origin::SummonKey,
-                        );
-                    },
-                )),
-        );
+        group = group.child(standalone_button(
+            "summon-open-onboarding",
+            small_button(
+                "summon-open-onboarding",
+                "Set up the summon key…",
+                move |_, cx| {
+                    crate::onboarding::open_onboarding(
+                        cx,
+                        &shell,
+                        crate::onboarding::Origin::SummonKey,
+                    );
+                },
+            ),
+        ));
         group.into_any_element()
     }
 
@@ -3130,29 +3148,32 @@ impl SettingsWindow {
     #[cfg(target_os = "linux")]
     fn summon_revert_button(&self) -> gpui::AnyElement {
         let shell = self.shell.clone();
-        small_button(
+        standalone_button(
             "summon-remove-marker",
-            "Remove the key DropTerm set",
-            move |_, cx| {
-                let Some(stem) = dropterm::core::global_shortcut::own_exe_stem() else {
-                    return;
-                };
-                let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-                    return;
-                };
-                let path = dropterm::core::global_shortcut::custom_shortcuts_path(&home);
-                match dropterm::core::global_shortcut::write_custom(&path, |custom| {
-                    dropterm::core::global_shortcut::revert_plan(custom, &stem)
-                }) {
-                    dropterm::core::global_shortcut::WriteOutcome::Written(_) => {
-                        let snapshot = crate::app_shell::load_summon_snapshot();
-                        shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+            small_button(
+                "summon-remove-marker",
+                "Remove the key DropTerm set",
+                move |_, cx| {
+                    let Some(stem) = dropterm::core::global_shortcut::own_exe_stem() else {
+                        return;
+                    };
+                    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+                        return;
+                    };
+                    let path = dropterm::core::global_shortcut::custom_shortcuts_path(&home);
+                    match dropterm::core::global_shortcut::write_custom(&path, |custom| {
+                        dropterm::core::global_shortcut::revert_plan(custom, &stem)
+                    }) {
+                        dropterm::core::global_shortcut::WriteOutcome::Written(_) => {
+                            let snapshot = crate::app_shell::load_summon_snapshot();
+                            shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+                        }
+                        outcome => {
+                            eprintln!("dropterm: summon revert refused or failed: {outcome:?}");
+                        }
                     }
-                    outcome => {
-                        eprintln!("dropterm: summon revert refused or failed: {outcome:?}");
-                    }
-                }
-            },
+                },
+            ),
         )
         .into_any_element()
     }

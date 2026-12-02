@@ -15761,6 +15761,44 @@ mod tests {
             .expect("the rail's switch card painted");
     }
 
+    /// The Side panel page's switch cards inset their row (rail-settings
+    /// spec): the label, its description, and the control clear the
+    /// card's border by the group pages' own row padding, as the
+    /// sections' card's rows do. The regression: the switch row sat
+    /// flush against the card's border, its words touching the line.
+    #[gpui::test]
+    fn the_side_panel_page_s_switch_cards_inset_their_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_view_on_each_rail(cx);
+        let mut page = side_panel_page_over(&shell, cx);
+        for (card_hook, toggle_hook) in [
+            ("settings-rail-switch", "settings-toggle-panel_rail_enabled"),
+            (
+                "settings-left-rail-switch",
+                "settings-toggle-left_rail_enabled",
+            ),
+        ] {
+            let card = page
+                .debug_bounds(card_hook)
+                .unwrap_or_else(|| panic!("{card_hook} painted no card"));
+            let toggle = page
+                .debug_bounds(toggle_hook)
+                .unwrap_or_else(|| panic!("{toggle_hook} painted no switch"));
+            let right_inset =
+                card.origin.x + card.size.width - (toggle.origin.x + toggle.size.width);
+            let bottom_inset =
+                card.origin.y + card.size.height - (toggle.origin.y + toggle.size.height);
+            assert!(
+                right_inset >= gpui::px(16.0),
+                "{card_hook}'s switch clears the card's right border by the row's px_4, got {right_inset}"
+            );
+            assert!(
+                bottom_inset >= gpui::px(12.0),
+                "{card_hook}'s switch clears the card's bottom border by the row's py_3, got {bottom_inset}"
+            );
+        }
+    }
+
     /// The Side panel page carries the left rail's switch below the
     /// right's cards (left-rail spec): its own switch card stands after
     /// the right rail's switch and its section list, with the left gate
@@ -23719,6 +23757,47 @@ end)";
             !body.contains("wizard"),
             "the show reset must leave the wizard's record alone:\n{body}"
         );
+    }
+
+    /// The Global group's verbs hug their labels (global-toggle-guidance
+    /// spec): "Open keyboard settings", the revert, and "Set up the
+    /// summon key…" stand as wide as their words, like the keybind
+    /// rows' chips. The regression: a Kit Button under a `v_flex`
+    /// stretches, and a bare verb once laid the whole group wide.
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn the_summon_group_s_verbs_hug_their_labels(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::global_shortcut::Environment;
+        cx.update(gpui_component::init);
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        cx.update(|cx| {
+            rig.shell.update(cx, |shell, _| {
+                shell.settings.summon.environment = Environment::Cosmic;
+                shell.settings.summon.marker = true;
+            });
+        });
+        let mut settings = settings_rig_over(
+            &rig.shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Keybindings,
+        );
+        let page = settings
+            .debug_bounds("settings-keybind-search")
+            .expect("the keybindings page laid");
+        for hook in [
+            "summon-open-keyboard",
+            "summon-remove-marker",
+            "summon-open-onboarding",
+        ] {
+            let bounds = settings
+                .debug_bounds(hook)
+                .unwrap_or_else(|| panic!("{hook} painted no button"));
+            assert!(
+                bounds.size.width < page.size.width,
+                "{hook} fills the page's width ({}) instead of hugging its label",
+                bounds.size.width
+            );
+        }
     }
 
     /// "Set up the summon key…" opens the summon page alone over
