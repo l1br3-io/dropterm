@@ -1,0 +1,7 @@
+{
+  "name": "Deploy where",
+  "commands": [
+    { "id": "deploy-ask", "description": "Ask where to deploy, then type the line" }
+  ],
+  "activation": []
+}
