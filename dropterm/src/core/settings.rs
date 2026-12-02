@@ -2117,6 +2117,13 @@ pub fn plan_profile_save(
                     // the base whole).
                     ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
                 },
+                // The same carry for the plugin list: the form has no
+                // row for it yet, so Clone keeps its source's list
+                // rather than dropping a hand-set value.
+                plugins: match &draft.mode {
+                    ProfileDraftMode::Clone { source } => source.plugins.clone(),
+                    ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
+                },
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
