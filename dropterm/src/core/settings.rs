@@ -17,16 +17,16 @@ use std::path::{Path, PathBuf};
 
 use crate::core::config::store::{self, SETTINGS_FILE};
 use crate::core::config::{
-    DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer, NewTabCwd,
-    ProfilesSection, ThemePreference, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT,
-    MIN_WIDTH_PERCENT,
+    DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer,
+    MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
+    ProfilesSection, ThemePreference,
 };
 use crate::core::keybinds;
 use crate::core::plugins_manifest::DeclaredProfile;
-use crate::core::profile::command_line_parts;
 use crate::core::profile::Profile;
+use crate::core::profile::command_line_parts;
 use crate::core::theme_files::UserScheme;
-use crate::core::theme_source::{merged_scheme_names, merged_scheme_previews, SchemePreview};
+use crate::core::theme_source::{SchemePreview, merged_scheme_names, merged_scheme_previews};
 
 /// The write kind a config change came from, deciding echo handling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
