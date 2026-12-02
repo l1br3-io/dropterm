@@ -111,12 +111,39 @@ fn image_copy_rides_data_control(backend: Backend) -> bool {
     }
 }
 
+/// Whether the images panel's Copy image rides GPUI on `backend`
+/// (windows-desktop, P15): GPUI's Windows clipboard carries images,
+/// so the verb writes through it there — and nowhere else.
+#[cfg(any(target_os = "windows", test))]
+fn image_copy_rides_gpui(backend: Backend) -> bool {
+    matches!(backend, Backend::Windows)
+}
+
+/// The clipboard item for an image's bytes, in their own sniffed
+/// format (windows-desktop, P15): the paste cache's sniff into a
+/// `gpui::Image`. `None` when the sniff answers nothing — the copy
+/// has no format to offer.
+#[cfg(any(target_os = "windows", test))]
+fn image_clipboard_item(bytes: Vec<u8>) -> Option<ClipboardItem> {
+    let format = match dropterm::core::paste_cache::sniff_image_format(&bytes)? {
+        dropterm::core::paste_cache::SniffedFormat::Png => gpui::ImageFormat::Png,
+        dropterm::core::paste_cache::SniffedFormat::Jpeg => gpui::ImageFormat::Jpeg,
+        dropterm::core::paste_cache::SniffedFormat::Gif => gpui::ImageFormat::Gif,
+        dropterm::core::paste_cache::SniffedFormat::Webp => gpui::ImageFormat::Webp,
+        dropterm::core::paste_cache::SniffedFormat::Bmp => gpui::ImageFormat::Bmp,
+    };
+    Some(ClipboardItem::new_image(&gpui::Image::from_bytes(
+        format, bytes,
+    )))
+}
+
 /// The images panel's Copy image (py-6): the file's bytes, in their
 /// sniffed format, to the clipboard, by backend. The read runs on its
 /// own thread, since the file can be megabytes. On Wayland the bytes
 /// take the data-control write. On X11 there is no road for them
 /// ([`image_copy_rides_data_control`]): one line says so, and the
 /// file is not read at all.
+#[cfg(target_os = "linux")]
 pub(crate) fn copy_image_file(path: std::path::PathBuf) {
     if !image_copy_rides_data_control(backend()) {
         println!(
@@ -138,6 +165,42 @@ pub(crate) fn copy_image_file(path: std::path::PathBuf) {
             );
         }
     });
+}
+
+/// The Windows twin (windows-desktop, P15): the pane's shape — the
+/// file's read off the UI thread (the background executor; the file
+/// can be megabytes), the write on it through GPUI, whose Windows
+/// clipboard carries images. An unknown sniff has no format to
+/// offer: one line, nothing copied.
+#[cfg(target_os = "windows")]
+pub(crate) fn copy_image_file(path: std::path::PathBuf, cx: &App) {
+    use gpui::AppContext as _;
+    if !image_copy_rides_gpui(backend()) {
+        println!("dropterm: panel Copy image — no road on this backend; nothing copied");
+        return;
+    }
+    let display = path.display().to_string();
+    cx.spawn(async move |cx| {
+        let read = cx
+            .background_spawn(async move { std::fs::read(&path) })
+            .await;
+        match read {
+            Ok(bytes) => {
+                if let Some(item) = image_clipboard_item(bytes) {
+                    cx.update(|cx| cx.write_to_clipboard(item));
+                } else {
+                    println!(
+                        "dropterm: panel Copy image — the file's format is not one the \
+                         clipboard offers; nothing copied"
+                    );
+                }
+            }
+            Err(err) => {
+                println!("dropterm: panel image read failed for {display}: {err}");
+            }
+        }
+    })
+    .detach();
 }
 
 /// Whether a text read rides GPUI on `backend`. On Wayland only the
@@ -480,9 +543,11 @@ pub(crate) fn read_image_blocking(primary: bool) -> ImageRead {
 }
 
 /// Whether the paste cache holds an image offer's format. It decodes
-/// PNG, JPEG, GIF, and WebP. GPUI's X11 clipboard can answer in five
-/// more (gpui-pre-linux 0.3.12, `x11/clipboard.rs:1026-1057`, over
-/// its `ImageFormat`'s nine), and those have no road here.
+/// PNG, JPEG, GIF, and WebP, and — since windows-desktop P66 — BMP,
+/// the DIB Windows's own clipboard conversion writes. GPUI's X11
+/// clipboard can answer in four more (gpui-pre-linux 0.3.12,
+/// `x11/clipboard.rs:1026-1057`, over its `ImageFormat`'s nine), and
+/// those have no road here.
 pub(crate) fn paste_cache_holds(format: gpui::ImageFormat) -> bool {
     matches!(
         format,
@@ -490,6 +555,7 @@ pub(crate) fn paste_cache_holds(format: gpui::ImageFormat) -> bool {
             | gpui::ImageFormat::Jpeg
             | gpui::ImageFormat::Gif
             | gpui::ImageFormat::Webp
+            | gpui::ImageFormat::Bmp
     )
 }
 
@@ -739,14 +805,81 @@ mod tests {
     }
 
     #[test]
-    fn the_paste_cache_holds_four_of_the_nine_formats_an_x11_offer_comes_in() {
+    fn the_paste_cache_holds_five_formats_bmp_among_them() {
         use gpui::ImageFormat::{Bmp, Gif, Ico, Jpeg, Png, Pnm, Svg, Tiff, Webp};
-        for held in [Png, Jpeg, Gif, Webp] {
+        for held in [Png, Jpeg, Gif, Webp, Bmp] {
             assert!(paste_cache_holds(held), "{held:?}");
         }
-        for unheld in [Svg, Bmp, Tiff, Ico, Pnm] {
+        for unheld in [Svg, Tiff, Ico, Pnm] {
             assert!(!paste_cache_holds(unheld), "{unheld:?}");
         }
+    }
+
+    #[test]
+    fn image_copy_rides_gpui_on_windows_and_nowhere_else() {
+        // The Copy image decision (windows-desktop, P15): GPUI's
+        // Windows clipboard carries images, so the verb writes through
+        // it there — the data-control road stays Wayland's, and X11
+        // keeps its one-line message.
+        assert!(image_copy_rides_gpui(Backend::Windows));
+        assert!(!image_copy_rides_gpui(Backend::Wayland));
+        assert!(!image_copy_rides_gpui(Backend::X11));
+    }
+
+    #[test]
+    fn a_sniffed_file_becomes_a_clipboard_image_in_its_own_format() {
+        // The Windows copy's pure core (windows-desktop, P15): the
+        // bytes' own sniffed format is the offer's format, five of
+        // them; bytes the sniff does not know answer `None`.
+        for (bytes, format) in [
+            (b"\x89PNG\r\n\x1a\nfake".as_slice(), gpui::ImageFormat::Png),
+            (&[0xFF, 0xD8, 0xFF, 0xE0][..], gpui::ImageFormat::Jpeg),
+            (b"GIF89afake".as_slice(), gpui::ImageFormat::Gif),
+            (b"RIFF0000WEBPfake".as_slice(), gpui::ImageFormat::Webp),
+        ] {
+            let item = image_clipboard_item(bytes.to_vec())
+                .unwrap_or_else(|| panic!("{format:?} bytes become an item"));
+            let entries: Vec<_> = item.into_entries().collect();
+            assert_eq!(entries.len(), 1, "{format:?} becomes one image entry");
+            match entries.into_iter().next() {
+                Some(gpui::ClipboardEntry::Image(image)) => {
+                    assert_eq!(image.format, format, "the offer's own format");
+                    assert_eq!(image.bytes, bytes.to_vec(), "the bytes as offered");
+                }
+                other => panic!("an image entry, got {other:?}"),
+            }
+        }
+        let mut bmp = vec![0u8; 30];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        let item =
+            image_clipboard_item(bmp.clone()).unwrap_or_else(|| panic!("BMP bytes become an item"));
+        let entries: Vec<_> = item.into_entries().collect();
+        match entries.into_iter().next() {
+            Some(gpui::ClipboardEntry::Image(image)) => {
+                assert_eq!(image.format, gpui::ImageFormat::Bmp);
+                assert_eq!(image.bytes, bmp);
+            }
+            other => panic!("an image entry, got {other:?}"),
+        }
+        assert!(image_clipboard_item(b"<svg/>".to_vec()).is_none());
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "linux")]
+    fn a_windows_primary_write_lands_nowhere(cx: &mut gpui::TestAppContext) {
+        // Windows has no primary selection (windows-boot, P78): a
+        // primary write rides the no-op data-control arm, so the
+        // text lands in neither clipboard — the honest drop.
+        cx.update(|cx| write_on(Backend::Windows, "dropped".into(), true, true, cx));
+        assert!(
+            cx.update(|cx| cx.read_from_clipboard().is_none()),
+            "the regular clipboard holds nothing"
+        );
+        assert!(
+            cx.update(|cx| cx.read_from_primary().is_none()),
+            "the primary selection holds nothing"
+        );
     }
 
     /// A clipboard item holding one image entry, its bytes in `format`.

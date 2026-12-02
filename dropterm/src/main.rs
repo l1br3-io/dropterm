@@ -29,12 +29,12 @@
 //!
 //! The module gates are macos-build mb-2: the layer-shell frontend
 //! (executor, shell, drawer, harnesses, the served loop) compiles on
-//! Linux only, where the backend exists; on every other platform the
-//! bin boots as an honest stub — CLI parse, `--version`,
-//! `--is-visible` truthfully false, and every surface verb refused by
-//! the startup guard's non-Linux arm (the marker macos-surface
-//! replaces). The portable view tree below it stays compiled so the
-//! parity modules inherit it rather than re-growing it.
+//! Linux only, where the backend exists; mac boots the `PopUp`
+//! frontend (macos-surface ms-2), and Windows boots its own
+//! (windows-surface task 3, the boot ruling — the mac one minus the
+//! control socket, `windows-transport`'s later phase). The portable
+//! view tree below it stays compiled so the parity modules inherit
+//! it rather than re-growing it.
 
 // The layer-shell frontend, Linux-only (mb-2): the two harnesses
 // boot the shell. The shell and drawer themselves compile everywhere
@@ -267,9 +267,9 @@ fn main() {
         println!("dropterm: booting on the gpui-pre 0.3.12 pin (macos — popup backend)");
         popup_boot_frontend(args);
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = startup::surface_mode_or_exit();
+        windows_boot_frontend(args);
     }
 }
 
@@ -557,6 +557,69 @@ fn popup_boot_frontend(args: cli::Args) {
         .with_assets(gpui_kit_assets::Assets)
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut gpui::App| {
+            app_shell::boot(
+                cx,
+                exit_after,
+                &phase,
+                &tabs,
+                &placement,
+                verbs,
+                startup,
+                surface_mode,
+                tray_actions,
+            );
+        });
+    println!("dropterm: event loop exited cleanly");
+}
+
+/// The Windows frontend (windows-surface task 3, the boot ruling):
+/// the drop-down's own boot — the mac one minus the control socket.
+/// The socket road (the single-instance probe, the forward, the
+/// serve loop) is `windows-transport`'s, a later phase on the same
+/// branch; until it lands the verbs channel has no sender and a
+/// second bare launch is a second instance. The startup action's
+/// own first Toggle is the show the Phase A walk drives, and the
+/// hotkey, the tray, and the socket verbs arrive with their modules.
+#[cfg(target_os = "windows")]
+fn windows_boot_frontend(args: cli::Args) {
+    let action = args.action.unwrap_or_default();
+    let startup = cli::startup_action(&action);
+    if startup != action {
+        println!("dropterm: {action} with no running instance: starting plain");
+    }
+    let surface_mode = startup::surface_mode_or_exit();
+    // The arcs the shell shares with the served mirror, standing in
+    // for `dbus::plain_served`'s (dbus_state's types, core's): no
+    // mirror serves them yet — the socket road is transport's.
+    let phase = std::sync::Arc::new(std::sync::Mutex::new(
+        dropterm::core::dbus_state::SurfacePhase::Hidden,
+    ));
+    let tabs = std::sync::Arc::new(std::sync::Mutex::new(0_u32));
+    let placement = std::sync::Arc::new(std::sync::Mutex::new(
+        dropterm::core::dbus_state::Placement::default(),
+    ));
+    let (_verbs_tx, verbs) = std::sync::mpsc::channel::<cli::Action>();
+    let (tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
+    let exit_after =
+        app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
+    gpui_platform::application()
+        // The Kit's icon bundle, the Linux boot's own reason.
+        .with_assets(gpui_kit_assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut gpui::App| {
+            // The bundled default family registers before any pane
+            // resolves (the Linux boot's own reason): the Windows
+            // fallback chain ends in the bundled Noto faces
+            // (configuration.md's font_name row), and the
+            // missing-glyph log rides the app's lifetime.
+            fonts::register_bundled_fonts(cx);
+            std::mem::forget(fonts::wire_missing_glyph_log(cx));
+            // The tray (windows-desktop, P69): the crate wants the
+            // thread that runs the message loop, and GPUI owns that
+            // thread, so the icon is created inside the run callback
+            // and its events are drained by the shell's pump, never
+            // by a window.
+            tray::spawn_windows(tray_tx);
             app_shell::boot(
                 cx,
                 exit_after,

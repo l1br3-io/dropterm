@@ -13,24 +13,24 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use futures::StreamExt;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use zbus::proxy;
 
 /// The portal's appearance namespace and its color-scheme key
 /// (`org.freedesktop.portal.Settings`, the freedesktop color-scheme
 /// spec: 0 no-preference, 1 prefer-dark, 2 prefer-light).
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const COLOR_SCHEME_KEY: &str = "color-scheme";
 
 /// Bounds the boot `ReadOne` — zbus 5 carries no default method
 /// timeout (the gpui-scaffold finding), and a wedged portal would
 /// leave the watch thread hung before the change stream ever arms.
 /// Silence past the deadline is the same fallback as a failed read.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The current system mode. Dark at rest: the spec's fallback
@@ -118,7 +118,7 @@ pub fn with_system_mode<T>(dark: bool, body: impl FnOnce() -> T) -> T {
 /// The xdg-desktop-portal Settings interface, as consumed:
 /// `ReadOne` for the boot read and the `SettingChanged` signal for
 /// runtime flips.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[proxy(
     interface = "org.freedesktop.portal.Settings",
     default_service = "org.freedesktop.portal.Desktop",
@@ -139,7 +139,7 @@ trait PortalSettings {
 /// the app boots hidden, and a correction lands before any human
 /// sees a frame). Fire-and-forget: every failure logs once and the
 /// cell stays where it was.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub fn spawn_watch() {
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -158,7 +158,7 @@ pub fn spawn_watch() {
 /// The watch loop: connect, read the current preference, then follow
 /// the change signal. Every error arm returns after one log line —
 /// the mode stays where the last good answer left it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 async fn watch() {
     let conn = match zbus::Connection::session().await {
         Ok(conn) => conn,
@@ -208,7 +208,7 @@ async fn watch() {
 
 /// One portal value applied: a `u32` through the pinned mapping, a
 /// wrong type logged once with the mode left where it was.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn apply_portal_value(value: &zbus::zvariant::OwnedValue) {
     let code = match &**value {
         zbus::zvariant::Value::U32(code) => *code,
@@ -232,7 +232,7 @@ fn apply_portal_value(value: &zbus::zvariant::OwnedValue) {
 /// One appearance applied through the pinned mapping — the portal
 /// value's apply twin (the wrong-typed arm has no counterpart here:
 /// the enum's type is the guarantee).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn apply_window_appearance(appearance: gpui::WindowAppearance) {
     if set_dark(window_appearance_is_dark(appearance)) {
         println!(
@@ -251,7 +251,7 @@ fn apply_window_appearance(appearance: gpui::WindowAppearance) {
 /// Every window (re)creation re-arms: the subscription dies with
 /// its window and the next window's read re-lands the truth, so the
 /// cell cannot hold a mode from a window that no longer exists.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn arm_window_feeder(window: &gpui::Window) {
     apply_window_appearance(window.appearance());
     // Detached, not dropped: a dropped Subscription cancels its
@@ -299,7 +299,7 @@ mod tests {
         ));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn a_window_appearance_applies_through_the_mapping() {
         // The portal value's apply twin: one appearance lands through
@@ -349,7 +349,7 @@ mod tests {
         assert!(is_dark());
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_portal_value_of_the_right_type_applies_the_mapping() {
         let light = zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::U32(2))
@@ -364,7 +364,7 @@ mod tests {
         });
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_wrong_typed_portal_value_leaves_the_mode_alone() {
         let wrong = zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::U16(1))

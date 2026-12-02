@@ -14,7 +14,7 @@
 //! `dropterm-platform` with the other seams when that crate lands.
 
 use std::rc::Rc;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 use std::sync::mpsc::Sender;
 
 use gpui::prelude::*;
@@ -34,26 +34,30 @@ use crate::app_shell::KeepKeyboard;
 pub(crate) enum TrayAction {
     /// Same path as `dropterm toggle` (the SNI `Activate` signal and
     /// the menu item both land here).
-    // The tray's backend half: Linux's, with the tests (windows-build, W8).
-    #[cfg(any(target_os = "linux", test))]
+    // The tray's backend half: Linux's and Windows's, with the tests
+    // (windows-build, W8; windows-desktop).
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
     Toggle,
     /// Open the About card inside the terminal (about-popup spec,
     /// R1): the tray's About is a verb with a show in front of a
     /// hidden terminal, never a window open.
-    // The tray's backend half: Linux's, with the tests (windows-build, W8).
-    #[cfg(any(target_os = "linux", test))]
+    // The tray's backend half: Linux's and Windows's, with the tests
+    // (windows-build, W8; windows-desktop).
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
     About,
     /// The clean quit: session persisted, then the event loop ends.
-    // The tray's backend half: Linux's, with the tests (windows-build, W8).
-    #[cfg(any(target_os = "linux", test))]
+    // The tray's backend half: Linux's and Windows's, with the tests
+    // (windows-build, W8; windows-desktop).
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
     Quit,
 }
 
 impl TrayAction {
     /// The action's menu-item label, derived from the action so no
     /// label can drift from what activating it does.
-    // The sidecar's menu alone reads it: Linux's (windows-build, W8).
-    #[cfg(target_os = "linux")]
+    // The Linux sidecar's menu reads it, and the Windows menu
+    // (windows-desktop) beside it.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Toggle => "Toggle",
@@ -66,8 +70,9 @@ impl TrayAction {
 /// The menu a backend presents: the item's title, its themed icon
 /// name, and the actions in display order — an item IS its action, so
 /// no label can drift from what activating it does.
-// The tray's backend half: Linux's, with the tests (windows-build, W8).
-#[cfg(any(target_os = "linux", test))]
+// The tray's backend half: Linux's and Windows's, with the tests
+// (windows-build, W8; windows-desktop).
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrayMenu {
     /// The tray item's title and tooltip (the "(Dev)" suffix under
@@ -78,10 +83,17 @@ pub(crate) struct TrayMenu {
     pub(crate) icon: String,
     /// The menu items in display order.
     pub(crate) items: Vec<TrayAction>,
+    /// The tray's raster images, in presentation order
+    /// (windows-desktop, P68): Windows decodes the committed PNGs
+    /// into these; the Linux protocol carries the themed icon name
+    /// instead, so the list stays empty there.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) raster: Vec<IconImage>,
 }
 
-// The tray's backend half: Linux's, with the tests (windows-build, W8).
-#[cfg(any(target_os = "linux", test))]
+// The tray's backend half: Linux's and Windows's, with the tests
+// (windows-build, W8; windows-desktop).
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 impl TrayMenu {
     /// The menu over `actions`, in display order: `title` names the
     /// tray item, `icon` the themed icon it shows.
@@ -90,7 +102,120 @@ impl TrayMenu {
             title: title.to_string(),
             icon: icon.to_string(),
             items: actions.to_vec(),
+            #[cfg(any(target_os = "windows", test))]
+            raster: Vec::new(),
         }
+    }
+}
+
+/// The raster's platform-neutral carrier (windows-desktop, P68):
+/// plain dimensions and RGBA bytes, no platform type — the tray
+/// port's "no platform type crosses the trait's surface" rule. The
+/// Windows backend builds the crate's icon from it; the Linux
+/// protocol never sees it (the themed icon name stays Linux's road).
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IconImage {
+    /// The raster's width, in pixels.
+    pub(crate) width: u32,
+    /// The raster's height, in pixels.
+    pub(crate) height: u32,
+    /// The RGBA bytes, four per pixel.
+    pub(crate) rgba: Vec<u8>,
+}
+
+// The tray's backend half: Linux's and Windows's, with the tests
+// (windows-build, W8; windows-desktop).
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+impl TrayMenu {
+    /// The menu with the tray's two committed rasters appended
+    /// (windows-desktop, P68): the PNGs are embedded at compile time
+    /// (the fonts.rs pattern) and decoded here, at the menu's build.
+    /// A decode failure leaves the list short and logs, never panics
+    /// — the tray degrades to the crate's default look, and the
+    /// decode pin proves the committed bytes decode at both sizes.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn with_raster_images(mut self) -> Self {
+        const SIXTEEN: &[u8] = include_bytes!("../../res/icons/dropterm-16.png");
+        const THIRTY_TWO: &[u8] = include_bytes!("../../res/icons/dropterm-32.png");
+        for (bytes, name) in [(SIXTEEN, 16), (THIRTY_TWO, 32)] {
+            let decoded = match image::load_from_memory(bytes) {
+                Ok(decoded) => decoded.to_rgba8(),
+                // A committed asset that fails to decode degrades to
+                // a short list, never a panic: the tray then shows
+                // the crate's default look, the decode pin keeps the
+                // proof.
+                Err(err) => {
+                    eprintln!("dropterm: the tray's {name} px raster failed to decode: {err}");
+                    continue;
+                }
+            };
+            self.raster.push(IconImage {
+                width: decoded.width(),
+                height: decoded.height(),
+                rgba: decoded.into_raw(),
+            });
+        }
+        self
+    }
+}
+
+/// The Windows tray's menu (windows-desktop, P69): the title by
+/// `spawn_linux`'s rule (the "(Dev)" suffix under `dev-identity`), the
+/// app id as the icon name — a themed name is meaningless off Linux,
+/// but the vocabulary keeps one field — the three actions in display
+/// order, and the two committed rasters.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_menu() -> TrayMenu {
+    let title = if cfg!(feature = "dev-identity") {
+        "DropTerm (Dev)"
+    } else {
+        "DropTerm"
+    };
+    TrayMenu::new(
+        title,
+        dropterm::core::APP_ID,
+        &[TrayAction::Toggle, TrayAction::About, TrayAction::Quit],
+    )
+    .with_raster_images()
+}
+
+impl TrayAction {
+    /// The action's menu-item id (windows-desktop, P69): the stable
+    /// string the muda menu item carries and the crate's menu-event
+    /// channel reports back — the id table's key.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn menu_id(self) -> &'static str {
+        match self {
+            Self::Toggle => "toggle",
+            Self::About => "about",
+            Self::Quit => "quit",
+        }
+    }
+
+    /// The action behind a menu-item id (windows-desktop, P69): the
+    /// id table itself, the poll's translation — a foreign id answers
+    /// `None` and drops.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn from_menu_id(id: &str) -> Option<Self> {
+        match id {
+            "toggle" => Some(Self::Toggle),
+            "about" => Some(Self::About),
+            "quit" => Some(Self::Quit),
+            _ => None,
+        }
+    }
+}
+
+/// The tray click's verb (windows-desktop, P69): a left click's
+/// release is the toggle — a press answers nothing, a right click
+/// answers nothing — so the icon stays a summon and the menu keeps
+/// its own door.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn tray_click_action(left: bool, released: bool) -> Option<TrayAction> {
+    match (left, released) {
+        (true, true) => Some(TrayAction::Toggle),
+        _ => None,
     }
 }
 
@@ -98,8 +223,9 @@ impl TrayMenu {
 /// the same return path as registration, never a panic and never a
 /// change to anything else (a desktop without a `StatusNotifierWatcher`
 /// simply has no icon).
-// The tray's backend half: Linux's, with the tests (windows-build, W8).
-#[cfg(any(target_os = "linux", test))]
+// The tray's backend half: Linux's and Windows's, with the tests
+// (windows-build, W8; windows-desktop).
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayPresence {
     /// A host took the item; activations will flow into the sink.
@@ -114,8 +240,9 @@ pub(crate) enum TrayPresence {
 /// tray call ever rides the render thread — and the caller learns the
 /// degrade outcome as data. Registration is process-lifetime: no
 /// shutdown surface in v1 (the tray dies with the process).
-// The tray's backend half: Linux's, with the tests (windows-build, W8).
-#[cfg(any(target_os = "linux", test))]
+// The tray's backend half: Linux's and Windows's, with the tests
+// (windows-build, W8; windows-desktop).
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) trait TrayBackend {
     /// Presents `menu`, forwarding activations into `sink`.
     fn present(&self, menu: TrayMenu, sink: Sender<TrayAction>) -> TrayPresence;
@@ -282,6 +409,163 @@ pub(crate) fn spawn_linux(sink: Sender<TrayAction>) -> TrayPresence {
         println!("dropterm: tray registered ({title})");
     }
     presence
+}
+
+/// The Windows tray backend (windows-desktop, P68, P69): the tray
+/// port's vocabulary over `tray-icon` and its `muda` menu — the icon
+/// created on the message loop's thread (the run callback's call
+/// site), the click rule pure in [`tray_click_action`], the events
+/// polled by the shell's pump. The title rides the tooltip (the
+/// crate's title is unsupported on Windows); left click is turned off
+/// for the menu, so the icon stays a summon and the menu keeps its
+/// right-click door.
+#[cfg(target_os = "windows")]
+struct WindowsSeat {
+    sink: Sender<TrayAction>,
+    /// The icon's handle, kept for the process's lifetime: the crate
+    /// removes the icon when its last handle drops, so the seat holds
+    /// it until the process ends (the trait's no-shutdown rule).
+    _icon: Option<tray_icon::TrayIcon>,
+}
+
+// The seat (windows-desktop, P69): the sink and the icon handle live
+// here from `present` to `poll_windows`. The seat is the
+// message-loop thread's, and that is the process-global seat in
+// effect: the crate wants its icons created on the thread that runs
+// the event loop (P69 — GPUI owns that thread, so the creation rides
+// the run callback), the shell's pump drains on the same thread, and
+// the crate's `TrayIcon` handle is not `Send`, so a `thread_local`
+// is the only honest seat.
+#[cfg(target_os = "windows")]
+thread_local! {
+    static SEAT: std::cell::RefCell<Option<WindowsSeat>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsTray;
+
+#[cfg(target_os = "windows")]
+impl TrayBackend for WindowsTray {
+    fn present(&self, menu: TrayMenu, sink: Sender<TrayAction>) -> TrayPresence {
+        use tray_icon::TrayIconBuilder;
+        use tray_icon::menu::{Menu, MenuItem};
+
+        // One item per action, its id and label from the action: the
+        // muda menu is the vocabulary's mirror. A menu build failure
+        // is the registration's own degrade: one line, NoHost as
+        // data.
+        let item_menu = Menu::new();
+        for action in &menu.items {
+            let item = MenuItem::with_id(action.menu_id(), action.label(), true, None);
+            if let Err(err) = item_menu.append(&item) {
+                eprintln!(
+                    "dropterm: no tray host (menu item failed: {err}); \
+                     running without a tray icon"
+                );
+                return TrayPresence::NoHost;
+            }
+        }
+
+        // The larger raster: the tray scales it down, and the 16 px
+        // look is the spec's risk row's (plan decision). An empty
+        // list (a decode degrade) presents with the crate's default
+        // look.
+        let TrayMenu {
+            title,
+            items: _,
+            raster,
+            ..
+        } = menu;
+        let icon = raster
+            .into_iter()
+            .max_by_key(|image| image.width)
+            .and_then(|image| {
+                tray_icon::Icon::from_rgba(image.rgba, image.width, image.height).ok()
+            });
+
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(item_menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip(&title);
+        if let Some(icon) = icon {
+            builder = builder.with_icon(icon);
+        }
+
+        match builder.build() {
+            Ok(handle) => {
+                SEAT.with(|seat| {
+                    *seat.borrow_mut() = Some(WindowsSeat {
+                        sink,
+                        _icon: Some(handle),
+                    });
+                });
+                TrayPresence::Registered
+            }
+            Err(err) => {
+                eprintln!(
+                    "dropterm: no tray host (registration failed: {err}); \
+                     running without a tray icon"
+                );
+                TrayPresence::NoHost
+            }
+        }
+    }
+}
+
+/// The Windows spawn site (windows-desktop, P69): `spawn_linux`'s
+/// twin — the sender comes in, the Windows menu is presented through
+/// the backend, and the registration evidence prints one line.
+/// Called inside the run callback: the crate wants the icon created
+/// on the thread that runs the message loop (P69).
+#[cfg(target_os = "windows")]
+pub(crate) fn spawn_windows(sink: Sender<TrayAction>) -> TrayPresence {
+    let menu = windows_menu();
+    let title = menu.title.clone();
+    let presence = WindowsTray.present(menu, sink);
+    if matches!(presence, TrayPresence::Registered) {
+        println!("dropterm: tray registered ({title})");
+    }
+    presence
+}
+
+/// The Windows poll (windows-desktop, P69): drains both crate-wide
+/// channels until empty, translating each menu event's id through the
+/// id table ([`TrayAction::from_menu_id`], a foreign id dropping) and
+/// each click through [`tray_click_action`], and sends the answers
+/// into the seat's sink — the shell's pump then drains them on the
+/// funnel they ride on Linux. Called from the pump, right before that
+/// drain.
+#[cfg(target_os = "windows")]
+pub(crate) fn poll_windows() {
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+
+    SEAT.with(|seat| {
+        let seat = seat.borrow();
+        let Some(seat) = seat.as_ref() else {
+            return;
+        };
+        while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+            if let Some(action) = TrayAction::from_menu_id(&event.id.0) {
+                let _ = seat.sink.send(action);
+            }
+        }
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click {
+                button,
+                button_state,
+                ..
+            } = event
+            {
+                if let Some(action) = tray_click_action(
+                    button == MouseButton::Left,
+                    button_state == MouseButtonState::Up,
+                ) {
+                    let _ = seat.sink.send(action);
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -839,5 +1123,85 @@ mod tests {
             tray.present(TrayMenu::new("DropTerm", "icon", &[TrayAction::Quit]), tx),
             TrayPresence::NoHost
         );
+    }
+
+    #[test]
+    fn the_tray_icon_decodes_from_the_embedded_pngs_at_both_sizes() {
+        // The committed rasters (windows-desktop, P68) decode to the
+        // two sizes the tray hands the crate, four bytes a pixel:
+        // `with_raster_images` is the menu build's own decode path,
+        // and the pin is red on an empty list.
+        let rasters = TrayMenu::new("DropTerm", "icon", &[TrayAction::Toggle])
+            .with_raster_images()
+            .raster;
+        assert_eq!(rasters.len(), 2, "both rasters decode");
+        assert_eq!(rasters[0].width, 16, "the small raster is 16 px wide");
+        assert_eq!(rasters[0].height, 16, "the small raster is 16 px tall");
+        assert_eq!(rasters[1].width, 32, "the large raster is 32 px wide");
+        assert_eq!(rasters[1].height, 32, "the large raster is 32 px tall");
+        for raster in &rasters {
+            assert_eq!(
+                raster.rgba.len(),
+                (raster.width * raster.height * 4) as usize,
+                "four bytes a pixel at {} px",
+                raster.width
+            );
+        }
+    }
+
+    #[test]
+    fn the_windows_menu_reaches_the_backend_with_its_raster_at_both_sizes() {
+        // The Windows menu (windows-desktop, P69) presents through
+        // the trait: Registered over a host, and the recorded menu is
+        // `windows_menu`'s — the dev rule's title, the app id as the
+        // icon name, the three actions in display order, the two
+        // rasters.
+        let (tx, _rx) = mpsc::channel();
+        let tray = RecordingTray::with_host();
+        let menu = windows_menu();
+        assert_eq!(tray.present(menu, tx), TrayPresence::Registered);
+        let presented = tray.menu().expect("the menu was presented");
+        let expected_title = if cfg!(feature = "dev-identity") {
+            "DropTerm (Dev)"
+        } else {
+            "DropTerm"
+        };
+        assert_eq!(presented.title, expected_title);
+        assert_eq!(presented.icon, dropterm::core::APP_ID);
+        assert_eq!(
+            presented.items,
+            vec![TrayAction::Toggle, TrayAction::About, TrayAction::Quit]
+        );
+        assert_eq!(presented.raster.len(), 2, "both rasters ride the menu");
+        assert_eq!(presented.raster[0].width, 16);
+        assert_eq!(presented.raster[1].width, 32);
+    }
+
+    #[test]
+    fn every_tray_action_round_trips_through_its_menu_id_and_a_foreign_id_is_none() {
+        // The id table (windows-desktop, P69): the round trip is
+        // exact for every action, and a foreign id — the empty string
+        // included — answers `None`.
+        for action in [TrayAction::Toggle, TrayAction::About, TrayAction::Quit] {
+            assert_eq!(
+                TrayAction::from_menu_id(action.menu_id()),
+                Some(action),
+                "{} round trips",
+                action.menu_id()
+            );
+        }
+        assert_eq!(TrayAction::from_menu_id("nope"), None);
+        assert_eq!(TrayAction::from_menu_id(""), None);
+    }
+
+    #[test]
+    fn a_left_clicks_release_toggles_and_no_other_click_does() {
+        // The click rule (windows-desktop, P69): the icon's left
+        // release is the summon — a left press answers nothing, a
+        // right click answers nothing in either state.
+        assert_eq!(tray_click_action(true, true), Some(TrayAction::Toggle));
+        assert_eq!(tray_click_action(true, false), None);
+        assert_eq!(tray_click_action(false, true), None);
+        assert_eq!(tray_click_action(false, false), None);
     }
 }
