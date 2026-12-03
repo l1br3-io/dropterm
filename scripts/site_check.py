@@ -236,7 +236,7 @@ def declared_redirects(source: Path):
             continue
         # A local `just docs-serve` leaves its build under docs/_site;
         # built pages carry no front matter, but skip it anyway.
-        if "_site/" in path.relative_to(source).parts:
+        if "_site" in path.relative_to(source).parts:
             continue
         front_matter = front(path.read_text(encoding="utf-8", errors="replace"))
         if not front_matter:
@@ -1086,7 +1086,7 @@ def check_no_stale_release_url(site: Site):
         rel = path.relative_to(site.source).as_posix()
         if rel == "docs/docs/releases.md" or rel in exempt:
             continue
-        if "_site/" in path.parts or ".jekyll-cache" in path.parts:
+        if "_site" in path.parts or ".jekyll-cache" in path.parts:
             continue
         if re.search(
             r"releases/download/v[0-9]",
@@ -1448,7 +1448,7 @@ def chromeless_urls(site: Site):
     for path in sorted(site.source.rglob("*")):
         if path.suffix not in (".md", ".html") or not path.is_file():
             continue
-        if "_site/" in path.relative_to(site.source).parts:
+        if "_site" in path.relative_to(site.source).parts:
             continue
         m = FRONT_MATTER.match(path.read_text(encoding="utf-8", errors="replace"))
         if m and re.search(r"^layout:\s*[\"']?none\s*$", m.group(1), re.M):
@@ -1536,7 +1536,7 @@ def marketing_urls(site: Site):
     marketing layout carries no edit link, by design."""
     out = set()
     for path in sorted(site.source.rglob("*.html")):
-        if "_site/" in path.relative_to(site.source).parts:
+        if "_site" in path.relative_to(site.source).parts:
             continue
         m = FRONT_MATTER.match(path.read_text(encoding="utf-8", errors="replace"))
         if m and re.search(r"^layout:\s*marketing\s*$", m.group(1), re.M):
