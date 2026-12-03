@@ -1718,6 +1718,13 @@ pub enum ProfileField {
     FontSize,
     /// The scrollback-override input (raw text; empty = inherit).
     Scrollback,
+    /// The font-family dropdown. No text input exists, and no error
+    /// state: a family name is stored verbatim, like the global pick.
+    FontName,
+    /// The opacity override's toggle and slider. No text input
+    /// exists; the arm is where a rejected Save's opacity error lives
+    /// (under the control).
+    Opacity,
     /// Env row `index`'s key input. Also where a rejected Save's row
     /// error renders — the key is the row's name, so the error
     /// belongs under it.
@@ -1743,6 +1750,10 @@ pub enum ProfileFieldError {
     /// The scrollback text has no number in it (the parse's clamp
     /// rules absorb everything else, like the global input).
     UnparsableScrollback,
+    /// The opacity falls outside the global control's band: above
+    /// [`clamp_opacity`]'s ceiling. Zero is a valid, fully
+    /// transparent surface.
+    OpacityOutOfRange,
     /// An env row carries a value but no key.
     BlankEnvKey,
     /// An env row's key contains `=` — a character environ entry
@@ -1760,6 +1771,7 @@ impl ProfileFieldError {
             Self::UnknownScheme => "Not one of the built-in schemes",
             Self::FontOutOfRange => "Font size must be between 6 and 32",
             Self::UnparsableScrollback => "Scrollback must be a number",
+            Self::OpacityOutOfRange => "Opacity must be between 0 and 100",
             Self::BlankEnvKey => "Variable needs a key",
             Self::EnvKeyEquals => "Keys can't contain '='",
         }
@@ -1943,6 +1955,17 @@ pub struct ProfileDraft {
     /// The scrollback input's buffered text: empty = inherit the
     /// global capacity; any other text must parse at Save.
     pub scrollback: String,
+    /// The font-family dropdown's buffered pick: `None` = follow the
+    /// global family. Only a picker row sets it (a family name,
+    /// stored verbatim like the global pick); it rides Save with the
+    /// rest of the draft.
+    pub font_name: Option<String>,
+    /// The opacity override's buffered value: `None` = follow the
+    /// global opacity, `Some` the toggle on with the slider's figure.
+    /// A profile's stored figure seeds into it verbatim, so one
+    /// outside the global band is Save's to reject, never the
+    /// seed's to rewrite.
+    pub opacity: Option<u8>,
     /// The plugin pick list's buffered value: `None` runs every
     /// plugin. The checkboxes buffer into it through
     /// [`plugin_pick_toggle`], and the whole list rides Save like the
@@ -1969,6 +1992,8 @@ impl ProfileDraft {
             scheme: None,
             font_size: String::new(),
             scrollback: String::new(),
+            font_name: None,
+            opacity: None,
             plugins: None,
             env_rows: Vec::new(),
             errors: Vec::new(),
@@ -1988,6 +2013,8 @@ impl ProfileDraft {
             scheme: source.color_scheme.clone(),
             font_size: override_text(source.font_size),
             scrollback: override_text(source.scrollback_lines),
+            font_name: source.font_name.clone(),
+            opacity: source.opacity,
             plugins: source.plugins.clone(),
             env_rows: env_rows_from_map(source.env.as_ref()),
             errors: Vec::new(),
@@ -2005,6 +2032,8 @@ impl ProfileDraft {
             scheme: profile.color_scheme.clone(),
             font_size: override_text(profile.font_size),
             scrollback: override_text(profile.scrollback_lines),
+            font_name: profile.font_name.clone(),
+            opacity: profile.opacity,
             plugins: profile.plugins.clone(),
             env_rows: env_rows_from_map(profile.env.as_ref()),
             errors: Vec::new(),
@@ -2021,10 +2050,15 @@ impl ProfileDraft {
             ProfileField::Name => self.name = text,
             ProfileField::Command => self.command = text,
             ProfileField::Cwd => self.cwd = text,
-            // No text input buffers the scheme — the pick's own
-            // handler clears a stale scheme error when it re-picks.
-            // The plugin list has no error to clear at all.
-            ProfileField::Scheme | ProfileField::Plugins => {}
+            // No text input buffers the scheme or the family: a pick
+            // lands through the pick's own handler, which clears a
+            // stale scheme error when it re-picks. The plugin list
+            // and the family have no error to clear at all. The
+            // opacity lands through [`Self::set_opacity_override`].
+            ProfileField::Scheme
+            | ProfileField::Plugins
+            | ProfileField::FontName
+            | ProfileField::Opacity => {}
             ProfileField::FontSize => self.font_size = text,
             ProfileField::Scrollback => self.scrollback = text,
             ProfileField::EnvKey(index) => {
@@ -2038,6 +2072,16 @@ impl ProfileDraft {
                 }
             }
         }
+    }
+
+    /// The opacity control's pick (the follow-global toggle with the
+    /// slider beside it): off writes `None`, on writes the slider's
+    /// figure. The keystroke rule's contract holds here too: the
+    /// value buffers, and the field's stale error retires with the
+    /// pick that replaced its value.
+    pub fn set_opacity_override(&mut self, on: bool, value: u8) {
+        self.errors.retain(|(at, _)| *at != ProfileField::Opacity);
+        self.opacity = on.then_some(value);
     }
 
     /// Remove one env row, a stale index removing nothing: the form's
@@ -2142,6 +2186,8 @@ pub fn plan_profile_save(
             edited.color_scheme.clone_from(&draft.scheme);
             edited.font_size = parse_profile_font_size(&draft.font_size);
             edited.scrollback_lines = parse_scrollback(&draft.scrollback);
+            edited.font_name.clone_from(&draft.font_name);
+            edited.opacity = draft.opacity;
             edited.env = env_map_from_rows(&draft.env_rows);
             edited.plugins = draft
                 .plugins
@@ -2184,6 +2230,11 @@ pub fn plan_profile_save(
                 // mode-special case here.
                 font_size: parse_profile_font_size(&draft.font_size),
                 scrollback_lines: parse_scrollback(&draft.scrollback),
+                // The family and the opacity are the draft's own in
+                // every mode, like the override text: seeding copied
+                // the source's values into a Clone.
+                font_name: draft.font_name.clone(),
+                opacity: draft.opacity,
                 // No form row yet (rich-input RI-1 lands the model;
                 // RI-4 owns the mode surface): Add follows the global
                 // pick, Clone carries its source's — the form never
@@ -2203,8 +2254,6 @@ pub fn plan_profile_save(
                     .plugins
                     .as_deref()
                     .map(|ids| sorted_deduplicated(ids.to_vec())),
-                font_name: None,
-                opacity: None,
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
@@ -2236,6 +2285,8 @@ pub fn plan_profile_offer(
     user_schemes: &[UserScheme],
 ) -> ProfileSavePlan {
     let declared = &offer.profile;
+    // The written profile a declaration naming it updates in place.
+    let written = profile_named(profiles, &declared.name).and_then(|index| profiles.get(index));
     let draft = ProfileDraft {
         mode: ProfileDraftMode::Add,
         name: declared.name.clone(),
@@ -2244,12 +2295,13 @@ pub fn plan_profile_offer(
         scheme: declared.color_scheme.clone(),
         font_size: override_text(declared.font_size),
         scrollback: override_text(declared.scrollback_lines),
-        // A declaration has no `plugins` field: an Add carries nothing
-        // to carry, and an in-place edit keeps the list the user wrote,
-        // since the form never drops a hand-set value.
-        plugins: profile_named(profiles, &declared.name)
-            .and_then(|index| profiles.get(index))
-            .and_then(|profile| profile.plugins.clone()),
+        // A declaration has no `plugins`, `font_name`, or `opacity`
+        // field: an Add carries nothing to carry, and an in-place edit
+        // keeps what the user wrote, since the form never drops a
+        // hand-set value.
+        plugins: written.and_then(|profile| profile.plugins.clone()),
+        font_name: written.and_then(|profile| profile.font_name.clone()),
+        opacity: written.and_then(|profile| profile.opacity),
         env_rows: env_rows_from_map(declared.env.as_ref()),
         errors: Vec::new(),
     };
@@ -2267,8 +2319,8 @@ pub fn plan_profile_offer(
 /// name (blank, then unique), the command line, the scheme name
 /// (the merged registry — a user scheme is a valid pick,
 /// theme-files F3), the font size (the global band), the scrollback
-/// text, and every env row — so one Save rejects with every
-/// offending field, in form order.
+/// text, the opacity (the global control's band), and every env row
+/// — so one Save rejects with every offending field, in form order.
 fn whole_draft_errors(
     profiles: &[Profile],
     draft: &ProfileDraft,
@@ -2305,6 +2357,14 @@ fn whole_draft_errors(
             ProfileField::Scrollback,
             ProfileFieldError::UnparsableScrollback,
         ));
+    }
+    // The band is the global control's own: whatever its clamp would
+    // change is outside it.
+    if draft
+        .opacity
+        .is_some_and(|opacity| clamp_opacity(opacity) != opacity)
+    {
+        errors.push((ProfileField::Opacity, ProfileFieldError::OpacityOutOfRange));
     }
     errors.extend(env_row_errors(&draft.env_rows));
     errors
@@ -2692,6 +2752,54 @@ pub fn profile_scheme_write(
     merged_scheme_names(user_schemes)
         .get(index - 1)
         .map(|name| ProfileSchemePick::Scheme(name.clone()))
+}
+
+/// The profile form's font-family dropdown: the selection row for a
+/// draft's family. Row 0 ("Use the global font") when unset, or when
+/// the stored family is one the list no longer holds (uninstalled,
+/// hand-edited): the control never invents a row, the scheme
+/// picker's rule. A listed family selects its own row.
+pub fn profile_font_selected(font_name: Option<&str>, families: &[String]) -> usize {
+    font_name
+        .and_then(|name| {
+            families
+                .iter()
+                .position(|family| family == name)
+                .map(|row| row + 1)
+        })
+        .unwrap_or(0)
+}
+
+/// What a font-family row resolves to: the cleared field, or a
+/// family name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfileFontPick {
+    /// Row 0 ("Use the global font"): unset the field.
+    Global,
+    /// A family row: the family to set, verbatim.
+    Family(String),
+}
+
+impl ProfileFontPick {
+    /// The `font_name` field value the pick writes.
+    pub fn field_value(self) -> Option<String> {
+        match self {
+            Self::Global => None,
+            Self::Family(family) => Some(family),
+        }
+    }
+}
+
+/// The field value a font-family row commits: row 0 ("Use the global
+/// font") clears to `None`, and a family row sets its name. Any
+/// other index is stale and rejects, like [`profile_scheme_write`].
+pub fn profile_font_write(index: usize, families: &[String]) -> Option<ProfileFontPick> {
+    if index == 0 {
+        return Some(ProfileFontPick::Global);
+    }
+    families
+        .get(index - 1)
+        .map(|family| ProfileFontPick::Family(family.clone()))
 }
 
 /// The fallback rows offered when `/etc/shells` cannot be read (or
