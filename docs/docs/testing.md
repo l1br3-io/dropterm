@@ -420,6 +420,15 @@ The Windows port is under way: the drop-down's shape is on this build — the ed
 - [ ] WW-w3 - The folder is inherited (`new_tab_cwd = "Inherit"`): in a WSL tab `cd /tmp`, open a new tab - it opens in `/tmp` inside the same distribution
 - [ ] WW-w4 - Suggestions from the distribution's history (rich mode, a WSL tab whose bash history holds commands run before DropTerm): type the first letters of one - the ghost shows the rest; `git che` inside a repository there ghosts nothing (the known gap)
 
+### The site
+
+The site-parity initiative's walks (the site-shell module landed the foundation; one area per rendered module as they land). Each row's harness: `just docs-serve` (or the deployed site once merged), a desktop browser, the home page and `/docs/configuration/`:
+
+- [ ] SITE-w1a - the color mode (that harness): the toggle switches dark to light and back on both pages; the choice survives a reload and carries from one page to the other; a reload in light mode shows no dark frame first
+- [ ] SITE-w1b - both modes readable (that harness): body text, muted text, links, inline code, code blocks, and tables on both pages, and the sidebar's active entry distinguishable, in dark and in light; no element keeps its dark-mode colour in light mode or the reverse
+- [ ] SITE-w1c - the fonts are the site's (that harness): a line of body text and a code block render in Inter and JetBrains Mono, not the system fallback (compare against a browser tab with web fonts blocked)
+- [ ] SITE-w1d - keyboard only (that harness): Tab reaches the toggle, Enter and Space both operate it, and the focus ring is visible in both modes
+
 ## The full checklist
 
 After building, check:
@@ -819,3 +828,10 @@ The About card is the `about-popup` module's (2026-12-01): a card centered over 
 - [ ] macOS hotkey - the drawer edit re-registers (macos-hotkey): with the app running, the Settings window's **Summon hotkey** field accepts a new spec (submit commits) and the new chord works immediately without a restart; the field carries the registration line beneath it ("registered: …")
 - [ ] macOS hotkey - the conflict refusal (macos-hotkey): with another app holding the chord (grab `Alt+Space` in another hotkey app first), relaunching DropTerm logs the refusal, the field shows "not registered …: the key is already taken or refused" beneath it — and the CLI verbs keep working: `dropterm toggle` still toggles
 - [ ] macOS hotkey - relaunch re-registers (macos-hotkey): quit DropTerm entirely, confirm the other app's chord works again, relaunch DropTerm — the chord summons DropTerm again from the boot registration
+
+The site is the site-parity initiative's (2026-12-03): one stylesheet of tokens with a dark default and a light mode, self-hosted Inter and JetBrains Mono with their OFL licences, and the color-mode toggle, under `docs/docs/assets/site.css`, `_layouts/marketing.html`, and `_layouts/default.html`. The SITE rows are the same clauses as the quick pass's `### The site` area above; the harness for each: `just docs-serve` (or the deployed site once merged), a desktop browser, the home page and `/docs/configuration/`.
+
+- [ ] SITE-w1a - the color mode (the harness above): the toggle switches dark to light and back on both pages; the choice survives a reload and carries from one page to the other; a reload in light mode shows no dark frame first. Evidence: a screenshot of each mode on each page, and the mode holding across a reload and across the page switch
+- [ ] SITE-w1b - both modes readable (the harness above): body text, muted text, links, inline code, code blocks, and tables on both pages, and the sidebar's active entry distinguishable, in dark and in light; no element keeps its dark-mode colour in light mode or the reverse. Evidence: a screenshot of each page in each mode; a readability verdict per element kind
+- [ ] SITE-w1c - the fonts are the site's (the harness above): a line of body text and a code block render in Inter and JetBrains Mono, not the system fallback. Evidence: the same page in a browser tab with web fonts blocked beside the served tab - the letterforms differ
+- [ ] SITE-w1d - keyboard only (the harness above): Tab reaches the toggle, Enter and Space both operate it, and the focus ring is visible in both modes. Evidence: a screenshot of the focused toggle in each mode
