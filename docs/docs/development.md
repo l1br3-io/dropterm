@@ -146,11 +146,14 @@ extension's gate) is the change Definition of Done.
 The crate builds from source on macOS (aarch64 primary, x86_64
 cross-checked) and its toolkit-neutral core tests run there — the
 [macOS initiative](research/portability-plan.md) pulled the platform ahead
-of the X11/GNOME phase. What exists today is the build gate, not a usable
-app: the terminal's drop-down surface is Wayland layer-shell, so on the Mac
-every surface verb refuses honestly (see
-[known issues](known-issues.md)) until the `macos-surface` module lands.
-No `.app`, no DMG, no signing — build from source, that is the ruling.
+of the X11/GNOME phase, and the binary boots the real drop-down frontend
+there. The release workflow builds the macOS tarball,
+`dropterm-<version>-aarch64-macos.tar.gz` (the same `usr/` shape as the
+Linux ones: the binary and the optional completions file, and nothing
+beside), and `install.sh` installs it on an Apple-Silicon Mac. A tag
+publishes it only while the repository variable `MACOS_RELEASE` reads
+`true`; a dry run assembles it regardless. No `.app`, no DMG, no signing
+or notarization.
 
 Prerequisites (nothing from Homebrew):
 
@@ -423,7 +426,11 @@ below are what the command does; they remain the manual path.
    `sha256sums.sig` by the ed25519 SSH key in the `RELEASE_SIGN_KEY`
    secret. A tag push without the secret fails the signing step rather
    than publishing unsigned; a dry-run without it assembles the set
-   unsigned, with a notice.
+   unsigned, with a notice. The macOS tarball,
+   `dropterm-<version>-aarch64-macos.tar.gz`, is built and assembled the
+   same way and reaches a published release only while the repository
+   variable `MACOS_RELEASE` reads `true`; until then the assemble step
+   drops it with a notice, and a dry run still assembles it.
 
 The signing key is set up once, not per release:
 [keys/README.md](../../keys/README.md) has the commands — generate the

@@ -336,3 +336,73 @@ fn macos_release_workflow_builds_and_gates_the_tarball() {
         "the assemble step does not gate the macOS tarball:\n{assemble}"
     );
 }
+
+// --- The docs ---------------------------------------------------------------
+
+/// The text with every run of whitespace folded to one space, so a
+/// phrase a page hard-wraps mid-sentence still matches.
+fn folded(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The part of a page from the line that begins with `from` to the
+/// next line that begins with `until`, where the following section
+/// opens. The search for `until` starts past the opening line, since
+/// that line can begin with the same prefix.
+fn section<'a>(page: &'a str, from: &str, until: &str) -> &'a str {
+    let start = page
+        .find(from)
+        .unwrap_or_else(|| panic!("no line beginning `{from}`"));
+    let end = page[start + from.len()..]
+        .find(until)
+        .map_or(page.len(), |at| start + from.len() + at);
+    &page[start..end]
+}
+
+#[test]
+fn macos_release_readme_leads_with_the_one_command() {
+    let readme = repo_file("README.md");
+    let macos = folded(section(&readme, "\n### On macOS", "\n## "));
+    let command = macos
+        .find("install.sh | sh")
+        .unwrap_or_else(|| panic!("README's On macOS section lacks the one command:\n{macos}"));
+    let source_build = macos
+        .find("cargo build --locked")
+        .expect("the build-from-source block stays");
+    assert!(
+        command < source_build,
+        "the one command must come before the build-from-source block:\n{macos}"
+    );
+    assert!(
+        macos.contains("-aarch64-macos.tar.gz"),
+        "README's On macOS section does not name the macOS tarball:\n{macos}"
+    );
+    assert!(
+        !macos.contains("that is the supported distribution shape there"),
+        "README's On macOS section still calls build-from-source the distribution shape:\n{macos}"
+    );
+}
+
+#[test]
+fn macos_release_build_page_no_longer_says_not_usable() {
+    let page = repo_file("docs/docs/development.md");
+    assert!(
+        !folded(&page).contains("not a usable app"),
+        "the build page still says the macOS build is not a usable app"
+    );
+    let macos = folded(section(&page, "\n## Building on macOS", "\n## "));
+    assert!(
+        macos.contains("-aarch64-macos.tar.gz"),
+        "the build page's macOS section does not name the tarball:\n{macos}"
+    );
+}
+
+#[test]
+fn macos_release_walk_header_names_the_distribution_shape() {
+    let page = repo_file("docs/docs/testing.md");
+    let header = folded(section(&page, "\n### macOS surface", "\n- [ ]"));
+    assert!(
+        !header.contains("distribution ruling is build-from-source"),
+        "the macOS walk header still calls build-from-source the distribution ruling:\n{header}"
+    );
+}
