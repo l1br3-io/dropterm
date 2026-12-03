@@ -44,15 +44,40 @@ const release = (() => {
 // DD-4: a broken link or anchor fails the build. Wave runs "warn"
 // and "ignore" here; this site does not. The markdown-link hook is a
 // function rather than the string "throw" so a broken link's message
-// names the file and the fix — with one tolerated exception: the
-// research records name ../../llms.txt, the Jekyll-root copy the
+// names the file and the fix — with two tolerated exceptions, both
+// scoped rewrites whose return value replaces the link's URL:
+// the research records name ../../llms.txt, the Jekyll-root copy the
 // cutover retired (DD-11); the served copy lives at the site root
 // (static/llms.txt) and the rendered page's relative href resolves
-// there in the browser, so the link is left as written. Every other
-// broken markdown link throws.
+// there in the browser, so the link is left as written. And the same
+// records link development.md, testing.md, and architecture.md
+// relatively (DC-2, contributor-pages): those pages are excluded from
+// the build, so resolution fails, and the hook re-points exactly
+// those links — exactly from docs/docs/research/ — to their GitHub
+// blob URLs, fragment kept. Every other broken markdown link throws.
+// (The rewrite first lived in a remark plugin ahead of the link
+// resolver; the plugin provably runs in Docusaurus's server/worker
+// compile path yet the resolver still sees the raw URL there, so the
+// hook — config data both bundles share — is the rewrite's home.)
 function onBrokenMarkdownLinks({ sourceFilePath, url }) {
+  const posixSource = sourceFilePath.replace(/\\/g, "/");
   if (url === "../../llms.txt") {
     return undefined;
+  }
+  // The path's shape varies with the compile path — the content
+  // root's docs segment is collapsed in some (docs/research/x.md,
+  // observed) and not in others (docs/docs/research/x.md) — so the
+  // scope is the segments both shapes share.
+  const offsite =
+    posixSource.includes("docs/research/") &&
+    /^(\.\.\/)(development|testing|architecture)\.md(#[\w-]+)?$/.exec(url);
+  if (offsite) {
+    return (
+      "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/" +
+      offsite[2] +
+      ".md" +
+      (offsite[3] ?? "")
+    );
   }
   throw new Error(
     `Broken markdown link in ${sourceFilePath}: ${url}. ` +
@@ -156,20 +181,13 @@ const config = {
           sidebarPath: require.resolve("./sidebars.js"),
           // DC-2 (contributor-pages): development, testing, and
           // architecture are repository files now. The build excludes
-          // them; redirects.json sends their old URLs to GitHub and
-          // the offsite-links plugin (below, once it exists) re-points
+          // them; redirects.json sends their old URLs to GitHub, the
+          // six stubs are static source, and the DD-4 hook re-points
           // the research records' relative links into them.
           exclude: [
             "**/development.md",
             "**/testing.md",
             "**/architecture.md",
-          ],
-          // DC-2: the research records' links into the three excluded
-          // pages rewrite to GitHub before the link resolver runs, so
-          // DD-4 never fires on them (the plugin scopes itself to
-          // docs/docs/research/).
-          beforeDefaultRemarkPlugins: [
-            require("./plugins/remark-offsite-links"),
           ],
           // Classic's edit link points at the editor; the link today
           // pointed at the blob view of the same page on main. The

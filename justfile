@@ -365,6 +365,12 @@ docs-check:
         [sys.executable, "-m", "unittest", "scripts/check_doc_budget_test.py"],
         [sys.executable, "scripts/llms_txt.py", "--check"],
         [sys.executable, "-m", "unittest", "scripts/llms_txt_test.py"],
+        # The GitHub-anchor gate (contributor-pages DC-8): the site's
+        # links into the three off-site pages are blob URLs now, and
+        # the link lint above skips every `://` link — this gate
+        # resolves them, file and heading, against the working tree.
+        [sys.executable, "scripts/check_docs_links.py"],
+        [sys.executable, "-m", "unittest", "scripts/check_docs_links_test.py"],
     ):
         out = subprocess.run(cmd, capture_output=True, text=True)
         if out.returncode:

@@ -70,6 +70,29 @@ def _target_route(url):
     return path if path.endswith("/") else path + "/"
 
 
+def _external_target(url):
+    """The URL when it is an off-site redirect target: an absolute
+    http(s) URL whose path leaves this site's route space. A
+    same-origin absolute (origin plus BASE_PATH) stays internal —
+    the route space is what follows BASE_PATH. Anything without a
+    host is internal by construction."""
+    parts = urlparse(url)
+    if not parts.netloc:
+        return None
+    if not parts.scheme.lower() in ("http", "https"):
+        return None
+    path = parts.path or "/"
+    if path == BASE_PATH or path.startswith(BASE_PATH + "/"):
+        return None
+    return url
+
+
+# _resolve's sentinel: the walk landed on an off-site redirect — the
+# chain ends outside this inventory, where no id of this site can be
+# checked (contributor-pages DC-3; the docs gate holds the citations).
+EXTERNAL = "\0external"
+
+
 def scan_site(site_dir):
     """Inventory one built site: {route: {kind, target?, ids}}, sorted."""
     routes = {}
@@ -91,24 +114,36 @@ def scan_site(site_dir):
             "h1": parser.h1_id,
         }
         if parser.refresh_target:
-            entry = {
-                "kind": "redirect",
-                "target": _target_route(parser.refresh_target),
-                "ids": entry["ids"],
-                "h1": None,
-            }
+            external = _external_target(parser.refresh_target)
+            if external is not None:
+                entry = {
+                    "kind": "redirect",
+                    "external": external,
+                    "ids": entry["ids"],
+                    "h1": None,
+                }
+            else:
+                entry = {
+                    "kind": "redirect",
+                    "target": _target_route(parser.refresh_target),
+                    "ids": entry["ids"],
+                    "h1": None,
+                }
         routes[route] = entry
     return {"routes": {r: routes[r] for r in sorted(routes)}}
 
 
 def _resolve(routes, path):
-    """Follow stubs to their content route, or None if the chain is broken."""
+    """Follow stubs to their content route, or None if the chain is
+    broken. EXTERNAL when the walk lands on an off-site redirect."""
     for _ in range(MAX_REDIRECT_HOPS):
         entry = routes.get(path)
         if entry is None:
             return None
         if entry["kind"] == "content":
             return path
+        if entry.get("external"):
+            return EXTERNAL
         path = entry["target"]
     return None
 
@@ -143,6 +178,7 @@ def diff_inventories(baseline, candidate):
         if (
             entry is not None
             and entry["kind"] == "redirect"
+            and not entry.get("external")
             and old[route]["kind"] == "content"
         ):
             final = _resolve(new, entry["target"])
@@ -176,7 +212,19 @@ def diff_inventories(baseline, candidate):
                     continue
                 problems.append(f"missing id on {route}: #{missing}")
             continue
+        if entry.get("external"):
+            # The route moved off-site (contributor-pages DC-3): the
+            # stub is an absolute URL outside this route space, where
+            # no id of this site can be checked. The stub's exact
+            # target and the moved page's citations are the docs
+            # gates' business (DC-8), not the inventory's.
+            continue
         final = _resolve(new, entry["target"])
+        if final is EXTERNAL:
+            # The chain walked into a route that moved off-site: the
+            # same acceptance, reached through a stub (the moved
+            # page's own short path).
+            continue
         if final is None:
             problems.append(
                 f"route {route} now resolves through {entry['target']} to nowhere"
