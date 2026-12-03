@@ -19,6 +19,7 @@
 use std::sync::Arc;
 
 use dropterm::core::config::DropTermConfig;
+use dropterm::core::profile::{Profile, effective, effective_input_mode};
 use dropterm::core::terminal::Terminal;
 use dropterm::core::terminal::TerminalOptions;
 use dropterm::core::terminal::suggest::{self, AcceptKind, MenuKey, SuggestionSource};
@@ -740,38 +741,64 @@ fn layout_hint(
     (name, description)
 }
 
-/// The terminal options a pane renders with (the libcosmic
-/// `terminal_options_for` port, profile-less — the GPUI build has no
-/// profile spawn path): the global suggest config keys and the
-/// app-loaded completions table ride every construction and every
-/// live `set_config` pass, so a toggle flip applies at the next
-/// update without a respawn.
+/// The terminal options a pane under `profile` renders with (the
+/// libcosmic `terminal_options_for` port): fourteen keys resolve
+/// through the profile — the suggestion mode through
+/// `effective_input_mode`, the rest through `effective` — and `None`
+/// (a plain tab, or a dangling id) is the global set exactly. The
+/// app-loaded completions table rides every construction and every
+/// live `set_config` pass, so a toggle flip, global or per profile,
+/// applies at the next update without a respawn.
 pub(crate) fn pane_options(
     config: &DropTermConfig,
     specs_table: Option<&Arc<[suggest::SpecCommand]>>,
+    profile: Option<&Profile>,
 ) -> TerminalOptions {
     TerminalOptions {
         font_size: config.font_size,
         // The mode truth rides every construction and set_config
-        // pass like the toggles (rich-input RI-3); the per-profile
-        // resolution lands where the spawn knows its profile.
-        input_mode: config.input_mode,
-        input_descriptions: config.input_descriptions,
-        input_badges: config.input_badges,
-        input_icons: config.input_icons,
-        input_argument_hint: config.input_argument_hint,
-        input_compact_rows: config.input_compact_rows,
+        // pass like the toggles (rich-input RI-3).
+        input_mode: effective_input_mode(profile, config.input_mode),
+        input_descriptions: effective(profile, |p| p.input_descriptions, config.input_descriptions),
+        input_badges: effective(profile, |p| p.input_badges, config.input_badges),
+        input_icons: effective(profile, |p| p.input_icons, config.input_icons),
+        input_argument_hint: effective(
+            profile,
+            |p| p.input_argument_hint,
+            config.input_argument_hint,
+        ),
+        input_compact_rows: effective(profile, |p| p.input_compact_rows, config.input_compact_rows),
         // The folded surfaces read the decoupled rich-input keys
         // (rich-input RI-1's cull): the internal option names keep
         // their shape, their truth is the keys', roles unchanged.
-        autosuggestions_enabled: config.input_ghost,
-        images_enabled: config.images_enabled,
-        autosuggestions_paths_enabled: config.autosuggestions_paths_enabled,
-        autosuggestions_commands_enabled: config.autosuggestions_commands_enabled,
-        autosuggestions_menu_enabled: config.input_menu,
-        autosuggestions_menu_auto: config.input_auto_popup,
-        autosuggestions_history_context: config.autosuggestions_history_context,
-        autosuggestions_delay_ms: config.autosuggestions_delay_ms,
+        autosuggestions_enabled: effective(profile, |p| p.input_ghost, config.input_ghost),
+        images_enabled: effective(profile, |p| p.images_enabled, config.images_enabled),
+        autosuggestions_paths_enabled: effective(
+            profile,
+            |p| p.autosuggestions_paths_enabled,
+            config.autosuggestions_paths_enabled,
+        ),
+        autosuggestions_commands_enabled: effective(
+            profile,
+            |p| p.autosuggestions_commands_enabled,
+            config.autosuggestions_commands_enabled,
+        ),
+        autosuggestions_menu_enabled: effective(profile, |p| p.input_menu, config.input_menu),
+        autosuggestions_menu_auto: effective(
+            profile,
+            |p| p.input_auto_popup,
+            config.input_auto_popup,
+        ),
+        autosuggestions_history_context: effective(
+            profile,
+            |p| p.autosuggestions_history_context,
+            config.autosuggestions_history_context,
+        ),
+        autosuggestions_delay_ms: effective(
+            profile,
+            |p| p.autosuggestions_delay_ms,
+            config.autosuggestions_delay_ms,
+        ),
         autosuggestions_aliases: config.autosuggestions_aliases.clone(),
         autosuggestions_specs_table: specs_table.cloned().unwrap_or_else(suggest::empty_specs),
         autosuggestions_specs_loading: specs_table.is_none(),
@@ -1783,7 +1810,7 @@ mod tests {
             autosuggestions_aliases: aliases.clone(),
             ..DropTermConfig::default()
         };
-        let options = pane_options(&config, None);
+        let options = pane_options(&config, None, None);
         assert!(!options.autosuggestions_enabled);
         assert!(!options.autosuggestions_paths_enabled);
         assert_eq!(options.autosuggestions_delay_ms, 250);
@@ -1795,11 +1822,151 @@ mod tests {
         );
         // A landed table rides as-is and clears the loading flag.
         let table: Arc<[suggest::SpecCommand]> = Arc::from(vec![]);
-        let options = pane_options(&config, Some(&table));
+        let options = pane_options(&config, Some(&table), None);
         assert!(!options.autosuggestions_specs_loading);
         assert!(std::ptr::eq(
             options.autosuggestions_specs_table.as_ptr(),
             table.as_ptr()
         ));
+    }
+
+    /// A profile carrying only a name and a command: every override
+    /// unset, so it inherits every global.
+    fn inheriting_profile() -> Profile {
+        Profile {
+            name: "ssh".to_string(),
+            command: "ssh web-prod".to_string(),
+            cwd: None,
+            color_scheme: None,
+            env: None,
+            font_size: None,
+            font_name: None,
+            opacity: None,
+            scrollback_lines: None,
+            input_mode: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: None,
+            images_enabled: None,
+            plugins: None,
+        }
+    }
+
+    #[test]
+    fn pane_options_resolves_every_key_through_the_profile() {
+        // Fourteen keys ride the options, each through the pane's own
+        // profile. Every global sits off its default and every
+        // override on the other side of it, so a key still reading
+        // the global under the overridden profile cannot pass by
+        // coincidence.
+        let config = DropTermConfig {
+            input_mode: dropterm::core::config::InputMode::Rich,
+            input_ghost: false,
+            input_menu: false,
+            input_auto_popup: false,
+            input_descriptions: false,
+            input_badges: false,
+            input_icons: false,
+            input_argument_hint: false,
+            input_compact_rows: true,
+            autosuggestions_paths_enabled: false,
+            autosuggestions_commands_enabled: false,
+            autosuggestions_history_context: false,
+            autosuggestions_delay_ms: 250,
+            images_enabled: false,
+            ..DropTermConfig::default()
+        };
+        let inheritor = inheriting_profile();
+        let overridden = Profile {
+            input_mode: Some(dropterm::core::config::InputMode::Native),
+            input_ghost: Some(true),
+            input_menu: Some(true),
+            input_auto_popup: Some(true),
+            input_descriptions: Some(true),
+            input_badges: Some(true),
+            input_icons: Some(true),
+            input_argument_hint: Some(true),
+            input_compact_rows: Some(false),
+            autosuggestions_paths_enabled: Some(true),
+            autosuggestions_commands_enabled: Some(true),
+            autosuggestions_history_context: Some(true),
+            autosuggestions_delay_ms: Some(900),
+            images_enabled: Some(true),
+            ..inheriting_profile()
+        };
+
+        // No profile is today's options exactly, and a profile
+        // without overrides is the same options whole: a plain tab
+        // and a profile that sets nothing are indistinguishable here.
+        let plain = pane_options(&config, None, None);
+        assert_eq!(plain, pane_options(&config, None, Some(&inheritor)));
+
+        let overridden_options = pane_options(&config, None, Some(&overridden));
+        macro_rules! resolved {
+            ($key:literal, $option:ident, $global:expr, $override:expr) => {
+                assert!(
+                    plain.$option == $global,
+                    "{} without a profile: {:?}, not {:?}",
+                    $key,
+                    plain.$option,
+                    $global
+                );
+                assert!(
+                    overridden_options.$option == $override,
+                    "{} with every override set: {:?}, not {:?}",
+                    $key,
+                    overridden_options.$option,
+                    $override
+                );
+            };
+        }
+        resolved!(
+            "input_mode",
+            input_mode,
+            dropterm::core::config::InputMode::Rich,
+            dropterm::core::config::InputMode::Native
+        );
+        resolved!("input_ghost", autosuggestions_enabled, false, true);
+        resolved!("input_menu", autosuggestions_menu_enabled, false, true);
+        resolved!("input_auto_popup", autosuggestions_menu_auto, false, true);
+        resolved!("input_descriptions", input_descriptions, false, true);
+        resolved!("input_badges", input_badges, false, true);
+        resolved!("input_icons", input_icons, false, true);
+        resolved!("input_argument_hint", input_argument_hint, false, true);
+        resolved!("input_compact_rows", input_compact_rows, true, false);
+        resolved!(
+            "autosuggestions_paths_enabled",
+            autosuggestions_paths_enabled,
+            false,
+            true
+        );
+        resolved!(
+            "autosuggestions_commands_enabled",
+            autosuggestions_commands_enabled,
+            false,
+            true
+        );
+        resolved!(
+            "autosuggestions_history_context",
+            autosuggestions_history_context,
+            false,
+            true
+        );
+        resolved!(
+            "autosuggestions_delay_ms",
+            autosuggestions_delay_ms,
+            250,
+            900
+        );
+        resolved!("images_enabled", images_enabled, false, true);
     }
 }
