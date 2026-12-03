@@ -183,6 +183,16 @@ html[data-theme="light"] {
   font-display: swap;
 }
 
+/* The research records render no pager (DD-8): classic paginates
+   unlisted docs in its flat file order, and the navigation does not
+   list them. The record pages carry their doc id on <html>. The docs
+   home is its navigation's first page — its pager goes the same way,
+   by its own doc id. */
+html[class*="docs-doc-id-research/"] .pagination-nav,
+html[class*="docs-doc-id-index"] .pagination-nav {
+  display: none;
+}
+
 /* The docs home's seam (DD-7): the card grid and the group lists
    HomeSeam renders, with the styles docs.css gave them. The values
    are tokens; the screenshot slot's rule is not ported because the

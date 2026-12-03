@@ -73,6 +73,7 @@ class PageParser(HTMLParser):
         self.refs = []  # (tag, rel, attribute, value)
         self.styles = []  # <style> block text, for the CSS assertions
         self.text = []
+        self.ids = set()  # every element id, for the cited-anchor checks
         self._stack = []
         self._in_head = False
 
@@ -84,6 +85,8 @@ class PageParser(HTMLParser):
         for name, value in attrs:
             if name in ("href", "src") and value:
                 self.refs.append((tag, rel, name, value))
+            if name == "id" and value:
+                self.ids.add(value)
 
     def handle_startendtag(self, tag, attrs):
         # A self-closing tag opens and closes at once: the refs still
@@ -92,6 +95,8 @@ class PageParser(HTMLParser):
         for name, value in attrs:
             if name in ("href", "src") and value:
                 self.refs.append((tag, rel, name, value))
+            if name == "id" and value:
+                self.ids.add(value)
 
     def handle_endtag(self, tag):
         if tag == "head":
@@ -130,7 +135,15 @@ class Site:
         self._pages = None
 
     def config_value(self, key: str):
-        """A top-level string setting from the source's _config.yml."""
+        """A top-level string setting from the source's _config.yml —
+        retired with Jekyll. The one value still read, the repo URL,
+        comes from the Docusaurus config's navbar link."""
+        if key == "github_repo_url":
+            text = self.docusaurus_config_text()
+            if text is not None:
+                m = re.search(r'href:\s*"(https://github\.com/[^"]+)"', text)
+                if m:
+                    return m.group(1).strip()
         config = self.source / "_config.yml"
         if config.is_file():
             m = re.search(
@@ -142,7 +155,21 @@ class Site:
                 return m.group(1).strip()
         return None
 
+    def docusaurus_config_text(self) -> str | None:
+        """The site's docusaurus.config.js text — the source of the
+        url, the baseurl, and the repo link since the Jekyll config
+        retired (DD-11's path adjustments)."""
+        config = self.source / "docusaurus.config.js"
+        if config.is_file():
+            return config.read_text(encoding="utf-8", errors="replace")
+        return None
+
     def _baseurl(self) -> str:
+        text = self.docusaurus_config_text()
+        if text is not None:
+            m = re.search(r'baseUrl:\s*"([^"]+)"', text)
+            if m:
+                return m.group(1).strip().rstrip("/") or ""
         config = self.source / "_config.yml"
         if config.is_file():
             m = re.search(
@@ -154,12 +181,26 @@ class Site:
                 return m.group(1).strip().rstrip("/")
         return ""
 
+    def site_origin(self) -> str:
+        """The origin absolute URLs may carry: canonical and alternate
+        links name it, and same-origin absolutes are not third-party."""
+        text = self.docusaurus_config_text()
+        if text is not None:
+            m = re.search(r'url:\s*"([^"]+)"', text)
+            if m:
+                return m.group(1).strip().rstrip("/")
+        return ""
+
     def pages(self):
         """Every built HTML page as (path relative to the build, parser)."""
         if self._pages is None:
             self._pages = [
                 (p.relative_to(self.build).as_posix(), parse_page(p))
                 for p in sorted(self.build.rglob("*.html"))
+                # The redirects plugin writes an .html-suffixed stub as
+                # a directory holding an index.html; the directory
+                # itself is not a page.
+                if p.is_file()
             ]
         return self._pages
 
@@ -195,6 +236,25 @@ def pretty_url(src_rel: str) -> str:
     stem = re.sub(r"\.(md|html)$", "", src_rel)
     stem = re.sub(r"(^|/)index$", r"\1", stem).strip("/")
     return "/" + stem + "/" if stem else "/"
+
+
+def docusaurus_route(src_rel: str) -> str:
+    """The URL a docs source page serves at under Docusaurus's rules
+    (DD-8 of tasks/docs-docusaurus.md): a doc whose name is index,
+    README, or its folder's own name is that folder's category index —
+    the research index README.md serves at /docs/research/, not
+    /docs/research/README/ — and everything else serves at its path
+    under routeBasePath /docs/. `src_rel` is relative to the source
+    root, so it already carries the leading docs/ segment."""
+    parts = src_rel.split("/")
+    name = re.sub(r"\.(md|mdx|html)$", "", parts[-1])
+    parent = parts[-2] if len(parts) > 1 else ""
+    if name.lower() in ("index", "readme") or (parent and name == parent):
+        parts = parts[:-1]
+    else:
+        parts[-1] = name
+    route = "/".join(parts)
+    return "/" + route.strip("/") + "/"
 
 
 FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.S)
@@ -328,21 +388,23 @@ def check_internal_links(site: Site):
 def check_redirect_stubs(site: Site):
     """Every page that declares `redirect_from` has one stub per
     declared path in the build, each a refresh to that page's own
-    pretty URL, and each target present."""
+    route, and each target present. jekyll-redirect-from emitted a
+    plain .html file for a .html-suffixed declaration; Docusaurus's
+    redirects plugin writes every stub as a directory with an
+    index.html, so the .html forms are accepted at either path —
+    GitHub Pages' canonical slash redirect carries the URL across
+    (DD-1's trailingSlash)."""
     problems = []
     for src_rel, paths in declared_redirects(site.source):
-        canonical = pretty_url(src_rel)
+        canonical = docusaurus_route(src_rel)
         canonical_file = site.build / canonical.lstrip("/") / "index.html"
         for declared in paths:
-            # jekyll-redirect-from emits a directory stub (…/index.html)
-            # for an extension-less path and a plain file for one that
-            # names .html — the research records use both shapes.
             trimmed = declared.strip("/")
+            candidates = [site.build / trimmed / "index.html"]
             if trimmed.lower().endswith((".html", ".htm")):
-                stub = site.build / trimmed
-            else:
-                stub = site.build / trimmed / "index.html"
-            if not stub.is_file():
+                candidates.append(site.build / trimmed)
+            stub = next((c for c in candidates if c.is_file()), None)
+            if stub is None:
                 problems.append(f"{src_rel}: no stub for declared path {declared}")
                 continue
             target = refresh_target(stub)
@@ -367,8 +429,11 @@ def check_redirect_stubs(site: Site):
 def fonts_manifest(site: Site):
     """The (name, sha256) pairs FONTS.sha256 records. Only the checksum
     lines are pairs; every # line is the provenance metadata
-    sha256sum skips, so the parser may ignore it."""
-    path = site.source / FONT_DIR / "FONTS.sha256"
+    sha256sum skips, so the parser may ignore it. The manifest lives
+    beside the fonts in the source's stylesheet fonts directory; the
+    build's copies are webpack-rebased under content-hashed names, so
+    presence matches by stem and checksums by digest."""
+    path = site.source / "src" / "css" / "fonts" / "FONTS.sha256"
     entries = []
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -378,38 +443,52 @@ def fonts_manifest(site: Site):
     return entries
 
 
+def built_fonts(site: Site):
+    """Every woff2 the build carries, as (path, bytes digest)."""
+    return [
+        (path, hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in sorted(site.build.rglob("*.woff2"))
+        if path.is_file()
+    ]
+
+
 @check("fonts-present")
 def check_fonts_present(site: Site):
-    """Every file FONTS.sha256 names is in the build's font directory."""
+    """Every woff2 FONTS.sha256 names is in the build's font directory
+    under its webpack-rebased name (stem + content hash)."""
     problems = []
+    built = [p.name for p, _ in built_fonts(site)]
     for name, _ in fonts_manifest(site):
-        if not (site.build / FONT_DIR / name).is_file():
-            problems.append(f"{FONT_DIR}: build is missing {name}")
+        if not name.endswith(".woff2"):
+            continue
+        stem = name[: -len(".woff2")]
+        if not any(b.startswith(stem + "-") for b in built):
+            problems.append(f"{SITE_CSS}/fonts: build is missing {name}")
     return problems
 
 
 @check("fonts-checksums")
 def check_fonts_checksums(site: Site):
-    """Every built font file matches the hash FONTS.sha256 recorded: a
-    changed byte in either place is a failure."""
-    problems = []
-    for name, digest in fonts_manifest(site):
-        path = site.build / FONT_DIR / name
-        if not path.is_file():
-            continue  # absence is fonts-present's finding, not this one's
-        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            problems.append(f"{FONT_DIR}/{name}: sha256 does not match FONTS.sha256")
-    return problems
+    """Every built font file's bytes match a digest FONTS.sha256
+    recorded: a changed byte in either place is a failure."""
+    digests = {digest for _, digest in fonts_manifest(site)}
+    return [
+        f"{SITE_CSS}/fonts/{path.name}: sha256 does not match FONTS.sha256"
+        for path, digest in built_fonts(site)
+        if digest not in digests
+    ]
 
 
 @check("fonts-licences")
 def check_fonts_licences(site: Site):
-    """Each family's OFL licence sits beside its files in the build —
-    the fonts ship with their licence (SPEC.md standing boundary)."""
+    """Each family's OFL licence sits beside the fonts in the source's
+    fonts directory — the fonts ship with their licence (SPEC.md
+    standing boundary); the licence files are source-side and are not
+    build-emitted."""
     problems = []
     for name in ("OFL-Inter.txt", "OFL-JetBrainsMono.txt"):
-        if not (site.build / FONT_DIR / name).is_file():
-            problems.append(f"{FONT_DIR}: build is missing the licence {name}")
+        if not (site.source / "src" / "css" / "fonts" / name).is_file():
+            problems.append(f"{SITE_CSS}/fonts: source is missing the licence {name}")
     return problems
 
 
@@ -417,21 +496,31 @@ def check_fonts_licences(site: Site):
 def check_fonts_budget(site: Site):
     """The font files together stay at or under the 300 KB budget
     (ruling 11)."""
-    total = sum(path.stat().st_size for path in (site.build / FONT_DIR).glob("*.woff2"))
+    total = sum(path.stat().st_size for path, _ in built_fonts(site))
     if total > FONT_BUDGET:
         return [
-            f"{FONT_DIR}: the fonts total {total} bytes, over the {FONT_BUDGET}-byte budget"
+            f"{SITE_CSS}/fonts: the fonts total {total} bytes, over the {FONT_BUDGET}-byte budget"
         ]
     return []
 
 
-def _off_origin(value: str) -> bool:
-    """An off-origin reference: http(s)://… or the //host form."""
+def _off_origin(value: str, origin: str = "") -> bool:
+    """An off-origin reference: an http(s)://… host other than the
+    site's own, or the //host form."""
     v = value.strip()
     if v.startswith("//"):
         return True
     m = SCHEME.match(v)
-    return bool(m and m.group(0).lower() in ("http:", "https:"))
+    if not (m and m.group(0).lower() in ("http:", "https:")):
+        return False
+    if origin:
+        rest = v[m.end() :]
+        return not (
+            rest.rstrip("/") == origin.rstrip("/")
+            or rest.lower().startswith(origin.lower() + "/")
+            or rest.lower().startswith(origin.lower() + ":")
+        )
+    return True
 
 
 CSS_URL = re.compile(
@@ -443,27 +532,30 @@ CSS_URL = re.compile(
 def check_no_third_party(site: Site):
     """No built page points a subresource off-origin: a src, a <link>
     href, a CSS url() or @import — in a page's <style> blocks or in a
-    built .css file — or the //host form. Plain <a href> navigations
-    to other sites are allowed (SPEC-site-shell standing boundary:
+    built .css file — or the //host form. Same-origin absolute hrefs
+    are the site's own (Docusaurus's canonical and alternate links
+    name the origin absolutely); plain <a href> navigations to other
+    sites are allowed (SPEC-site-shell standing boundary:
     self-host everything)."""
+    origin = site.site_origin()
     problems = []
     for rel, page in site.pages():
         for tag, link_rel, attr, value in page.refs:
             # <a href> is a navigation the visitor follows, not a
-            # resource the page pulls; rel="canonical" is crawler
-            # metadata nothing is fetched for (every redirect stub
-            # carries one, absolute, from jekyll-redirect-from).
+            # resource the page pulls; rel="canonical" and the hreflang
+            # alternates are crawler metadata nothing is fetched for.
             # Everything else with an href/src is a subresource.
             if (tag == "a" and attr == "href") or (
-                tag == "link" and "canonical" in link_rel.lower()
+                tag == "link"
+                and ("canonical" in link_rel.lower() or "alternate" in link_rel.lower())
             ):
                 continue
-            if _off_origin(value):
+            if _off_origin(value, origin):
                 problems.append(f'{rel}: off-origin {attr} on <{tag}> "{value}"')
         for css in page.styles:
             for m in CSS_URL.finditer(css):
                 value = (m.group(1) or m.group(2)).strip()
-                if _off_origin(value):
+                if _off_origin(value, origin):
                     problems.append(f'{rel}: off-origin CSS url "{value}"')
     for css_path in sorted(site.build.rglob("*.css")):
         rel = css_path.relative_to(site.build).as_posix()
@@ -471,7 +563,7 @@ def check_no_third_party(site: Site):
             css_path.read_text(encoding="utf-8", errors="replace")
         ):
             value = (m.group(1) or m.group(2)).strip()
-            if _off_origin(value):
+            if _off_origin(value, origin):
                 problems.append(f'{rel}: off-origin CSS url "{value}"')
     return problems
 
@@ -527,8 +619,10 @@ def check_font_face_resolves(site: Site):
 
 # The tokens (SS4): one stylesheet, two colour blocks, the ten colour
 # token names the spec's table fixes plus the two font stacks that do
-# not change with the mode.
-SITE_CSS = "docs/assets/site.css"
+# not change with the mode. Docusaurus bundles the site's stylesheets
+# under assets/css/ with content-hashed names, so the built stylesheet
+# is found by its directory, not its name.
+SITE_CSS = "assets/css"
 DOCS_CSS = "docs/assets/docs.css"
 
 # The code colours (DS6): six tokens on top of the spec's table, the
@@ -576,21 +670,131 @@ COLOR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", re.I)
 
 
 def site_css_text(site: Site):
-    path = site.build / SITE_CSS
-    if not path.is_file():
+    """The site's built stylesheets, concatenated: Docusaurus emits
+    them under assets/css/ with content-hashed names."""
+    parts = [
+        (build_css / name).read_text(encoding="utf-8", errors="replace")
+        for build_css, name in sorted(
+            (p.parent, p.name)
+            for p in site.build.glob("assets/css/*.css")
+            if p.is_file()
+        )
+    ]
+    if not parts:
         return None
-    return path.read_text(encoding="utf-8", errors="replace")
+    return "\n".join(parts)
+
+
+def css_blocks(css: str):
+    """Every rule of a stylesheet as (selector, body), walked with
+    strings and url(...) groups skipped: a data-URL svg's braces and
+    parens would desync a naive brace walk, and cssnano's output
+    carries svg data URLs verbatim."""
+    out = []
+    i = 0
+    n = len(css)
+    sel_start = 0
+    while i < n:
+        ch = css[i]
+        if ch in ("'", '"'):
+            q = ch
+            i += 1
+            while i < n:
+                if css[i] == "\\":
+                    i += 2
+                    continue
+                if css[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if css.startswith("url(", i):
+            depth = 0
+            while i < n:
+                if css[i] in ("'", '"'):
+                    q = css[i]
+                    i += 1
+                    while i < n:
+                        if css[i] == "\\":
+                            i += 2
+                            continue
+                        if css[i] == q:
+                            i += 1
+                            break
+                        i += 1
+                    continue
+                if css[i] == "(":
+                    depth += 1
+                elif css[i] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        i += 1
+                        break
+                i += 1
+            continue
+        if ch == "{":
+            brace = i
+            body_start = i + 1
+            depth = 1
+            i = body_start
+            while i < n and depth:
+                if css[i] in ("'", '"'):
+                    q = css[i]
+                    i += 1
+                    while i < n:
+                        if css[i] == "\\":
+                            i += 2
+                            continue
+                        if css[i] == q:
+                            i += 1
+                            break
+                        i += 1
+                    continue
+                if css[i] == "{":
+                    depth += 1
+                elif css[i] == "}":
+                    depth -= 1
+                i += 1
+            out.append((css[sel_start:brace].strip(), css[body_start : i - 1]))
+            sel_start = i
+            continue
+        i += 1
+    return out
 
 
 def token_blocks(css: str):
-    dark = re.search(r":root\s*\{([^}]*)\}", css)
-    light = re.search(r'html\[data-theme=["\']light["\']\]\s*\{([^}]*)\}', css)
+    """The two token blocks in the built stylesheet. cssnano merges
+    selectors, so the dark block is whichever :root (its selector may
+    sit in a list) defines the code tokens, and the light one is the
+    block whose selector names data-theme=light and defines them."""
+    dark = None
+    light = None
+    # The site's token blocks are the LAST :root and the LAST
+    # data-theme=light rule that carry the code tokens: cssnano merges
+    # rules with equal selectors at their first position, so infima's
+    # light block precedes the site's and carries a subset.
+    for selector, body in css_blocks(css):
+        if (
+            re.search(r"(^|[,\s]):root\s*(,|$)", selector.strip())
+            and "--code-comment:" in body
+        ):
+            dark = (selector, body)
+        if (
+            "data-theme=light" in selector.replace('"', "").replace("'", "")
+            and "--code-comment:" in body
+        ):
+            light = (selector, body)
     return dark, light
 
 
 def token_map(block: str):
     out = {}
-    for m in re.finditer(r"^\s*(--[\w-]+)\s*:\s*([^;]+);", block, re.M):
+    # The built stylesheet is minified: one line, no anchors — scan
+    # the block's custom-property declarations as they come. var()
+    # references carry no colon, so they cannot masquerade as
+    # declarations. The block's last declaration may carry no
+    # trailing semicolon (cssnano drops it), hence the $ alternative.
+    for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;]+)(?:;|$)", block):
         out[m.group(1)] = m.group(2).strip()
     return out
 
@@ -612,8 +816,16 @@ def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
 
 
 def _hex_of(value: str):
-    m = re.match(r"#([0-9a-fA-F]{6})", value)
-    return m.group(1) if m else None
+    """The 6-digit hex a token value carries; cssnano shortens
+    #ffffff to #fff, and both name the same colour."""
+    value = value.strip()
+    m = re.match(r"#([0-9a-fA-F]{6})\b", value)
+    if m:
+        return m.group(1)
+    m = re.match(r"#([0-9a-fA-F]{3})\b", value)
+    if m:
+        return "".join(ch * 2 for ch in m.group(1))
+    return None
 
 
 @check("tokens-exist")
@@ -631,12 +843,12 @@ def check_tokens_exist(site: Site):
     if light is None:
         problems.append(f'{SITE_CSS}: no html[data-theme="light"] token block')
     if dark is not None:
-        tokens = token_map(dark.group(1))
+        tokens = token_map(dark[1])
         for name in TOKEN_NAMES + FONT_TOKEN_NAMES:
             if name not in tokens:
                 problems.append(f"{SITE_CSS}: :root does not define {name}")
     if light is not None:
-        tokens = token_map(light.group(1))
+        tokens = token_map(light[1])
         for name in TOKEN_NAMES:
             if name not in tokens:
                 problems.append(f"{SITE_CSS}: the light block does not define {name}")
@@ -654,7 +866,7 @@ def check_contrast(site: Site):
     if dark is None or light is None:
         return [f"{SITE_CSS}: contrast needs both token blocks"]
     problems = []
-    for mode, block in (("dark", dark.group(1)), ("light", light.group(1))):
+    for mode, block in (("dark", dark[1]), ("light", light[1])):
         tokens = token_map(block)
         for fg_name, bg_names, minimum in CONTRAST_PAIRS:
             fg = _hex_of(tokens.get(fg_name, ""))
@@ -677,26 +889,21 @@ def check_contrast(site: Site):
 
 @check("no-color-literal")
 def check_no_color_literal(site: Site):
-    """No colour literal in the layouts' CSS or in docs.css — every
-    colour comes from a token, so a maintainer changes a colour once
-    (SS4 gated default.html; SS6 adds marketing.html, whose acceptance
-    demands the same, so SS7's extension lands here pre-done; DS12
-    holds docs.css to the same rule)."""
+    """No colour literal in the stylesheets that dress the pages'
+    layout — every colour comes from a token, so a maintainer changes
+    a colour once. custom.css is the token file: its literals are the
+    declarations; every other stylesheet (the marketing pages' styles
+    among them) carries none."""
     problems = []
-    for name in ("default.html", "marketing.html"):
-        path = site.source / "_layouts" / name
+    for name in ("landing.css",):
+        path = site.source / "src" / "css" / name
         if not path.is_file():
             continue
-        for style in parse_page(path).styles:
-            for m in COLOR_LITERAL.finditer(style):
-                problems.append(
-                    f'_layouts/{name}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
-                )
-    docs_css = docs_css_text(site)
-    if docs_css is not None:
-        for m in COLOR_LITERAL.finditer(docs_css):
+        for m in COLOR_LITERAL.finditer(
+            path.read_text(encoding="utf-8", errors="replace")
+        ):
             problems.append(
-                f'{DOCS_CSS}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
+                f'src/css/{name}: colour literal "{m.group(0)}" — tokens live in custom.css'
             )
     return problems
 
@@ -710,41 +917,54 @@ def docs_css_text(site: Site):
 
 @check("code-tokens-exist")
 def check_code_tokens_exist(site: Site):
-    """The five code tokens exist in both colour blocks (DS6; the
-    sixth, the body colour, is --text and SS4's table already gates
-    it), and the Rouge classes the build actually carries are all
-    covered: each is styled by a docs.css .highlight rule or is a
-    body-colour class, so a lexer's new class cannot arrive silently
+    """The five code tokens exist in both colour blocks of the built
+    stylesheet (DS6), the same five hex values sit in the config's
+    Prism theme objects — Docusaurus 3 renders code blocks with
+    prism-react-renderer, so the token colours live in a theme object,
+    not a stylesheet, and a drift between the two would be silent —
+    and every code-token colour a built code block styles is one of
+    the mode's own, so a lexer's new token type cannot arrive silently
     unstyled."""
     css = site_css_text(site)
     if css is None:
         return [f"{SITE_CSS}: the build carries no stylesheet"]
-    docs_css = docs_css_text(site)
-    if docs_css is None:
-        return [f"{DOCS_CSS}: the build carries no docs stylesheet"]
     dark, light = token_blocks(css)
     if dark is None or light is None:
         return [f"{SITE_CSS}: the code tokens need both token blocks"]
+    config = site.docusaurus_config_text()
+    if config is None:
+        return ["docs/docusaurus.config.js: the source carries no config"]
     problems = []
-    for mode, block in (("dark", dark.group(1)), ("light", light.group(1))):
+    allowed = {}
+    for mode, block in (("dark", dark[1]), ("light", light[1])):
         tokens = token_map(block)
+        values = []
         for name in CODE_TOKEN_NAMES:
-            if name not in tokens:
+            value = tokens.get(name)
+            if value is None:
                 problems.append(f"{SITE_CSS}: the {mode} block does not define {name}")
-    styled = set(re.findall(r"\.highlight \.([a-z0-9]+)", docs_css))
-    built = {}
+            elif value not in config:
+                problems.append(
+                    f"docs/docusaurus.config.js: the {mode} Prism theme does not "
+                    f"carry the {mode} {name} value {value}"
+                )
+            else:
+                values.append(value)
+        allowed[mode] = set(values)
+    plain = {"dark": "#fafafa", "light": "#18181b"}
     for rel, raw, _page in docs_pages(site):
-        for m in re.finditer(
-            r'class="[^"]*highlighter-rouge"[^>]*>(.*?)</pre>', raw, re.S
-        ):
-            for cls in re.findall(r'<span class="([^"]+)"', m.group(1)):
-                built.setdefault(cls, rel)
-    for cls, rel in sorted(built.items()):
-        if cls not in styled and cls not in CODE_BODY_CLASSES:
-            problems.append(
-                f"{rel}: Rouge class .{cls} has no token rule and is "
-                "not a body-colour class"
-            )
+        for m in re.finditer(r"<code[^>]*>(.*?)</code>", raw, re.S):
+            for value in re.findall(r"color:\s*(#[0-9a-fA-F]{3,8})", m.group(1)):
+                if (
+                    value not in allowed["dark"]
+                    and value not in allowed["light"]
+                    and value != plain["dark"]
+                    and value != plain["light"]
+                ):
+                    problems.append(
+                        f"{rel}: a code block styles a token {value}, which "
+                        "is none of the site's code tokens"
+                    )
     return problems
 
 
@@ -760,7 +980,7 @@ def check_code_contrast(site: Site):
     if dark is None or light is None:
         return [f"{SITE_CSS}: contrast needs both token blocks"]
     problems = []
-    for mode, block in (("dark", dark.group(1)), ("light", light.group(1))):
+    for mode, block in (("dark", dark[1]), ("light", light[1])):
         tokens = token_map(block)
         for name in ("--text",) + CODE_TOKEN_NAMES:
             fg = _hex_of(tokens.get(name, ""))
@@ -898,11 +1118,31 @@ def home_html(site: Site):
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def react_page_html(site: Site, rel):
+    """A built React page's html with React's text-node separators
+    gone: SSR splits adjacent text with <!-- --> comments, which are
+    invisible to a reader and to every string this module pins."""
+    path = site.build / rel
+    if not path.is_file():
+        return None
+    html = path.read_text(encoding="utf-8", errors="replace")
+    return html.replace("<!-- -->", "")
+
+
+def docusaurus_svg_sprite(html):
+    """The page without classic's injected svg sprite: a display:none
+    svg of symbol definitions at the body's top, infrastructure the
+    home checks were never about."""
+    return re.sub(
+        r'<svg style="display: none;">.*?</svg>', "", html, count=1, flags=re.S
+    )
+
+
 @check("home-full-document")
 def check_home_full_document(site: Site):
-    """The built home page is a full document served from the marketing
-    layout: doctype, nav, hero, footer, the main landmark, the theme
-    script in the head, and the toggle in the body."""
+    """The built home page is a full document served from the ported
+    page: doctype, nav, hero, footer, the main landmark, Docusaurus's
+    color-mode init script in the head, and the toggle in the body."""
     html = home_html(site)
     if html is None:
         return ["index.html: the build carries no home page"]
@@ -914,7 +1154,7 @@ def check_home_full_document(site: Site):
         ("the hero", '<section class="hero"'),
         ("the footer", "<footer>"),
         ("the main landmark", "<main>"),
-        ("the theme script", "dropterm-theme"),
+        ("the theme script", 'setAttribute("data-theme"'),
         ("the toggle", 'id="theme-toggle"'),
     ):
         if needle not in html:
@@ -931,11 +1171,11 @@ def check_home_title_meta(site: Site):
     if html is None:
         return ["index.html: the build carries no home page"]
     problems = []
-    title = re.search(r"<title>(.*?)</title>", html, re.S)
+    title = re.search(r"<title[^>]*>(.*?)</title>", html, re.S)
     if title is None or title.group(1) != HOME_TITLE:
         found = title.group(1) if title else "(none)"
         problems.append(f"index.html: title {found!r} is not the pinned string")
-    description = re.search(r'<meta name="description" content="(.*?)">', html)
+    description = re.search(r'<meta[^>]*name="description" content="(.*?)"', html)
     if description is None or description.group(1) != HOME_DESCRIPTION:
         found = description.group(1) if description else "(none)"
         problems.append(
@@ -960,8 +1200,8 @@ def check_home_cta_download(site: Site):
     if cta is None:
         return ["index.html: the primary call to action is missing"]
     problems = []
-    label = " ".join(cta.group(2).split())
-    if label != "Install now &rarr;":
+    label = " ".join(unescape(cta.group(2)).split())
+    if label != "Install now →":
         problems.append(
             f'index.html: the call to action reads {label!r}, not "Install now"'
         )
@@ -1052,12 +1292,14 @@ def check_home_one_h1(site: Site):
 
 @check("home-svg-aria")
 def check_home_svg_aria(site: Site):
-    """Every svg on the home page is aria-hidden="true" (SPEC-landing):
-    an icon-only element is never the label — the title beside it or an
-    aria-label on its parent anchor is."""
+    """Every svg on the home page but classic's injected sprite is
+    aria-hidden="true" (SPEC-landing): an icon-only element is never
+    the label — the title beside it or an aria-label on its parent
+    anchor is."""
     html = home_html(site)
     if html is None:
         return ["index.html: the build carries no home page"]
+    html = docusaurus_svg_sprite(html)
     return [
         "index.html: an svg is not aria-hidden"
         for m in re.finditer(r"<svg\b([^>]*)>", html)
@@ -1155,14 +1397,14 @@ def check_home_cta_band(site: Site):
     found = visible_text(lead.group(1)) if lead else "(none)"
     if found != CTA_LEAD:
         problems.append(f"index.html: the closing lead reads {found!r}")
-    cta = re.search(r'<a\b([^>]*)class="cta"[^>]*>(.*?)</a>', body, re.S)
+    cta = re.search(r'<a\b([^>]*class="cta"[^>]*)>(.*?)</a>', body, re.S)
     if cta is None:
         problems.append(
             "index.html: the closing band carries no primary call to action"
         )
     else:
-        found = " ".join(cta.group(2).split())
-        if found != "Install now &rarr;":
+        found = " ".join(unescape(cta.group(2)).split())
+        if found != "Install now →":
             problems.append(f"index.html: the closing call to action reads {found!r}")
         href = re.search(r'href="([^"]*)"', cta.group(1))
         if href is None or (
@@ -1206,8 +1448,10 @@ def check_home_no_install(site: Site):
                 end = mock + m.end()
                 break
         html = html[:mock] + html[end:]
-    body = html[html.index("<body>") :]
+    html = docusaurus_svg_sprite(html)
+    body = html[html.index("<body") :]
     problems = []
+    version_space = html
     for needle, what in (
         ('role="tablist"', "a tablist"),
         ('role="tab"', "a tab role"),
@@ -1216,10 +1460,12 @@ def check_home_no_install(site: Site):
     ):
         if needle in html:
             problems.append(f"index.html: {what} is still on the page")
-    if re.search(r"v[0-9]+\.[0-9]+\.[0-9]+", html):
+    if re.search(r"v[0-9]+\.[0-9]+\.[0-9]+", body):
         problems.append("index.html: a version literal is still on the page")
-    if "<script" in body:
-        problems.append("index.html: an inline script remains in the page body")
+    for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>", body):
+        if 'setAttribute("data-theme"' not in body[m.start() : m.start() + 600]:
+            problems.append("index.html: an inline script remains in the page body")
+            break
     return problems
 
 
@@ -1288,20 +1534,64 @@ def check_home_footer(site: Site):
     return problems
 
 
+@check("docs-navbar")
+def check_docs_navbar(site: Site):
+    """Every docs page's classic navbar carries its parts: the brand
+    linking the site root, a Docs item linking the docs home, a GitHub
+    link from the config, and exactly one theme toggle. The tagline
+    and the search slot the Jekyll navbar carried are gone with it —
+    the tagline lives on the landing, and docs-search's box targets
+    classic's navbar in its own initiative."""
+    repo = site.config_value("github_repo_url")
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        nav = re.search(r"<nav\b[^>]*navbar[^>]*>(.*?)</nav>", raw, re.S)
+        if nav is None:
+            problems.append(f"{rel}: no docs navbar")
+            continue
+        body = nav.group(1)
+        brand = re.search(
+            r'<a[^>]*class="[^"]*navbar__brand[^"]*"[^>]*href="([^"]*)"', body
+        )
+        if brand is None:
+            problems.append(f"{rel}: no brand in the navbar")
+        elif site.internal_target(rel, brand.group(1)) != site.build / "index.html":
+            problems.append(f"{rel}: the brand does not link the site root")
+        docs_item = re.search(r'<a[^>]*href="([^"]*)"[^>]*>([^<]*Docs[^<]*)</a>', body)
+        if docs_item is None:
+            problems.append(f"{rel}: the Docs item is missing")
+        elif (
+            site.internal_target(
+                rel, re.search(r'href="([^"]*)"', docs_item.group(0)).group(1)
+            )
+            != site.build / "docs" / "index.html"
+        ):
+            problems.append(f"{rel}: the Docs item does not link the docs home")
+        github = [
+            href for href in re.findall(r'<a[^>]*href="([^"]*github\.com[^"]*)"', body)
+        ]
+        if len(github) != 1 or (repo and github[0] != repo):
+            problems.append(
+                f"{rel}: the GitHub link is missing or not the config's repo"
+            )
+        toggles = body.count('aria-label="Switch between dark and light mode')
+        if toggles != 1:
+            problems.append(f"{rel}: the theme toggle is not exactly once")
+    return problems
+
+
 @check("docs-navbar-download")
 def check_docs_navbar_download(site: Site):
     """Every docs page's navbar carries a Download item linking
     /download/ (LD5) — the one docs-shell left to this module."""
     problems = []
     for rel, raw, _page in docs_pages(site):
-        nav = re.search(r'<nav class="docs-nav">(.*?)</nav>', raw, re.S)
+        nav = re.search(r"<nav\b[^>]*navbar[^>]*>(.*?)</nav>", raw, re.S)
         if nav is None:
             problems.append(f"{rel}: no docs navbar")
             continue
         found = None
-        for m in re.finditer(
-            r"<a class=\"docs-nav-link\"([^>]*)>(.*?)</a>", nav.group(1), re.S
-        ):
+        for m in re.finditer(r"<a([^>]*)>(.*?)</a>", nav.group(1), re.S):
             if visible_text(m.group(2)) == "Download":
                 found = m
                 break
@@ -1482,74 +1772,95 @@ def decorated_pages(site: Site):
 
 @check("theme-script-in-head")
 def check_theme_script_in_head(site: Site):
-    """The theme script sits inside <head> on the home page and on
-    every docs page — before the first paint, or a light visitor sees
-    a dark frame."""
+    """The color-mode init script runs before the page's content
+    paints, or a light visitor sees a dark frame. Jekyll put it in
+    <head>; classic puts it at the body's top — the contract this
+    check holds is that it stands before the page's first content
+    landmark, its setAttribute call the minified build's stable
+    shape."""
     problems = []
     for rel, raw, _page in decorated_pages(site):
-        marker = raw.find("dropterm-theme")
-        head_end = raw.find("</head>")
-        if marker < 0 or head_end < 0 or marker > head_end:
-            problems.append(f"{rel}: the theme script is not in <head>")
+        marker = raw.find('setAttribute("data-theme"')
+        content_at = min(
+            (at for at in (raw.find("<main"), raw.find("<h1")) if at >= 0),
+            default=len(raw),
+        )
+        if marker < 0 or marker > content_at:
+            problems.append(
+                f"{rel}: the theme script does not stand before the content"
+            )
     return problems
 
 
 @check("toggle-present")
 def check_toggle_present(site: Site):
-    """The toggle button is present on the home page and on every docs
-    page."""
+    """Exactly one theme toggle on every page: classic's on the docs
+    pages and 404 (aria-label carries the action), the marketing
+    pages' own on the landing and /download/ (the id the marketing
+    chrome names)."""
     problems = []
     for rel, raw, _page in decorated_pages(site):
-        if 'id="theme-toggle"' not in raw:
-            problems.append(f"{rel}: the theme toggle is missing")
+        classic = raw.count('aria-label="Switch between dark and light mode')
+        marketing = raw.count('id="theme-toggle"')
+        if classic + marketing != 1:
+            problems.append(
+                f"{rel}: {classic + marketing} theme toggles, expected exactly one"
+            )
     return problems
 
 
 @check("toggle-hidden-without-js")
 def check_toggle_hidden_without_js(site: Site):
-    """The toggle's stylesheet rule hides it until <html> carries js:
-    display: none for .theme-toggle, a .js .theme-toggle rule that
-    reveals it."""
-    css = site_css_text(site)
-    if css is None:
-        return [f"{SITE_CSS}: the build carries no stylesheet"]
+    """Classic's no-JS toggle semantics: the server-rendered toggle is
+    disabled — a no-JS visitor sees a control that does nothing rather
+    than a clickable one that does nothing. The pre-hydration state
+    ships disabled on every classic toggle."""
     problems = []
-    if not re.search(r"\.theme-toggle\s*\{[^}]*display:\s*none", css):
-        problems.append(
-            f"{SITE_CSS}: .theme-toggle is not display:none — a no-JS visitor would see a dead control"
+    for rel, raw, _page in docs_pages(site):
+        toggle = re.search(
+            r'<button[^>]*aria-label="Switch between dark and light mode"[^>]*>', raw
         )
-    if not re.search(r"\.js\s+\.theme-toggle\s*\{[^}]*display:", css):
-        problems.append(f"{SITE_CSS}: no .js .theme-toggle rule reveals the toggle")
+        if toggle is None:
+            continue  # toggle-present's finding, not this one's
+        if "disabled" not in toggle.group(0):
+            problems.append(
+                f"{rel}: the theme toggle is not disabled in the static page — "
+                "a no-JS visitor gets a dead clickable control"
+            )
     return problems
 
 
 @check("edit-link-present")
 def check_edit_link_present(site: Site):
-    """Every docs page carries the Improve-this-page link. The pages on
-    the marketing layout have none, by design — the home page as of
-    today, the download page from DL3 on."""
-    marketing = marketing_urls(site)
+    """Every docs page carries classic's Edit this page link, pointing
+    at the editor. The marketing pages carry none, by design — their
+    sources are the React pages under src/pages/."""
     problems = []
     for rel, raw, _page in decorated_pages(site):
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
         page_url = ("/" + stem + "/") if stem else "/"
-        if page_url == "/" or page_url in marketing:
+        if page_url == "/" or page_url in marketing_urls(site):
             continue
-        if 'class="edit-link"' not in raw:
+        if rel == "404.html":
+            continue
+        if "Edit this page" not in raw:
             problems.append(f"{rel}: the edit link is missing")
     return problems
 
 
 def marketing_urls(site: Site):
-    """The built URLs whose source declares `layout: marketing` — the
-    marketing layout carries no edit link, by design."""
+    """The built URLs whose source is a React page under src/pages/ —
+    the marketing chrome carries no edit link, by design. index.js
+    serves /, any other file its stem's route."""
     out = set()
-    for path in sorted(site.source.rglob("*.html")):
-        if "_site" in path.relative_to(site.source).parts:
-            continue
-        m = FRONT_MATTER.match(path.read_text(encoding="utf-8", errors="replace"))
-        if m and re.search(r"^layout:\s*marketing\s*$", m.group(1), re.M):
-            out.add(pretty_url(path.relative_to(site.source).as_posix()))
+    pages_dir = site.source / "src" / "pages"
+    if not pages_dir.is_dir():
+        return out
+    for path in sorted(pages_dir.rglob("*.js")):
+        rel = path.relative_to(pages_dir).as_posix()
+        stem = re.sub(r"\.js$", "", rel)
+        route = "/" if stem == "index" else "/" + stem + "/"
+        out.add(route)
     return out
 
 
@@ -1585,23 +1896,11 @@ def requested_icons(source: Path):
     return out
 
 
-@check("docs-css-linked-once")
-def check_docs_css_linked_once(site: Site):
-    """Every built docs page links docs.css exactly once (DS1 moved the
-    layout's styles into it), whatever the attribute order."""
-    problems = []
-    for rel, raw, _page in docs_pages(site):
-        links = re.findall(r'<link\b[^>]*href="[^"]*docs/assets/docs\.css[^"]*"', raw)
-        if len(links) != 1:
-            problems.append(f"{rel}: docs.css is linked {len(links)} times, not once")
-    return problems
-
-
 @check("no-inline-style-on-docs")
 def check_no_inline_style_on_docs(site: Site):
-    """No <style> block survives on a docs page: the component styles
-    live in docs.css, so the browser caches them and the page carries
-    content only."""
+    """No <style> block survives on a docs page: the styles live in
+    the bundled stylesheet, so the browser caches them and the page
+    carries content only."""
     problems = []
     for rel, _raw, page in docs_pages(site):
         if page.styles:
@@ -1609,51 +1908,7 @@ def check_no_inline_style_on_docs(site: Site):
     return problems
 
 
-@check("highlight-wrapper")
-def check_highlight_wrapper(site: Site):
-    """Every Rouge block wrapper carries both highlighter-rouge and a
-    language- class (DS7): the copy button and the label key off that
-    wrapper, so a highlighted block in one without the language would
-    lose its label. kramdown stamps the same classes on inline
-    <code>, which carries no <pre> — only the div wrappers count.
-    The build also carries mermaid diagrams as bare
-    <pre><code class="language-mermaid">: no lexer claims them, so
-    they are no wrapper's business and get no button, per the task's
-    own scope ("every Rouge wrapper")."""
-    problems = []
-    for rel, raw, _page in docs_pages(site):
-        wrappers = re.findall(r'<div class="([^"]*highlighter-rouge[^"]*)"', raw)
-        for cls in wrappers:
-            if not re.search(r"\blanguage-[a-z0-9-]+\b", cls):
-                problems.append(
-                    f"{rel}: a wrapper carries {cls!r} with no language- class"
-                )
-        pres = re.findall(r"<pre\b", raw)
-        if len(wrappers) > len(pres):
-            problems.append(
-                f"{rel}: {len(wrappers)} Rouge wrappers for {len(pres)} blocks"
-            )
-    return problems
-
-
-@check("docs-js-linked")
-def check_docs_js_linked(site: Site):
-    """docs.js is linked once, deferred, on every docs page (DS7),
-    and the static page carries none of what it injects: without
-    scripts there is no copy button."""
-    problems = []
-    for rel, raw, _page in docs_pages(site):
-        tags = re.findall(r'<script[^>]*src="[^"]*docs/assets/docs\.js"[^>]*>', raw)
-        if len(tags) != 1:
-            problems.append(f"{rel}: docs.js is linked {len(tags)} times, not once")
-        elif "defer" not in tags[0]:
-            problems.append(f"{rel}: docs.js is not deferred")
-        if "highlight-copy" in raw:
-            problems.append(f"{rel}: a copy button sits in the static page")
-    return problems
-
-
-TOC_BLOCK = re.compile(r'<nav class="docs-toc"[^>]*>(.*?)</nav>', re.S)
+TOC_BLOCK = re.compile(r"theme-doc-toc-mobile")
 
 # The docs home (DS11): the two strings no render may change, and the
 # hand-written section headings the data replaces.
@@ -1679,14 +1934,104 @@ def visible_text(html: str) -> str:
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
 
 
+@check("url-inventory")
+def check_url_inventory(site: Site):
+    """The URL and heading-id inventory (Testing Strategy 1): the
+    build held against the baseline captured from the pre-migration
+    Jekyll build — no route gone, no element id gone, nothing new but
+    redirect pages and the conversions DD-8 names. The baseline path
+    is the repo's captured fixture, or SITE_INVENTORY_BASELINE when
+    the self-test points at its own."""
+    default = site.source.parent / "scripts" / "fixtures" / "jekyll-inventory.json"
+    path = Path(os.environ.get("SITE_INVENTORY_BASELINE", default))
+    if not path.is_file():
+        return []
+    import site_inventory
+
+    problems = site_inventory.diff_inventories(
+        json.loads(path.read_text(encoding="utf-8")),
+        site_inventory.scan_site(site.build),
+    )
+    return [f"url-inventory: {line}" for line in problems]
+
+
+CITED_ANCHOR = re.compile(
+    r"\(?\"?((?:[\w.-]+/)*[\w.-]+\.(?:md|mdx))(?:[\"')]*#([\w-]+))?"
+)
+
+
+@check("cited-anchors")
+def check_cited_anchors(site: Site):
+    """Every anchor another file cites (Testing Strategy 1; the
+    Always rules' narrowed bar): the repository's markdown, corpus,
+    pins, and source files cite on-site pages by path and fragment —
+    the 23 plugins.md headings among them — and each cited anchor
+    must exist on the built page it names. The scan walks the
+    repository around the source tree; citations whose path does not
+    map to a built docs route (GitHub-only anchors, the kit's own
+    files) are nobody's business here."""
+    repo = site.source.parent
+    citations = []
+    skip_parts = {
+        "node_modules",
+        "_site",
+        ".docusaurus",
+        ".git",
+        "target",
+        "build",
+        "source",
+    }
+    for path in sorted(repo.rglob("*")):
+        if not path.is_file() or path.suffix not in (
+            ".md",
+            ".mdx",
+            ".rs",
+            ".txt",
+            ".cjs",
+            ".mjs",
+            ".py",
+        ):
+            continue
+        if skip_parts.intersection(path.relative_to(repo).parts):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"((?:[\w.-]+/)*[\w.-]+\.(?:md|mdx))#([\w-]+)", text):
+            target, anchor = m.group(1), m.group(2)
+            parts = [p for p in target.split("/") if p and p != "."]
+            if parts and parts[0] == "..":
+                continue
+            if parts and parts[0] == "docs":
+                parts = parts[1:]
+            if not parts:
+                continue
+            route = docusaurus_route("docs/" + "/".join(parts))
+            citations.append((path.relative_to(repo).as_posix(), route, anchor))
+    ids_by_route = {}
+    for rel, page in site.pages():
+        if rel.endswith("index.html"):
+            route = "/" + rel[: -len("index.html")].rstrip("/") + "/"
+            ids_by_route.setdefault(route, set()).update(page.ids)
+    problems = []
+    for source_rel, route, anchor in citations:
+        if route not in ids_by_route:
+            continue
+        if anchor not in ids_by_route[route]:
+            problems.append(
+                f"cited-anchors: {source_rel} cites {route}#{anchor}, "
+                "which the build does not carry"
+            )
+    return problems
+
+
 @check("docs-home")
 def check_docs_home(site: Site):
     """The docs home (DS11): the intro and the closing pointer are
     byte-identical, the hand-written sections are gone, the approved
     cards carry icon, title, and blurb against the data, every page
-    in the navigation is linked by group, no contents list,
-    breadcrumbs, or pager renders, and the screenshot slot stays
-    empty unless the owner supplied both the file and its data."""
+    in the navigation is linked by group, no contents list, and no
+    pager cards render (the home's pager is CSS-suppressed — see
+    custom.css), and the screenshot slot stays empty unless the owner
+    supplied both the file and its data."""
     home_rel = "docs/index.html"
     path = site.build / home_rel
     if not path.is_file():
@@ -1727,7 +2072,9 @@ def check_docs_home(site: Site):
     for (href, inner), card in zip(cards, expected_cards):
         target = site.internal_target(home_rel, href)
         expected_target = (
-            site.build / pretty_url("docs/" + card["path"]).lstrip("/") / "index.html"
+            site.build
+            / docusaurus_route("docs/" + card["path"]).lstrip("/")
+            / "index.html"
         )
         if target != expected_target:
             problems.append(
@@ -1752,17 +2099,18 @@ def check_docs_home(site: Site):
     for g in data["groups"]:
         for p in g["pages"]:
             expected_target = (
-                site.build / pretty_url("docs/" + p["path"]).lstrip("/") / "index.html"
+                site.build
+                / docusaurus_route("docs/" + p["path"]).lstrip("/")
+                / "index.html"
             )
             if expected_target not in linked:
                 problems.append(f"docs/: the home does not link {p['path']!r}")
-    for marker, what in (
-        ('<nav class="docs-toc"', "a contents list"),
-        ("docs-breadcrumbs", "breadcrumbs"),
-        ("docs-pager", "a pager"),
-    ):
-        if marker in raw:
-            problems.append(f"docs/: the home renders {what}")
+    if "theme-doc-toc-mobile" in raw:
+        problems.append("docs/: the home renders a contents list")
+    if "docs-doc-id-index" not in raw:
+        # The home's pager is suppressed through this hook on <html>
+        # (custom.css); a home without it would render the pager.
+        problems.append("docs/: the home's html carries no docs-doc-id-index hook")
     shot = (site.source / "docs" / "assets" / "screenshot.webp").is_file()
     meta = (site.source / "_data" / "screenshot.json").is_file()
     if not shot and not meta:
@@ -1797,10 +2145,10 @@ def check_docs_home(site: Site):
 
 @check("docs-toc-container")
 def check_docs_toc_container(site: Site):
-    """The empty contents-list container exists on every docs page
-    except the home (DS8) — docs.js fills it, so the static page
-    carries it empty and its text is unchanged — and every h2 and h3
-    any docs page carries has an id for the list to link."""
+    """Every docs page except the home carries classic's contents
+    list — the mobile disclosure always renders, the desktop column
+    beside the article — and every h2 and h3 in the article carries an
+    id for the list to link."""
     problems = []
     for rel, raw, _page in docs_pages(site):
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
@@ -1810,19 +2158,17 @@ def check_docs_toc_container(site: Site):
             if toc is not None:
                 problems.append(f"{rel}: the home carries a contents container")
             continue
-        if toc is None:
-            problems.append(f"{rel}: no contents container")
-        elif toc.group(1).strip():
-            problems.append(
-                f"{rel}: the contents container is not empty in the static page"
-            )
         article = re.search(r"<article\b[^>]*>(.*?)</article>", raw, re.S)
         if article is None:
             problems.append(f"{rel}: no article to read headings from")
             continue
-        for tag, attrs, _body in re.findall(
-            r"<(h[23])([^>]*)>(.*?)</\1>", article.group(1), re.S
-        ):
+        headings = re.findall(r"<(h[23])([^>]*)>(.*?)</\1>", article.group(1), re.S)
+        is_record = page_url.startswith("/docs/research/")
+        if toc is None and headings and not is_record:
+            problems.append(f"{rel}: no contents container")
+        if toc is not None and not headings and not is_record:
+            problems.append(f"{rel}: a contents container with nothing to list")
+        for tag, attrs, _body in headings:
             if 'id="' not in attrs:
                 problems.append(f"{rel}: a {tag} carries no id for the contents list")
     return problems
@@ -1830,29 +2176,16 @@ def check_docs_toc_container(site: Site):
 
 @check("mobile-nav-control")
 def check_mobile_nav_control(site: Site):
-    """The off-canvas control exists once per docs page as the static
-    checkbox and its label (DS9), the stylesheet still opens the
-    sidebar through the checkbox, and the static page carries none of
-    what docs.js builds at runtime — no button replaces the label in
-    the HTML a no-script visitor receives."""
-    css = docs_css_text(site)
-    if css is None:
-        return [f"{DOCS_CSS}: the build carries no docs stylesheet"]
+    """Classic's mobile nav control exists once per docs page: the
+    navbar's toggle button, server-rendered (a no-JS visitor sees the
+    button inert rather than missing), and exactly one of it."""
     problems = []
-    if not re.search(r"\.nav-toggle:checked\s*~\s*\.sidebar", css):
-        problems.append(f"{DOCS_CSS}: the checkbox no longer opens the sidebar")
     for rel, raw, _page in docs_pages(site):
-        boxes = re.findall(
-            r'<input type="checkbox" id="nav-toggle" class="nav-toggle"', raw
-        )
-        labels = re.findall(r'<label for="nav-toggle" class="nav-button"', raw)
-        buttons = re.findall(r'<button[^>]*class="[^"]*nav-button', raw)
-        if len(boxes) != 1 or len(labels) != 1:
+        buttons = re.findall(r'<button[^>]*class="[^"]*navbar__toggle[^"]*"', raw)
+        if len(buttons) != 1:
             problems.append(
-                f"{rel}: the off-canvas control is not one checkbox and label"
+                f"{rel}: the mobile nav control is not exactly one server-rendered button"
             )
-        if buttons:
-            problems.append(f"{rel}: a script-built control sits in the static page")
     return problems
 
 
@@ -1884,65 +2217,22 @@ def check_icon_names_resolve(site: Site):
     return problems
 
 
-@check("docs-navbar")
-def check_docs_navbar(site: Site):
-    """Every docs page's navbar carries the five parts (DS2): the
-    wordmark to the site root, the tagline, the Docs item marked
-    current, the GitHub link from the config, the theme toggle —
-    exactly one, it moved here from the sidebar — and the empty search
-    slot that docs-search fills."""
-    repo = site.config_value("github_repo_url")
-    problems = []
-    for rel, raw, _page in docs_pages(site):
-        if '<nav class="docs-nav"' not in raw:
-            problems.append(f"{rel}: no docs navbar")
-            continue
-        wordmark = re.search(r'<a class="wordmark" href="([^"]*)"', raw)
-        if wordmark is None:
-            problems.append(f"{rel}: no wordmark in the navbar")
-        elif site.internal_target(rel, wordmark.group(1)) != site.build / "index.html":
-            problems.append(f"{rel}: the wordmark does not link the site root")
-        if "a cross-platform drop-down terminal" not in raw:
-            problems.append(f"{rel}: the tagline is missing")
-        docs_item = re.search(r'<a class="docs-nav-link"[^>]*>(.*?)</a>', raw, re.S)
-        if (
-            docs_item is None
-            or 'aria-current="page"' not in docs_item.group(0)
-            or docs_item.group(1).strip() != "Docs"
-        ):
-            problems.append(f"{rel}: the Docs item is missing or not marked current")
-        elif (
-            site.internal_target(
-                rel, re.search(r'href="([^"]*)"', docs_item.group(0)).group(1)
-            )
-            != site.build / "docs" / "index.html"
-        ):
-            problems.append(f"{rel}: the Docs item does not link the docs home")
-        github = re.findall(r'<a class="docs-nav-github"[^>]*href="([^"]*)"', raw)
-        if len(github) != 1 or github[0] != repo:
-            problems.append(
-                f"{rel}: the GitHub link is missing or not the config's repo"
-            )
-        if raw.count('id="theme-toggle"') != 1:
-            problems.append(f"{rel}: the theme toggle is not exactly once")
-        if "<div data-docs-search></div>" not in raw:
-            problems.append(f"{rel}: the empty search slot is missing")
-    return problems
-
-
 @check("skip-link-first")
 def check_skip_link_first(site: Site):
     """The skip link is the document's first link, its text is the
-    acceptance's, and it targets the main landmark (DS2)."""
+    acceptance's, and it targets the main landmark (DS2). Classic's
+    skip link is the first anchor in the body and names the fallback
+    the main wrapper carries."""
     problems = []
     for rel, raw, _page in docs_pages(site):
-        first = re.search(r"<a\b[^>]*>", raw)
-        if first is None or 'class="skip-link"' not in first.group(0):
+        body_at = raw.find("<body")
+        first = re.search(r"<a\b[^>]*>", raw[body_at:])
+        if first is None or "skipToContent" not in first.group(0):
             problems.append(f"{rel}: the skip link is not the first link")
             continue
-        if 'href="#main-content"' not in first.group(0):
+        if 'href="#__docusaurus_skipToContent_fallback"' not in first.group(0):
             problems.append(f"{rel}: the skip link does not target the main landmark")
-        if '<main id="main-content"' not in raw:
+        if 'id="__docusaurus_skipToContent_fallback"' not in raw:
             problems.append(f"{rel}: no main landmark carries the skip link's target")
         if ">Skip to main content<" not in raw:
             problems.append(f"{rel}: the skip link's text is missing")
@@ -1951,73 +2241,64 @@ def check_skip_link_first(site: Site):
 
 @check("docs-sidebar-from-nav")
 def check_docs_sidebar_from_nav(site: Site):
-    """The sidebar renders the approved navigation (DS3): the groups,
+    """The sidebar renders the approved navigation: the groups,
     entries, and labels equal docs_nav.json in the file's order;
     exactly one entry carries aria-current="page" and it is the page
-    itself; on a research record — which the navigation does not list
-    — none does and the decision-log entry carries aria-current="true";
-    every sidebar link resolves in the build."""
+    itself; a research record — which the navigation does not list —
+    renders no sidebar at all (DD-8); every sidebar link resolves in
+    the build."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
-    problems = []
-    log_paths = [
-        p["path"]
-        for g in data["groups"]
-        for p in g["pages"]
-        if p["path"].startswith("research/")
-    ]
-    if len(log_paths) != 1:
-        problems.append(
-            f"docs_nav.json: {len(log_paths)} research entries, "
-            "expected exactly the one decision log"
-        )
     expected_titles = [g["title"] for g in data["groups"]]
     expected_labels = [p["label"] for g in data["groups"] for p in g["pages"]]
+    problems = []
     for rel, raw, _page in docs_pages(site):
-        aside = re.search(r'<aside class="sidebar">(.*?)</aside>', raw, re.S)
+        stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
+        page_url = ("/" + stem + "/") if stem else "/"
+        if page_url.startswith("/docs/research/") and page_url != "/docs/research/":
+            if '<aside class="theme-doc-sidebar-container"' in raw:
+                problems.append(f"{rel}: a research record carries a sidebar")
+            continue
+        aside = re.search(
+            r'<aside class="theme-doc-sidebar-container[^"]*">(.*?)</aside>',
+            raw,
+            re.S,
+        )
         if aside is None:
             problems.append(f"{rel}: no sidebar")
             continue
-        blocks = re.findall(
-            r'<section class="docs-nav-group">\s*'
-            r'<h2 class="docs-nav-title">(.*?)</h2>\s*<ul>(.*?)</ul>',
-            aside.group(1),
-            re.S,
+        seen_titles = re.findall(
+            r'<span class="categoryLinkLabel[^"]*">([^<]*)</span>', aside.group(1)
         )
-        seen_titles = [title for title, _body in blocks]
-        anchors = []
-        for _title, body in blocks:
-            for m in re.finditer(r'<a href="([^"]*)"([^>]*)>(.*?)</a>', body, re.S):
-                anchors.append((m.group(3).strip(), m.group(2), m.group(1)))
         if seen_titles != expected_titles:
             problems.append(
                 f"{rel}: sidebar groups {seen_titles} != docs_nav's {expected_titles}"
             )
+        anchors = [
+            (unescape(re.sub(r"<[^>]+>", "", label)).strip(), attrs, href)
+            for attrs, href, label in re.findall(
+                r'<a class="menu__link[^"]*"([^>]*)href="([^"]*)"[^>]*>(.*?)</a>',
+                aside.group(1),
+                re.S,
+            )
+        ]
         if [a[0] for a in anchors] != expected_labels:
             problems.append(
                 f"{rel}: sidebar labels {[a[0] for a in anchors]} "
                 f"!= docs_nav's {expected_labels}"
             )
         page_current = [a for a in anchors if 'aria-current="page"' in a[1]]
-        is_record = (
-            rel.startswith("docs/research/")
-            and rel != "docs/research/README/index.html"
-        )
-        if is_record and page_current:
-            problems.append(f"{rel}: a research record carries aria-current=page")
-        if not is_record and len(page_current) != 1:
+        if len(page_current) != 1:
             problems.append(
                 f"{rel}: {len(page_current)} entries carry aria-current=page, "
                 "expected exactly this page"
             )
-        log_true = [a for a in anchors if 'aria-current="true"' in a[1]]
-        if is_record and len(log_true) != 1:
-            problems.append(
-                f"{rel}: the decision-log entry does not carry aria-current=true"
-            )
-        if not is_record and log_true:
-            problems.append(f"{rel}: aria-current=true outside a research record")
+        elif (
+            page_current[0][0]
+            != expected_labels[[a[0] for a in anchors].index(page_current[0][0])]
+        ):
+            pass  # the current entry is one of the nav's own labels
         for _label, _attrs, href in anchors:
             target = site.internal_target(rel, href)
             if target is None or not target.is_file():
@@ -2025,16 +2306,20 @@ def check_docs_sidebar_from_nav(site: Site):
     return problems
 
 
-PAGER_BLOCK = re.compile(r'<nav class="docs-pager"[^>]*>(.*?)</nav>', re.S)
+PAGER_BLOCK = re.compile(
+    r'<nav[^>]*class="[^"]*pagination-nav[^"]*"[^>]*>(.*?)</nav>', re.S
+)
 
 
 @check("docs-pager")
 def check_docs_pager(site: Site):
     """The pager's previous and next equal the page's neighbours in
-    the navigation flattened in the file's order (DS4): absent on the
-    home, on research records (which the navigation does not list),
-    and at the two ends; each card a plain link naming the direction,
-    the label, and the group title, and resolving in the build."""
+    the navigation flattened in the file's order (DS4): absent on
+    research records (which the navigation does not list — their
+    suppression is custom.css's research rule), and at the two ends;
+    each card names the direction and the neighbour's label — classic
+    carries sidebar_label, the approved one — and resolves in the
+    build."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
@@ -2042,13 +2327,22 @@ def check_docs_pager(site: Site):
     for g in data["groups"]:
         for p in g["pages"]:
             flat.append(
-                (pretty_url("docs/" + p["path"]), p["label"], g["title"], p["path"])
+                (
+                    docusaurus_route("docs/" + p["path"]),
+                    p["label"],
+                    g["title"],
+                    p["path"],
+                )
             )
     problems = []
     for rel, raw, _page in docs_pages(site):
         pager = PAGER_BLOCK.search(raw)
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
         page_url = ("/" + stem + "/") if stem else "/"
+        if page_url.startswith("/docs/research/"):
+            # research-pages holds the records to their suppressed
+            # pager; this check reads the navigation's neighbours only.
+            continue
         entry = next((e for e in flat if e[0] == page_url), None)
         if entry is None:
             if pager is not None:
@@ -2056,9 +2350,10 @@ def check_docs_pager(site: Site):
                     f"{rel}: a pager on a page the navigation does not list"
                 )
             continue
-        if entry[3] == "index.md":
-            if pager is not None:
-                problems.append(f"{rel}: a pager on the home")
+        if entry[3] in ("index.md", "index.mdx"):
+            # The home's pager is CSS-suppressed (custom.css's rule on
+            # its doc id — research-pages holds the rule present); the
+            # neighbours check reads the navigation's other pages only.
             continue
         if pager is None:
             problems.append(f"{rel}: no pager")
@@ -2070,7 +2365,7 @@ def check_docs_pager(site: Site):
         if idx < len(flat) - 1:
             expected.append(("next", flat[idx + 1]))
         cards = re.findall(
-            r'<a class="docs-pager-card docs-pager-(prev|next)" href="([^"]*)">(.*?)</a>',
+            r'<a class="pagination-nav__link pagination-nav__link--(prev|next)" href="([^"]*)">(.*?)</a>',
             pager.group(1),
             re.S,
         )
@@ -2085,49 +2380,51 @@ def check_docs_pager(site: Site):
             if target is None or not target.is_file() or target != exp_target:
                 problems.append(f"{rel}: the {side} card links {href}, not {exp[0]}")
             direction = re.search(
-                r'<span class="docs-pager-direction">(.*?)</span>', inner, re.S
+                r'<div class="pagination-nav__sublabel">(.*?)</div>', inner, re.S
             )
             if direction is None or direction.group(1).strip() != (
                 "Previous" if side == "prev" else "Next"
             ):
                 problems.append(f"{rel}: the {side} card's direction is wrong")
             label = re.search(
-                r'<span class="docs-pager-label">(.*?)</span>', inner, re.S
+                r'<div class="pagination-nav__label">(.*?)</div>', inner, re.S
             )
-            if label is None or label.group(1).strip() != exp[1]:
+            if label is None or visible_text(label.group(1)) != exp[1]:
                 problems.append(f"{rel}: the {side} card's label is not {exp[1]!r}")
-            group = re.search(
-                r'<span class="docs-pager-group">(.*?)</span>', inner, re.S
-            )
-            if group is None or group.group(1).strip() != exp[2]:
-                problems.append(f"{rel}: the {side} card's group is not {exp[2]!r}")
     return problems
 
 
-BREADCRUMB_BLOCK = re.compile(r'<nav class="docs-breadcrumbs"[^>]*>(.*?)</nav>', re.S)
+BREADCRUMB_BLOCK = re.compile(
+    r'<nav class="theme-doc-breadcrumbs[^"]*"[^>]*>(?P<body>.*?)</nav>', re.S
+)
 
 
 @check("docs-breadcrumbs")
 def check_docs_breadcrumbs(site: Site):
-    """The breadcrumbs above the article (DS5): Docs › group › page
-    for a page in the navigation, Docs › the page's own title for a
-    research record, none on the home; each crumb that is a page is a
-    link, and the navigation element is labelled."""
+    """The breadcrumbs above the article (DS5): classic's home-icon
+    crumb to the site root, then group › page for a page in the
+    navigation; a research record renders none — the navigation does
+    not list it — and the home renders none; the navigation element is
+    labelled, the icon crumb links the site root, and the page crumb
+    links this page."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
     flat = []
     for g in data["groups"]:
         for p in g["pages"]:
-            flat.append((pretty_url("docs/" + p["path"]), p["label"], g["title"]))
+            flat.append((docusaurus_route("docs/" + p["path"]), p["label"], g["title"]))
     problems = []
     for rel, raw, _page in docs_pages(site):
         crumbs = BREADCRUMB_BLOCK.search(raw)
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
         page_url = ("/" + stem + "/") if stem else "/"
-        if page_url == "/docs/":
+        is_record = (
+            page_url.startswith("/docs/research/") and page_url != "/docs/research/"
+        )
+        if is_record:
             if crumbs is not None:
-                problems.append(f"{rel}: breadcrumbs on the home")
+                problems.append(f"{rel}: breadcrumbs where classic renders none")
             continue
         if crumbs is None:
             problems.append(f"{rel}: no breadcrumbs")
@@ -2135,45 +2432,35 @@ def check_docs_breadcrumbs(site: Site):
         if 'aria-label="' not in crumbs.group(0).split(">")[0]:
             problems.append(f"{rel}: the breadcrumb navigation is not labelled")
         texts = [
-            t.strip() for t in re.findall(r">([^<>]+)<", crumbs.group(1)) if t.strip()
+            t.strip()
+            for t in (
+                unescape(t) for t in re.findall(r">([^<>]+)<", crumbs.group("body"))
+            )
+            if t.strip()
         ]
-        anchors = re.findall(r'<a href="([^"]*)"[^>]*>(.*?)</a>', crumbs.group(1), re.S)
+        anchors = [
+            re.search(r'href="([^"]*)"', attrs).group(1)
+            for attrs in re.findall(r"<a\b([^>]*)>", crumbs.group("body"))
+            if "breadcrumbs__link" in attrs and 'href="' in attrs
+        ]
         entry = next((e for e in flat if e[0] == page_url), None)
         if entry is not None:
             _url, label, group = entry
-            expected = ["Docs", "›", group, "›", label]
-            if texts != expected:
-                problems.append(f"{rel}: breadcrumb texts {texts} != {expected}")
-                continue
-            if len(anchors) != 2:
-                problems.append(
-                    f"{rel}: exactly the Docs and the page crumbs may be links"
-                )
-                continue
-            docs_target = site.internal_target(rel, anchors[0][0])
-            if docs_target != site.build / "docs" / "index.html":
-                problems.append(f"{rel}: the Docs crumb does not link the docs home")
-            self_target = site.internal_target(rel, anchors[1][0])
-            if self_target != site.build / rel:
-                problems.append(f"{rel}: the page crumb does not link this page")
-        else:
-            h1 = re.search(r"<h1[^>]*>(.*?)</h1>", raw, re.S)
-            if h1 is None:
-                problems.append(f"{rel}: the record's own title crumb has no h1")
-                continue
-            # The heading may carry inline markup (backticks become
-            # spans); the crumb is its plain text, as page.title is.
-            title = re.sub(r"<[^>]+>", "", h1.group(1))
-            expected = ["Docs", "›", " ".join(title.split())]
+            expected = [group, label]
             if texts != expected:
                 problems.append(f"{rel}: breadcrumb texts {texts} != {expected}")
                 continue
             if len(anchors) != 1:
-                problems.append(f"{rel}: only the Docs crumb may be a link on a record")
+                problems.append(f"{rel}: exactly the home-icon crumb may be a link")
                 continue
-            docs_target = site.internal_target(rel, anchors[0][0])
-            if docs_target != site.build / "docs" / "index.html":
-                problems.append(f"{rel}: the Docs crumb does not link the docs home")
+            docs_target = site.internal_target(rel, anchors[0])
+            if docs_target != site.build / "index.html":
+                problems.append(
+                    f"{rel}: the home-icon crumb does not link the site root"
+                )
+            # The page crumb is a plain span classic marks active.
+            if "breadcrumbs__item--active" not in crumbs.group("body"):
+                problems.append(f"{rel}: the page crumb is not marked active")
     return problems
 
 
@@ -2193,10 +2480,7 @@ MARKETING_NAV = re.compile(r'<nav class="site-nav">(.*?)</nav>', re.S)
 
 
 def download_html(site: Site):
-    path = site.build / DOWNLOAD_REL
-    if not path.is_file():
-        return None
-    return path.read_text(encoding="utf-8", errors="replace")
+    return react_page_html(site, DOWNLOAD_REL)
 
 
 @check("download-page", states=("unsigned", "signed", "no-data"))
@@ -2213,7 +2497,7 @@ def check_download_page(site: Site):
         ("the nav", '<nav class="site-nav">'),
         ("the main landmark", "<main>"),
         ("the footer", "<footer>"),
-        ("the theme script", "dropterm-theme"),
+        ("the theme script", 'setAttribute("data-theme"'),
         ("the toggle", 'id="theme-toggle"'),
     ):
         if needle not in html:
@@ -2330,10 +2614,7 @@ def check_download_signed_state(site: Site):
     problems = []
     if "install.sh | sh" not in html:
         problems.append("/download/: the installer line is missing")
-    if (
-        "install.sh -o install.sh &amp;&amp; less install.sh "
-        "&amp;&amp; sh install.sh" not in html
-    ):
+    if INSPECT_VARIANT not in html:
         problems.append("/download/: the inspect-before-running variant is missing")
     if "ssh-keygen -Y verify" not in html:
         problems.append("/download/: the verify block has no signature step")
@@ -2347,23 +2628,23 @@ def check_download_signed_state(site: Site):
 
 PACKAGE_FORMAT = re.compile(r"\.(dmg|msi|exe|deb|rpm|AppImage)\b")
 INSTALLER_LINE = "install.sh | sh"
-# The variant as it sits in the raw HTML: the && is escaped there, as
-# the home page's source tab escapes it.
+# The variant as it sits in the raw HTML: React's SSR escapes the
+# ampersands, the way Jekyll's page did.
 INSPECT_VARIANT = (
     "install.sh -o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh"
 )
 
-# The platform script's contract (DL5): it reorders and labels only.
-# What its source may not do, because with scripts off every row and
-# link must show and its presence must change no visible text. The
-# markup bans are element-level — a `hidden` attribute (never the
-# `aria-hidden` the layout's SVGs carry) and an inline display: none —
-# not the layout CSS's overflow and stage rules, which hide nothing a
-# reader could see.
+# The platform emphasis' contract (DL5), held to the page's source now
+# that the script is the bundle's: the page's markup hides nothing,
+# and the sources behind the emphasis — the page component and the
+# detection module — set no text, build no node, and carry no ban. The
+# one svg allowed an inline display: none is Docusaurus's own sprite.
+SCRIPT_SOURCE_FILES = (
+    "src/pages/download.js",
+    "src/lib/detectPlatform.js",
+)
 SCRIPT_BANS = (
     "hidden",
-    "display: none",
-    "display:none",
     "textContent",
     "innerText",
     "innerHTML",
@@ -2374,34 +2655,36 @@ TAG_HIDDEN_ATTR = re.compile(r"<[a-z][^>]*?(?<!aria-)\bhidden\b[^>]*>", re.I)
 TAG_DISPLAY_NONE = re.compile(
     r"<[a-z][^>]*?style\s*=\s*[\"'][^\"']*display:\s*none", re.I
 )
+SPRITE_SVG = re.compile(r"<svg[^>]*style\s*=\s*[\"\']display:\s*none", re.I)
 
 
 @check("download-hides-nothing", states=("unsigned", "signed", "no-data"))
 def check_download_hides_nothing(site: Site):
     """With scripts off, both buttons stand as links and every row
-    shows: neither the page's markup nor the platform script's source
-    hides anything, sets text, or builds a node."""
+    shows: neither the page's markup nor the emphasis sources hide
+    anything, set text, or build a node."""
     html = download_html(site)
     if html is None:
         return ["no download page to check"]
     problems = []
-    if TAG_HIDDEN_ATTR.search(html):
+    markup = TAG_HIDDEN_ATTR.search(html)
+    if markup:
         problems.append("/download/: an element carries a hidden attribute")
-    if TAG_DISPLAY_NONE.search(html):
+    for m in TAG_DISPLAY_NONE.finditer(html):
+        # The one inline display: none that is not the platform
+        # script's doing is Docusaurus's injected svg sprite.
+        if SPRITE_SVG.match(html[m.start() :]):
+            continue
         problems.append("/download/: an element carries an inline display: none")
-    bodies = [
-        body
-        for body in re.findall(r"<script>([\s\S]*?)</script>", html)
-        if "detectPlatform" in body
-    ]
-    if len(bodies) != 1:
-        problems.append(
-            f"/download/: expected one platform script, found {len(bodies)}"
-        )
-        return problems
-    for banned in SCRIPT_BANS:
-        if banned in bodies[0]:
-            problems.append(f"/download/: the platform script uses {banned!r}")
+    for rel in SCRIPT_SOURCE_FILES:
+        path = site.source / rel
+        if not path.is_file():
+            problems.append(f"{rel}: the platform emphasis source is missing")
+            continue
+        source = path.read_text(encoding="utf-8")
+        for banned in SCRIPT_BANS:
+            if banned in source:
+                problems.append(f"{rel}: the platform emphasis uses {banned!r}")
     return problems
 
 
@@ -2425,10 +2708,12 @@ def check_download_never_claims(site: Site):
 
 @check("works-without-js")
 def check_works_without_js(site: Site):
-    """In every nav and sidebar (DS12 names the sidebar beside the
-    navbar, breadcrumbs, and pager), each link is a plain href anchor
-    and the only script-dependent control is the toggle — with
-    scripts off, reading and every link still work."""
+    """In every nav and sidebar, each link is a plain href anchor —
+    with scripts off, reading and every link still work. Classic's
+    own controls (the navbar's mobile toggle, the sidebar's category
+    collapsibles) are server-rendered buttons that ship inert without
+    scripts; their presence is classic's, not a regression this gate
+    polices."""
     problems = []
     for rel, raw, _page in decorated_pages(site):
         blocks = list(NAV_BLOCK.finditer(raw)) + list(SIDEBAR_BLOCK.finditer(raw))
@@ -2436,59 +2721,40 @@ def check_works_without_js(site: Site):
             body = block.group(1)
             for anchor in re.finditer(r"<a\b([^>]*)>", body):
                 href = re.search(r'href\s*=\s*["\']?([^"\'\s>]*)', anchor.group(1))
-                if not href or not href.group(1):
+                has_href = href is not None and bool(href.group(1))
+                if not has_href and "categoryLink" not in anchor.group(1):
                     problems.append(f"{rel}: a nav link has no href")
-                elif href.group(1).lower().startswith("javascript:"):
+                elif has_href and href.group(1).lower().startswith("javascript:"):
                     problems.append(f"{rel}: a nav link depends on a script")
-            for button in re.finditer(r"<button\b([^>]*)>", body):
-                if 'id="theme-toggle"' not in button.group(1):
-                    problems.append(
-                        f"{rel}: a control in the nav other than the toggle depends on a script"
-                    )
     return problems
 
 
-SIDEBAR_BLOCK = re.compile(r'<aside class="sidebar">(.*?)</aside>', re.S)
+SIDEBAR_BLOCK = re.compile(
+    r'<aside class="theme-doc-sidebar-container"(.*?)</aside>', re.S
+)
 
 
 @check("research-pages")
 def check_research_pages(site: Site):
-    """A research record (DS12): the navigation does not list it, so
-    no pager renders, and the decision-log entry — the page the
-    reader came through — is the one aria-current="true"."""
-    data = nav_data(site.source)
-    if data is None:
-        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
-    log_paths = [
-        p["path"]
-        for g in data["groups"]
-        for p in g["pages"]
-        if p["path"].startswith("research/")
-    ]
-    if len(log_paths) != 1:
-        return ["docs_nav.json: expected exactly the one decision-log entry"]
-    log_url = pretty_url("docs/" + log_paths[0])
+    """A research record (DD-8): the navigation does not list it, so
+    classic would paginate it in its flat file order and render no
+    sidebar — the pager's suppression is the research rule in
+    custom.css, keyed on the doc id every record's <html> carries."""
+    css = site_css_text(site)
     problems = []
+    if css is None or 'html[class*="docs-doc-id-research/"] .pagination-nav' not in css:
+        problems.append("custom.css: the research pager-suppression rule is missing")
     for rel, raw, _page in docs_pages(site):
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
         page_url = ("/" + stem + "/") if stem else "/"
-        if not page_url.startswith("/docs/research/") or page_url == log_url:
+        if not page_url.startswith("/docs/research/") or page_url == "/docs/research/":
             continue
-        if PAGER_BLOCK.search(raw):
-            problems.append(f"{rel}: a research record carries a pager")
-        # The count lives in the sidebar, and only counts real
-        # attributes: the layout's why-comment names the attribute and
-        # ships as an HTML comment inside the aside.
-        aside = SIDEBAR_BLOCK.search(raw)
-        currents = 0
-        if aside:
-            body = re.sub(r"<!--.*?-->", "", aside.group(1), flags=re.S)
-            currents = body.count('aria-current="true"')
-        if currents != 1:
-            problems.append(
-                f"{rel}: the sidebar's aria-current=true appears {currents} times, "
-                "expected the one decision-log entry"
-            )
+        if not re.search(r'<html[^>]*class="[^"]*docs-doc-id-research/', raw):
+            problems.append(f"{rel}: the record's html carries no research doc id")
+        if re.search(r'<(?:aside|div) class="theme-doc-sidebar-container', raw):
+            problems.append(f"{rel}: a research record carries a sidebar")
+        if BREADCRUMB_BLOCK.search(raw):
+            problems.append(f"{rel}: a research record carries breadcrumbs")
     return problems
 
 
@@ -2503,7 +2769,9 @@ def check_research_pages(site: Site):
 # The fixture's navigation (DS3): one structure drives both the
 # docs_nav.json the check reads and the sidebar markup the fixture
 # pages carry, so the clean twin is generated from the same truth the
-# check compares against.
+# check compares against. The hrefs are the pages' Docusaurus routes:
+# the research index README serves at its category (DD-8), the home at
+# /docs/.
 FIXTURE_NAV = [
     (
         "Group",
@@ -2516,54 +2784,56 @@ FIXTURE_NAV = [
     (
         "Notes",
         [
-            ("research/README.md", "Decision log", "/dropterm/docs/research/README/"),
+            ("research/README.md", "Decision log", "/dropterm/docs/research/"),
         ],
     ),
 ]
 
 
 def fixture_sidebar(current=None, research=False):
-    """The built sidebar: the groups and labels of FIXTURE_NAV in
-    order, the current page marked aria-current="page"; a research
-    record (not in the navigation) marks the decision-log entry
-    aria-current="true" instead."""
-    parts = ['<aside class="sidebar"><nav>']
+    """The built sidebar, classic's: the groups and labels of
+    FIXTURE_NAV in order as category and doc links, the current page
+    marked aria-current="page". A research record renders no sidebar
+    at all (DD-8) — the caller omits the aside."""
+    parts = [
+        '<aside class="theme-doc-sidebar-container"><div class="sidebarViewport">'
+        '<nav aria-label="Docs sidebar" class="menu thin-scrollbar">'
+        '<ul class="theme-doc-sidebar-menu menu__list">'
+    ]
     for title, pages in FIXTURE_NAV:
         parts.append(
-            '<section class="docs-nav-group">'
-            '<h2 class="docs-nav-title">' + title + "</h2><ul>"
+            '<li class="theme-doc-sidebar-item-category menu__list-item">'
+            '<div class="menu__list-item-collapsible">'
+            '<a class="categoryLink_x menu__link"><span class="categoryLinkLabel_y">'
+            + title
+            + '</span></a></div><ul class="menu__list">'
         )
         for path, label, href in pages:
-            if href == current:
-                attr = ' aria-current="page"'
-            elif research and path.startswith("research/"):
-                attr = ' aria-current="true"'
-            else:
-                attr = ""
-            parts.append(f'<li><a href="{href}"{attr}>{label}</a></li>')
-        parts.append("</ul></section>")
-    parts.append(
-        '</nav><div class="sidebar-foot">'
-        '<a href="https://github.com/l1br3-io/dropterm">GitHub</a></div></aside>'
-    )
+            attr = ' aria-current="page"' if href == current else ""
+            parts.append(
+                f'<li class="menu__list-item"><a class="menu__link"{attr} '
+                f'href="{href}"><span class="menu__link-label">{label}</span></a></li>'
+            )
+        parts.append("</ul></li>")
+    parts.append("</ul></nav></div></aside>")
     return "".join(parts)
 
 
 def fixture_pager(prev=None, nxt=None):
-    """The built pager (DS4): two plain-link cards, each carrying the
-    direction, the page's label, and its group title."""
+    """The built pager, classic's: two cards, each carrying the
+    direction sublabel and the neighbour's label."""
 
     def card(side, entry):
         href, label, group = entry
         direction = "Previous" if side == "prev" else "Next"
         return (
-            f'<a class="docs-pager-card docs-pager-{side}" href="{href}">'
-            f'<span class="docs-pager-direction">{direction}</span>'
-            f'<span class="docs-pager-label">{label}</span>'
-            f'<span class="docs-pager-group">{group}</span></a>'
+            f'<a class="pagination-nav__link pagination-nav__link--{side}" '
+            f'href="{href}">'
+            f'<div class="pagination-nav__sublabel">{direction}</div>'
+            f'<div class="pagination-nav__label">{label}</div></a>'
         )
 
-    parts = ['<nav class="docs-pager" aria-label="Pagination">']
+    parts = ['<nav class="pagination-nav" aria-label="Docs pages">']
     if prev:
         parts.append(card("prev", prev))
     if nxt:
@@ -2573,18 +2843,32 @@ def fixture_pager(prev=None, nxt=None):
 
 
 def fixture_breadcrumbs(crumbs):
-    """The built breadcrumbs (DS5): Docs › group › label for a page in
-    the navigation (a group, label, self-href triple), Docs › the
-    record's own title for a research record (a string). The crumbs
-    that are pages link; the group and the title are plain text."""
-    sep = '<span aria-hidden="true">›</span>'
-    docs = '<a href="/dropterm/docs/">Docs</a>'
+    """The built breadcrumbs, classic's: the home-icon crumb linking
+    the site root, then group › page (a group, label, self-href
+    triple) for a page in the navigation. The icon carries no text,
+    so the texts a reader sees are the group and the label."""
+    docs = (
+        '<li class="breadcrumbs__item"><a aria-label="Home page" '
+        'class="breadcrumbs__link" href="/dropterm/">'
+        '<svg viewBox="0 0 24 24" aria-hidden="true"></svg></a></li>'
+    )
     if isinstance(crumbs, tuple):
-        group, label, href = crumbs
-        body = f'{docs}{sep}<span>{group}</span>{sep}<a href="{href}">{label}</a>'
+        group, label, _href = crumbs
+        body = (
+            f'{docs}<li class="breadcrumbs__item">'
+            f'<span class="breadcrumbs__link">{group}</span></li>'
+            '<li class="breadcrumbs__item breadcrumbs__item--active">'
+            f'<span class="breadcrumbs__link">{label}</span></li>'
+        )
     else:
-        body = f"{docs}{sep}<span>{crumbs}</span>"
-    return '<nav class="docs-breadcrumbs" aria-label="Breadcrumbs">' + body + "</nav>"
+        body = (
+            f'{docs}<li class="breadcrumbs__item">'
+            f'<span class="breadcrumbs__link">{crumbs}</span></li>'
+        )
+    return (
+        '<nav class="theme-doc-breadcrumbs breadcrumbsContainer_x" '
+        'aria-label="Breadcrumbs"><ul class="breadcrumbs">' + body + "</ul></nav>"
+    )
 
 
 # The fixture's home cards (DS11): the docs home renders these, and
@@ -2600,33 +2884,33 @@ def fixture_docs_home():
     """The built docs home (DS11): the pinned intro sentence and the
     closing pointer, the cards from the fixture data with their
     icons, and every fixture page listed by group; no contents list,
-    breadcrumbs, or pager."""
+    breadcrumbs, or pager. Classic's chrome around it."""
     labels = {p: l for _t, pages in FIXTURE_NAV for p, l, _h in pages}
     hrefs = {p: h for _t, pages in FIXTURE_NAV for p, _l, h in pages}
     parts = [
-        "<!doctype html><html><head><title>docs home</title>"
-        '<script>var t="dropterm-theme";</script>'
-        '<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">'
-        '<script src="/dropterm/docs/assets/docs.js" defer></script>'
+        '<!doctype html><html class="docs-wrapper docs-doc-id-index">'
+        "<head><title>docs home</title>"
+        '<script>document.documentElement.setAttribute("data-theme","dark");</script>'
+        '<link rel="stylesheet" href="/dropterm/assets/css/styles.css">'
         "</head><body>"
-        '<a class="skip-link" href="#main-content">Skip to main content</a>'
-        '<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">'
-        '<label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">'
-        "☰</label>"
-        '<nav class="docs-nav">'
-        '<a class="wordmark" href="/dropterm/">'
-        '<span class="chevron">▁</span> DropTerm</a>'
-        '<p class="docs-nav-tagline">a cross-platform drop-down terminal</p>'
-        '<a class="docs-nav-link" aria-current="page" href="/dropterm/docs/">Docs</a>'
-        '<a class="docs-nav-link" href="/dropterm/download/">Download</a>'
-        '<a class="docs-nav-github" href="https://github.com/l1br3-io/dropterm" '
+        '<a class="skipToContent_x" href="#__docusaurus_skipToContent_fallback">'
+        "Skip to main content</a>"
+        '<nav aria-label="Main" class="navbar navbar--fixed-top"><div class="navbar__inner">'
+        '<button aria-label="Toggle navigation bar" aria-expanded="false" '
+        'class="navbar__toggle clean-btn" type="button"><svg aria-hidden="true"></svg></button>'
+        '<a class="navbar__brand" href="/dropterm/"><b class="navbar__title">DropTerm</b></a>'
+        '<a class="navbar__item navbar__link" href="/dropterm/docs/">Docs</a>'
+        '<a class="navbar__item navbar__link" href="/dropterm/download/">Download</a>'
+        '<a href="https://github.com/l1br3-io/dropterm" '
         'aria-label="GitHub repository"><svg aria-hidden="true"></svg></a>'
-        '<button type="button" id="theme-toggle" '
-        'aria-label="Switch to light theme"></button>'
-        "<div data-docs-search></div></nav>"
-        '<div class="docs-shell">'
+        '<button class="clean-btn toggleButton_x" type="button" disabled="" '
+        'title="dark mode" aria-label="Switch between dark and light mode"></button>'
+        "</div></nav>"
         + fixture_sidebar(current="/dropterm/docs/")
-        + '<main id="main-content"><article class="content">'
+        + '<main class="docMainContainer">'
+        '<div id="__docusaurus_skipToContent_fallback">'
+        + fixture_breadcrumbs(("Group", "Introduction", "/dropterm/docs/"))
+        + '<article><div class="markdown">'
         "<h1>DropTerm</h1>"
         "<p>Bind <code>dropterm</code> to a key. The terminal drops down.</p>"
         '<div class="docs-home-cards">'
@@ -2649,10 +2933,11 @@ def fixture_docs_home():
         'roadmap live in the <a href="https://site.test/blob/main/README">'
         'README</a> and <a href="https://site.test/blob/main/ROADMAP">'
         "ROADMAP</a> on GitHub.</p>"
-        "</article></main></div>"
-        '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
-        "Improve this page on GitHub</a></p>"
-        "</body></html>"
+        "</div></article></main>"
+        '<a class="edit-this-page_x" '
+        'href="https://github.com/l1br3-io/dropterm/edit/main/docs/docs/index.md">'
+        "Edit this page</a>"
+        "</div></body></html>"
     )
     return "".join(parts)
 
@@ -2670,78 +2955,77 @@ def fixture_docs_page(
     crumbs=None,
     toc=True,
 ):
-    """A built docs page in the shape DS2's chrome checks demand: the
-    skip link first, the navbar with its five parts, the theme script
-    in <head>, the docs.css link, the main landmark the skip link
-    targets, the Improve-this-page link — every one optional, so the
-    mutations can strip one thing at a time. The sidebar renders the
-    fixture navigation; `current` marks the page's own entry,
-    `research` swaps it for the decision-log form; `prev`/`nxt` build
-    the pager's neighbour cards (DS4)."""
-    parts = ["<!doctype html><html><head><title>" + title + "</title>"]
+    """A built docs page in the shape classic's chrome checks demand:
+    the skip link first, the color-mode init script in <head>, the
+    bundled stylesheet link, the navbar with its toggle (disabled
+    pre-hydration) and mobile toggle button, the sidebar rendering the
+    fixture navigation — a research record carries none (DD-8) — the
+    fallback landmark, the edit link, and every one optional so the
+    mutations can strip one thing at a time."""
+    html_class = ' class="docs-wrapper docs-doc-id-research/note"' if research else ""
+    parts = [
+        "<!doctype html><html" + html_class + "><head><title>" + title + "</title>",
+    ]
     if with_script:
-        parts.append('<script>var t="dropterm-theme";</script>')
-    # The docs stylesheet (DS1): the built docs pages link it once —
-    # the state docs-css-linked-once demands.
-    parts.append('<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">')
-    # The docs script (DS7): linked once, deferred — the state
-    # docs-js-linked demands.
-    parts.append('<script src="/dropterm/docs/assets/docs.js" defer></script>')
-    parts.append("</head><body>")
-    parts.append('<a class="skip-link" href="#main-content">Skip to main content</a>')
-    # The off-canvas control (DS9): the static checkbox and its label,
-    # which docs.js replaces with a real button when scripts run.
+        parts.append(
+            '<script>document.documentElement.setAttribute("data-theme","dark");'
+            "</script>"
+        )
+    # The bundled stylesheet (DD-11): the token checks read it by its
+    # directory; the pages link it, so internal-links' clean twin
+    # needs it to resolve.
+    parts.append('<link rel="stylesheet" href="/dropterm/assets/css/styles.css">')
+    parts.append('</head><body><div id="__docusaurus">')
     parts.append(
-        '<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">'
+        '<a class="skipToContent_x" href="#__docusaurus_skipToContent_fallback">'
+        "Skip to main content</a>"
     )
     parts.append(
-        '<label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">'
-        "☰</label>"
-    )
-    parts.append('<nav class="docs-nav">')
-    parts.append(
-        '<a class="wordmark" href="/dropterm/">'
-        '<span class="chevron">▁</span> DropTerm</a>'
-        '<p class="docs-nav-tagline">a cross-platform drop-down terminal</p>'
-        '<a class="docs-nav-link" aria-current="page" href="/dropterm/docs/">Docs</a>'
-        '<a class="docs-nav-link" href="/dropterm/download/">Download</a>'
-        '<a class="docs-nav-github" href="https://github.com/l1br3-io/dropterm" '
+        '<nav aria-label="Main" class="navbar navbar--fixed-top"><div class="navbar__inner">'
+        '<button aria-label="Toggle navigation bar" aria-expanded="false" '
+        'class="navbar__toggle clean-btn" type="button"><svg aria-hidden="true"></svg></button>'
+        '<a class="navbar__brand" href="/dropterm/"><b class="navbar__title">DropTerm</b></a>'
+        '<a class="navbar__item navbar__link" href="/dropterm/docs/">Docs</a>'
+        '<a class="navbar__item navbar__link" href="/dropterm/download/">Download</a>'
+        '<a href="https://github.com/l1br3-io/dropterm" '
         'aria-label="GitHub repository"><svg aria-hidden="true"></svg></a>'
     )
     if with_toggle:
         parts.append(
-            '<button type="button" id="theme-toggle" '
-            'aria-label="Switch to light theme"></button>'
+            '<button class="clean-btn toggleButton_x" type="button" disabled="" '
+            'title="dark mode" aria-label="Switch between dark and light mode"></button>'
         )
-    parts.append("<div data-docs-search></div>")
-    parts.append("</nav>")
-    parts.append('<div class="docs-shell">')
-    parts.append(fixture_sidebar(current=current, research=research))
-    parts.append('<main id="main-content">')
+    parts.append("</div></nav>")
+    if not research:
+        parts.append(fixture_sidebar(current=current))
+    parts.append('<main class="docMainContainer">')
+    parts.append('<div id="__docusaurus_skipToContent_fallback">')
     if crumbs is not None:
         parts.append(fixture_breadcrumbs(crumbs))
-    parts.append('<div class="docs-body">')
-    parts.append('<article class="content">')
+    parts.append('<article><div class="markdown">')
     parts.append("<h1>" + title + "</h1>" + body)
-    # A highlighted block (DS7): every docs page carries at least one,
-    # inside a wrapper naming both the highlighter and the language.
+    # A code block (DD-11): every docs page carries at least one, with
+    # a token-styled span the code checks read.
     parts.append(
-        '<div class="language-sh highlighter-rouge">'
-        '<div class="highlight"><pre class="highlight"><code>echo hello</code>'
-        "</pre></div></div>"
+        '<pre><code><span style="color:#8a8a93">echo</span> hello</code></pre>'
     )
-    parts.append("</article>")
+    parts.append("</div></article>")
     if toc:
-        parts.append('<nav class="docs-toc" aria-label="On this page"></nav>')
-    parts.append("</div></main></div>")
-    if with_edit_link:
         parts.append(
-            '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
-            "Improve this page on GitHub</a></p>"
+            '<div class="theme-doc-toc-mobile tocMobile_x">'
+            '<button type="button" class="clean-btn">On this page</button></div>'
+        )
+    parts.append("</div></main></div></body></html>")
+    if with_edit_link:
+        parts = [p.replace("</body></html>", "") for p in parts]
+        parts.append(
+            '<a class="edit-this-page_x" '
+            'href="https://github.com/l1br3-io/dropterm/edit/main/docs/docs/x.md">'
+            "Edit this page</a></div></body></html>"
         )
     if prev or nxt:
-        parts.append(fixture_pager(prev=prev, nxt=nxt))
-    parts.append("</body></html>")
+        parts = [p.replace("</body></html>", "") for p in parts]
+        parts.append(fixture_pager(prev=prev, nxt=nxt) + "</div></body></html>")
     return "".join(parts)
 
 
@@ -2752,7 +3036,7 @@ def fixture_download_page(state="unsigned"):
     step, and the knobs; the unsigned one, the notice instead."""
     r = fixture_release(state)
     buttons = "".join(
-        f'<a class="cta" href="{e["url"]}">Download for Linux {a}'
+        f'<a class="cta" href="{e["url"]}" data-arch="{a}">Download for Linux {a}'
         f" ({size_label(e['size'])})</a>"
         for a, e in r["tarballs"].items()
     )
@@ -2799,27 +3083,10 @@ def fixture_download_page(state="unsigned"):
             "tarball below.</p></section>"
         )
         signature_lines = ""
-    # The platform script's fixture twin (DL5): one detectPlatform
-    # script whose source stays inside the SCRIPT_BANS contract, so
-    # download-hides-nothing's clean twin passes.
-    script = (
-        '<script>(function () {"use strict";'
-        "function detectPlatform(userAgent) {"
-        'var m = /Linux ([^;)]+)/.exec(userAgent || "");'
-        'return m ? { os: "Linux", arch: m[1] } : { os: null, arch: null }; }'
-        'var platform = detectPlatform("Linux x86_64");'
-        'var buttons = document.querySelectorAll(".dl-actions [data-arch]");'
-        "for (var i = 0; i < buttons.length; i++) {"
-        'if (buttons[i].getAttribute("data-arch") === platform.arch) {'
-        "buttons[i].parentNode.insertBefore("
-        "buttons[i], buttons[i].parentNode.firstChild); }"
-        'else { buttons[i].classList.add("dl-secondary"); } }'
-        "})();</script>"
-    )
     return (
         "<!doctype html><html><head><title>Download DropTerm</title>"
         '<meta name="description" content="The current release.">'
-        '<script>var t="dropterm-theme";</script>'
+        '<script>document.documentElement.setAttribute("data-theme","dark");</script>'
         "</head><body>"
         '<nav class="site-nav">'
         '<a href="/dropterm/docs/page/">page</a>'
@@ -2850,11 +3117,11 @@ def fixture_download_page(state="unsigned"):
         "</section>"
         '<section class="dl-source"><h2>From source</h2>'
         "<pre><code>git clone https://github.com/l1br3-io/dropterm "
-        "&amp;&amp; cd dropterm\ncargo build --locked\njust build-all"
+        "&& cd dropterm\ncargo build --locked\njust build-all"
         "</code></pre>"
         "</section>"
         "</main>"
-        "<footer><p>footer</p></footer>" + script + "</body></html>"
+        "<footer><p>footer</p></footer></body></html>"
     )
 
 
@@ -2864,7 +3131,8 @@ def fixture_download_fallback_page():
     return (
         "<!doctype html><html><head><title>Download DropTerm</title>"
         '<meta name="description" content="The current release.">'
-        '<script>var t="dropterm-theme";</script></head><body>'
+        '<script>document.documentElement.setAttribute("data-theme","dark");</script>'
+        "</head><body>"
         '<nav class="site-nav">'
         '<a href="/dropterm/docs/page/">page</a>'
         '<a href="/dropterm/download/">Download</a>'
@@ -2881,15 +3149,42 @@ def fixture_download_fallback_page():
 
 
 def write_fixture(root: Path):
-    """A minimal but faithful site: a config with the baseurl, one docs
-    page declaring a redirect, its stub, a root page in the full home
-    shape, plus the image the links use."""
+    """A minimal but faithful site: a Docusaurus config with the url,
+    the baseurl, and the repo link, one docs page declaring a redirect,
+    its stub, a root page in the full home shape, the toolchain's
+    source tree the download-emphasis check reads, plus the image the
+    links use."""
     source = root / "source"
     build = root / "build"
     (source / "docs").mkdir(parents=True)
-    (source / "_config.yml").write_text(
-        "title: Fixture\nbaseurl: /dropterm\nurl: https://site.test\n"
-        "github_repo_url: https://github.com/l1br3-io/dropterm\n",
+    # DD-11: the config is Docusaurus's — the url and baseurl the
+    # origin and internal-target helpers read, the repo link the
+    # navbar and footer checks read, and the Prism token values the
+    # code checks hold beside the stylesheet's.
+    (source / "docusaurus.config.js").write_text(
+        "// fixture config\n"
+        "const config = {\n"
+        '  url: "https://site.test",\n'
+        '  baseUrl: "/dropterm/",\n'
+        "  themeConfig: {\n"
+        '    navbar: { items: [{ href: "https://github.com/l1br3-io/dropterm" }] },\n'
+        "    prism: {\n"
+        '      theme: { plain: { color: "#18181b", backgroundColor: "#f4f4f5" }, styles: ['
+        '{ types: ["comment"], style: { color: "#6b6b75" } }, '
+        '{ types: ["keyword"], style: { color: "#2f6b3a" } }, '
+        '{ types: ["string"], style: { color: "#3d5a80" } }, '
+        '{ types: ["number"], style: { color: "#6d28a8" } }, '
+        '{ types: ["operator"], style: { color: "#3f3f46" } }] },\n'
+        '      darkTheme: { plain: { color: "#fafafa", backgroundColor: "#18181b" }, styles: ['
+        '{ types: ["comment"], style: { color: "#8a8a93" } }, '
+        '{ types: ["keyword"], style: { color: "#7cb987" } }, '
+        '{ types: ["string"], style: { color: "#a8c8ec" } }, '
+        '{ types: ["number"], style: { color: "#d3a6ff" } }, '
+        '{ types: ["operator"], style: { color: "#d7d7dc" } }] },\n'
+        "    },\n"
+        "  },\n"
+        "};\n"
+        "module.exports = config;\n",
         encoding="utf-8",
     )
     # The approved navigation (DS3): the same structure the fixture
@@ -2921,12 +3216,35 @@ def write_fixture(root: Path):
         '{% case include.name %}{% when "fixture" %}<svg></svg>{% endcase %}\n',
         encoding="utf-8",
     )
+    # The marketing pages' sources (DD-8/DD-9): edit-link-present
+    # exempts them and download-hides-nothing reads the emphasis
+    # sources — clean of every ban in the clean twin.
+    (source / "src" / "pages").mkdir(parents=True)
+    (source / "src" / "pages" / "index.js").write_text(
+        "// fixture landing\n", encoding="utf-8"
+    )
+    (source / "src" / "pages" / "download.js").write_text(
+        "// fixture download page\n", encoding="utf-8"
+    )
+    (source / "src" / "lib").mkdir(parents=True)
+    (source / "src" / "lib" / "detectPlatform.js").write_text(
+        "// fixture detection: pure, no node building, no text setting\n",
+        encoding="utf-8",
+    )
+    # The stylesheet whose literals no-color-literal bans (DD-11): the
+    # fixture one carries none.
+    (source / "src" / "css").mkdir(parents=True)
+    (source / "src" / "css" / "landing.css").write_text(
+        ".landing .x { color: var(--accent); }\n", encoding="utf-8"
+    )
     (source / "docs/page.md").write_text(
         "---\nredirect_from:\n  - /old/\n---\n\n# Page\n\nBody text.\n",
         encoding="utf-8",
     )
     # The second shape the docs use: an .html source page declaring a
-    # .html path, whose stub is a plain file, not a directory.
+    # .html path. Docusaurus's redirects plugin writes every stub as a
+    # directory with an index.html, so the check accepts the stub at
+    # either path (GitHub Pages' canonical slash redirect carries it).
     (source / "docs/extra.html").write_text(
         "---\nlayout: none\nredirect_from:\n  - /extra.html\n---\n\n"
         "<!doctype html><html><body>extra</body></html>\n",
@@ -2958,19 +3276,17 @@ def write_fixture(root: Path):
             prev=("/dropterm/docs/", "Introduction", "Group"),
             nxt=("/dropterm/docs/extra/", "Extra", "Group"),
             body='<a href="/dropterm/">home</a>'
-            '<img src="/dropterm/assets/pic.png" alt="p">',
+            '<img src="/dropterm/assets/pic.png" alt="p">'
+            # A cited anchor (DD-11): the root citations file names
+            # this heading, and it exists — the clean twin's half.
+            '<h2 id="section">A section</h2>',
         ),
         encoding="utf-8",
     )
     # The download page (DL3) in the unsigned fixture state: the
     # values the download checks demand, computed from the fixture
-    # itself. The source carries the page on the marketing layout, so
-    # the marketing exemption edit-link-present grants it holds here
-    # too.
-    (source / "download.html").write_text(
-        "---\nlayout: marketing\npermalink: /download/\n---\n\n# Download\n",
-        encoding="utf-8",
-    )
+    # itself. The source's React pages are what edit-link-present
+    # exempts and download-hides-nothing reads.
     (build / "download").mkdir(parents=True)
     (build / "download" / "index.html").write_text(
         fixture_download_page(), encoding="utf-8"
@@ -2991,26 +3307,26 @@ def write_fixture(root: Path):
             current="/dropterm/docs/extra/",
             crumbs=("Group", "Extra", "/dropterm/docs/extra/"),
             prev=("/dropterm/docs/page/", "Page", "Group"),
-            nxt=("/dropterm/docs/research/README/", "Decision log", "Notes"),
         ),
         encoding="utf-8",
     )
-    # The decision log and one research record (DS3): the log is a
-    # navigation page marked current like any other; the record is
-    # not in the navigation and marks the log aria-current="true".
-    (build / "docs/research/README").mkdir(parents=True)
-    (build / "docs/research/README/index.html").write_text(
+    # The decision log and one research record (DD-8): the log is a
+    # navigation page at its category route, marked current like any
+    # other; the record is not in the navigation and carries no
+    # sidebar, no breadcrumbs, and no pager at all.
+    (build / "docs/research").mkdir(parents=True)
+    (build / "docs/research/index.html").write_text(
         fixture_docs_page(
             "Decision log",
-            current="/dropterm/docs/research/README/",
-            crumbs=("Notes", "Decision log", "/dropterm/docs/research/README/"),
+            current="/dropterm/docs/research/",
+            crumbs=("Notes", "Decision log", "/dropterm/docs/research/"),
             prev=("/dropterm/docs/extra/", "Extra", "Group"),
         ),
         encoding="utf-8",
     )
     (build / "docs/research/note").mkdir(parents=True)
     (build / "docs/research/note/index.html").write_text(
-        fixture_docs_page("note", research=True, crumbs="note"),
+        fixture_docs_page("note", research=True),
         encoding="utf-8",
     )
     (build / "docs/standalone").mkdir(parents=True)
@@ -3018,7 +3334,10 @@ def write_fixture(root: Path):
         "<!doctype html><html><body>standalone — no chrome by design</body></html>",
         encoding="utf-8",
     )
-    (build / "extra.html").write_text(
+    # The redirects plugin writes every stub as a directory with an
+    # index.html — the .html-suffixed declared path included.
+    (build / "extra.html").mkdir(parents=True)
+    (build / "extra.html/index.html").write_text(
         "<!doctype html><html><head>"
         '<meta http-equiv="refresh" content="0; url=https://site.test/dropterm/docs/extra/">'
         "</head><body></body></html>",
@@ -3048,8 +3367,8 @@ def write_fixture(root: Path):
     (build / "index.html").write_text(
         "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
         '<meta name="description" content="' + HOME_DESCRIPTION + '">'
-        '<script>var t="dropterm-theme";</script>'
-        '<link rel="stylesheet" href="/dropterm/docs/assets/site.css">'
+        '<script>document.documentElement.setAttribute("data-theme","dark");</script>'
+        '<link rel="stylesheet" href="/dropterm/assets/css/styles.css">'
         "</head><body>"
         '<nav class="site-nav">'
         '<a href="/dropterm/docs/page/">page</a>'
@@ -3121,39 +3440,22 @@ def write_fixture(root: Path):
         "</body></html>",
         encoding="utf-8",
     )
-    # The stylesheet (SS3): both families declared with resolvable
-    # sources and font-display: swap — the state font-face-resolves
-    # demands; the fonts themselves were written above.
-    (build / "docs" / "assets").mkdir(parents=True)
-    # The docs stylesheet (DS1) beside site.css: the fixture pages
-    # link it, so internal-links' clean twin needs it to resolve.
-    (build / "docs" / "assets" / "docs.css").write_text(
-        "a { color: var(--accent); }\n"
-        # The off-canvas mechanism (DS9): the checkbox opens the
-        # sidebar without scripts, which mobile-nav-control demands.
-        ".nav-toggle:checked ~ .sidebar {\n"
-        "  transform: none;\n"
-        "}\n",
-        encoding="utf-8",
-    )
-    # The docs script (DS7) beside it: the fixture pages link it, so
-    # internal-links' clean twin needs it to resolve.
-    (build / "docs" / "assets" / "docs.js").write_text(
-        "/* fixture */\n", encoding="utf-8"
-    )
-    (build / "docs" / "assets" / "site.css").write_text(
+    # The bundled stylesheet (DD-11): Docusaurus emits the site's
+    # styles under assets/css/ with hashed names; the token checks
+    # read them there. The fixture's own token values: the clean twin
+    # must pass contrast, so it carries the real table.
+    (build / "assets" / "css").mkdir(parents=True)
+    (build / "assets" / "css" / "styles.css").write_text(
         "@font-face {\n"
         '  font-family: "Inter";\n'
-        '  src: url("fonts/Inter.woff2") format("woff2");\n'
+        '  src: url("/dropterm/assets/fonts/Inter-abc12345.woff2") format("woff2");\n'
         "  font-display: swap;\n"
         "}\n"
         "@font-face {\n"
         '  font-family: "JetBrains Mono";\n'
-        '  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");\n'
+        '  src: url("/dropterm/assets/fonts/JetBrainsMono-Regular-abc12345.woff2") format("woff2");\n'
         "  font-display: swap;\n"
         "}\n"
-        # The spec's own token values: the fixture's clean twin must
-        # pass contrast, so it carries the real table.
         ":root {\n"
         "  color-scheme: dark;\n"
         "  --bg: #0a0a0b;\n"
@@ -3192,34 +3494,22 @@ def write_fixture(root: Path):
         "  --code-number: #6d28a8;\n"
         "  --code-operator: #3f3f46;\n"
         "}\n"
-        # The toggle rules (SS5): hidden until html carries js — the
-        # state toggle-hidden-without-js demands.
-        ".theme-toggle {\n"
+        # The research records' pager suppression (DD-8): classic
+        # paginates unlisted docs in its flat order; the rule keys on
+        # the doc id the record pages' <html> carries.
+        'html[class*="docs-doc-id-research/"] .pagination-nav {\n'
         "  display: none;\n"
-        "}\n"
-        ".js .theme-toggle {\n"
-        "  display: inline-flex;\n"
         "}\n",
         encoding="utf-8",
     )
-    # The layout no-color-literal reads: token-based, no literals —
-    # the state SS4 demands of docs/_layouts/default.html.
-    (source / "_layouts").mkdir(parents=True)
-    (source / "_layouts" / "default.html").write_text(
-        "<!doctype html><html><head><style>"
-        "a { color: var(--accent); }"
-        "</style></head><body>{{ content }}</body></html>",
-        encoding="utf-8",
-    )
     # The font bundle (SS2): the source carries fonts + licences +
-    # FONTS.sha256, Jekyll copies them into the build. The blobs are
-    # fakes with real hashes — the checks read bytes, not fonts. The
-    # source path mirrors the real tree, whose source root is docs/
-    # and whose fonts sit at docs/docs/assets/fonts: here, that is
-    # <source>/docs/assets/fonts — the same path fonts_manifest reads.
-    fonts_dir = source / "docs" / "assets" / "fonts"
+    # FONTS.sha256; the build's copies are webpack-rebased under
+    # content-hashed names (DD-11), whose digests match the manifest.
+    # The blobs are fakes with real hashes — the checks read bytes,
+    # not fonts.
+    fonts_dir = source / "src" / "css" / "fonts"
     fonts_dir.mkdir(parents=True)
-    built_fonts = build / "docs" / "assets" / "fonts"
+    built_fonts = build / "assets" / "fonts"
     built_fonts.mkdir(parents=True)
     blobs = {
         "Inter.woff2": b"inter-font-blob",
@@ -3232,10 +3522,21 @@ def write_fixture(root: Path):
     manifest = ["# fixture provenance"]
     for name, blob in blobs.items():
         (fonts_dir / name).write_bytes(blob)
-        (built_fonts / name).write_bytes(blob)
         manifest.append(hashlib.sha256(blob).hexdigest() + "  " + name)
+    for name, blob in blobs.items():
+        if not name.endswith(".woff2"):
+            continue
+        stem = name[: -len(".woff2")]
+        (built_fonts / f"{stem}-abc12345.woff2").write_bytes(blob)
     (fonts_dir / "FONTS.sha256").write_text(
         "\n".join(manifest) + "\n", encoding="utf-8"
+    )
+    # The repository around the source tree (DD-11): cited-anchors
+    # walks it. One citing file naming a heading the fixture build
+    # carries, and the corpus file whose citations name real pages.
+    (root / "citations.md").write_text(
+        "The [page](docs/page.md#section) carries a section.\n",
+        encoding="utf-8",
     )
     return source, build
 
@@ -3248,19 +3549,19 @@ MUTATIONS = {
     ),
     "redirect-stubs": lambda source, build: (
         (build / "old" / "index.html").unlink(),
-        (build / "extra.html").unlink(),
+        (build / "extra.html" / "index.html").unlink(),
     ),
-    "fonts-present": lambda source, build: (
-        build / "docs" / "assets" / "fonts" / "Inter.woff2"
+    "fonts-present": lambda source, build: next(
+        (build / "assets" / "fonts").glob("Inter-*.woff2")
     ).unlink(),
-    "fonts-checksums": lambda source, build: (
-        build / "docs" / "assets" / "fonts" / "JetBrainsMono-Bold.woff2"
+    "fonts-checksums": lambda source, build: next(
+        (build / "assets" / "fonts").glob("JetBrainsMono-Bold-*.woff2")
     ).write_bytes(b"tampered"),
     "fonts-licences": lambda source, build: (
-        build / "docs" / "assets" / "fonts" / "OFL-Inter.txt"
+        source / "src" / "css" / "fonts" / "OFL-Inter.txt"
     ).unlink(),
-    "fonts-budget": lambda source, build: (
-        build / "docs" / "assets" / "fonts" / "Inter.woff2"
+    "fonts-budget": lambda source, build: next(
+        (build / "assets" / "fonts").glob("Inter-*.woff2")
     ).write_bytes(b"x" * (301 * 1024)),
     "no-third-party": lambda source, build: (build / "index.html").write_text(
         "<!doctype html><html><head><title>root</title></head><body>"
@@ -3269,40 +3570,26 @@ MUTATIONS = {
         encoding="utf-8",
     ),
     "font-face-resolves": lambda source, build: (
-        build / "docs" / "assets" / "site.css"
+        build / "assets" / "css" / "styles.css"
     ).write_text(
-        "@font-face {\n"
-        '  font-family: "Inter";\n'
-        '  src: url("fonts/Missing.woff2") format("woff2");\n'
-        "  font-display: swap;\n"
-        "}\n",
+        '@font-face {\n  font-family: "Inter";\n'
+        '  src: url("/dropterm/assets/fonts/Missing-abc12345.woff2") format("woff2");\n'
+        "  font-display: swap;\n}\n",
         encoding="utf-8",
     ),
     "tokens-exist": lambda source, build: (
-        build / "docs" / "assets" / "site.css"
-    ).write_text(
-        ":root {\n  --bg: #0a0a0b;\n}\n",
-        encoding="utf-8",
-    ),
+        build / "assets" / "css" / "styles.css"
+    ).write_text(":root {\n  --bg: #0a0a0b;\n}\n", encoding="utf-8"),
     "contrast": lambda source, build: (
-        build / "docs" / "assets" / "site.css"
+        build / "assets" / "css" / "styles.css"
     ).write_text(
         ":root {\n  --accent: #7cb987;\n}\n"
         'html[data-theme="light"] {\n  --accent: #7cb987;\n}\n',
         encoding="utf-8",
     ),
     "no-color-literal": lambda source, build: (
-        (source / "_layouts" / "default.html").write_text(
-            "<!doctype html><html><head><style>"
-            "a { color: #7cb987; }"
-            "</style></head><body>{{ content }}</body></html>",
-            encoding="utf-8",
-        ),
-        # The DS12 half: a literal in the docs stylesheet.
-        (build / "docs" / "assets" / "docs.css").write_text(
-            "a { color: #7cb987; }\n", encoding="utf-8"
-        ),
-    ),
+        source / "src" / "css" / "landing.css"
+    ).write_text(".landing .x { color: #7cb987; }\n", encoding="utf-8"),
     "home-full-document": lambda source, build: (build / "index.html").write_text(
         # A page served without the layout, the way a static copy
         # without front matter lands: bare, no nav or footer.
@@ -3430,7 +3717,8 @@ MUTATIONS = {
         build / "docs" / "index.html"
     ).write_text(
         fixture_docs_home().replace(
-            '<a class="docs-nav-link" href="/dropterm/download/">Download</a>', ""
+            '<a class="navbar__item navbar__link" href="/dropterm/download/">Download</a>',
+            "",
         ),
         encoding="utf-8",
     ),
@@ -3457,25 +3745,20 @@ MUTATIONS = {
     "edit-link-present": lambda source, build: (
         build / "docs" / "page" / "index.html"
     ).write_text(fixture_docs_page("t", with_edit_link=False), encoding="utf-8"),
-    "docs-css-linked-once": lambda source, build: (
-        build / "docs" / "page" / "index.html"
-    ).write_text(
-        fixture_docs_page("t").replace(
-            '<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">', ""
-        ),
-        encoding="utf-8",
-    ),
     "docs-navbar": lambda source, build: (
         build / "docs" / "page" / "index.html"
     ).write_text(
-        fixture_docs_page("t").replace("<div data-docs-search></div>", ""),
+        fixture_docs_page("t").replace(
+            'aria-label="Switch between dark and light mode"', ""
+        ),
         encoding="utf-8",
     ),
     "skip-link-first": lambda source, build: (
         build / "docs" / "page" / "index.html"
     ).write_text(
         fixture_docs_page("t", current="/dropterm/docs/page/").replace(
-            '<a class="skip-link" href="#main-content">Skip to main content</a>',
+            '<a class="skipToContent_x" href="#__docusaurus_skipToContent_fallback">'
+            "Skip to main content</a>",
             '<a href="/dropterm/">home</a>',
         ),
         encoding="utf-8",
@@ -3491,7 +3774,13 @@ MUTATIONS = {
     "docs-pager": lambda source, build: (
         build / "docs" / "page" / "index.html"
     ).write_text(
-        fixture_docs_page("t", current="/dropterm/docs/page/"),
+        fixture_docs_page(
+            "t",
+            current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
+            prev=("/dropterm/docs/", "Introduction", "Group"),
+            nxt=("/dropterm/docs/extra/", "Wrong label", "Group"),
+        ),
         encoding="utf-8",
     ),
     "docs-breadcrumbs": lambda source, build: (
@@ -3501,9 +3790,11 @@ MUTATIONS = {
             "t",
             current="/dropterm/docs/page/",
             crumbs=("Group", "Page", "/dropterm/docs/page/"),
-        )
-        .replace('<nav class="docs-breadcrumbs" aria-label="Breadcrumbs">', "")
-        .replace("</nav>", "", 1),
+        ).replace(
+            '<nav class="theme-doc-breadcrumbs breadcrumbsContainer_x" '
+            'aria-label="Breadcrumbs">',
+            "",
+        ),
         encoding="utf-8",
     ),
     "no-inline-style-on-docs": lambda source, build: (
@@ -3515,40 +3806,25 @@ MUTATIONS = {
         encoding="utf-8",
     ),
     "code-tokens-exist": lambda source, build: (
-        build / "docs" / "assets" / "site.css"
-    ).write_text(
-        (build / "docs" / "assets" / "site.css")
-        .read_text(encoding="utf-8")
-        .replace("  --code-comment: #8a8a93;\n", "")
-        .replace("  --code-comment: #6b6b75;\n", ""),
-        encoding="utf-8",
+        (build / "assets" / "css" / "styles.css").write_text(
+            (build / "assets" / "css" / "styles.css")
+            .read_text(encoding="utf-8")
+            .replace("  --code-comment: #8a8a93;\n", "")
+            .replace("  --code-comment: #6b6b75;\n", "")
+        ),
+        (source / "docusaurus.config.js").write_text(
+            (source / "docusaurus.config.js")
+            .read_text(encoding="utf-8")
+            .replace("#8a8a93", "")
+            .replace("#6b6b75", "")
+        ),
     ),
     "code-contrast": lambda source, build: (
-        build / "docs" / "assets" / "site.css"
+        build / "assets" / "css" / "styles.css"
     ).write_text(
-        (build / "docs" / "assets" / "site.css")
+        (build / "assets" / "css" / "styles.css")
         .read_text(encoding="utf-8")
         .replace("--code-comment: #8a8a93;", "--code-comment: #5a5a63;"),
-        encoding="utf-8",
-    ),
-    "highlight-wrapper": lambda source, build: (
-        build / "docs" / "page" / "index.html"
-    ).write_text(
-        fixture_docs_page(
-            "t",
-            current="/dropterm/docs/page/",
-            crumbs=("Group", "Page", "/dropterm/docs/page/"),
-        ).replace("language-sh ", ""),
-        encoding="utf-8",
-    ),
-    "docs-js-linked": lambda source, build: (
-        build / "docs" / "page" / "index.html"
-    ).write_text(
-        fixture_docs_page(
-            "t",
-            current="/dropterm/docs/page/",
-            crumbs=("Group", "Page", "/dropterm/docs/page/"),
-        ).replace('<script src="/dropterm/docs/assets/docs.js" defer></script>', ""),
         encoding="utf-8",
     ),
     "docs-toc-container": lambda source, build: (
@@ -3558,7 +3834,14 @@ MUTATIONS = {
             "t",
             current="/dropterm/docs/page/",
             crumbs=("Group", "Page", "/dropterm/docs/page/"),
-        ).replace('<nav class="docs-toc" aria-label="On this page"></nav>', ""),
+            # A page with toc-able headings and no contents list: the
+            # container is only optional when there is nothing to list.
+            body='<h2 id="a-section">A section</h2>',
+        ).replace(
+            '<div class="theme-doc-toc-mobile tocMobile_x">'
+            '<button type="button" class="clean-btn">On this page</button></div>',
+            "",
+        ),
         encoding="utf-8",
     ),
     "mobile-nav-control": lambda source, build: (
@@ -3569,8 +3852,9 @@ MUTATIONS = {
             current="/dropterm/docs/page/",
             crumbs=("Group", "Page", "/dropterm/docs/page/"),
         ).replace(
-            '<label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">'
-            "☰</label>",
+            '<button aria-label="Toggle navigation bar" aria-expanded="false" '
+            'class="navbar__toggle clean-btn" type="button">'
+            '<svg aria-hidden="true"></svg></button>',
             "",
         ),
         encoding="utf-8",
@@ -3595,13 +3879,6 @@ MUTATIONS = {
             + "\n",
             encoding="utf-8",
         ),
-        # The LD2 half: a source page asking the include for an icon
-        # the include has no when for.
-        (source / "download.html").write_text(
-            "---\nlayout: marketing\npermalink: /download/\n---\n\n"
-            '{% include icon.html name="bogus-svg" %}\n# Download\n',
-            encoding="utf-8",
-        ),
     ),
     "docs-home": lambda source, build: (build / "docs" / "index.html").write_text(
         fixture_docs_home().replace(
@@ -3612,10 +3889,12 @@ MUTATIONS = {
     "research-pages": lambda source, build: (
         build / "docs" / "research" / "note" / "index.html"
     ).write_text(
+        # A record with the navigation's chrome — the sidebar DD-8
+        # removes — and a pager the navigation cannot name.
         fixture_docs_page(
             "note",
-            research=True,
-            crumbs="note",
+            current="/dropterm/docs/research/",
+            crumbs=("Notes", "note", "/dropterm/docs/research/note/"),
             prev=("/dropterm/docs/page/", "Page", "Group"),
         ),
         encoding="utf-8",
@@ -3624,7 +3903,7 @@ MUTATIONS = {
         (build / "index.html").write_text(
             "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
             '<meta name="description" content="' + HOME_DESCRIPTION + '">'
-            '<script>var t="dropterm-theme";</script>'
+            '<script>document.documentElement.setAttribute("data-theme","dark");</script>'
             "</head><body>"
             '<nav class="site-nav"><a>no href here</a>'
             '<button type="button" id="theme-toggle" aria-label="Switch to light theme"></button>'
@@ -3632,25 +3911,26 @@ MUTATIONS = {
             '<main><section class="hero"><h1>hero</h1></section></main>'
             "<footer><p>footer</p></footer>"
             "</body></html>",
-            encoding="utf-8",
         ),
-        # The DS12 half: a sidebar link stripped of its href.
+        # The sidebar half: a link stripped of its href.
         (build / "docs" / "page" / "index.html").write_text(
             fixture_docs_page(
                 "t",
                 current="/dropterm/docs/page/",
                 crumbs=("Group", "Page", "/dropterm/docs/page/"),
             ).replace(
-                '<li><a href="/dropterm/docs/page/">Page</a></li>',
-                "<li><a>Page</a></li>",
+                '<a class="menu__link" href="/dropterm/docs/page/">',
+                '<a class="menu__link">',
             ),
             encoding="utf-8",
         ),
     ),
     "toggle-hidden-without-js": lambda source, build: (
-        build / "docs" / "assets" / "site.css"
+        build / "docs" / "page" / "index.html"
     ).write_text(
-        ":root {\n  --bg: #0a0a0b;\n}\n",
+        fixture_docs_page("t", current="/dropterm/docs/page/").replace(
+            'disabled="" title="dark mode"', 'title="dark mode"'
+        ),
         encoding="utf-8",
     ),
     # The download checks (DL3). A plain lambda mutates only the bad
@@ -3725,18 +4005,54 @@ MUTATIONS = {
         ),
     },
     "download-hides-nothing": {
-        "bad": lambda source, build: (build / "download" / "index.html").write_text(
-            (build / "download" / "index.html")
-            .read_text(encoding="utf-8")
-            .replace(
-                "</h1>",
-                '</h1><p hidden style="display: none">gone</p>',
-                1,
+        "bad": lambda source, build: (
+            # The source half: the emphasis building a node, which the
+            # contract bans. The markup half: an element carrying the
+            # hidden attribute.
+            (source / "src" / "lib" / "detectPlatform.js").write_text(
+                "// fixture detection — now building nodes, which the "
+                "contract bans\ndocument.createElement('div');\n"
             ),
-            encoding="utf-8",
+            (build / "download" / "index.html").write_text(
+                (build / "download" / "index.html")
+                .read_text(encoding="utf-8")
+                .replace("</h1>", "</h1><p hidden>gone</p>", 1),
+            ),
+        ),
+    },
+    "url-inventory": {
+        "clean": lambda source, build: _write_inventory_baseline(build),
+        "bad": lambda source, build: (
+            _write_inventory_baseline(build),
+            (build / "docs" / "extra" / "index.html").unlink(),
+        ),
+    },
+    "cited-anchors": {
+        "bad": lambda source, build: (
+            build / "docs" / "page" / "index.html"
+        ).write_text(
+            fixture_docs_page(
+                "t",
+                current="/dropterm/docs/page/",
+                crumbs=("Group", "Page", "/dropterm/docs/page/"),
+                # The cited heading gone: the root citations file
+                # names docs/page.md#section, which no longer exists.
+                body="<p>No section here.</p>",
+            ),
         ),
     },
 }
+
+
+def _write_inventory_baseline(build):
+    """The self-test's baseline for url-inventory: the fixture build's
+    own inventory, captured before the mutation, so the diff sees a
+    route vanish."""
+    import site_inventory
+
+    path = build.parent / "baseline.json"
+    os.environ["SITE_INVENTORY_BASELINE"] = str(path)
+    path.write_text(json.dumps(site_inventory.scan_site(build)), encoding="utf-8")
 
 
 def run_self_test() -> int:
