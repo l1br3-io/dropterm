@@ -381,11 +381,30 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `name` | required | The profile's id - matched exactly, case-sensitively. | - |
 | `command` | required | The run line, split on whitespace like `args`. | next spawn |
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
-| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | live |
-| `font_size` | unset | Font size in points for this profile's tabs. | live |
+| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | on the config echo |
+| `font_size` | unset | Font size in points for this profile's tabs. | on the config echo |
+| `font_name` | unset | Font family for this profile's tabs; unset follows the global `font_name`. | on the config echo |
+| `opacity` | unset | Background opacity for this profile's tabs, on the global `opacity`'s scale; unset follows the global `opacity`. | on the config echo |
 | `scrollback_lines` | unset | Scrollback capacity; capacity is fixed when the terminal is created. | next spawn |
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
+| `input_ghost` | unset | Ghost text over the prompt row for this profile's tabs; unset follows the global `input_ghost`. | on the config echo |
+| `input_menu` | unset | The completion menu for this profile's tabs; unset follows the global `input_menu`. | on the config echo |
+| `input_auto_popup` | unset | The menu popping up as you type for this profile's tabs; unset follows the global `input_auto_popup`. | on the config echo |
+| `input_descriptions` | unset | Descriptions on this profile's menu rows; unset follows the global `input_descriptions`. | on the config echo |
+| `input_badges` | unset | Type badges on this profile's menu rows; unset follows the global `input_badges`. | on the config echo |
+| `input_icons` | unset | Icons on this profile's menu rows; unset follows the global `input_icons`. | on the config echo |
+| `input_argument_hint` | unset | The argument hint line above this profile's menu; unset follows the global `input_argument_hint`. | on the config echo |
+| `input_compact_rows` | unset | Compact menu rows for this profile's tabs; unset follows the global `input_compact_rows`. | on the config echo |
+| `autosuggestions_paths_enabled` | unset | Path completion joining this profile's suggestions; unset follows the global `autosuggestions_paths_enabled`. | on the config echo |
+| `autosuggestions_commands_enabled` | unset | Command-name completion joining this profile's suggestions; unset follows the global `autosuggestions_commands_enabled`. | on the config echo |
+| `autosuggestions_history_context` | unset | History keeping its directory context for this profile's tabs; unset follows the global `autosuggestions_history_context`. | on the config echo |
+| `autosuggestions_delay_ms` | unset | The suggest idle delay in milliseconds for this profile's tabs, any whole number up to 65535; unset follows the global `autosuggestions_delay_ms`. | on the config echo |
+| `images_enabled` | unset | Inline images in this profile's tabs; unset follows the global `images_enabled`. | on the config echo |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
+| `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
+| `shell_integration` | unset | Whether this profile's shells get the integration injected; unset follows the global `shell_integration`. | next spawn |
+| `bell_notification_enabled` | unset | Whether a bell in this profile's tabs posts a notification while the terminal is hidden; unset follows the global `bell_notification_enabled`. | at the next bell |
+| `close_confirmation_enabled` | unset | Whether closing one of this profile's tabs asks first while it runs a process; unset follows the global `close_confirmation_enabled`. | at the next close |
 
 The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
 

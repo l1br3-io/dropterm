@@ -292,10 +292,16 @@ winreg = "0.56"
 # The tray (windows-desktop, P68, P69): the notification-area icon and
 # its menu, created on the message loop's thread and polled by the
 # shell's pump. Licenses (W16), read at the pinned sources: `MIT OR
-# Apache-2.0` (tray-icon 0.24.2), and `muda` rides in with it at
-# 0.19.3, `Apache-2.0 OR MIT` — `tray_icon::menu` re-exports it, so it
-# is no direct dependency.
-tray-icon = "0.24"
+# Apache-2.0` (tray-icon 0.27.0), and `muda` rides in with it at
+# 0.22.0, `Apache-2.0 OR MIT` — `tray_icon::menu` re-exports it, so it
+# is no direct dependency. The line sits on 0.27 for two reasons
+# (windows-tray, R3): 0.27.0 stops a timer that kept running after the
+# cursor left the icon on Windows (#393), and it is the one version
+# line the macOS arm will share. `default-features = false` keeps the
+# crate's `libappindicator` default out, so no GTK enters sideways, as
+# with ksni above: on Windows the default compiles nothing either way,
+# but it held the GTK 3 tree in the lock.
+tray-icon = { version = "0.27", default-features = false }
 
 [build-dependencies]
 # The exe's resource step (windows-release, P70): the icon and the

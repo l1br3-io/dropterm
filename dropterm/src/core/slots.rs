@@ -3052,7 +3052,7 @@ end)";
     /// satisfy the check. The words from [`BANDS_PAGE_KEYS_FROM`] on
     /// are the bands page's (panel-bands); the rest are the
     /// typed-answers section's.
-    const DOCUMENTED_KEYS: [&str; 79] = [
+    const DOCUMENTED_KEYS: [&str; 80] = [
         // the answer table's words
         "kind",
         "spans",
@@ -3162,6 +3162,8 @@ end)";
         "move",
         "pin",
         "tab_chips",
+        // the tab rows source's wrap choice (tab-rows)
+        "wrap",
     ];
 
     /// Where the bands page's words start in [`DOCUMENTED_KEYS`]: the
@@ -4034,6 +4036,36 @@ dropterm.tab_chips(function(tabs)
   return out
 end)";
 
+    /// The tab-rows spec's example, verbatim: a filled tab's rows and
+    /// the press a chip reports.
+    const TAB_ROWS_EXAMPLE: &str = "\
+-- A tab's rows: two chips and the tab's name; a long name wraps
+dropterm.tab_rows(function(tabs)
+  local out = {}
+  for _, tab in ipairs(tabs) do
+    local host = tab.title:match('^ssh ([%w%._%-]+)')
+    if host then
+      out[tab.id] = { class = 'remote', rows = {
+        { chip = 'host', text = '⇄', tip = 'Copy the host', copy = host },
+        { chip = 'dup',  text = '⧉', tip = 'Open a copy of this tab' },
+        { text = tab.name },
+      } }
+    elseif #tab.name > 24 then
+      out[tab.id] = { wrap = true }
+    end
+  end
+  return out
+end)
+
+-- A chip with neither `copy` nor `action` reports its press to this
+-- plugin alone, naming its tab. Read `surface` first: on this surface
+-- `slot` is the tab's id, a number.
+dropterm.on('slot-event', function(p)
+  if p.surface == 'tab' and p.kind == 'chip:press' and p.element_id == 'dup' then
+    dropterm.tabs.duplicate(p.slot)
+  end
+end)";
+
     /// The typed-answers section's example since `status_segment`
     /// retired: its styled span, now a chip's label.
     const TYPED_CHIP_EXAMPLE: &str = "\
@@ -4098,6 +4130,14 @@ end)";
         assert!(
             bands_page().contains(TAB_CHIPS_EXAMPLE),
             "docs/docs/bands.md must carry the tab-chips example verbatim"
+        );
+    }
+
+    #[test]
+    fn the_bands_page_carries_the_tab_rows_example_verbatim() {
+        assert!(
+            bands_page().contains(TAB_ROWS_EXAMPLE),
+            "docs/docs/bands.md must carry the tab-rows example verbatim"
         );
     }
 
