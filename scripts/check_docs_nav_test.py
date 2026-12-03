@@ -175,5 +175,94 @@ class DocsNavGateTests(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+GOLDEN_LABELS = [
+    "Introduction",
+    "Common tasks",
+    "Command palette",
+    "Settings window",
+    "Bands and chips",
+    "Panel containers",
+    "Session persistence",
+    "Slide animation",
+    "Theming",
+    "Rich input",
+    "Autosuggestions",
+    "Shell integration",
+    "Inline images",
+    "Bell notifications",
+    "Status bar (retired)",
+    "Configuration",
+    "Keybindings",
+    "CLI reference",
+    "D-Bus contract",
+    "Known issues",
+    "Memory diagnostics",
+    "Plugins",
+    "Script commands",
+    "Tab titles",
+    "Styling",
+    "Status segments (retired)",
+    "Development",
+    "Testing",
+    "Architecture",
+    "FAQ",
+    "Release notes",
+    "Research & decision log",
+]
+
+GOLDEN_CARDS = [
+    {
+        "path": "howto.md",
+        "icon": "tasks",
+        "blurb": "The exact key or verb for what you want to do, one hop from the detail.",
+    },
+    {
+        "path": "configuration.md",
+        "icon": "sliders",
+        "blurb": "Every config key with its values and default, profiles, and direct editing.",
+    },
+    {
+        "path": "keybindings.md",
+        "icon": "keyboard",
+        "blurb": "Every default chord, and how to rebind it.",
+    },
+    {
+        "path": "cli.md",
+        "icon": "terminal",
+        "blurb": "Script the running instance: new tabs, the tab verbs, `--is-visible`.",
+    },
+    {
+        "path": "plugins.md",
+        "icon": "puzzle",
+        "blurb": "Your own Lua 5.4 scripts: commands, chips, dialogs, panel views, hot reload.",
+    },
+    {
+        "path": "theming.md",
+        "icon": "palette",
+        "blurb": "The theme pin, the built-in color schemes, and your own scheme files.",
+    },
+]
+
+
+class GoldenNavigationTests(unittest.TestCase):
+    """Pins docs/_data/docs_nav.json to the approved table (SPEC-docs-nav.md).
+
+    A reorder or a reworded blurb fails `just check` until the spec
+    changes: reordering is a spec change, approved first.
+    """
+
+    def data(self):
+        return json.loads(check_docs_nav.DATA.read_text(encoding="utf-8"))
+
+    def test_flattened_labels_match_the_approved_table(self):
+        flattened = [
+            page["label"] for group in self.data()["groups"] for page in group["pages"]
+        ]
+        self.assertEqual(flattened, GOLDEN_LABELS)
+
+    def test_home_cards_match_the_approved_table(self):
+        self.assertEqual(self.data()["home_cards"], GOLDEN_CARDS)
+
+
 if __name__ == "__main__":
     unittest.main()
