@@ -1296,6 +1296,8 @@ fn build_profile(plugin_id: &str, raw: RawProfile) -> Result<DeclaredProfile, St
             color_scheme,
             env,
             font_size,
+            font_name: None,
+            opacity: None,
             scrollback_lines,
             input_mode: None,
             plugins: None,
@@ -3010,6 +3012,8 @@ mod tests {
                     scrollback_lines: None,
                     input_mode: None,
                     plugins: None,
+                    font_name: None,
+                    opacity: None,
                 },
             }]
         );
@@ -3369,6 +3373,8 @@ mod tests {
             scrollback_lines: None,
             input_mode: None,
             plugins: None,
+            font_name: None,
+            opacity: None,
         }
     }
 
