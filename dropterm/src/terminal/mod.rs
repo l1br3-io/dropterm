@@ -18,6 +18,7 @@
 //! [`suggest`] is the autosuggest view-model (routing and geometry,
 //! headless-tested), and [`view`] is the render entity.
 
+pub(crate) mod backdrop;
 pub(crate) mod clipboard;
 pub(crate) mod grid;
 pub(crate) mod host;
