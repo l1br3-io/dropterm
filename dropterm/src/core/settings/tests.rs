@@ -1746,6 +1746,9 @@ pub(super) fn profile(name: &str, command: &str) -> Profile {
         autosuggestions_history_context: None,
         autosuggestions_delay_ms: None,
         images_enabled: None,
+        shell_integration: None,
+        bell_notification_enabled: None,
+        close_confirmation_enabled: None,
     }
 }
 
@@ -2435,6 +2438,9 @@ pub(super) fn sourced_profile() -> Profile {
         autosuggestions_history_context: None,
         autosuggestions_delay_ms: None,
         images_enabled: None,
+        shell_integration: None,
+        bell_notification_enabled: None,
+        close_confirmation_enabled: None,
     }
 }
 
@@ -3790,6 +3796,9 @@ fn a_profile_write_into_a_missing_section_keeps_the_live_profiles() {
             autosuggestions_history_context: None,
             autosuggestions_delay_ms: None,
             images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }],
         ..DropTermConfig::default()
     };
