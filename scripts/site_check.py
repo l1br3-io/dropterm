@@ -1025,6 +1025,15 @@ def check_home_hero_visual(site: Site):
 # withholds the installer.
 CTA_LEAD = "The release tarballs, the checksum steps, and a build from source."
 
+# The footer's three columns (LD5): the spec's column and link list.
+# DropTerm has no Legal column and no community links — no such pages
+# (SPEC-landing, the initiative's assumption 4).
+FOOTER_COLUMNS = (
+    ("Get started", ("Download", "Documentation")),
+    ("Learn", ("Introduction", "Common tasks", "FAQ", "Release notes")),
+    ("Contribute", ("GitHub", "Contributing", "Roadmap", "Research & decision log")),
+)
+
 
 @check("home-cta-band")
 def check_home_cta_band(site: Site):
@@ -1107,6 +1116,103 @@ def check_home_no_install(site: Site):
             problems.append(f"index.html: {what} is still on the page")
     if "<script" in body:
         problems.append("index.html: an inline script remains in the page body")
+    return problems
+
+
+@check("home-footer")
+def check_home_footer(site: Site):
+    """The footer in three columns (LD5): exactly the spec's headings
+    and links in order, the Download link landing on /download/, and
+    the credit line and GitHub icon unchanged. Each column link's
+    resolution is internal-links' business, already standing."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    footer = re.search(r"<footer>(.*?)</footer>", html, re.S)
+    if footer is None:
+        return ["index.html: the build carries no footer"]
+    body = footer.group(1)
+    problems = []
+    cols = re.findall(r'<div class="footer-col">(.*?)</div>', body, re.S)
+    if len(cols) != len(FOOTER_COLUMNS):
+        problems.append(
+            f"index.html: {len(cols)} footer columns rendered, expected {len(FOOTER_COLUMNS)}"
+        )
+    for col, (heading, links) in zip(cols, FOOTER_COLUMNS):
+        h2 = re.search(r'<h2 class="footer-heading">(.*?)</h2>', col, re.S)
+        found = visible_text(h2.group(1)) if h2 else "(none)"
+        if found != heading:
+            problems.append(
+                f"index.html: a footer column reads {found!r}, expected {heading!r}"
+            )
+        labels = [
+            visible_text(a) for a in re.findall(r"<a\b[^>]*>(.*?)</a>", col, re.S)
+        ]
+        if labels != list(links):
+            problems.append(
+                f"index.html: the {heading} column links {labels!r}, expected {list(links)!r}"
+            )
+    download = []
+    for attrs, label in re.findall(r"<a\b([^>]*)>(.*?)</a>", body, re.S):
+        if visible_text(label) == "Download":
+            href = re.search(r'href="([^"]*)"', attrs)
+            download.append(href.group(1) if href else "")
+    if (
+        len(download) != 1
+        or site.internal_target("index.html", download[0])
+        != site.build / "download" / "index.html"
+    ):
+        bad = download[0] if download else "(none)"
+        problems.append(
+            f"index.html: the footer's Download link {bad!r} is not /download/"
+        )
+    if (
+        "Built by the DropTerm contributors — a terminal that stays out of the way."
+        not in visible_text(body)
+    ):
+        problems.append("index.html: the footer credit line changed")
+    github = [
+        re.search(r'href="([^"]*)"', attrs).group(1)
+        for attrs in re.findall(r"<a\b([^>]*)>", body)
+        if 'aria-label="GitHub"' in attrs and re.search(r'href="([^"]*)"', attrs)
+    ]
+    repo = site.config_value("github_repo_url")
+    if len(github) != 1 or github[0] != repo:
+        problems.append(
+            "index.html: the footer GitHub icon is missing or not the config's repo"
+        )
+    return problems
+
+
+@check("docs-navbar-download")
+def check_docs_navbar_download(site: Site):
+    """Every docs page's navbar carries a Download item linking
+    /download/ (LD5) — the one docs-shell left to this module."""
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        nav = re.search(r'<nav class="docs-nav">(.*?)</nav>', raw, re.S)
+        if nav is None:
+            problems.append(f"{rel}: no docs navbar")
+            continue
+        found = None
+        for m in re.finditer(
+            r"<a class=\"docs-nav-link\"([^>]*)>(.*?)</a>", nav.group(1), re.S
+        ):
+            if visible_text(m.group(2)) == "Download":
+                found = m
+                break
+        if found is None:
+            problems.append(f"{rel}: the docs navbar carries no Download item")
+            continue
+        href = re.search(r'href="([^"]*)"', found.group(1))
+        if href is None or (
+            site.internal_target(rel, href.group(1))
+            != site.build / "download" / "index.html"
+        ):
+            bad = href.group(1) if href else "(none)"
+            problems.append(
+                f"{rel}: the navbar's Download item links {bad!r}, not /download/"
+            )
     return problems
 
 
@@ -2408,6 +2514,7 @@ def fixture_docs_home():
         '<span class="chevron">▁</span> DropTerm</a>'
         '<p class="docs-nav-tagline">a cross-platform drop-down terminal</p>'
         '<a class="docs-nav-link" aria-current="page" href="/dropterm/docs/">Docs</a>'
+        '<a class="docs-nav-link" href="/dropterm/download/">Download</a>'
         '<a class="docs-nav-github" href="https://github.com/l1br3-io/dropterm" '
         'aria-label="GitHub repository"><svg aria-hidden="true"></svg></a>'
         '<button type="button" id="theme-toggle" '
@@ -2493,6 +2600,7 @@ def fixture_docs_page(
         '<span class="chevron">▁</span> DropTerm</a>'
         '<p class="docs-nav-tagline">a cross-platform drop-down terminal</p>'
         '<a class="docs-nav-link" aria-current="page" href="/dropterm/docs/">Docs</a>'
+        '<a class="docs-nav-link" href="/dropterm/download/">Download</a>'
         '<a class="docs-nav-github" href="https://github.com/l1br3-io/dropterm" '
         'aria-label="GitHub repository"><svg aria-hidden="true"></svg></a>'
     )
@@ -2871,7 +2979,28 @@ def write_fixture(root: Path):
         '<a href="/dropterm/docs/page/" class="cta-quiet">The dev loop &rarr;</a>'
         "</div></div></section>"
         "</main>"
-        "<footer><p>footer</p></footer>"
+        '<footer><div class="container">'
+        '<div class="footer-col"><h2 class="footer-heading">Get started</h2><ul>'
+        '<li><a href="/dropterm/download/">Download</a></li>'
+        '<li><a href="/dropterm/docs/">Documentation</a></li>'
+        "</ul></div>"
+        '<div class="footer-col"><h2 class="footer-heading">Learn</h2><ul>'
+        '<li><a href="/dropterm/docs/">Introduction</a></li>'
+        '<li><a href="/dropterm/docs/page/">Common tasks</a></li>'
+        '<li><a href="/dropterm/docs/page/">FAQ</a></li>'
+        '<li><a href="/dropterm/docs/page/">Release notes</a></li>'
+        "</ul></div>"
+        '<div class="footer-col"><h2 class="footer-heading">Contribute</h2><ul>'
+        '<li><a href="https://github.com/l1br3-io/dropterm">GitHub</a></li>'
+        '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md">Contributing</a></li>'
+        '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md">Roadmap</a></li>'
+        '<li><a href="/dropterm/docs/page/">Research &amp; decision log</a></li>'
+        "</ul></div>"
+        "</div>"
+        '<div class="container footer-inner">'
+        "<p>Built by the DropTerm contributors — a terminal that stays out of the way.</p>"
+        '<a href="https://github.com/l1br3-io/dropterm" aria-label="GitHub"></a>'
+        "</div></footer>"
         "</body></html>",
         encoding="utf-8",
     )
@@ -3140,6 +3269,23 @@ MUTATIONS = {
             "</main>",
             '<div role="tablist"><code>curl -fsSL example.invalid | sh</code>'
             "<script>var t=document;</script></div></main>",
+        ),
+        encoding="utf-8",
+    ),
+    "home-footer": lambda source, build: (build / "index.html").write_text(
+        # One link missing from a column: the column's link list is
+        # exact, so a dropped entry is a silent change to the spec's
+        # footer.
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace('<li><a href="/dropterm/docs/page/">FAQ</a></li>', "", 1),
+        encoding="utf-8",
+    ),
+    "docs-navbar-download": lambda source, build: (
+        build / "docs" / "index.html"
+    ).write_text(
+        fixture_docs_home().replace(
+            '<a class="docs-nav-link" href="/dropterm/download/">Download</a>', ""
         ),
         encoding="utf-8",
     ),
