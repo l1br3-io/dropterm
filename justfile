@@ -376,6 +376,56 @@ docs-serve port='4000':
         jekyll/jekyll:4 \
         sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
 
+# The docs build's output (docs-build, site-check). Under the cargo
+# target dir on purpose: `just clean` removes it, and nothing the site
+# build produces ever lands in the working tree.
+site-dir := cargo-target-dir / 'site'
+
+# Build the docs site once into target/site/_site — the same plugin set
+# GitHub Pages builds with, via the jekyll/jekyll docker image (no local
+# Ruby), as `docs-serve` does. The container runs as the invoking user
+# with HOME on tmp and GEM_HOME on a host-owned cache, so every output
+# file stays owned (and deletable) by the user and the plugin install
+# is paid once (~30 s cold, ~7 s warm); docs/ is mounted read-only and
+# `--disable-disk-cache` keeps Jekyll's cache in memory, so the build
+# writes nothing into the tree. `--conservative` lets a warm run skip
+# the satisfied gems instead of re-resolving them remotely. Silent on
+# success; a failure replays the build log.
+docs-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "docs-build needs docker (there is no local Ruby toolchain)" >&2
+        exit 1
+    fi
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    set +e
+    {
+        mkdir -p "{{site-dir}}/gems" "{{site-dir}}/_site"
+        docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e GEM_HOME=/gems \
+            -v "{{justfile_directory()}}/docs:/srv/jekyll:ro" \
+            -v "{{site-dir}}/gems:/gems" \
+            -v "{{site-dir}}/_site:/site" \
+            jekyll/jekyll:4 \
+            sh -c "gem install --no-document --conservative jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll build --source /srv/jekyll --destination /site --disable-disk-cache"
+    } >"$out" 2>&1
+    status=$?
+    set -e
+    if [ "$status" -ne 0 ]; then
+        cat "$out"
+        exit "$status"
+    fi
+
+# The site gate: build once, then assert on the OUTPUT — the gap
+# `docs-check` leaves, since that gate lints markdown links, not
+# layouts or built HTML. Its own recipe, not part of `just check`:
+# that gate runs on machines without docker, and the Pages workflow
+# already builds the site on every pull request.
+site-check: docs-build
+    {{just_executable()}} quietly 'python3 scripts/site_check.py check {{site-dir}}/_site'
+
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher
 # (`just dev-install`); the running instance parses the action itself, so
