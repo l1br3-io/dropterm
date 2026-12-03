@@ -877,6 +877,12 @@ impl TerminalPane {
         cx.notify();
     }
 
+    /// The colors the pane paints with now: the shell's live theme
+    /// pass reads them to skip a pane already at its own resolution.
+    pub(crate) fn colors(&self) -> &Colors {
+        &self.skin.colors
+    }
+
     /// Swap the pane's background opacity (the live-opacity fix,
     /// called by the tick's apply point): the alpha is paint-side
     /// only — the frame's whole use is `bg.a *= skin.opacity_alpha`
@@ -3227,13 +3233,15 @@ pub(crate) fn pane_with_pump(
 }
 
 /// The per-tab appearance a spawn resolves — the profile seams'
-/// `profile.override ?? global` per field (scheme, font, scrollback),
-/// resolved once here so the pane's boot and the suggest options read
-/// one shape.
+/// `profile.override ?? global` per field (scheme, font family and
+/// size, opacity, scrollback), resolved once here so the pane's boot
+/// and the suggest options read one shape.
 #[derive(Clone)]
 pub(crate) struct PaneAppearance {
     pub colors: Colors,
     pub font_size: u16,
+    pub font_name: String,
+    pub opacity: u8,
     pub scrollback: u32,
 }
 
@@ -3275,9 +3283,11 @@ impl PaneRequest {
     /// frontends share) plus the appearance seams re-resolving the
     /// profile id (the libcosmic `spawn_terminal`'s own chain — the
     /// preset's overrides, else the global picks; the plain arm is
-    /// literally [`boot_colors`], the gm-2 one-chain pin). The folder
-    /// rides the decision (windows-wsl, P61): a WSL row's `--cd`
-    /// carries it on the line and the PTY gets none.
+    /// literally [`boot_colors`], the gm-2 one-chain pin). The
+    /// injection decision reads the same profile's `shell_integration`
+    /// override, else the global. The folder rides the decision
+    /// (windows-wsl, P61): a WSL row's `--cd` carries it on the line
+    /// and the PTY gets none.
     pub(crate) fn for_command(
         command: &dropterm::core::spawn::SpawnCommand,
         cwd: Option<std::path::PathBuf>,
@@ -3319,6 +3329,9 @@ impl PaneRequest {
         let appearance = PaneAppearance {
             colors,
             font_size: dropterm::core::profile::effective_font_size(profile, config.font_size),
+            font_name: dropterm::core::profile::effective_font_name(profile, &config.font_name)
+                .to_string(),
+            opacity: dropterm::core::profile::effective_opacity(profile, config.opacity),
             scrollback: dropterm::core::profile::effective_scrollback(
                 profile,
                 config.scrollback_lines,
@@ -3395,7 +3408,14 @@ pub(crate) fn boot_pane(
         #[cfg(target_os = "windows")]
         escape_args: true,
     };
-    let mut options = suggest::pane_options(config, specs_table);
+    // The pane's profile, resolved from the request's recorded id
+    // against the config: fifteen option keys resolve through it, so
+    // a plain tab and a dangling id take the global set alike.
+    let profile = request
+        .profile_id
+        .as_deref()
+        .and_then(|id| dropterm::core::profile::find(&config.profiles, id));
+    let mut options = suggest::pane_options(config, specs_table, profile);
     options.spawned_program = request.spawned_as;
     options.spawn_wsl = request.spawn_wsl;
     options.font_size = request.appearance.font_size;
@@ -3427,7 +3447,21 @@ pub(crate) fn boot_pane(
         &config.custom_key_binds,
         event_rx,
     );
-    pane.update(cx, |pane, _| pane.shell_signals = shell_signals);
+    // The profile's baked pair lands before the first frame, through
+    // the arms the live config pass uses. `set_font_family` takes a
+    // resolved family: the host lands its input verbatim, so an empty
+    // or unheld name takes the fallback walk here, as it does for a
+    // live edit.
+    let baked_family = request.appearance.font_name.trim();
+    let family = crate::terminal::host::resolve_family(
+        cx.text_system(),
+        (!baked_family.is_empty()).then_some(baked_family),
+    );
+    pane.update(cx, |pane, cx| {
+        pane.set_opacity(request.appearance.opacity, cx);
+        pane.set_font_family(&family, cx);
+        pane.shell_signals = shell_signals;
+    });
     Some((terminal, pane))
 }
 

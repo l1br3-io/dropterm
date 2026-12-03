@@ -51,7 +51,7 @@ Any other word costs one line and takes no seat: `panel_view 'x' rejected: the c
 
 One id holds one seat across the four. Registering it again on another surface moves it, logged (`panel_view 'x' replaced (one live seat, moved from 'right-rail' to 'chips')`), and the new registration is the last of its band's views.
 
-A band lays only while a view is seated in it, and then it keeps its height whether or not that view paints this round: the terminal never gains or loses rows because a chip came or went. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal. A taller band wraps its chips onto further rows.
+A band lays only while a view is seated in it. It stands as tall as its chips need: chips that do not fit one row wrap onto the next, up to half the column, and past the cap the longest chip on the row elides, then chips drop from the end. The height you drag a band to is its minimum. The band stays there when its view paints nothing, and shrinks back to it when its chips fit fewer rows. The terminal loses a row whenever the chips spill onto a new one, as they may when a command starts running or you scroll back, and gains it back when they fit again; to hold the room, drag the band a row taller. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal.
 
 ## Chips
 

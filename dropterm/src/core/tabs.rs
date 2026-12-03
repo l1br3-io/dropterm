@@ -949,9 +949,9 @@ pub struct TabTitleAsks<A: TabAsk = TabTitleAsk> {
     /// The outbound match key; replies carry it back, bumped per
     /// dispatch so a superseded reply cannot apply.
     token: u64,
-    /// Whether a provider arrived since the last ask, and no ask has
-    /// covered it yet: its arrival asks every tab once (panel-bands
-    /// ruling 14, the mode flip's replacement).
+    /// Whether the next ask covers every tab, and no ask has covered
+    /// it yet: a provider arrived (panel-bands ruling 14, the mode
+    /// flip's replacement), or the shell called [`Self::invalidate`].
     arrived: bool,
 }
 
@@ -977,6 +977,14 @@ impl<A: TabAsk + Clone + PartialEq> TabTitleAsks<A> {
             self.arrived = true;
         }
         self.provider = present;
+    }
+
+    /// Arms one whole-row ask, a provider's arrival shape: the next
+    /// [`Self::ask_due`] sends every tab, seen or not. For a change
+    /// the row diff cannot see: a tab's plugin scope can move while
+    /// its report, folder, and profile name all stand.
+    pub fn invalidate(&mut self) {
+        self.arrived = true;
     }
 
     /// The ask decision (the spec's triggers behind one provider
