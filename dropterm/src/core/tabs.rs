@@ -627,24 +627,45 @@ pub struct TabRowsAsk {
     pub profile: Option<String>,
 }
 
-/// The one fact every tab ask row carries: the tab it asks about, which
-/// is also the reply's match key. The ask gate is written over this, so
-/// each seat's gate holds its own row type and re-asks on the facts
-/// that row alone carries.
+/// The facts every tab ask row carries: the tab it asks about, which
+/// is also the reply's match key, and the folder and the profile name
+/// beside it. The ask gate is written over the tab, so each seat's
+/// gate holds its own row type and re-asks on the facts that row
+/// alone carries; the ask's wire row is written over all three.
 pub trait TabAsk {
     /// The tab this row asks about.
     fn tab(&self) -> TabId;
+    /// The tab's working directory, when the engine reported one.
+    fn cwd(&self) -> Option<&str>;
+    /// The profile's name, when the tab launched under one.
+    fn profile(&self) -> Option<&str>;
 }
 
 impl TabAsk for TabTitleAsk {
     fn tab(&self) -> TabId {
         TabId(self.tab)
     }
+
+    fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
+    fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
 }
 
 impl TabAsk for TabRowsAsk {
     fn tab(&self) -> TabId {
         TabId(self.tab)
+    }
+
+    fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
+    fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
     }
 }
 
@@ -695,6 +716,20 @@ pub struct TabChipValue {
     pub tab: u32,
     /// The source's decoration, or `None` for none.
     pub decoration: Option<TabDecoration>,
+}
+
+/// One tab's answer off one tab rows ask (tab-rows spec), matched by
+/// token: `None` is the app's own tab (the entry was absent, nil, or
+/// empty), `Some` the class, the wrap choice, and the rows. A tab
+/// whose entry the source malformed is absent from the reply, keeping
+/// its prior answer. `stale` on the reply marks a trip that outlived
+/// the soft bound, dropped whole at the drain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabRowValue {
+    /// The asked tab's id.
+    pub tab: u32,
+    /// The source's content, or `None` for the app's own tab.
+    pub content: Option<TabContent>,
 }
 
 /// One tab decoration entry's failure, typed: the source's bug, one
@@ -804,11 +839,11 @@ impl std::fmt::Display for TabContentError {
 
 /// Parse one tab's `dropterm.tab_rows` entry: a table whose keys are
 /// `class` (a string), `wrap` (a boolean), and `rows` (an array the
-/// shared rows parse reads, a view's own refusals included). Any other
-/// key is refused, as a value of the wrong type is. `None` is an entry
-/// carrying nothing effective: no class, the wrap flag off, and no
-/// rows or an empty one. The removed styling keys' drop notes land in
-/// `drops`, as a view's do.
+/// shared rows parse reads, a view's own refusals included; an empty
+/// table is no rows). Any other key is refused, as a value of the
+/// wrong type is. `None` is an entry carrying nothing effective: no
+/// class, the wrap flag off, and no rows or an empty one. The removed
+/// styling keys' drop notes land in `drops`, as a view's do.
 pub fn parse_tab_content(
     entry: &serde_json::Value,
     drops: &mut Vec<String>,
@@ -834,6 +869,9 @@ pub fn parse_tab_content(
             other => return Err(TabContentError::UnknownKey(other.to_owned())),
         }
     }
+    // A Lua table with nothing in it crosses as an object, never an
+    // array, so a source's empty `rows` arrives as `{}`.
+    let raw_rows = raw_rows.filter(|raw| !raw.as_object().is_some_and(serde_json::Map::is_empty));
     // The shared parse reads a whole content value, so the rows ride
     // in as its rows-table form.
     let rows = match raw_rows {
