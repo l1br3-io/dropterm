@@ -796,9 +796,12 @@ pub(crate) struct Shell {
     /// every spawn, theme resolution, and picker surface through the
     /// merged registry.
     pub(crate) user_schemes: Vec<dropterm::core::theme_files::UserScheme>,
-    /// A scheme edit awaiting the tick's apply point (the Kit's
-    /// tokens and the pane's colors re-apply before the next frame).
-    pending_theme: Option<ResolvedTheme>,
+    /// A scheme, profile, or OS-mode edit awaiting the tick's apply
+    /// point: the config-level fact that the appearance changed, not
+    /// one resolved value, because each pane resolves through its own
+    /// tab's profile inside the pass. The Kit's tokens and every
+    /// pane's colors re-apply before the next frame.
+    pending_theme: bool,
     /// The opacity the panes last rendered (the live-opacity fix):
     /// the config echo's change detector — the alpha is baked into
     /// each pane's skin at spawn, so a live flip is a fleet pass,
@@ -1479,7 +1482,7 @@ impl Shell {
             pane_signals,
             theme,
             user_schemes,
-            pending_theme: None,
+            pending_theme: false,
             rendered_opacity,
             pending_opacity: None,
             rendered_font_family,
@@ -2894,7 +2897,7 @@ impl Shell {
                 "dropterm: profiles changed -> the appearance pass is armed \
                  (the panes retune on the tick)"
             );
-            self.pending_theme = Some(resolve_theme(&config, &self.user_schemes));
+            self.pending_theme = true;
             self.pending_opacity = Some(config.opacity);
             self.pending_font_family = Some(config.font_name.clone());
         }
@@ -2990,23 +2993,56 @@ impl Shell {
                 if resolved.dark { "dark" } else { "light" }
             );
             self.theme = identity;
-            self.pending_theme = Some(resolved);
+            self.pending_theme = true;
         }
     }
 
+    /// The colors the theme pass hands the tab `id`'s pane: the spawn
+    /// chain verbatim ([`view::PaneRequest::for_command`]), so a tab
+    /// recolors into what a respawn would give it. A plain tab and a
+    /// dangling id resolve the global, as at spawn.
+    fn colors_of_tab(&self, id: TabId, is_dark: bool) -> alacritty_terminal::term::color::Colors {
+        dropterm::core::theme_glue::effective_colors(
+            &self.config,
+            self.profile_of_tab(id),
+            is_dark,
+            &self.user_schemes,
+        )
+    }
+
+    /// The colors the theme pass re-skins the tab `id`'s pane with,
+    /// given the palette it holds now: `None` when the pane already
+    /// renders its own resolution, so an armed pass (a neighbor's
+    /// scheme edit, an OS flip) never re-skins an unchanged pane.
+    fn retheme_for(
+        &self,
+        id: TabId,
+        is_dark: bool,
+        holding: &alacritty_terminal::term::color::Colors,
+    ) -> Option<alacritty_terminal::term::color::Colors> {
+        let colors = self.colors_of_tab(id, is_dark);
+        (theme_colors(holding) != theme_colors(&colors)).then_some(colors)
+    }
+
     /// The tick's theme apply point (gpui-theme Task 2): the Kit's
-    /// tokens and the pane's colors from one resolution, applied here
-    /// where the App context lives — before the frame the tick's own
-    /// notify asks for, so a scheme edit lands without a restart.
+    /// tokens resolve once from the global, and every pane's colors
+    /// through its own tab's profile, applied here where the App
+    /// context lives, before the frame the tick's own notify asks for,
+    /// so a scheme or profile edit lands without a restart.
     fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {
-        let Some(theme) = self.pending_theme.take() else {
+        if !self.pending_theme {
             return;
-        };
+        }
+        self.pending_theme = false;
+        let theme = resolve_theme(&self.config, &self.user_schemes);
         apply_resolved_theme(cx, &theme);
-        // Every pane re-themes on the same resolution (gpui-tabs: the
-        // panes are a fleet now).
-        for pane in self.panes.values() {
-            pane.update(cx, |pane, cx| pane.retheme(&theme.colors, cx));
+        // Every pane re-themes on its own tab's resolution (gpui-tabs:
+        // the panes are a fleet now).
+        for (id, pane) in &self.panes {
+            let Some(colors) = self.retheme_for(*id, theme.dark, pane.read(cx).colors()) else {
+                continue;
+            };
+            pane.update(cx, |pane, cx| pane.retheme(&colors, cx));
         }
     }
 
@@ -33027,7 +33063,7 @@ end)";
         cx.update(|cx| {
             let shell = shell.read(cx);
             (
-                shell.pending_theme.is_some(),
+                shell.pending_theme,
                 shell.pending_opacity,
                 shell.pending_font_family.clone(),
             )
@@ -33120,6 +33156,285 @@ end)";
             armed_appearance(&shell, cx),
             (false, None, None),
             "a plain fleet behaves as today: an unchanged echo arms nothing"
+        );
+    }
+
+    // --- the theme pass on each pane's own profile (per-profile
+    // settings, profile-live-apply L2) ---
+
+    use alacritty_terminal::term::color::Colors;
+
+    /// A `shell_with_a_profile_tab` fleet whose live `sh` profile
+    /// pins Dracula.
+    fn shell_with_a_schemed_profile_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        let shell = shell_with_a_profile_tab(cx, tag);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![Profile {
+                    color_scheme: Some("Dracula".to_owned()),
+                    ..sh_profile()
+                }];
+            });
+        });
+        shell
+    }
+
+    /// The registry's palette for a built-in scheme name: the pins'
+    /// oracle, independent of the chain under test.
+    fn registry_scheme(name: &str) -> Colors {
+        dropterm::core::theme_source::by_name(name).expect("the registry holds the scheme")
+    }
+
+    /// What the theme pass hands the tab `id`'s pane holding
+    /// `holding`, as the comparable palette: `None` when the pane is
+    /// skipped.
+    fn theme_pass_hands(
+        shell: &Shell,
+        id: TabId,
+        is_dark: bool,
+        holding: &Colors,
+    ) -> Option<ThemeColors> {
+        shell
+            .retheme_for(id, is_dark, holding)
+            .map(|colors| theme_colors(&colors))
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the colors the theme pass hands each pane, read
+    /// through the pass's own per-tab call after a real echo off a
+    /// scratch store, never pixels.
+    #[gpui::test]
+    fn a_profile_schemed_pane_rethemes_with_its_own_scheme_on_the_echo(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The echo's source: the store's `sh` profile picks Dracula,
+        // against the default global pair.
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_profile_tab(cx, "profile-scheme-echo");
+        let store = store_with_profiles(
+            "profile-scheme-echo-store",
+            vec![Profile {
+                color_scheme: Some("Dracula".to_owned()),
+                ..sh_profile()
+            }],
+        );
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        let before = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.colors_of_tab(under, true),
+                shell.colors_of_tab(plain, true),
+            )
+        });
+        assert_eq!(
+            theme_colors(&before.0),
+            theme_colors(&before.1),
+            "before the echo both tabs stand on the global scheme"
+        );
+
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            assert!(
+                cx.update(|cx| shell.read(cx).pending_theme),
+                "the profile edit arms the theme pass"
+            );
+            cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
+        });
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(!shell.pending_theme, "the pass consumes its staging");
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(under, true)),
+                theme_colors(&registry_scheme("Dracula")),
+                "the profile's pane receives its own scheme's colors"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(plain, true)),
+                theme_colors(&registry_scheme("GitHub Dark")),
+                "a plain pane receives the global's"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(dangling, true)),
+                theme_colors(&registry_scheme("GitHub Dark")),
+                "a dangling id receives the global's"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_global_scheme_edit_reaches_a_profile_schemed_pane_as_its_own_scheme(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The bug this module closes: the live config holds the `sh`
+        // profile on Dracula, and the store carries it unchanged while
+        // editing the global dark scheme to Nord. The pass used to
+        // hand every pane the global's palette, so the profile's pane
+        // lost its scheme on the echo.
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_schemed_profile_tab(cx, "global-scheme-echo");
+        let store = store_with_profiles(
+            "global-scheme-echo-store",
+            vec![Profile {
+                color_scheme: Some("Dracula".to_owned()),
+                ..sh_profile()
+            }],
+        );
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+            &DropTermConfig {
+                color_scheme_dark: "Nord".to_owned(),
+                // The extended completions tier stays off: the echo's
+                // reload reads the machine's installed table when it
+                // is on.
+                autosuggestions_completions_extended: false,
+                ..DropTermConfig::default()
+            },
+        )
+        .expect("the editor saves the scheme");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            assert!(
+                cx.update(|cx| shell.read(cx).pending_theme),
+                "the global scheme edit arms the theme pass"
+            );
+            cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
+        });
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell.config.color_scheme_dark, "Nord",
+                "the echo landed the global edit"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(plain, true)),
+                theme_colors(&registry_scheme("Nord")),
+                "a plain pane receives the global edit"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(under, true)),
+                theme_colors(&registry_scheme("Dracula")),
+                "the profile's pane receives its own scheme, not the global edit"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_pane_already_rendering_its_resolution_is_skipped(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_schemed_profile_tab(cx, "retheme-skip");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        let (dracula, dark, light) = (
+            registry_scheme("Dracula"),
+            registry_scheme("GitHub Dark"),
+            registry_scheme("GitHub Light"),
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                theme_pass_hands(shell, under, true, &dracula),
+                None,
+                "a profile's pane already in its own scheme is skipped"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, under, true, &dark),
+                Some(theme_colors(&dracula)),
+                "the same pane still in the global scheme is re-skinned into its own"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, true, &dark),
+                None,
+                "a plain pane already in the global scheme is skipped"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, true, &dracula),
+                Some(theme_colors(&dark)),
+                "a plain pane in another scheme is re-skinned into the global"
+            );
+            // The OS dark/light flip rides the same pass under the
+            // other mode. A profile's scheme is mode-independent, so
+            // its pane is skipped again; a plain pane still in the
+            // dark global is re-skinned into the light one.
+            assert_eq!(
+                theme_pass_hands(shell, under, false, &dracula),
+                None,
+                "an OS flip skips a profile's pane already in its mode-independent scheme"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, false, &dark),
+                Some(theme_colors(&light)),
+                "an OS flip re-skins a plain pane into the other mode's global"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_plain_fleet_is_unchanged(cx: &mut gpui::TestAppContext) {
+        // No profiles: every pane receives the global, the applied
+        // Kit theme's own palette, and a pane already there is
+        // skipped.
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "plain-fleet-theme", 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.autosuggestions_completions_extended = false;
+            });
+        });
+        let store = store_with_profiles("plain-fleet-theme-store", Vec::new());
+
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &store, cx);
+            cx.update(|cx| {
+                let shell = shell.read(cx);
+                assert!(!shell.pending_theme, "an unchanged echo arms nothing");
+                let applied = resolve_theme(&shell.config, &shell.user_schemes);
+                assert!(applied.dark, "the pins hold the dark seam");
+                for tab in shell.tabs.records() {
+                    assert_eq!(
+                        theme_colors(&shell.colors_of_tab(tab.id, applied.dark)),
+                        theme_colors(&applied.colors),
+                        "every pane receives the global, the applied theme's own palette"
+                    );
+                    assert_eq!(
+                        theme_pass_hands(shell, tab.id, applied.dark, &applied.colors),
+                        None,
+                        "a pane already in the global is skipped"
+                    );
+                }
+            });
+        });
+    }
+
+    /// The loop no paneless pin can run, read off the source the way
+    /// the echo-cadence pin reads the tick: the Kit's tokens still
+    /// apply once from the global, and each pane's colors come through
+    /// the pass's own per-tab call, never the global's palette.
+    #[test]
+    fn the_theme_pass_hands_each_pane_its_own_tab_s_colors() {
+        let source = include_str!("app_shell.rs");
+        let pass = source
+            .split("    fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the theme apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            pass.contains("apply_resolved_theme(cx, &theme);"),
+            "the Kit's tokens apply once from the global:\n{pass}"
+        );
+        assert!(
+            pass.contains("self.retheme_for(*id, theme.dark, pane.read(cx).colors())"),
+            "each pane's colors resolve through its own tab:\n{pass}"
+        );
+        assert!(
+            !pass.contains("pane.retheme(&theme.colors"),
+            "no pane receives the global's palette:\n{pass}"
         );
     }
 }
