@@ -381,6 +381,11 @@ fn macos_release_readme_leads_with_the_one_command() {
         !macos.contains("that is the supported distribution shape there"),
         "README's On macOS section still calls build-from-source the distribution shape:\n{macos}"
     );
+    assert!(
+        !readme.contains("The one command is Linux's;"),
+        "README's One command section still calls the one command Linux's, which contradicts \
+         the macOS section that leads with it"
+    );
 }
 
 #[test]
