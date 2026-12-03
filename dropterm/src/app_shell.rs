@@ -2004,9 +2004,10 @@ impl Shell {
                     "dropterm: tray about -> the card at +{}ms",
                     self.boot.elapsed().as_millis()
                 );
-                // The tray is SNI — Linux's; on mac the receiver
-                // drains empty and this arm never runs.
-                #[cfg(target_os = "linux")]
+                // The tray is SNI on Linux and the notification area
+                // on Windows; on mac the receiver drains empty and
+                // this arm never runs.
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 actions.push(Action::OpenAbout);
             }
         }
@@ -3594,17 +3595,18 @@ fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<
 /// no verb: it is the card's open action (about-popup spec, R1), queued
 /// by the drain with a show in front of it, never a phantom verb.
 fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
-    // The tray's activations: the backend is Linux's, the pins too
-    // (windows-build, W8).
-    #[cfg(any(target_os = "linux", test))]
+    // The tray's activations: the backends are Linux's and Windows's,
+    // the pins beside them (windows-build, W8; windows-desktop;
+    // windows-tray, P1).
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
         crate::tray::TrayAction::Quit => Some(cli::Action::Quit),
         crate::tray::TrayAction::About => None,
     }
-    // No tray backend stands off Linux: no activation reaches the
+    // No tray backend stands off the two: no activation reaches the
     // drain, and the enum carries no variant there.
-    #[cfg(not(any(target_os = "linux", test)))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", test)))]
     {
         let _ = action;
         None
@@ -4053,6 +4055,17 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             shell.update(cx, |shell, _| shell.executor.retire(handle));
             println!(
                 "dropterm: surface destroyed at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+        Action::OpenAbout => {
+            // The tray's About, the Linux arm's twin (windows-tray):
+            // `Action` is a different enum on each side of the target
+            // split, so the arm is written twice against the one card.
+            // The show half rode the drain; this arm only opens.
+            shell.update(cx, Shell::open_about);
+            println!(
+                "dropterm: about opened at +{}ms",
                 shell.read(cx).boot.elapsed().as_millis()
             );
         }
@@ -12973,6 +12986,67 @@ mod tests {
                 .iter()
                 .all(|action| matches!(action, Action::OpenAbout)),
             "a showing terminal gains the card alone"
+        );
+    }
+
+    /// The tray's funnel is alive in the cfg a user gets (windows-tray,
+    /// P3): both of the drain's gates name Windows. Only a source pin can
+    /// hold it — `cargo test` sets `test`, and the gate admits `test`, so
+    /// no behavioral test sees a release build's `None`.
+    #[test]
+    fn the_tray_funnels_two_gates_name_windows() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\nmod tests {")
+            .next()
+            .expect("the production half");
+        let gate = production
+            .split("fn tray_verb(")
+            .nth(1)
+            .and_then(|rest| rest.split("match action {").next())
+            .expect("the map and its match");
+        assert!(
+            gate.contains(r#"target_os = "windows""#),
+            "tray_verb's gate names Windows: a release build maps no verb otherwise"
+        );
+        let gate = production
+            .split("actions.push(Action::OpenAbout);")
+            .next()
+            .and_then(|before| before.rsplit('#').next())
+            .expect("the push and its attribute");
+        assert!(
+            gate.contains(r#"target_os = "windows""#),
+            "the About push's gate names Windows: a release build opens no card otherwise"
+        );
+    }
+
+    /// The tray's About reaches the card on Windows (windows-tray, the
+    /// owner's ruling of 2026-12-03): `Action` is the `PopUp` list's
+    /// there, so that list names `OpenAbout` and its apply has the
+    /// arm. Pinned as text, because that apply compiles only on mac
+    /// and Windows and no Linux test can dispatch through it.
+    #[test]
+    fn the_trays_about_reaches_the_card_through_the_popup_executor() {
+        let vocabulary = include_str!("executor/popup.rs")
+            .split("pub(crate) enum Action {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("the PopUp vocabulary");
+        assert!(
+            vocabulary.contains("OpenAbout,"),
+            "the PopUp vocabulary names OpenAbout: no card can be queued on Windows otherwise"
+        );
+        let apply = include_str!("app_shell.rs")
+            .split("\nmod tests {")
+            .next()
+            .expect("the production half")
+            .split("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\nfn apply_action(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the PopUp apply");
+        assert!(
+            apply.contains("Action::OpenAbout =>"),
+            "the PopUp apply opens the card: a queued OpenAbout would be a dead letter otherwise"
         );
     }
 
