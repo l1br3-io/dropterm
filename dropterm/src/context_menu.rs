@@ -306,6 +306,8 @@ mod tests {
             scrollback_lines: None,
             input_mode: None,
             plugins: None,
+            font_name: None,
+            opacity: None,
         }
     }
 
