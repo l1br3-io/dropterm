@@ -62,7 +62,7 @@ Whatever you point it at: the `shell` key takes a path (`/usr/bin/fish`), the se
 Nothing names it yet: a tab reads `Terminal N` until a plugin names it, through `dropterm.tab_title`, or you rename it by hand. DropTerm sets no title of its own, and a manual rename always wins ([script tab titles](tab-titles.md)).
 
 **Why do the tabs scroll instead of all fitting?**
-A row stops shrinking once its title would stop being readable (the default `Terminal 30` fits whole), and past that the row area scrolls: a wheel or a trackpad swipe over the tabs, with the `+` and the gear fixed at the right corner. The active tab scrolls into view by itself, so the tab you are on is never hidden at the edge ([how to](howto.md#tabs-profiles-and-directories)).
+A row keeps the width its own title asks for, however many tabs stand beside it, so opening a tab never re-sizes the ones already there. Once the rows fill the strip the row area scrolls: a wheel or a trackpad swipe over the tabs, with the `+` and the gear fixed at the right corner. A tab you switch to, open, or restore at the far end scrolls into view by itself, so it is never hidden at the edge ([how to](howto.md#tabs-profiles-and-directories)).
 
 **I hid the tab bar. How do I get it back?**
 `Ctrl+Shift+J` toggles it, and so does **Toggle the tab bar** in the [command palette](command-palette.md) (`Ctrl+Shift+P`). The strip's own right-click menu can hide the whole band, settings gear included, and nothing else on the drop-down names it - which is what the chord and the row are for ([bands](bands.md)).
