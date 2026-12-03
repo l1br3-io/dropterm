@@ -867,6 +867,40 @@ def marketing_urls(site: Site):
     return out
 
 
+def docs_pages(site: Site):
+    """The built docs pages: the laid-out pages under docs/ — the
+    article tree the default layout serves, research records
+    included. The marketing pages (the home, /download/) and the
+    redirect stubs are nobody's docs page."""
+    for rel, raw, page in decorated_pages(site):
+        if rel.startswith("docs/"):
+            yield rel, raw, page
+
+
+@check("docs-css-linked-once")
+def check_docs_css_linked_once(site: Site):
+    """Every built docs page links docs.css exactly once (DS1 moved the
+    layout's styles into it), whatever the attribute order."""
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        links = re.findall(r'<link\b[^>]*href="[^"]*docs/assets/docs\.css[^"]*"', raw)
+        if len(links) != 1:
+            problems.append(f"{rel}: docs.css is linked {len(links)} times, not once")
+    return problems
+
+
+@check("no-inline-style-on-docs")
+def check_no_inline_style_on_docs(site: Site):
+    """No <style> block survives on a docs page: the component styles
+    live in docs.css, so the browser caches them and the page carries
+    content only."""
+    problems = []
+    for rel, _raw, page in docs_pages(site):
+        if page.styles:
+            problems.append(f"{rel}: an inline <style> block remains")
+    return problems
+
+
 # ── The download page (DL3) ──
 #
 # The page renders what GitHub has actually published, so the checks
@@ -1158,6 +1192,9 @@ def fixture_docs_page(
     parts = ["<!doctype html><html><head><title>" + title + "</title>"]
     if with_script:
         parts.append('<script>var t="dropterm-theme";</script>')
+    # The docs stylesheet (DS1): the built docs pages link it once —
+    # the state docs-css-linked-once demands.
+    parts.append('<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">')
     parts.append("</head><body>")
     if with_toggle:
         parts.append(
@@ -1424,6 +1461,11 @@ def write_fixture(root: Path):
     # sources and font-display: swap — the state font-face-resolves
     # demands; the fonts themselves were written above.
     (build / "docs" / "assets").mkdir(parents=True)
+    # The docs stylesheet (DS1) beside site.css: the fixture pages
+    # link it, so internal-links' clean twin needs it to resolve.
+    (build / "docs" / "assets" / "docs.css").write_text(
+        "a { color: var(--accent); }\n", encoding="utf-8"
+    )
     (build / "docs" / "assets" / "site.css").write_text(
         "@font-face {\n"
         '  font-family: "Inter";\n'
@@ -1609,6 +1651,22 @@ MUTATIONS = {
     "edit-link-present": lambda source, build: (
         build / "docs" / "page" / "index.html"
     ).write_text(fixture_docs_page("t", with_edit_link=False), encoding="utf-8"),
+    "docs-css-linked-once": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page("t").replace(
+            '<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">', ""
+        ),
+        encoding="utf-8",
+    ),
+    "no-inline-style-on-docs": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page("t").replace(
+            "</head>", "<style>p { margin: 0; }</style></head>"
+        ),
+        encoding="utf-8",
+    ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(
         "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
         '<meta name="description" content="' + HOME_DESCRIPTION + '">'
