@@ -1517,6 +1517,34 @@ mod tests {
         );
     }
 
+    /// A floor above the cap keeps its rows: a band dragged to 100 px
+    /// under a cap of two rows lays the third row its height already
+    /// holds, and none of its chips drops while that room stands
+    /// empty.
+    #[gpui::test]
+    fn a_floor_above_the_cap_keeps_its_rows(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let chips: Vec<ChipVm> = (0..16)
+            .map(|i| chip("v", &format!("c{i}"), "chip"))
+            .collect();
+        let mut probe = probe(chips);
+        probe.height_px = 100;
+        probe.cap_px = 56;
+        let (mut visual, _, _) = open(cx, probe, 300.0);
+        let band = visual.debug_bounds("band-test").expect("the band painted");
+        assert!(
+            f32::from(band.size.height) >= 100.0,
+            "the dragged floor stands: {band:?}"
+        );
+        for i in 0..16 {
+            let name = selector(&format!("c{i}"));
+            assert!(
+                visual.debug_bounds(name).is_some(),
+                "{name} lays: the third row is the floor's own"
+            );
+        }
+    }
+
     /// A chip with no verb reports no press, and its neighbours still
     /// report theirs.
     #[gpui::test]
