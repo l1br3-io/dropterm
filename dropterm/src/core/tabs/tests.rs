@@ -872,6 +872,173 @@ fn a_decoration_entry_with_a_text_key_or_a_wrong_shape_is_refused() {
     );
 }
 
+// --- the tab rows content (tab-rows spec; TR1, TR9, R2, R4) ---
+
+use crate::core::slots::{PanelChip, PanelError, PanelItem, PanelRow, Span};
+
+/// A parse over a fresh sink for the shared parse's drop notes.
+fn parse_content(entry: &serde_json::Value) -> Result<Option<TabContent>, TabContentError> {
+    parse_tab_content(entry, &mut Vec::new())
+}
+
+/// The three keys cross whole, and the rows parse with a view's own
+/// parser: a chip and a text row here. An entry with no rows is the
+/// app's own tab with its class and wrap choice applied, and an
+/// entry carrying nothing effective is none.
+#[test]
+fn a_tab_rows_answer_parses_per_tab() {
+    let replaced = parse_content(&serde_json::json!({
+        "class": "remote",
+        "wrap": true,
+        "rows": [
+            { "chip": "host", "text": "⇄", "copy": "user@host" },
+            { "text": "the name" },
+        ],
+    }));
+    assert_eq!(
+        replaced,
+        Ok(Some(TabContent {
+            class: Some("remote".to_owned()),
+            wrap: true,
+            rows: Some(vec![
+                PanelItem::Chip(PanelChip {
+                    chip: "host".to_owned(),
+                    text: Some("⇄".to_owned()),
+                    spans: None,
+                    badge: None,
+                    tip: None,
+                    class: None,
+                    copy: Some("user@host".to_owned()),
+                    action: None,
+                }),
+                PanelItem::Row(PanelRow {
+                    spans: vec![Span {
+                        text: "the name".to_owned(),
+                        class: None,
+                        id: None,
+                        style: Vec::new(),
+                    }],
+                    id: None,
+                    class: None,
+                    style: Vec::new(),
+                }),
+            ]),
+        })),
+        "a replaced tab carries its class, its wrap choice, and its rows"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({ "wrap": true })),
+        Ok(Some(TabContent {
+            class: None,
+            wrap: true,
+            rows: None,
+        })),
+        "a wrap-only entry replaces nothing and applies the flag"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({ "class": "remote" })),
+        Ok(Some(TabContent {
+            class: Some("remote".to_owned()),
+            wrap: false,
+            rows: None,
+        })),
+        "a class-only entry replaces nothing and applies the class"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({ "rows": [] })),
+        Ok(None),
+        "an empty rows is no replacement"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({})),
+        Ok(None),
+        "an entry with no key is none"
+    );
+}
+
+/// A field row and each malformed shape are refused with a typed
+/// verdict: a field is the one row a view takes and a tab does not,
+/// and the rows parse's own refusals pass through in its words.
+#[test]
+fn a_tab_rows_entry_refuses_a_field_and_each_bad_row() {
+    assert_eq!(
+        parse_content(&serde_json::json!({ "rows": [{ "field": "search" }] })),
+        Err(TabContentError::Field),
+        "no text input goes inside a tab"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({
+            "rows": [{ "chip": "run", "text": "▶", "spans": [{ "text": "▶" }] }],
+        })),
+        Err(TabContentError::Row(PanelError::ChipLabel)),
+        "a chip with both text and spans is the shared parse's refusal"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({ "text": "HACKED" })),
+        Err(TabContentError::UnknownKey("text".to_owned())),
+        "a key outside the three is refused"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!({ "wrap": "yes" })),
+        Err(TabContentError::WrapNotABoolean),
+        "a wrap that is not a boolean is refused"
+    );
+    assert_eq!(
+        parse_content(&serde_json::json!("remote")),
+        Err(TabContentError::NotATable),
+        "an entry that is not a table is refused"
+    );
+}
+
+// --- the tab rows ask's gate (tab-rows spec; R3, R7) ---
+
+/// A manual rename is the plugin's to show, so the tab's name is ask
+/// material for the tab rows source alone: a changed name re-asks its
+/// gate and leaves the naming and badge gate quiet.
+#[test]
+fn a_rename_changes_the_tab_rows_ask_and_no_other() {
+    let mut rows_asks = TabTitleAsks::<TabRowsAsk>::default();
+    let mut title_asks = TabTitleAsks::default();
+    rows_asks.note_provider(true);
+    title_asks.note_provider(true);
+    let rows = vec![TabRowsAsk {
+        tab: 0,
+        title: "ssh box".to_owned(),
+        name: "Terminal 1".to_owned(),
+        cwd: None,
+        profile: None,
+    }];
+    let titles = vec![ask(0, "ssh box")];
+    let _ = rows_asks
+        .ask_due(&rows)
+        .expect("the arrival asks the tab rows gate");
+    let _ = title_asks
+        .ask_due(&titles)
+        .expect("the arrival asks the naming and badge gate");
+    assert!(
+        rows_asks.ask_due(&rows).is_none(),
+        "unchanged rows re-ask nobody"
+    );
+    assert!(
+        title_asks.ask_due(&titles).is_none(),
+        "unchanged rows re-ask nobody"
+    );
+
+    let renamed = vec![TabRowsAsk {
+        name: "work".to_owned(),
+        ..rows[0].clone()
+    }];
+    assert_eq!(
+        rows_asks.ask_due(&renamed).map(|(_, due)| due),
+        Some(renamed.clone()),
+        "a changed name re-asks the tab rows gate"
+    );
+    assert!(
+        title_asks.ask_due(&titles).is_none(),
+        "the naming and badge gate never saw the name, so nothing changed for it"
+    );
+}
+
 // --- the rename policy and the respawn plan ---
 
 #[test]
