@@ -128,12 +128,30 @@ impl gpui::Render for BandDrag {
     }
 }
 
-/// A chip's address: its view's id and its own, which is also the
-/// press event's.
+/// A chip's address: the surface it lays on and its own id, which is
+/// also the press event's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChipKey {
-    pub view: String,
+    pub seat: ChipSeat,
     pub chip: String,
+}
+
+/// Where a chip lays: a plugin view seated in a band, or a tab row
+/// (tab-rows spec).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChipSeat {
+    View(String),
+    Tab(u32),
+}
+
+impl ChipSeat {
+    /// The seat's name in a painted chip's selector and its log lines.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::View(view) => view.clone(),
+            Self::Tab(tab) => format!("tab-{tab}"),
+        }
+    }
 }
 
 /// What a click on a chip does, all of it in the shell (panel-bands
@@ -424,8 +442,9 @@ fn paint_chip(
     measure: Measure<'_>,
     on_press: &Rc<ChipPressFn>,
 ) -> AnyElement {
-    let ChipKey { view, chip: id } = &chip.key;
-    let selector: Rc<str> = format!("band-chip-{view}-{id}").into();
+    let seat = chip.key.seat.label();
+    let id = &chip.key.chip;
+    let selector: Rc<str> = format!("band-chip-{seat}-{id}").into();
     let mut label = div().flex().flex_row().items_center();
     if elided {
         let box_width = width.elided - tag_chrome() - badge_width(chip.badge.as_deref(), measure);
@@ -1201,7 +1220,7 @@ mod tests {
     fn chip(view: &str, id: &str, text: &str) -> ChipVm {
         ChipVm {
             key: ChipKey {
-                view: view.to_owned(),
+                seat: ChipSeat::View(view.to_owned()),
                 chip: id.to_owned(),
             },
             runs: vec![StyledRun {
