@@ -133,6 +133,50 @@
       decorate(wrappers[i]);
     }
     buildToc();
+    upgradeMobileNav();
+  }
+
+  // ── the mobile navigation upgrade (DS9) ──
+
+  // The static control is a checkbox and its label, which works with
+  // no scripts. When scripts run, the label becomes a real button
+  // carrying aria-expanded: it flips the same checkbox, so the
+  // stylesheet's no-script rule keeps driving the sidebar; opening
+  // moves focus into the sidebar, Escape closes and returns focus.
+  // The behavior itself has no headless harness — it is walk
+  // SITE-w1m's to prove.
+  function upgradeMobileNav() {
+    var checkbox = document.getElementById("nav-toggle");
+    var label = document.querySelector('label[for="nav-toggle"]');
+    if (!checkbox || !label) {
+      return;
+    }
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "nav-button";
+    button.textContent = label.textContent;
+    button.setAttribute("aria-label", "Toggle navigation");
+    button.setAttribute("aria-expanded", checkbox.checked ? "true" : "false");
+    button.addEventListener("click", function () {
+      checkbox.checked = !checkbox.checked;
+      button.setAttribute("aria-expanded", checkbox.checked ? "true" : "false");
+      if (checkbox.checked) {
+        var sidebar = document.querySelector(".sidebar");
+        var first = sidebar && sidebar.querySelector("a");
+        if (first) {
+          first.focus();
+        }
+      }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && checkbox.checked) {
+        checkbox.checked = false;
+        button.setAttribute("aria-expanded", "false");
+        button.focus();
+      }
+    });
+    checkbox.insertAdjacentElement("afterend", button);
+    label.parentNode.removeChild(label);
   }
 
   // ── the contents list (DS8) ──
