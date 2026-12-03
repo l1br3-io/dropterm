@@ -1043,6 +1043,57 @@ INSPECT_VARIANT = (
     "install.sh -o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh"
 )
 
+# The platform script's contract (DL5): it reorders and labels only.
+# What its source may not do, because with scripts off every row and
+# link must show and its presence must change no visible text. The
+# markup bans are element-level — a `hidden` attribute (never the
+# `aria-hidden` the layout's SVGs carry) and an inline display: none —
+# not the layout CSS's overflow and stage rules, which hide nothing a
+# reader could see.
+SCRIPT_BANS = (
+    "hidden",
+    "display: none",
+    "display:none",
+    "textContent",
+    "innerText",
+    "innerHTML",
+    "createElement",
+    "appendChild",
+)
+TAG_HIDDEN_ATTR = re.compile(r"<[a-z][^>]*?(?<!aria-)\bhidden\b[^>]*>", re.I)
+TAG_DISPLAY_NONE = re.compile(
+    r"<[a-z][^>]*?style\s*=\s*[\"'][^\"']*display:\s*none", re.I
+)
+
+
+@check("download-hides-nothing", states=("unsigned", "signed", "no-data"))
+def check_download_hides_nothing(site: Site):
+    """With scripts off, both buttons stand as links and every row
+    shows: neither the page's markup nor the platform script's source
+    hides anything, sets text, or builds a node."""
+    html = download_html(site)
+    if html is None:
+        return ["no download page to check"]
+    problems = []
+    if TAG_HIDDEN_ATTR.search(html):
+        problems.append("/download/: an element carries a hidden attribute")
+    if TAG_DISPLAY_NONE.search(html):
+        problems.append("/download/: an element carries an inline display: none")
+    bodies = [
+        body
+        for body in re.findall(r"<script>([\s\S]*?)</script>", html)
+        if "detectPlatform" in body
+    ]
+    if len(bodies) != 1:
+        problems.append(
+            f"/download/: expected one platform script, found {len(bodies)}"
+        )
+        return problems
+    for banned in SCRIPT_BANS:
+        if banned in bodies[0]:
+            problems.append(f"/download/: the platform script uses {banned!r}")
+    return problems
+
 
 @check("download-never-claims", states=("unsigned", "signed", "no-data"))
 def check_download_never_claims(site: Site):
@@ -1177,6 +1228,23 @@ def fixture_download_page(state="unsigned"):
             "tarball below.</p></section>"
         )
         signature_lines = ""
+    # The platform script's fixture twin (DL5): one detectPlatform
+    # script whose source stays inside the SCRIPT_BANS contract, so
+    # download-hides-nothing's clean twin passes.
+    script = (
+        '<script>(function () {"use strict";'
+        "function detectPlatform(userAgent) {"
+        'var m = /Linux ([^;)]+)/.exec(userAgent || "");'
+        'return m ? { os: "Linux", arch: m[1] } : { os: null, arch: null }; }'
+        'var platform = detectPlatform("Linux x86_64");'
+        'var buttons = document.querySelectorAll(".dl-actions [data-arch]");'
+        "for (var i = 0; i < buttons.length; i++) {"
+        'if (buttons[i].getAttribute("data-arch") === platform.arch) {'
+        "buttons[i].parentNode.insertBefore("
+        "buttons[i], buttons[i].parentNode.firstChild); }"
+        'else { buttons[i].classList.add("dl-secondary"); } }'
+        "})();</script>"
+    )
     return (
         "<!doctype html><html><head><title>Download DropTerm</title>"
         '<meta name="description" content="The current release.">'
@@ -1215,8 +1283,7 @@ def fixture_download_page(state="unsigned"):
         "</code></pre>"
         "</section>"
         "</main>"
-        "<footer><p>footer</p></footer>"
-        "</body></html>"
+        "<footer><p>footer</p></footer>" + script + "</body></html>"
     )
 
 
@@ -1629,6 +1696,18 @@ MUTATIONS = {
             + "<p>dropterm_1.0.deb for your desktop, or the .dmg.</p>"
             "<code>curl -fsSL https://raw.githubusercontent.com/"
             "l1br3-io/dropterm/main/scripts/install.sh | sh</code>",
+            encoding="utf-8",
+        ),
+    },
+    "download-hides-nothing": {
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            (build / "download" / "index.html")
+            .read_text(encoding="utf-8")
+            .replace(
+                "</h1>",
+                '</h1><p hidden style="display: none">gone</p>',
+                1,
+            ),
             encoding="utf-8",
         ),
     },

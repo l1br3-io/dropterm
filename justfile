@@ -466,6 +466,7 @@ site-check: docs-build
     site="{{site-dir}}"
     "$j" quietly "python3 scripts/site_check.py check {{site-dir}}/_site"
     "$j" quietly "node --test scripts/theme-script.test.cjs"
+    "$j" quietly "node --test scripts/download-script.test.cjs"
     "$j" quietly "python3 -m unittest scripts/release_data_test.py"
     for state in unsigned signed no-data; do
         root="$site/states/$state"
