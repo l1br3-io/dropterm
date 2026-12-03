@@ -45,6 +45,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 - **Silence the bell - or its desktop notifications** - `bell_notification_enabled` gates the hidden-terminal notification and `command_finish_notification_enabled` the finished-command one; a visible terminal never notifies, it only marks the tab ([bell](bell.md)).
 - **Get fish-style suggestions - or turn them off** - new on main, shipping in the release after v0.2.0: set `input_mode` to `Rich` (Settings' Auto complete page, or [configuration](configuration.md#auto-complete)) and dim ghost text after the cursor completes the most recent matching command from this tab's own history - Right accepts it, Alt+Right takes one word, Escape clears it until the line changes; path, command-name, and flag completion ride the same gate, and `input_ghost` is the kill switch ([autosuggestions](autosuggestions.md)).
 - **Stop the suggestion ghost from appearing over ssh** - no action needed: suggestions are local-machine knowledge and stay silent over ssh by design ([autosuggestions](autosuggestions.md)).
+- **Teach the suggestions your own command's subcommands and flags** - write its `[[commands]]` table in `completions.toml` in the config directory (`~/.config/io.github.l1br3_io.dropterm/`): a new command adds beside the built-in ones, re-declaring one replaces it whole, and a new tab reads the file; the ghost and the menu need `input_mode` at `Rich` ([configuration: the completions data file](configuration.md#the-completions-data-file)).
 
 ## Keys
 
