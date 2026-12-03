@@ -6861,7 +6861,9 @@ impl Shell {
     /// its seated views in registration order; the strip band is the
     /// band's frame around the tab section. A band's fit width is its
     /// own laid width as its last frame recorded it; until a frame
-    /// lands the window's bounds stand in.
+    /// lands the window's bounds stand in. A band grows to wrap its
+    /// chips up to half the column, the cap its handle's drag clamps
+    /// to (the owner's ruling of 2026-12-03).
     fn standing_bands(
         &mut self,
         pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
@@ -6891,6 +6893,7 @@ impl Shell {
         let window_width = self
             .last_bounds
             .map_or(0.0, |bounds| f32::from(bounds.size.width));
+        let cap_px = crate::panels::BandContainer::cap(self.column_px());
         let shell = cx.entity();
         // The engine is borrowed off its own handle, so the closure
         // below can still reach the shell's other fields.
@@ -6961,6 +6964,7 @@ impl Shell {
                 )
                 .copied(copied)
                 .drops_first(drops_first)
+                .grows_to(cap_px)
                 .on_resize(on_resize)
                 .on_menu_pick(on_menu_pick)
                 .on_press(move |key, click, _window, cx| {
@@ -7144,17 +7148,20 @@ impl Shell {
         if !height.is_finite() {
             return;
         }
-        // The column is the window's height; with no window bounds
-        // yet, the clamp has no cap.
-        let column_px = self
-            .last_bounds
-            .map_or(u32::MAX, |bounds| px_height(f32::from(bounds.size.height)));
+        let column_px = self.column_px();
         let Some(band) = self.bands.get_mut(id) else {
             return;
         };
         band.resize(px_height(height), column_px);
         self.bands_changed(BANDS_WRITE_DEBOUNCE);
         cx.notify();
+    }
+
+    /// The column's height in px, as the window's bounds last gave it:
+    /// `u32::MAX` until a frame lands, so a clamp has no cap.
+    fn column_px(&self) -> u32 {
+        self.last_bounds
+            .map_or(u32::MAX, |bounds| px_height(f32::from(bounds.size.height)))
     }
 
     /// A press on a row of a band's menu (panel-bands ruling 30), at
@@ -18819,9 +18826,9 @@ deploy:line('deploy started')";
 
     /// With the column narrower than the window, the shape the side
     /// rail gives, the band fits against its own laid width: the chips
-    /// past what it holds drop, the last one ends inside the band, and
-    /// a click lands on the chip under the pointer (the spec's success
-    /// criterion 12).
+    /// past what one row holds wrap onto a further row inside the
+    /// band, the first ends inside the band, and a click lands on the
+    /// chip under the pointer (the spec's success criterion 12).
     #[gpui::test]
     fn a_narrow_column_fits_the_band_to_its_own_width_and_a_click_lands_on_the_chip_under_the_pointer(
         cx: &mut gpui::TestAppContext,
@@ -18835,10 +18842,12 @@ deploy:line('deploy started')";
             px(150.0),
             "the band is its column's width, not the window's"
         );
+        let bravo = visual
+            .debug_bounds("band-chip-chips-bravo")
+            .expect("the chips past one row wrap onto a further one");
         assert!(
-            visual.debug_bounds("band-chip-chips-bravo").is_none()
-                && visual.debug_bounds("band-chip-chips-charlie").is_none(),
-            "the chips past what the column holds dropped"
+            bravo.origin.y >= px(28.0) && bravo.origin.y < band.origin.y + band.size.height,
+            "on a further row, inside the band: {bravo:?} in {band:?}"
         );
         let alpha = visual
             .debug_bounds("band-chip-chips-alpha")
@@ -19366,41 +19375,61 @@ deploy:line('deploy started')";
         );
         assert!(!state.exists(), "a drag's moves wait for the debounce");
     }
+    /// The chips band wraps by itself (the owner's ruling of
+    /// 2026-12-03, which retires the band's fixed height): at one
+    /// row's height a narrow column seats the last chip on a further
+    /// row instead of dropping it, and the band grows no further than
+    /// half the column, the drag's own cap: past it the chip drops as
+    /// it did. Each probe window closes before the next opens, since
+    /// two painting one shell's bands fight over one recorder cell.
     #[gpui::test]
-    fn a_taller_band_wraps_its_chips_onto_a_second_row(cx: &mut gpui::TestAppContext) {
+    fn the_chips_band_wraps_by_itself_up_to_half_the_column(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let shell = shell_over_a_chipped_band(cx, WIDE_PRESS_CHIPS);
-        let mut one_row = draw_band_probe(&shell, Some(150.0), cx);
+        let mut grown = draw_band_probe(&shell, Some(150.0), cx);
+        let band = grown.debug_bounds("band-chips").expect("the band painted");
+        assert!(
+            band.size.height > px(28.0),
+            "no drag, and the band grew past one row: {band:?}"
+        );
+        let bravo = grown
+            .debug_bounds("band-chip-chips-bravo")
+            .expect("a further row seats the last chip");
+        assert!(bravo.origin.y >= px(28.0), "on a further row: {bravo:?}");
+        grown.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+
+        // Half the column is the cap: a column 84 px tall lays one row,
+        // and one 112 px tall two.
+        column_height(&shell, cx, 84.);
+        let mut capped = draw_band_probe(&shell, Some(150.0), cx);
+        let band = capped.debug_bounds("band-chips").expect("the band painted");
         assert_eq!(
-            one_row
-                .debug_bounds("band-chips")
-                .expect("band")
-                .size
-                .height,
-            px(28.0)
+            band.size.height,
+            px(28.0),
+            "half of 84 px lays one row: {band:?}"
         );
         assert!(
-            one_row.debug_bounds("band-chip-chips-bravo").is_none(),
-            "at one row the narrow column drops the last chip"
+            capped.debug_bounds("band-chip-chips-bravo").is_none(),
+            "past the cap the last chip drops"
         );
-        cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell
-                    .bands
-                    .get_mut("chips")
-                    .expect("the band")
-                    .resize(56, 800);
-            });
-        });
+        capped.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        column_height(&shell, cx, 112.);
         let mut visual = draw_band_probe(&shell, Some(150.0), cx);
         assert_eq!(
-            visual.debug_bounds("band-chips").expect("band").size.height,
-            px(56.0)
+            visual
+                .debug_bounds("band-chips")
+                .expect("the band painted")
+                .size
+                .height,
+            px(56.0),
+            "half of 112 px lays two rows"
         );
-        let state = visual
-            .debug_bounds("band-chip-chips-bravo")
-            .expect("the second row seats it");
-        assert!(state.origin.y >= px(28.0), "on the second row: {state:?}");
+        assert!(
+            visual.debug_bounds("band-chip-chips-bravo").is_some(),
+            "the second row seats it under the cap"
+        );
     }
 
     #[gpui::test]
@@ -21334,10 +21363,13 @@ deploy:line('deploy started')";
     /// The shell's own progress chip leads the chips band, and gives
     /// its seat first when the band overflows (panel-bands decision
     /// 8): a column with room for the plugin chips and none for it
-    /// beside them keeps the plugin chips and drops it. The widths
-    /// are read off a wide frame, and that window closes before the
-    /// narrow one opens: two probe windows painting one shell's bands
-    /// would fight over one recorder cell and never settle.
+    /// beside them keeps the plugin chips and drops it. A band
+    /// overflows only at its cap, so the column is one too short for
+    /// a second row: left to grow, the band would wrap the chip
+    /// instead. The widths are read off a wide frame, and that window
+    /// closes before the narrow one opens: two probe windows painting
+    /// one shell's bands would fight over one recorder cell and never
+    /// settle.
     #[gpui::test]
     fn the_progress_chip_leads_the_chips_band_and_drops_first(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -21345,6 +21377,7 @@ deploy:line('deploy started')";
             cx,
             "    { chip = 'a', text = 'a' },\n    { chip = 'b', text = 'b' },",
         );
+        column_height(&shell, cx, 56.);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 shell.script_progress = Some(dropterm::core::status::ProgressItem {
