@@ -242,7 +242,7 @@ export default function Download() {
                 <span className="comment">{"# or the release binary and its platform assets:"}</span>
                 {"\njust build-all"}
               </CodeBlock>
-              <Link to="/docs/development/" className="docs-link">The dev loop &rarr;</Link>
+              <a href="https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md" className="docs-link">The dev loop &rarr;</a>
             </div>
           </div>
         </section>

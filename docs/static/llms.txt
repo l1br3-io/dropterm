@@ -34,9 +34,6 @@ The site is the `docs/` directory built by Docusaurus under
 - [Tab titles](https://l1br3-io.github.io/dropterm/docs/tab-titles/): Plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder.
 - [Styling](https://l1br3-io.github.io/dropterm/docs/styling/): The CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources.
 - [Status segments (retired)](https://l1br3-io.github.io/dropterm/docs/status-segments/): The segments the status bar carries.
-- [Development](https://l1br3-io.github.io/dropterm/docs/development/): The dev loop and running without a shortcut.
-- [Testing](https://l1br3-io.github.io/dropterm/docs/testing/): The manual test checklist every change answers to.
-- [Architecture](https://l1br3-io.github.io/dropterm/docs/architecture/): The module map and the load-bearing seams.
 - [FAQ](https://l1br3-io.github.io/dropterm/docs/faq/): The recurring questions, answered directly.
 - [Release notes](https://l1br3-io.github.io/dropterm/docs/releases/): What each tagged release changed, curated and linked.
 - [Research & decision log](https://l1br3-io.github.io/dropterm/docs/research/): The records' map: every non-trivial feature's peer survey, graded recommendation, and rejected alternatives — the project's ADRs.

@@ -1,9 +1,3 @@
----
-title: Testing
-sidebar_label: Testing
-hide_title: true
-description: "The manual test checklist every change answers to."
----
 # Testing
 
 How DropTerm is verified: headless unit tests for everything that needs no compositor, and this manual checklist for everything that does - runtime behavior is only testable on real COSMIC hardware.
