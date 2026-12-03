@@ -75,7 +75,15 @@ sudo just install
 
 ### On macOS
 
-DropTerm builds and runs on an Apple-Silicon Mac from source — that is the supported distribution shape there (no `.app`, DMG, signing, or notarization; [the portability plan](docs/docs/research/portability-plan.md) records the ruling). You need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
+DropTerm installs on an Apple-Silicon Mac with the same one command as on Linux. The releases carry a macOS build — `dropterm-<version>-aarch64-macos.tar.gz`, Apple-Silicon only — once the macOS port is complete; until then the command says so, and building from source, below, is the path:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
+```
+
+It installs `~/.local/bin/dropterm` and seats the optional completions file under `~/Library/Application Support/io.github.l1br3_io.dropterm/`, where the binary reads it. No `.app`, DMG, signing, or notarization; [the portability plan](docs/docs/research/portability-plan.md) records the ruling.
+
+To build from source you need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
 
 ```sh
 cargo build --locked        # target/release/dropterm
