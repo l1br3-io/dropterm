@@ -2125,7 +2125,7 @@ fn a_decorated_tab_s_tip_stands_on_hover(cx: &mut gpui::TestAppContext) {
 fn row_chip(tab: u32, fg: gpui::Hsla, id: &str, text: &str) -> crate::band::ChipVm {
     crate::band::ChipVm {
         key: crate::band::ChipKey {
-            view: format!("tab:{tab}"),
+            seat: crate::band::ChipSeat::Tab(tab),
             chip: id.to_owned(),
         },
         runs: vec![crate::band::StyledRun {
