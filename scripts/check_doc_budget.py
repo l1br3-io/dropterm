@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""The docs word-budget gate (SPEC docs-site-structure, DS-8): the
-docs home against its 600-word bar.
+"""The docs word-budget gate (SPEC docs-site-structure, DS-8; SPEC
+docs-rewrite, DR-2): every on-site page and README against its class
+bar.
 
 The measurement rule, fixed once here: `wc -w` — `len(text.split())` —
 over the body after the frontmatter, outside fenced code blocks; the
 home counts the markdown in `index.mdx` plus the `blurb` of each of
 its cards, with the JSX import line and component tags excluded (no
-word a reader reads). `docs-rewrite` (DR-2) extends the gate to every
-page and README; this module starts it on the home only.
+word a reader reads). A reference page's bar also excludes markdown
+table rows: the enumerables live in tables, and the bar measures the
+prose a reader reads.
+
+A page's class is the table below; a page with no class fails (DR-2).
+`PENDING_REWRITE` is the temporary exemption for the pages their
+docs-rewrite task has not shortened yet (chunk DR1): each page task
+removes its page from the set, and DR32 deletes the set. A page
+missing from the class table never lands there — an unclassed page
+always fails.
 
 On failure prints one line per page over its bar and exits 1; silent
 when clean. Standard library only.
@@ -19,14 +28,109 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HOME = ROOT / "docs" / "docs" / "index.mdx"
+DOCS = ROOT / "docs" / "docs"
+HOME = DOCS / "index.mdx"
+README = ROOT / "README.md"
 NAV = ROOT / "docs" / "_data" / "docs_nav.json"
-BUDGET = 600
 
 FRONTMATTER = re.compile(r"\A---\s*\n.*?\n(?:---|\.\.\.)\s*\n", re.S)
 FENCE = re.compile(r"^```", re.M)
 IMPORT_LINE = re.compile(r"^import .*$", re.M)
 JSX_TAG = re.compile(r"</?[A-Z][A-Za-z0-9.]*[^<>]*>")
+
+# The three contributor pages left the site for GitHub
+# (contributor-pages DC-2): the site's bars are not their problem.
+OFF_SITE_PAGES = frozenset({"development.md", "testing.md", "architecture.md"})
+
+HOME_BAR = 600
+GETTING_STARTED_BAR = 600
+FEATURE_BAR = 1500
+REFERENCE_BAR = 1500
+README_BAR = 1000
+
+# The feature class (DR-2): the feature pages and the plugins
+# overview. The two retired pages (status-bar, status-segments) are
+# on-site pages, so the no-class rule gives them the feature bar until
+# DR-10 shrinks them to pointers.
+FEATURE_PAGES = frozenset(
+    {
+        "plugins.md",
+        "animation.md",
+        "autosuggestions.md",
+        "bands.md",
+        "bell.md",
+        "command-palette.md",
+        "faq.md",
+        "howto.md",
+        "images.md",
+        "memory-diagnostics.md",
+        "panel-containers.md",
+        "rich-input.md",
+        "script-commands.md",
+        "sessions.md",
+        "settings.md",
+        "shell-integration.md",
+        "status-bar.md",
+        "status-segments.md",
+        "styling.md",
+        "tab-titles.md",
+        "theming.md",
+    }
+)
+
+# The reference class (DR-2): tables excluded from the count. The
+# seven plugin API pages register now; their files land in DR4/DR5.
+REFERENCE_PAGES = frozenset(
+    {
+        "cli.md",
+        "configuration.md",
+        "dbus.md",
+        "keybindings.md",
+        "known-issues.md",
+        "releases.md",
+        "plugin-authoring.md",
+        "plugin-dialogs.md",
+        "plugin-manifest.md",
+        "plugin-output.md",
+        "plugin-panels.md",
+        "plugin-runtime.md",
+        "plugin-state.md",
+    }
+)
+
+# name -> (bar, tables excluded from the count, card blurbs counted).
+# Only the home counts blurbs; only reference pages drop tables.
+PAGE_CLASSES = {
+    "index.mdx": (HOME_BAR, False, True),
+    "getting-started.md": (GETTING_STARTED_BAR, False, False),
+    "README.md": (README_BAR, False, False),
+    **{name: (FEATURE_BAR, False, False) for name in FEATURE_PAGES},
+    **{name: (REFERENCE_BAR, True, False) for name in REFERENCE_PAGES},
+}
+
+# A page classified here may be a page its task has not created yet
+# (getting-started, the plugin API pages): missing files are skipped.
+# The home is the one page that must exist — DS-8's original pin.
+
+# The currently over-budget pages (chunk DR1, measured against this
+# tree at f72f98c4 plus docs-contributor-pages): each page task
+# removes its page; DR32 deletes the set.
+PENDING_REWRITE = frozenset(
+    {
+        "plugins.md",
+        "settings.md",
+        "bands.md",
+        "autosuggestions.md",
+        "shell-integration.md",
+        "images.md",
+        "faq.md",
+        "howto.md",
+        "configuration.md",
+        "known-issues.md",
+        "releases.md",
+        "README.md",
+    }
+)
 
 
 def body_words(page_text: str) -> str:
@@ -52,32 +156,62 @@ def body_words(page_text: str) -> str:
     return JSX_TAG.sub(" ", text)
 
 
-def home_words(page_text: str, nav: dict) -> int:
-    """The home's count: the body plus every card blurb's words."""
-    count = len(body_words(page_text).split())
-    for card in nav.get("home_cards", []):
-        count += len(str(card.get("blurb", "")).split())
+def outside_tables(text: str) -> str:
+    """The prose a reference page's bar measures: a markdown table row
+    opens with a pipe, and its enumerables are not prose."""
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("|")
+    )
+
+
+def page_count(page_text: str, nav: dict, drop_tables: bool, blurbs: bool) -> int:
+    text = body_words(page_text)
+    if drop_tables:
+        text = outside_tables(text)
+    count = len(text.split())
+    if blurbs:
+        count += sum(
+            len(str(card.get("blurb", "")).split())
+            for card in nav.get("home_cards", [])
+        )
     return count
 
 
-def measure(page: Path, nav_file: Path, budget: int) -> list[str]:
-    """One line per page over its bar."""
-    if not page.is_file():
-        return [f"{page}: no such file"]
+def page_problems(page: Path, nav: dict) -> list[str]:
+    """One line when the page is over its class bar (and not exempt),
+    or when it has no class at all."""
+    entry = PAGE_CLASSES.get(page.name)
+    if entry is None:
+        return [f"{page}: on-site page with no class entry in check_doc_budget.py"]
+    bar, drop_tables, blurbs = entry
+    count = page_count(page.read_text(encoding="utf-8"), nav, drop_tables, blurbs)
+    if count > bar and page.name not in PENDING_REWRITE:
+        return [f"{page}: {count} words, over the {bar}-word bar by {count - bar}"]
+    return []
+
+
+def tree_problems(docs_dir: Path, readme: Path, nav_file: Path) -> list[str]:
+    """One line per page over its bar or missing its class."""
     try:
         nav = json.loads(nav_file.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as err:
         return [f"{nav_file}: invalid JSON: {err}"]
-    count = home_words(page.read_text(encoding="utf-8"), nav)
-    if count > budget:
-        return [
-            f"{page}: {count} words, over the {budget}-word bar by {count - budget}"
-        ]
-    return []
+    problems: list[str] = []
+    if not HOME.is_file():
+        problems.append(f"{HOME}: no such file")
+    for page in sorted(docs_dir.iterdir()):
+        if page.suffix not in (".md", ".mdx") or not page.is_file():
+            continue
+        if page.name in OFF_SITE_PAGES:
+            continue
+        problems += page_problems(page, nav)
+    if readme.is_file():
+        problems += page_problems(readme, nav)
+    return problems
 
 
 def main() -> int:
-    problems = measure(HOME, NAV, BUDGET)
+    problems = tree_problems(DOCS, README, NAV)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
