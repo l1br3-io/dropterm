@@ -1743,6 +1743,13 @@ pub enum ProfileField {
     AutosuggestionsCommandsEnabled,
     AutosuggestionsHistoryContext,
     ImagesEnabled,
+    /// The behavior dropdowns (per-profile settings, profile-behavior):
+    /// the shell-integration, bell-notification, and close-confirmation
+    /// overrides. No text input exists, and no error state: every pick
+    /// is valid.
+    ShellIntegration,
+    BellNotificationEnabled,
+    CloseConfirmationEnabled,
     /// The autosuggestion-delay override input (raw text; empty =
     /// inherit).
     AutosuggestionsDelay,
@@ -2019,6 +2026,13 @@ pub struct ProfileDraft {
     /// `u16` at Save.
     pub autosuggestions_delay_ms: String,
     pub images_enabled: Option<bool>,
+    /// The behavior picks (per-profile settings, profile-behavior): the
+    /// profile's `shell_integration`, `bell_notification_enabled`, and
+    /// `close_confirmation_enabled` overrides, each `None` = follow the
+    /// global, buffered and seeded like the pane-option picks.
+    pub shell_integration: Option<bool>,
+    pub bell_notification_enabled: Option<bool>,
+    pub close_confirmation_enabled: Option<bool>,
     /// The plugin pick list's buffered value: `None` runs every
     /// plugin. The checkboxes buffer into it through
     /// [`plugin_pick_toggle`], and the whole list rides Save like the
@@ -2061,6 +2075,9 @@ impl ProfileDraft {
             autosuggestions_history_context: None,
             autosuggestions_delay_ms: String::new(),
             images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
             plugins: None,
             env_rows: Vec::new(),
             errors: Vec::new(),
@@ -2082,9 +2099,9 @@ impl ProfileDraft {
             scrollback: override_text(source.scrollback_lines),
             font_name: source.font_name.clone(),
             opacity: source.opacity,
-            // The pane-option picks seed from the source's own values
-            // (the delay as its text), so a Clone carries them and
-            // never drops a hand-set value.
+            // The pane-option and behavior picks seed from the source's
+            // own values (the delay as its text), so a Clone carries
+            // them and never drops a hand-set value.
             input_mode: source.input_mode,
             input_ghost: source.input_ghost,
             input_menu: source.input_menu,
@@ -2099,6 +2116,9 @@ impl ProfileDraft {
             autosuggestions_history_context: source.autosuggestions_history_context,
             autosuggestions_delay_ms: override_text(source.autosuggestions_delay_ms),
             images_enabled: source.images_enabled,
+            shell_integration: source.shell_integration,
+            bell_notification_enabled: source.bell_notification_enabled,
+            close_confirmation_enabled: source.close_confirmation_enabled,
             plugins: source.plugins.clone(),
             env_rows: env_rows_from_map(source.env.as_ref()),
             errors: Vec::new(),
@@ -2132,6 +2152,9 @@ impl ProfileDraft {
             autosuggestions_history_context: profile.autosuggestions_history_context,
             autosuggestions_delay_ms: override_text(profile.autosuggestions_delay_ms),
             images_enabled: profile.images_enabled,
+            shell_integration: profile.shell_integration,
+            bell_notification_enabled: profile.bell_notification_enabled,
+            close_confirmation_enabled: profile.close_confirmation_enabled,
             plugins: profile.plugins.clone(),
             env_rows: env_rows_from_map(profile.env.as_ref()),
             errors: Vec::new(),
@@ -2153,8 +2176,8 @@ impl ProfileDraft {
             // stale scheme error when it re-picks. The plugin list
             // and the family have no error to clear at all. The
             // opacity lands through [`Self::set_opacity_override`],
-            // and every pane-option dropdown writes its draft field
-            // directly: none of them has an error to clear.
+            // and every pane-option and behavior dropdown writes its
+            // draft field directly: none of them has an error to clear.
             ProfileField::Scheme
             | ProfileField::Plugins
             | ProfileField::FontName
@@ -2171,7 +2194,10 @@ impl ProfileDraft {
             | ProfileField::AutosuggestionsPathsEnabled
             | ProfileField::AutosuggestionsCommandsEnabled
             | ProfileField::AutosuggestionsHistoryContext
-            | ProfileField::ImagesEnabled => {}
+            | ProfileField::ImagesEnabled
+            | ProfileField::ShellIntegration
+            | ProfileField::BellNotificationEnabled
+            | ProfileField::CloseConfirmationEnabled => {}
             ProfileField::FontSize => self.font_size = text,
             ProfileField::Scrollback => self.scrollback = text,
             ProfileField::AutosuggestionsDelay => self.autosuggestions_delay_ms = text,
@@ -2198,11 +2224,12 @@ impl ProfileDraft {
         self.opacity = on.then_some(value);
     }
 
-    /// The draft's boolean pane-option pick for `field`: `None` when
-    /// the field is unset, and for a field outside the boolean group
-    /// alike. The one place a [`ProfileField`] meets the draft field it
-    /// buffers — the form's dropdowns open on this, and
-    /// [`Self::set_boolean_pick`] writes through the same mapping.
+    /// The draft's boolean pick for `field` (a pane option or a
+    /// behavior key): `None` when the field is unset, and for a field
+    /// outside the boolean group alike. The one place a
+    /// [`ProfileField`] meets the draft field it buffers — the form's
+    /// dropdowns open on this, and [`Self::set_boolean_pick`] writes
+    /// through the same mapping.
     pub fn boolean_pick(&self, field: ProfileField) -> Option<bool> {
         match field {
             ProfileField::InputGhost => self.input_ghost,
@@ -2217,14 +2244,17 @@ impl ProfileDraft {
             ProfileField::AutosuggestionsCommandsEnabled => self.autosuggestions_commands_enabled,
             ProfileField::AutosuggestionsHistoryContext => self.autosuggestions_history_context,
             ProfileField::ImagesEnabled => self.images_enabled,
+            ProfileField::ShellIntegration => self.shell_integration,
+            ProfileField::BellNotificationEnabled => self.bell_notification_enabled,
+            ProfileField::CloseConfirmationEnabled => self.close_confirmation_enabled,
             _ => None,
         }
     }
 
-    /// Write a boolean pane-option pick into its draft field, under the
-    /// keystroke rule's contract (the value buffers; none of these
-    /// fields has an error to retire). `false` for a field outside the
-    /// boolean group: nothing moved.
+    /// Write a boolean pick (a pane option or a behavior key) into its
+    /// draft field, under the keystroke rule's contract (the value
+    /// buffers; none of these fields has an error to retire). `false`
+    /// for a field outside the boolean group: nothing moved.
     pub fn set_boolean_pick(&mut self, field: ProfileField, pick: Option<bool>) -> bool {
         match field {
             ProfileField::InputGhost => self.input_ghost = pick,
@@ -2243,6 +2273,9 @@ impl ProfileDraft {
                 self.autosuggestions_history_context = pick;
             }
             ProfileField::ImagesEnabled => self.images_enabled = pick,
+            ProfileField::ShellIntegration => self.shell_integration = pick,
+            ProfileField::BellNotificationEnabled => self.bell_notification_enabled = pick,
+            ProfileField::CloseConfirmationEnabled => self.close_confirmation_enabled = pick,
             _ => return false,
         }
         true
@@ -2352,8 +2385,8 @@ pub fn plan_profile_save(
             edited.scrollback_lines = parse_scrollback(&draft.scrollback);
             edited.font_name.clone_from(&draft.font_name);
             edited.opacity = draft.opacity;
-            // The pane-option picks are the draft's own, like the
-            // family and the opacity.
+            // The pane-option and behavior picks are the draft's own,
+            // like the family and the opacity.
             edited.input_mode = draft.input_mode;
             edited.input_ghost = draft.input_ghost;
             edited.input_menu = draft.input_menu;
@@ -2369,6 +2402,9 @@ pub fn plan_profile_save(
             edited.autosuggestions_delay_ms =
                 parse_override_whole_number(&draft.autosuggestions_delay_ms);
             edited.images_enabled = draft.images_enabled;
+            edited.shell_integration = draft.shell_integration;
+            edited.bell_notification_enabled = draft.bell_notification_enabled;
+            edited.close_confirmation_enabled = draft.close_confirmation_enabled;
             edited.env = env_map_from_rows(&draft.env_rows);
             edited.plugins = draft
                 .plugins
@@ -2416,10 +2452,10 @@ pub fn plan_profile_save(
                 // the source's values into a Clone.
                 font_name: draft.font_name.clone(),
                 opacity: draft.opacity,
-                // The pane-option picks are the draft's own in every
-                // mode, like the family and the opacity: seeding
-                // copied the source's values into a Clone, so a Clone
-                // carries them, an Add carries none, and the form
+                // The pane-option and behavior picks are the draft's own
+                // in every mode, like the family and the opacity:
+                // seeding copied the source's values into a Clone, so a
+                // Clone carries them, an Add carries none, and the form
                 // never drops a hand-set value. Edit's `base.clone()`
                 // keeps the profile's own picks the same way.
                 input_mode: draft.input_mode,
@@ -2445,9 +2481,9 @@ pub fn plan_profile_save(
                     .plugins
                     .as_deref()
                     .map(|ids| sorted_deduplicated(ids.to_vec())),
-                shell_integration: None,
-                bell_notification_enabled: None,
-                close_confirmation_enabled: None,
+                shell_integration: draft.shell_integration,
+                bell_notification_enabled: draft.bell_notification_enabled,
+                close_confirmation_enabled: draft.close_confirmation_enabled,
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
@@ -2489,10 +2525,10 @@ pub fn plan_profile_offer(
         scheme: declared.color_scheme.clone(),
         font_size: override_text(declared.font_size),
         scrollback: override_text(declared.scrollback_lines),
-        // A declaration has no `plugins`, `font_name`, `opacity`, or
-        // pane-option field: an Add carries nothing to carry, and an
-        // in-place edit keeps what the user wrote, since the form
-        // never drops a hand-set value.
+        // A declaration has no `plugins`, `font_name`, `opacity`,
+        // pane-option, or behavior field: an Add carries nothing to
+        // carry, and an in-place edit keeps what the user wrote, since
+        // the form never drops a hand-set value.
         input_mode: written.and_then(|profile| profile.input_mode),
         input_ghost: written.and_then(|profile| profile.input_ghost),
         input_menu: written.and_then(|profile| profile.input_menu),
@@ -2512,6 +2548,9 @@ pub fn plan_profile_offer(
             written.and_then(|profile| profile.autosuggestions_delay_ms),
         ),
         images_enabled: written.and_then(|profile| profile.images_enabled),
+        shell_integration: written.and_then(|profile| profile.shell_integration),
+        bell_notification_enabled: written.and_then(|profile| profile.bell_notification_enabled),
+        close_confirmation_enabled: written.and_then(|profile| profile.close_confirmation_enabled),
         plugins: written.and_then(|profile| profile.plugins.clone()),
         font_name: written.and_then(|profile| profile.font_name.clone()),
         opacity: written.and_then(|profile| profile.opacity),
@@ -3152,8 +3191,10 @@ pub struct ProfilePickRow {
     pub control: ProfilePickControl,
 }
 
-/// The section's rows, in form order.
-pub const PROFILE_PICK_ROWS: [ProfilePickRow; 14] = [
+/// The section's rows, in form order: the fourteen "Input and
+/// suggestions" fields, then the three behavior overrides
+/// (per-profile settings, profile-behavior).
+pub const PROFILE_PICK_ROWS: [ProfilePickRow; 17] = [
     ProfilePickRow {
         field: ProfileField::InputMode,
         label: "Suggestions",
@@ -3222,6 +3263,21 @@ pub const PROFILE_PICK_ROWS: [ProfilePickRow; 14] = [
     ProfilePickRow {
         field: ProfileField::ImagesEnabled,
         label: "Inline images",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::ShellIntegration,
+        label: "Shell integration",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::BellNotificationEnabled,
+        label: "Bell notifications",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::CloseConfirmationEnabled,
+        label: "Close confirmation",
         control: ProfilePickControl::Boolean,
     },
 ];
