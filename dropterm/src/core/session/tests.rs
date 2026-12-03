@@ -506,6 +506,19 @@ fn test_profile(name: &str, command: &str, cwd: Option<PathBuf>) -> Profile {
         plugins: None,
         font_name: None,
         opacity: None,
+        input_ghost: None,
+        input_menu: None,
+        input_auto_popup: None,
+        input_descriptions: None,
+        input_badges: None,
+        input_icons: None,
+        input_argument_hint: None,
+        input_compact_rows: None,
+        autosuggestions_paths_enabled: None,
+        autosuggestions_commands_enabled: None,
+        autosuggestions_history_context: None,
+        autosuggestions_delay_ms: None,
+        images_enabled: None,
     }
 }
 
