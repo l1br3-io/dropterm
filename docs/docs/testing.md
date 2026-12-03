@@ -1,4 +1,7 @@
 ---
+title: Testing
+sidebar_label: Testing
+hide_title: true
 redirect_from:
   - /testing/
 ---

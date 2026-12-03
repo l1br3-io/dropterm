@@ -1,4 +1,7 @@
 ---
+title: Bands and chips
+sidebar_label: Bands and chips
+hide_title: true
 redirect_from:
   - /bands/
 ---

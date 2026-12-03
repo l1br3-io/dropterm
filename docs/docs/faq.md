@@ -1,4 +1,7 @@
 ---
+title: FAQ
+sidebar_label: FAQ
+hide_title: true
 redirect_from:
   - /faq/
 ---

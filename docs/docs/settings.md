@@ -1,4 +1,7 @@
 ---
+title: Settings
+sidebar_label: Settings window
+hide_title: true
 redirect_from:
   - /settings/
 ---

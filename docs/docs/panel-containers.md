@@ -1,4 +1,7 @@
 ---
+title: Panel containers
+sidebar_label: Panel containers
+hide_title: true
 redirect_from:
   - /panel-containers/
 ---

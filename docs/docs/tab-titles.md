@@ -1,4 +1,7 @@
 ---
+title: Script tab titles
+sidebar_label: Tab titles
+hide_title: true
 redirect_from:
   - /tab-titles/
 ---

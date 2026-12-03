@@ -1,4 +1,7 @@
 ---
+title: Rich input
+sidebar_label: Rich input
+hide_title: true
 redirect_from:
   - /rich-input/
 ---

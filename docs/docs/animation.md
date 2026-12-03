@@ -1,4 +1,7 @@
 ---
+title: Slide animation
+sidebar_label: Slide animation
+hide_title: true
 redirect_from:
   - /animation/
 ---

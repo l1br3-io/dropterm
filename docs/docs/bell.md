@@ -1,4 +1,7 @@
 ---
+title: Bell notifications
+sidebar_label: Bell notifications
+hide_title: true
 redirect_from:
   - /bell/
 ---

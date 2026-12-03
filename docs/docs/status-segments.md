@@ -1,4 +1,7 @@
 ---
+title: Script status segments
+sidebar_label: Status segments (retired)
+hide_title: true
 redirect_from:
   - /status-segments/
 ---

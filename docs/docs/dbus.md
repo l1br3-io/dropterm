@@ -1,4 +1,7 @@
 ---
+title: The D-Bus contract
+sidebar_label: D-Bus contract
+hide_title: true
 redirect_from:
   - /dbus/
 ---

@@ -1,4 +1,7 @@
 ---
+title: Keybindings
+sidebar_label: Keybindings
+hide_title: true
 redirect_from:
   - /keybindings/
 ---

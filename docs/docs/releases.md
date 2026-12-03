@@ -1,4 +1,7 @@
 ---
+title: Release notes
+sidebar_label: Release notes
+hide_title: true
 redirect_from:
   - /releases/
 ---

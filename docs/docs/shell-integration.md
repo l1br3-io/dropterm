@@ -1,4 +1,7 @@
 ---
+title: Shell integration
+sidebar_label: Shell integration
+hide_title: true
 redirect_from:
   - /shell-integration/
 ---

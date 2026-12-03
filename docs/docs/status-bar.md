@@ -1,4 +1,7 @@
 ---
+title: Status bar
+sidebar_label: Status bar (retired)
+hide_title: true
 redirect_from:
   - /status-bar/
 ---

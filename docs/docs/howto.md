@@ -1,4 +1,7 @@
 ---
+title: Common tasks
+sidebar_label: Common tasks
+hide_title: true
 redirect_from:
   - /howto/
 ---

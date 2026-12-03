@@ -1,4 +1,7 @@
 ---
+title: Styling
+sidebar_label: Styling
+hide_title: true
 redirect_from:
   - /styling/
 ---
