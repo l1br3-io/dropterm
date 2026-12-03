@@ -1,9 +1,29 @@
 // DropTerm's docs site on Docusaurus 3 (SPEC-docs-docusaurus.md).
 // CommonJS, as create-docusaurus emits. Comments say why, not what.
 
-// DD-7: one redirect list, generated from redirect_from frontmatter by
-// scripts/gen_redirects.py — never hand-edited.
+// DD-7: one redirect list. Generated once from redirect_from
+// frontmatter (scripts/gen_redirects.py); since DS-6 stripped that
+// frontmatter the list is maintained data, hand-edited — the three
+// off-site entries at the end are DC-3's (contributor-pages), and the
+// generator must not be re-run over it.
+//
+// DC-3 (contributor-pages): the plugin gets only the internal
+// entries. Its collectRedirects pass normalizes every `to` through
+// applyTrailingSlash, and the site pins trailingSlash: true (DD-1),
+// which appends a slash to an external blob URL it must not carry
+// (GitHub's blob view 404s on it); no config knob exempts an external
+// to, and the postBuild hooks run under Promise.all, so no plugin can
+// repair the emitted stubs after the fact. The six off-site stubs are
+// therefore static source under docs/static/ — the redirects plugin's
+// own pinned 3.10.2 template rendered with the exact redirects.json
+// URLs, fragment forwarding kept — and Docusaurus copies them to the
+// build root verbatim. The off-site entries stay in redirects.json,
+// which the nav gate's rule 6 and the site checker read as their
+// data.
 const redirects = require("./redirects.json");
+const siteRedirects = redirects.filter(
+  (entry) => !entry.to.startsWith("https://")
+);
 
 // DD-9: the release data the download page renders from, read at
 // config time — the one Node context the build always has, so the
@@ -134,6 +154,23 @@ const config = {
         docs: {
           routeBasePath: "docs",
           sidebarPath: require.resolve("./sidebars.js"),
+          // DC-2 (contributor-pages): development, testing, and
+          // architecture are repository files now. The build excludes
+          // them; redirects.json sends their old URLs to GitHub and
+          // the offsite-links plugin (below, once it exists) re-points
+          // the research records' relative links into them.
+          exclude: [
+            "**/development.md",
+            "**/testing.md",
+            "**/architecture.md",
+          ],
+          // DC-2: the research records' links into the three excluded
+          // pages rewrite to GitHub before the link resolver runs, so
+          // DD-4 never fires on them (the plugin scopes itself to
+          // docs/docs/research/).
+          beforeDefaultRemarkPlugins: [
+            require("./plugins/remark-offsite-links"),
+          ],
           // Classic's edit link points at the editor; the link today
           // pointed at the blob view of the same page on main. The
           // string form is concatenated with the doc path relative to
@@ -156,7 +193,7 @@ const config = {
     [
       "@docusaurus/plugin-client-redirects",
       {
-        redirects,
+        redirects: siteRedirects,
       },
     ],
   ],

@@ -7,12 +7,6 @@
   },
   {
     "from": [
-      "/architecture/"
-    ],
-    "to": "/docs/architecture/"
-  },
-  {
-    "from": [
       "/autosuggestions/"
     ],
     "to": "/docs/autosuggestions/"
@@ -52,12 +46,6 @@
       "/dbus/"
     ],
     "to": "/docs/dbus/"
-  },
-  {
-    "from": [
-      "/development/"
-    ],
-    "to": "/docs/development/"
   },
   {
     "from": [
@@ -409,14 +397,29 @@
   },
   {
     "from": [
-      "/testing/"
-    ],
-    "to": "/docs/testing/"
-  },
-  {
-    "from": [
       "/theming/"
     ],
     "to": "/docs/theming/"
+  },
+  {
+    "from": [
+      "/docs/development/",
+      "/development/"
+    ],
+    "to": "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md"
+  },
+  {
+    "from": [
+      "/docs/testing/",
+      "/testing/"
+    ],
+    "to": "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/testing.md"
+  },
+  {
+    "from": [
+      "/docs/architecture/",
+      "/architecture/"
+    ],
+    "to": "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md"
   }
 ]

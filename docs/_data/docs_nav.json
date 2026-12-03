@@ -48,14 +48,6 @@
       ]
     },
     {
-      "title": "Contribute",
-      "pages": [
-        { "path": "development.md", "label": "Development" },
-        { "path": "testing.md", "label": "Testing" },
-        { "path": "architecture.md", "label": "Architecture" }
-      ]
-    },
-    {
       "title": "Help",
       "pages": [
         { "path": "faq.md", "label": "FAQ" },
