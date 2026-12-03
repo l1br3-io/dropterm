@@ -29,7 +29,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-use crate::panels::{BandEdge, ChipWidth, band_rows, fit_chips_leading};
+use crate::panels::{BandEdge, ChipWidth, band_rows, fit_chips_leading, rows_height};
 use crate::tab_bar;
 
 /// One chip row's height unit, and so the default band's whole height.
@@ -240,6 +240,14 @@ pub(crate) struct BandView {
     /// How many of the leading chips drop first when the band
     /// overflows (panel-bands decision 8): the shell's own chips.
     drops_first: usize,
+    /// The most the band grows to on its own, in px: the shell hands
+    /// half the column, the cap a drag clamps to. A band's `height_px`
+    /// is a floor under its chips (the owner's ruling of 2026-12-03):
+    /// the fit takes a row for each row the taller of the two allows,
+    /// and the band stands at the rows the fit took, so chips wrap
+    /// until the cap and elide and drop past it. Unset, nothing caps
+    /// the growth.
+    cap_px: u32,
     /// Where the band writes the width it was laid at, each frame: the
     /// next frame's fit reads it. A `RenderOnce` element cannot know
     /// its width before layout, so the fit is one frame late, and the
@@ -285,6 +293,7 @@ impl BandView {
             font,
             copied: None,
             drops_first: 0,
+            cap_px: u32::MAX,
             laid_width,
             on_press: Rc::new(|_, _, _, _: &mut gpui::App| {}),
             on_resize: Rc::new(|_, _, _, _: &mut gpui::App| {}),
@@ -301,6 +310,12 @@ impl BandView {
     /// the band overflows.
     pub(crate) fn drops_first(mut self, count: usize) -> Self {
         self.drops_first = count;
+        self
+    }
+
+    /// The most the band grows to on its own, in px.
+    pub(crate) fn grows_to(mut self, cap_px: u32) -> Self {
+        self.cap_px = cap_px;
         self
     }
 
@@ -514,6 +529,7 @@ impl gpui::RenderOnce for BandView {
             font,
             copied,
             drops_first,
+            cap_px,
             laid_width,
             on_press,
             on_resize,
@@ -527,14 +543,19 @@ impl gpui::RenderOnce for BandView {
             .iter()
             .map(|chip| chip_width(chip, copied.as_ref() == Some(&chip.key), &measure))
             .collect();
+        // A floor remembered from a taller column keeps its rows above
+        // the cap: the fit lays against whichever of the two allows
+        // more.
+        let room = band_rows(height_px.max(cap_px));
         let rows = fit_chips_leading(
             width - 2.0 * BAND_PAD,
-            band_rows(height_px),
+            room,
             CHIP_GAP,
             &widths,
             |&width| width,
             drops_first,
         );
+        let height_px = height_px.max(rows_height(rows.len()));
         let mut content = div().flex().flex_col().size_full();
         for row in rows {
             let mut line = div()
@@ -1117,6 +1138,8 @@ mod tests {
         height_px: u32,
         edge: BandEdge,
         copied: Option<ChipKey>,
+        /// The most the band may grow to on its own.
+        cap_px: u32,
         laid_width: Rc<Cell<f32>>,
         pressed: Pressed,
         /// The height each report of the handle's drag asked for.
@@ -1152,6 +1175,7 @@ mod tests {
                 Rc::clone(&self.laid_width),
             )
             .copied(self.copied.clone())
+            .grows_to(self.cap_px)
             .on_resize({
                 let resized = Rc::clone(&self.resized);
                 move |_, height, _, _| resized.borrow_mut().push(height)
@@ -1268,6 +1292,7 @@ mod tests {
             height_px: 28,
             edge: BandEdge::Bottom,
             copied: None,
+            cap_px: u32::MAX,
             laid_width: Rc::new(Cell::new(0.0)),
             pressed: Rc::new(RefCell::new(Vec::new())),
             resized: Rc::new(RefCell::new(Vec::new())),
@@ -1356,13 +1381,16 @@ mod tests {
     ) {
         cx.update(gpui_component::init);
         // A wide window, a narrow column: the first frame's guess is
-        // the window's, the next fits against the column.
+        // the window's, the next fits against the column. The band is
+        // capped at one row, where a chip past the elision drops: left
+        // to grow, it would wrap instead.
         let mut probe = probe(vec![
             chip("v", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
             chip("v", "b", "bbbbbbbbbbbbbbbbbbbb"),
             chip("v", "c", "cccccccccccc"),
         ]);
         probe.width = Some(150.0);
+        probe.cap_px = 28;
         let (mut visual, laid, _) = open(cx, probe, 800.0);
         assert_eq!(
             laid.get(),
@@ -1408,6 +1436,202 @@ mod tests {
             c.origin.y >= px(28.0) && d.origin.y >= px(28.0),
             "the second row: {c:?} {d:?}"
         );
+    }
+
+    /// A chip of the view `v`'s selector, as the band paints it. A
+    /// test keeps it for its reads of the frame.
+    fn selector(id: &str) -> &'static str {
+        Box::leak(format!("band-chip-v-{id}").into_boxed_str())
+    }
+
+    /// Eight chips of one short label, more than a 300 px row holds
+    /// and fewer than a 900 px one needs a second row for.
+    fn eight_chips() -> Vec<ChipVm> {
+        (0..8)
+            .map(|i| chip("v", &format!("c{i}"), "chip"))
+            .collect()
+    }
+
+    /// A band grows to wrap its chips (the owner's ruling of
+    /// 2026-12-03, which retires the band's fixed height): chips past
+    /// one row stand on further rows inside the band, in reading
+    /// order, and none drops. The height the band was given is a
+    /// floor, and the band shrinks back to it when its chips come to
+    /// fit one row again, here in a window grown wider.
+    #[gpui::test]
+    fn a_band_grows_to_wrap_its_chips_and_shrinks_back_when_they_fit(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let ids: Vec<&'static str> = (0..8).map(|i| selector(&format!("c{i}"))).collect();
+        let (mut visual, _, _) = open(cx, probe(eight_chips()), 300.0);
+        let band = visual.debug_bounds("band-test").expect("the band painted");
+        assert!(
+            band.size.height > px(ROW_HEIGHT),
+            "eight chips too many for one row grow the band: {band:?}"
+        );
+        assert_eq!(
+            f32::from(band.size.height) % ROW_HEIGHT,
+            0.0,
+            "the band stands at whole rows: {band:?}"
+        );
+        let seats: Vec<(Pixels, Pixels)> = ids
+            .iter()
+            .map(|selector| {
+                let bounds = visual
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{selector} wraps, none drops"));
+                assert!(
+                    bounds.origin.y >= band.origin.y
+                        && bounds.origin.y + bounds.size.height <= band.origin.y + band.size.height
+                        && bounds.origin.x >= band.origin.x
+                        && bounds.origin.x + bounds.size.width <= band.origin.x + band.size.width,
+                    "{selector} paints inside the band: {bounds:?} in {band:?}"
+                );
+                (bounds.origin.y, bounds.origin.x)
+            })
+            .collect();
+        for pair in seats.windows(2) {
+            assert!(
+                pair[0].0 <= pair[1].0,
+                "registration order, top to bottom: {seats:?}"
+            );
+            if pair[0].0 == pair[1].0 {
+                assert!(
+                    pair[0].1 < pair[1].1,
+                    "registration order, left to right on a row: {seats:?}"
+                );
+            }
+        }
+        visual.simulate_resize(gpui::size(px(900.0), px(80.0)));
+        draw(&mut visual);
+        draw(&mut visual);
+        let band = visual.debug_bounds("band-test").expect("the band painted");
+        assert_eq!(
+            band.size.height,
+            px(ROW_HEIGHT),
+            "the chips fit one row again, and the band is back at its floor: {band:?}"
+        );
+        for selector in ids {
+            let bounds = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} still paints"));
+            assert!(
+                bounds.origin.y < px(ROW_HEIGHT),
+                "{selector} on the one row: {bounds:?}"
+            );
+        }
+    }
+
+    /// The height a band is given stands under fewer chips: a band
+    /// dragged to 100 px keeps it with two chips one row would lay.
+    #[gpui::test]
+    fn a_dragged_height_stands_under_fewer_chips(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut probe = probe(vec![chip("v", "a", "alpha"), chip("v", "b", "bravo")]);
+        probe.height_px = 100;
+        let (mut visual, _, _) = open(cx, probe, 600.0);
+        assert_eq!(
+            visual
+                .debug_bounds("band-test")
+                .expect("the band painted")
+                .size
+                .height,
+            px(100.0),
+            "the dragged height, under two chips"
+        );
+    }
+
+    /// A drag of a grown band's handle starts at the height the band
+    /// paints at: the rows it grew to, moved by the pointer's travel,
+    /// so the band follows the pointer without a jump.
+    #[gpui::test]
+    fn a_drag_on_a_grown_band_s_handle_starts_at_its_painted_height(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let probe = probe(eight_chips());
+        let resized = Rc::clone(&probe.resized);
+        let (mut visual, _, _) = open(cx, probe, 300.0);
+        let painted = f32::from(
+            visual
+                .debug_bounds("band-test")
+                .expect("the band painted")
+                .size
+                .height,
+        );
+        assert!(
+            painted > ROW_HEIGHT,
+            "the band grew past one row: {painted}"
+        );
+        // The move that begins the drag reports nothing and stands as
+        // its start, so two moves: the second reports the travel from
+        // the first.
+        drag_the_handle(&mut visual, &[-20., -40.], false);
+        assert_eq!(
+            *resized.borrow(),
+            vec![painted + 20.],
+            "the painted height grown by the travel"
+        );
+    }
+
+    /// A band grows no further than its cap: thirty chips under a cap
+    /// of two rows stand in two rows, the rest drop as past a last row
+    /// they always did, and what lays stays inside the band.
+    #[gpui::test]
+    fn a_band_grows_no_further_than_its_cap(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let chips: Vec<ChipVm> = (0..30)
+            .map(|i| chip("v", &format!("c{i}"), "chip"))
+            .collect();
+        let mut probe = probe(chips);
+        probe.cap_px = 56;
+        let (mut visual, _, _) = open(cx, probe, 300.0);
+        let band = visual.debug_bounds("band-test").expect("the band painted");
+        assert_eq!(band.size.height, px(56.0), "two rows, the cap: {band:?}");
+        let painted = (0..30)
+            .filter(|i| {
+                let name = selector(&format!("c{i}"));
+                let bounds = visual.debug_bounds(name);
+                if let Some(bounds) = bounds {
+                    assert!(
+                        bounds.origin.y >= band.origin.y
+                            && bounds.origin.y + bounds.size.height
+                                <= band.origin.y + band.size.height,
+                        "{name} paints inside the band: {bounds:?} in {band:?}"
+                    );
+                }
+                bounds.is_some()
+            })
+            .count();
+        assert!(
+            painted > 0 && painted < 30,
+            "two rows seat some of the thirty and drop the rest: {painted} painted"
+        );
+    }
+
+    /// A floor above the cap keeps its rows: a band dragged to 100 px
+    /// under a cap of two rows lays the third row its height already
+    /// holds, and none of its chips drops while that room stands
+    /// empty.
+    #[gpui::test]
+    fn a_floor_above_the_cap_keeps_its_rows(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let chips: Vec<ChipVm> = (0..16)
+            .map(|i| chip("v", &format!("c{i}"), "chip"))
+            .collect();
+        let mut probe = probe(chips);
+        probe.height_px = 100;
+        probe.cap_px = 56;
+        let (mut visual, _, _) = open(cx, probe, 300.0);
+        let band = visual.debug_bounds("band-test").expect("the band painted");
+        assert!(
+            f32::from(band.size.height) >= 100.0,
+            "the dragged floor stands: {band:?}"
+        );
+        for i in 0..16 {
+            let name = selector(&format!("c{i}"));
+            assert!(
+                visual.debug_bounds(name).is_some(),
+                "{name} lays: the third row is the floor's own"
+            );
+        }
     }
 
     /// A chip with no verb reports no press, and its neighbours still
