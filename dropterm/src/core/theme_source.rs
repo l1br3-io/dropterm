@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2023 System76 <info@system76.com>
 //
-// Adapted from cosmic-term
+// Originated from cosmic-term
 // (<https://github.com/pop-os/cosmic-term>) src/terminal_theme.rs and
 // src/config.rs at commit 9129277 (palettes) and `3ef31d7` (the
 // `ColorScheme` representation). The palettes are unmodified;
