@@ -10,25 +10,22 @@
 //! the window alpha, the engine's colors, the backdrop — arrive as
 //! arguments, the `terminal/images.rs` file rule.
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use alacritty_terminal::term::color::Colors;
 use gpui::{Bounds, Hsla, Pixels, RenderImage, Size, point, px, size};
 
 use super::grid::window_background;
 use dropterm::core::config::BackgroundImageMode;
+use dropterm::core::settings::clamp_opacity;
+use dropterm::core::terminal::decode_image;
 
 /// The config opacity (0-100) as the paint alpha — the one
 /// hundredth-to-alpha conversion, shared by the bake and the paint
 /// so a mid-session flip renders exactly what a fresh tab would
 /// (plan amendment 4; `view.rs` uses this through G4's unification).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 pub(crate) fn opacity_alpha(opacity: u8) -> f32 {
     f32::from(opacity.min(100)) / 100.
 }
@@ -39,13 +36,6 @@ pub(crate) fn opacity_alpha(opacity: u8) -> f32 {
 /// make the pane read exactly `lerp(scheme, image, d)` at the
 /// window opacity — the desktop shows through `1 - o` in every
 /// case, and `d = 0` is today's single quad.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LayerAlphas {
     /// The scheme quad under the whole pane: `o (1 - d) / (1 - o d)`.
@@ -63,13 +53,6 @@ pub(crate) struct LayerAlphas {
 /// algebraic scheme alpha (the denominator vanishes); the spec hides
 /// the quad there, and the composite identity then fixes the strips
 /// — defined values, never a NaN.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 pub(crate) fn layer_alphas(window_opacity: f32, image_opacity: f32) -> LayerAlphas {
     let image = window_opacity * image_opacity;
     // The corner `o d = 1` has no algebraic scheme alpha (0/0); the
@@ -106,13 +89,6 @@ pub(crate) fn layer_alphas(window_opacity: f32, image_opacity: f32) -> LayerAlph
 /// painting the scheme background; `Stretch` is the pane itself. A
 /// zero extent on either side yields an empty rect; every result
 /// stays finite. Pure.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 pub(crate) fn fit_rect(
     image: Size<f32>,
     pane: Bounds<Pixels>,
@@ -153,13 +129,6 @@ pub(crate) fn fit_rect(
 /// The strips flanking the fitted rect along one axis: the head
 /// gutter before it and the tail gutter after it, each spanning the
 /// full cross axis. Empty when the fitted rect fills the span.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 fn flanks(
     span_origin: Pixels,
     span_length: Pixels,
@@ -188,26 +157,14 @@ fn flanks(
 
 /// A pane's resolved backdrop: the baked render image, its pixel
 /// size, the fit, and the image opacity the bake carries. Built by
-/// `resolve` (G4) — the fields are post-resolve data, the pair
+/// `resolve` (G5) — the fields are post-resolve data, the pair
 /// `(resolve`'s window opacity, `show)` naming the bake the pixels
 /// carry.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
+#[derive(Clone)]
 pub(crate) struct Backdrop {
-    /// The baked pixels (their alpha already carries `o d`). Read by
-    /// the paint (G4); the plan fits from the pixel size alone.
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "only the paint reads the pixels; until G4 nothing does"
-        )
-    )]
+    /// The baked pixels (their alpha already carries `o d`).
+    /// The paint clips with the pane and places through the plan;
+    /// the plan fits from the pixel size alone.
     pub(crate) image: Arc<RenderImage>,
     /// The decoded pixel width (`<= 8192`, exact in f32).
     pub(crate) width: u32,
@@ -224,13 +181,6 @@ pub(crate) struct Backdrop {
 /// `Contain` strips, and the image rect, in paint order. The view's
 /// `pane_background` walks the three layers and nothing else; a plan
 /// with no image is today's single quad at the window opacity.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BackdropPlan {
     /// The scheme quad under the whole pane, at the `scheme` layer
@@ -250,13 +200,6 @@ pub(crate) struct BackdropPlan {
 /// composited at the window opacity over the scheme colors, or —
 /// with no backdrop, or at `d = 0` — exactly today's single quad.
 /// Pure; the decode and the bake never run here.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint half lands in G4; the pins below carry the math until then"
-    )
-)]
 pub(crate) fn backdrop_plan(
     window_alpha: f32,
     colors: &Colors,
@@ -310,6 +253,191 @@ pub(crate) fn backdrop_plan(
         strips_alpha: alphas.bars,
         image,
     }
+}
+
+/// A leading `~` expands against `home` (the spec's path rule: a
+/// leading `~` only — no `$VAR`, no `~user`), a bare `~` is the
+/// home itself, and every other path — `~user`, a plain path —
+/// lands untouched, as does any path when no home is known. The
+/// file keeps what the user typed; the expansion happens at resolve.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the resolve door lands in G5; the pins below carry the rule until then"
+    )
+)]
+pub(crate) fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
+    let Some(home) = home else {
+        return path.to_path_buf();
+    };
+    // A `~` spell is text-shaped (`~user` must not join), so the
+    // leading check runs on the string, not the components.
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if text == "~" {
+        return home.to_path_buf();
+    }
+    match text.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => path.to_path_buf(),
+    }
+}
+
+/// Read and decode one image file through [`decode_image`]'s own
+/// guard (the ceilings never move): a missing or undecodable file is
+/// `None`, a decodable one is its RGBA pixels.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the resolve door lands in G5; the pins below carry the rule until then"
+    )
+)]
+fn load(path: &Path) -> Option<image::RgbaImage> {
+    let bytes = std::fs::read(path).ok()?;
+    decode_image(&bytes)
+}
+
+/// The bake: one pure pass over the decoded pixels multiplying each
+/// alpha by `alpha` — `paint_image` takes no alpha, so the pixels
+/// carry it (`gpui-pre`'s `Window::paint_image`). The source stands
+/// untouched so the next pair bakes from the original.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the resolve door lands in G5; the pins below carry the rule until then"
+    )
+)]
+fn baked_pixels(source: &image::RgbaImage, alpha: f32) -> image::RgbaImage {
+    let mut baked = source.clone();
+    for pixel in baked.pixels_mut() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the product is clamped to [0, 255] first, so the narrowing cast is lossless"
+        )]
+        let alpha_byte = (f32::from(pixel.0[3]) * alpha).round().clamp(0., 255.) as u8;
+        pixel.0[3] = alpha_byte;
+    }
+    baked
+}
+
+/// The path-keyed backdrop cache (plan amendment 2): one decode
+/// verdict per path — a failure included, so a dead or undecodable
+/// path stays flat until the path changes or a restart — and one
+/// bake per clamped `(o, d)` pair of the current source. Tested per
+/// instance; the process-wide [`CACHE`] is a two-line accessor.
+#[derive(Default)]
+pub(crate) struct BackdropCache {
+    /// The paths whose decode failed, kept so the verdict stands
+    /// until the path changes (the same spelling never re-reads).
+    failures: HashSet<PathBuf>,
+    /// The current path's decoded pixels — the bake's source. One
+    /// source held at a time: switching paths drops the previous
+    /// source and its bakes with it.
+    source: Option<(PathBuf, image::RgbaImage)>,
+    /// The current source's bakes, keyed by the clamped `(o, d)` u8
+    /// pair — an exact integer key.
+    bakes: HashMap<(u8, u8), Arc<RenderImage>>,
+}
+
+impl BackdropCache {
+    /// Resolve one path: decode once per path (a failure logging one
+    /// `dropterm:` line and staying cached), bake once per clamped
+    /// `(o, d)` pair, and answer the backdrop the pane carries —
+    /// `None` is the flat background. `path` is the expanded path
+    /// ([`expand_home`]'s output): the cache keys by where the file
+    /// actually is.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the resolve door lands in G5; the pins below carry the rule until then"
+        )
+    )]
+    pub(crate) fn backdrop_for(
+        &mut self,
+        path: &Path,
+        mode: BackgroundImageMode,
+        image_opacity: u8,
+        window_opacity: u8,
+    ) -> Option<Backdrop> {
+        // The band clamps at use (the `opacity` rule): the clamped
+        // pair is the bake's key, never the raw values.
+        let o = clamp_opacity(window_opacity);
+        let d = clamp_opacity(image_opacity);
+        if self.failures.contains(path) {
+            return None;
+        }
+        let holds_path = self.source.as_ref().is_some_and(|(held, _)| held == path);
+        if !holds_path {
+            if let Some(pixels) = load(path) {
+                self.source = Some((path.to_path_buf(), pixels));
+                self.bakes.clear();
+            } else {
+                self.failures.insert(path.to_path_buf());
+                println!(
+                    "dropterm: background image unreadable, staying flat until the path changes: {}",
+                    path.display()
+                );
+                return None;
+            }
+        }
+        let (_, pixels) = self.source.as_ref()?;
+        let image = if let Some(baked) = self.bakes.get(&(o, d)) {
+            Arc::clone(baked)
+        } else {
+            // The bake alpha is the same expression the paint reads
+            // back (plan amendment 4): `opacity_alpha(o) * opacity_alpha(d)`.
+            let alpha = opacity_alpha(o) * opacity_alpha(d);
+            let baked = Arc::new(RenderImage::new([image::Frame::new(baked_pixels(
+                pixels, alpha,
+            ))]));
+            self.bakes.insert((o, d), Arc::clone(&baked));
+            baked
+        };
+        Some(Backdrop {
+            image,
+            width: pixels.width(),
+            height: pixels.height(),
+            mode,
+            show: d,
+        })
+    }
+}
+
+/// The process-wide cache (plan amendment 2): `boot_pane` is a free
+/// function with no Shell in scope, so the cache must be reachable
+/// from boot and from the tick without a signature change — the
+/// `terminal/clipboard.rs` static's shape. Tests exercise
+/// [`BackdropCache`] per instance; nothing asserts this one empty.
+#[expect(
+    dead_code,
+    reason = "the boot and tick land in G5; nothing asserts this one empty"
+)]
+static CACHE: LazyLock<Mutex<BackdropCache>> =
+    LazyLock::new(|| Mutex::new(BackdropCache::default()));
+
+/// The one door over the process-wide cache (boot and tick resolve
+/// through it, G5): expand the path's leading `~` against the user's
+/// home, then resolve under the lock — decode once per path, bake
+/// once per clamped `(o, d)` pair.
+#[expect(
+    dead_code,
+    reason = "the boot and tick land in G5; they resolve through this one door"
+)]
+pub(crate) fn resolve(
+    path: &Path,
+    mode: BackgroundImageMode,
+    image_opacity: u8,
+    window_opacity: u8,
+) -> Option<Backdrop> {
+    let expanded = expand_home(path, dirs::home_dir().as_deref());
+    let mut cache = CACHE.lock().expect("backdrop cache lock");
+    cache.backdrop_for(&expanded, mode, image_opacity, window_opacity)
 }
 
 #[cfg(test)]
@@ -575,5 +703,157 @@ mod tests {
         assert_eq!(plan.scheme, Some(scheme_at(layer_alphas(0.75, 0.4).scheme)));
         assert!(!plan.strips.is_empty(), "the strips layer sits between");
         assert!(plan.image.is_some(), "the image layer paints last");
+    }
+
+    #[test]
+    fn expand_home_joins_a_leading_tilde_and_leaves_the_rest() {
+        // The path rule (pane-background): a leading `~/` joins the
+        // home, a bare `~` is the home, and `~user`, a plain path,
+        // and any path with no home known land untouched — the file
+        // keeps what the user typed.
+        let home = Path::new("/home/u");
+        let rows: [(&Path, Option<&Path>, &Path); 5] = [
+            (
+                Path::new("~/Pictures/wall.jpg"),
+                Some(home),
+                Path::new("/home/u/Pictures/wall.jpg"),
+            ),
+            (Path::new("~"), Some(home), Path::new("/home/u")),
+            (
+                Path::new("~user/wall.jpg"),
+                Some(home),
+                Path::new("~user/wall.jpg"),
+            ),
+            (
+                Path::new("/opt/wall.jpg"),
+                Some(home),
+                Path::new("/opt/wall.jpg"),
+            ),
+            (Path::new("~/wall.jpg"), None, Path::new("~/wall.jpg")),
+        ];
+        for (path, home, expected) in rows {
+            assert_eq!(expand_home(path, home), expected, "{path:?}");
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dropterm-backdrop-test-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create the scratch dir");
+        dir
+    }
+
+    /// A one-pixel PNG's bytes, encoded in-process — hermetic, no
+    /// magic-byte fixture on disk.
+    fn one_pixel_png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("encode the one-pixel PNG");
+        bytes
+    }
+
+    #[test]
+    fn load_serves_a_decodable_file_and_drops_missing_and_text() {
+        // Through `decode_image`'s own guard, unchanged: a missing
+        // file is `None`, a one-pixel PNG is its pixels, a text file
+        // fails format detection and is `None`.
+        let dir = temp_dir("load");
+        let png = dir.join("wall.png");
+        std::fs::write(&png, one_pixel_png()).expect("write the PNG");
+        let missing = dir.join("missing.png");
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, "not an image at all").expect("write the text file");
+
+        assert_eq!(load(&missing), None);
+        assert!(load(&png).is_some(), "the one-pixel PNG decodes");
+        assert_eq!(load(&text), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn baked_pixels_multiply_the_alpha_into_the_pixels() {
+        // The bake is the pure alpha multiply: a 255 alpha at 0.2
+        // lands 51, a zero alpha stays zero, the color channels are
+        // untouched, and the source stands unchanged for the next
+        // pair.
+        let mut source = image::RgbaImage::new(1, 1);
+        source.get_pixel_mut(0, 0).0 = [0x12, 0x34, 0x56, 255];
+        let baked = baked_pixels(&source, 0.2);
+        assert_eq!(baked.get_pixel(0, 0).0, [0x12, 0x34, 0x56, 51]);
+        assert_eq!(source.get_pixel(0, 0).0, [0x12, 0x34, 0x56, 255]);
+        let mut transparent = image::RgbaImage::new(1, 1);
+        transparent.get_pixel_mut(0, 0).0 = [10, 20, 30, 0];
+        let baked = baked_pixels(&transparent, 0.5);
+        assert_eq!(baked.get_pixel(0, 0).0, [10, 20, 30, 0]);
+    }
+
+    #[test]
+    fn a_failed_path_stays_flat_after_the_file_appears_until_the_path_changes() {
+        // One decode verdict per path, failures included (plan
+        // amendment 3): the dead path resolves `None`, and it keeps
+        // answering `None` after the file appears — until the pane
+        // points somewhere else, which decodes fresh.
+        let dir = temp_dir("failed-path");
+        let dead = dir.join("dead.png");
+        let mut cache = BackdropCache::default();
+        assert!(
+            cache
+                .backdrop_for(&dead, BackgroundImageMode::Cover, 100, 100)
+                .is_none(),
+            "the missing file is flat"
+        );
+        std::fs::write(&dead, one_pixel_png()).expect("the file appears");
+        assert!(
+            cache
+                .backdrop_for(&dead, BackgroundImageMode::Cover, 100, 100)
+                .is_none(),
+            "the cached verdict stands until the path changes"
+        );
+        let other = dir.join("alive.png");
+        std::fs::write(&other, one_pixel_png()).expect("write the second file");
+        let resolved = cache.backdrop_for(&other, BackgroundImageMode::Cover, 100, 100);
+        assert!(resolved.is_some(), "a changed path decodes fresh");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_same_pair_answers_the_same_arc_and_a_different_pair_a_different_one() {
+        // The bake is keyed by the clamped `(o, d)` pair: the same
+        // pair serves the cached `Arc` (no re-bake), a different pair
+        // bakes its own. The out-of-band `d` clamps into the band —
+        // the clamped pair, not the raw one, decides.
+        let dir = temp_dir("pair-key");
+        let png = dir.join("wall.png");
+        std::fs::write(&png, one_pixel_png()).expect("write the PNG");
+        let mut cache = BackdropCache::default();
+        let first = cache
+            .backdrop_for(&png, BackgroundImageMode::Cover, 100, 100)
+            .expect("the decodable path resolves");
+        let again = cache
+            .backdrop_for(&png, BackgroundImageMode::Cover, 100, 100)
+            .expect("the cached source resolves");
+        assert!(Arc::ptr_eq(&first.image, &again.image), "one bake per pair");
+        let quieter = cache
+            .backdrop_for(&png, BackgroundImageMode::Cover, 40, 100)
+            .expect("the second pair resolves");
+        assert!(
+            !Arc::ptr_eq(&first.image, &quieter.image),
+            "a different pair is a different bake"
+        );
+        let clamped = cache
+            .backdrop_for(&png, BackgroundImageMode::Cover, 250, 100)
+            .expect("the clamped pair resolves");
+        assert_eq!(clamped.show, 100, "the raw opacity clamps at use");
+        assert!(
+            Arc::ptr_eq(&again.image, &clamped.image),
+            "the clamped pair is the (100, 100) bake"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

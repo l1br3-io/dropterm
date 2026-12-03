@@ -167,16 +167,19 @@ pub(crate) struct PaneSkin {
     colors: Colors,
     /// The background alpha (config `opacity`, 0–100 → 0.0–1.0).
     opacity_alpha: f32,
+    /// The shown backdrop, when one is resolved (`None` at
+    /// construction — a pane boots flat until the hand lands it).
+    backdrop: Option<Backdrop>,
     /// The base render font (runs refine weight/style per cell).
     font: gpui::Font,
 }
 
+use super::backdrop::Backdrop;
 /// The config `opacity` (0–100) as the paint alpha — the one math
 /// the spawn's bake and the live retune share, so a mid-session
-/// flip renders exactly what a fresh tab would.
-pub(crate) fn opacity_alpha(opacity: u8) -> f32 {
-    f32::from(opacity.min(100)) / 100.
-}
+/// flip renders exactly what a fresh tab would. It lives in
+/// [`super::backdrop`] (the bake computes the same expression).
+use super::backdrop::opacity_alpha;
 
 /// The live grid geometry one frame paints with.
 struct GridGeometry {
@@ -396,6 +399,7 @@ impl TerminalPane {
             skin: PaneSkin {
                 colors,
                 opacity_alpha: opacity_alpha(opacity),
+                backdrop: None,
                 font,
             },
             title: None,
@@ -893,6 +897,42 @@ impl TerminalPane {
     pub(crate) fn set_opacity(&mut self, opacity: u8, cx: &mut Context<Self>) {
         self.skin.opacity_alpha = opacity_alpha(opacity);
         cx.notify();
+    }
+
+    /// Swap the pane's shown backdrop (the boot and the tick's
+    /// reconcile hand it in, G5): the field swap and the notify, and
+    /// an early return when the pane already carries it — an idle
+    /// tick repaints nothing. The identity is the bake's own: the
+    /// same pixels `Arc`, the same fit, the same `show`.
+    #[expect(
+        dead_code,
+        reason = "the boot and tick land in G5; this is the arm they hand through"
+    )]
+    pub(crate) fn set_background(&mut self, backdrop: Option<Backdrop>, cx: &mut Context<Self>) {
+        let same = match (&self.skin.backdrop, &backdrop) {
+            (Some(held), Some(next)) => {
+                Arc::ptr_eq(&held.image, &next.image)
+                    && held.mode == next.mode
+                    && held.show == next.show
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.skin.backdrop = backdrop;
+        cx.notify();
+    }
+
+    /// The backdrop the pane carries, for the pins: the mode and the
+    /// bake's `show` read off it, the pixels' identity is the `Arc`.
+    #[expect(
+        dead_code,
+        reason = "the boot and tick land in G5; the pins read it there"
+    )]
+    pub(crate) fn shown_backdrop(&self) -> Option<&Backdrop> {
+        self.skin.backdrop.as_ref()
     }
 
     /// Swap the pane's render family (the live-font fix, called by
@@ -2978,12 +3018,41 @@ fn shape_overlay_line(
     )
 }
 
-/// The pane's own background under a paint: the scheme background
-/// at the configured opacity, under the grid's every row.
+/// The pane's own background under a paint: the plan's layers —
+/// the scheme quad, the `Contain` strips, the image (the pane is
+/// the clip) — and with no backdrop the plan is the single scheme
+/// quad at the window opacity, exactly the paint before a backdrop
+/// landed. The decision is the pure [`super::backdrop`]; this is
+/// its dumb applier.
 fn pane_background(skin: &PaneSkin, bounds: gpui::Bounds<Pixels>, window: &mut gpui::Window) {
-    let mut bg = grid::window_background(&skin.colors);
-    bg.a *= skin.opacity_alpha;
-    window.paint_quad(fill(bounds, bg));
+    let plan = super::backdrop::backdrop_plan(
+        skin.opacity_alpha,
+        &skin.colors,
+        skin.backdrop.as_ref(),
+        bounds,
+    );
+    if let Some(scheme) = plan.scheme {
+        window.paint_quad(fill(bounds, scheme));
+    }
+    if !plan.strips.is_empty() {
+        let mut strip_color = grid::window_background(&skin.colors);
+        strip_color.a = plan.strips_alpha;
+        for strip in &plan.strips {
+            window.paint_quad(fill(*strip, strip_color));
+        }
+    }
+    if let (Some(image_bounds), Some(shown)) = (plan.image, skin.backdrop.as_ref()) {
+        // The paint itself has no headless pin: `backdrop_plan` is
+        // its proof, and the task says so.
+        let _ = window.paint_image(
+            bounds,
+            image_bounds,
+            gpui::Corners::default(),
+            Arc::clone(&shown.image),
+            0,
+            false,
+        );
+    }
 }
 
 /// The scheme's foreground as GPUI color (the selection overlay's
