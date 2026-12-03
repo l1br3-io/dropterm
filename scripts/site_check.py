@@ -1062,6 +1062,144 @@ def check_docs_js_linked(site: Site):
 
 TOC_BLOCK = re.compile(r'<nav class="docs-toc"[^>]*>(.*?)</nav>', re.S)
 
+# The docs home (DS11): the two strings no render may change, and the
+# hand-written section headings the data replaces.
+DOCS_HOME_H1 = "DropTerm"
+DOCS_HOME_INTRO = "Bind dropterm to a key."
+DOCS_HOME_POINTER = (
+    "The install walk, the shortcut setup, credits, and the roadmap "
+    "live in the README and ROADMAP on GitHub."
+)
+DOCS_HOME_RETIRED_HEADINGS = (
+    "Start here",
+    "In depth",
+    "Scripting",
+    "Building and contributing",
+    "Decisions",
+)
+
+
+def visible_text(html: str) -> str:
+    """Tag-stripped, whitespace-collapsed text of a fragment — how a
+    reader reads it."""
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+@check("docs-home")
+def check_docs_home(site: Site):
+    """The docs home (DS11): the intro and the closing pointer are
+    byte-identical, the hand-written sections are gone, the approved
+    cards carry icon, title, and blurb against the data, every page
+    in the navigation is linked by group, no contents list,
+    breadcrumbs, or pager renders, and the screenshot slot stays
+    empty unless the owner supplied both the file and its data."""
+    home_rel = "docs/index.html"
+    path = site.build / home_rel
+    if not path.is_file():
+        return ["docs/: the build carries no docs home"]
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    article = re.search(r"<article\b[^>]*>(.*?)</article>", raw, re.S)
+    if article is None:
+        return ["docs/: the docs home carries no article"]
+    problems = []
+    text = visible_text(article.group(1))
+    h1 = re.search(r"<h1[^>]*>(.*?)</h1>", article.group(1), re.S)
+    if h1 is None or re.sub(r"<[^>]+>", "", h1.group(1)).strip() != DOCS_HOME_H1:
+        problems.append("docs/: the home's h1 is missing or changed")
+    if DOCS_HOME_INTRO not in text:
+        problems.append("docs/: the intro's first sentence is missing or changed")
+    if DOCS_HOME_POINTER not in text:
+        problems.append("docs/: the closing pointer is missing or changed")
+    for retired in re.findall(r"<h2[^>]*>(.*?)</h2>", article.group(1), re.S):
+        if visible_text(retired) in DOCS_HOME_RETIRED_HEADINGS:
+            problems.append(
+                f"docs/: the hand-written section {visible_text(retired)!r} "
+                "is still on the home"
+            )
+    labels = {p["path"]: p["label"] for g in data["groups"] for p in g["pages"]}
+    cards = re.findall(
+        r'<a class="docs-home-card" href="([^"]*)">(.*?)</a>',
+        article.group(1),
+        re.S,
+    )
+    expected_cards = data.get("home_cards", [])
+    if len(cards) != len(expected_cards):
+        problems.append(
+            f"docs/: {len(cards)} cards rendered, expected {len(expected_cards)}"
+        )
+    for (href, inner), card in zip(cards, expected_cards):
+        target = site.internal_target(home_rel, href)
+        expected_target = (
+            site.build / pretty_url("docs/" + card["path"]).lstrip("/") / "index.html"
+        )
+        if target != expected_target:
+            problems.append(
+                f"docs/: a card links {href}, not the page for {card['path']!r}"
+            )
+        if 'aria-hidden="true"' not in inner or "<svg" not in inner:
+            problems.append(f"docs/: a card for {card['path']!r} carries no icon")
+        if labels.get(card["path"]) not in visible_text(inner):
+            problems.append(
+                f"docs/: a card for {card['path']!r} does not name its page's "
+                "approved label"
+            )
+        if visible_text(card["blurb"]) not in visible_text(inner):
+            problems.append(
+                f"docs/: a card for {card['path']!r} does not carry its blurb"
+            )
+    linked = set()
+    for href in re.findall(r'href="([^"]*)"', article.group(1)):
+        target = site.internal_target(home_rel, href)
+        if target is not None:
+            linked.add(target)
+    for g in data["groups"]:
+        for p in g["pages"]:
+            expected_target = (
+                site.build / pretty_url("docs/" + p["path"]).lstrip("/") / "index.html"
+            )
+            if expected_target not in linked:
+                problems.append(f"docs/: the home does not link {p['path']!r}")
+    for marker, what in (
+        ('<nav class="docs-toc"', "a contents list"),
+        ("docs-breadcrumbs", "breadcrumbs"),
+        ("docs-pager", "a pager"),
+    ):
+        if marker in raw:
+            problems.append(f"docs/: the home renders {what}")
+    shot = (site.source / "docs" / "assets" / "screenshot.webp").is_file()
+    meta = (site.source / "_data" / "screenshot.json").is_file()
+    if not shot and not meta:
+        if "docs-screenshot" in raw:
+            problems.append(
+                "docs/: the home renders a screenshot frame with nothing supplied"
+            )
+    else:
+        if shot != meta:
+            problems.append(
+                "docs/: the screenshot file and its data must exist together"
+            )
+        img = re.search(r'<img class="docs-screenshot"[^>]*>', raw)
+        if img is None:
+            problems.append("docs/: the screenshot slot did not render")
+        else:
+            built_shot = site.build / "docs" / "assets" / "screenshot.webp"
+            if not built_shot.is_file():
+                problems.append("docs/: the screenshot is not in the build")
+            elif built_shot.stat().st_size > 300 * 1024:
+                problems.append("docs/: the screenshot is over the 300 KB budget")
+            elif built_shot.read_bytes()[0:4] != b"RIFF":
+                problems.append("docs/: the screenshot is not a WebP file")
+            if 'alt=""' in img.group(0):
+                problems.append("docs/: the screenshot's alt text is empty")
+            if not re.search(r'width="\d+"', img.group(0)) or not re.search(
+                r'height="\d+"', img.group(0)
+            ):
+                problems.append("docs/: the screenshot names no intrinsic size")
+    return problems
+
 
 @check("docs-toc-container")
 def check_docs_toc_container(site: Site):
@@ -1806,6 +1944,75 @@ def fixture_breadcrumbs(crumbs):
     return '<nav class="docs-breadcrumbs" aria-label="Breadcrumbs">' + body + "</nav>"
 
 
+# The fixture's home cards (DS11): the docs home renders these, and
+# the fixture docs_nav.json carries the same three facts — path, icon
+# (which the fixture include has a when for), blurb.
+FIXTURE_CARDS = [
+    ("page.md", "fixture", "The page blurb."),
+    ("extra.html", "fixture", "The extra blurb."),
+]
+
+
+def fixture_docs_home():
+    """The built docs home (DS11): the pinned intro sentence and the
+    closing pointer, the cards from the fixture data with their
+    icons, and every fixture page listed by group; no contents list,
+    breadcrumbs, or pager."""
+    labels = {p: l for _t, pages in FIXTURE_NAV for p, l, _h in pages}
+    hrefs = {p: h for _t, pages in FIXTURE_NAV for p, _l, h in pages}
+    parts = [
+        "<!doctype html><html><head><title>docs home</title>"
+        '<script>var t="dropterm-theme";</script>'
+        '<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">'
+        '<script src="/dropterm/docs/assets/docs.js" defer></script>'
+        "</head><body>"
+        '<a class="skip-link" href="#main-content">Skip to main content</a>'
+        '<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">'
+        '<label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">'
+        "☰</label>"
+        '<nav class="docs-nav">'
+        '<a class="wordmark" href="/dropterm/">'
+        '<span class="chevron">▁</span> DropTerm</a>'
+        '<p class="docs-nav-tagline">a cross-platform drop-down terminal</p>'
+        '<a class="docs-nav-link" aria-current="page" href="/dropterm/docs/">Docs</a>'
+        '<a class="docs-nav-github" href="https://github.com/l1br3-io/dropterm" '
+        'aria-label="GitHub repository"><svg aria-hidden="true"></svg></a>'
+        '<button type="button" id="theme-toggle" '
+        'aria-label="Switch to light theme"></button>'
+        "<div data-docs-search></div></nav>"
+        '<div class="docs-shell">'
+        + fixture_sidebar(current="/dropterm/docs/")
+        + '<main id="main-content"><article class="content">'
+        "<h1>DropTerm</h1>"
+        "<p>Bind <code>dropterm</code> to a key. The terminal drops down.</p>"
+        '<div class="docs-home-cards">'
+    ]
+    for path, icon, blurb in FIXTURE_CARDS:
+        parts.append(
+            f'<a class="docs-home-card" href="{hrefs[path]}">'
+            '<svg class="icon" aria-hidden="true"></svg>'
+            f'<span class="docs-home-card-title">{labels[path]}</span>'
+            f'<span class="docs-home-card-blurb">{blurb}</span></a>'
+        )
+    parts.append("</div>")
+    for title, pages in FIXTURE_NAV:
+        parts.append('<section class="docs-home-group"><h2>' + title + "</h2><ul>")
+        for _p, label, href in pages:
+            parts.append(f'<li><a href="{href}">{label}</a></li>')
+        parts.append("</ul></section>")
+    parts.append(
+        "<p>The install walk, the shortcut setup, credits, and the "
+        'roadmap live in the <a href="https://site.test/blob/main/README">'
+        'README</a> and <a href="https://site.test/blob/main/ROADMAP">'
+        "ROADMAP</a> on GitHub.</p>"
+        "</article></main></div>"
+        '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
+        "Improve this page on GitHub</a></p>"
+        "</body></html>"
+    )
+    return "".join(parts)
+
+
 def fixture_docs_page(
     title,
     with_script=True,
@@ -2052,7 +2259,10 @@ def write_fixture(root: Path):
                         "pages": [{"path": p, "label": l} for p, l, _h in pages],
                     }
                     for title, pages in FIXTURE_NAV
-                ]
+                ],
+                "home_cards": [
+                    {"path": p, "icon": i, "blurb": b} for p, i, b in FIXTURE_CARDS
+                ],
             }
         )
         + "\n",
@@ -2091,7 +2301,7 @@ def write_fixture(root: Path):
     # so internal-links' clean twin needs it to resolve.
     (build / "docs").mkdir(parents=True)
     (build / "docs" / "index.html").write_text(
-        fixture_docs_page("docs home", current="/dropterm/docs/", toc=False),
+        fixture_docs_home(),
         encoding="utf-8",
     )
     (build / "docs/page").mkdir(parents=True)
@@ -2548,11 +2758,18 @@ MUTATIONS = {
                     for title, pages in FIXTURE_NAV
                 ],
                 "home_cards": [
-                    {"path": "howto.md", "icon": "bogus", "blurb": "x"},
-                ],
+                    {"path": p, "icon": i, "blurb": b} for p, i, b in FIXTURE_CARDS
+                ]
+                + [{"path": "howto.md", "icon": "bogus", "blurb": "x"}],
             }
         )
         + "\n",
+        encoding="utf-8",
+    ),
+    "docs-home": lambda source, build: (build / "docs" / "index.html").write_text(
+        fixture_docs_home().replace(
+            '<a class="docs-home-card"', '<a class="docs-home-card-x"'
+        ),
         encoding="utf-8",
     ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(
