@@ -112,6 +112,11 @@ pub(crate) enum Action {
     /// Route keyboard into the terminal input — the layer-shell
     /// twin; the input itself is the shell's apply.
     FocusTerminal { handle: SurfaceHandle },
+    /// Open the About card: the layer-shell vocabulary's own variant,
+    /// here so the Windows drain can queue it. No surface handle: the
+    /// card is shell state, mounted by the render, and the executor
+    /// never tracks it.
+    OpenAbout,
 }
 
 /// Why an [`Action::SwapWindow`] recreates the window.
