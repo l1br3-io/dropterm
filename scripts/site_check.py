@@ -28,6 +28,7 @@ Python standard library only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,11 @@ from urllib.parse import unquote
 DEFAULT_SOURCE = Path(__file__).resolve().parent.parent / "docs"
 
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+# The fonts (SS2): one directory in the build, the four files the fetch
+# script writes, their two licences, and the ruling-11 budget.
+FONT_DIR = "docs/assets/fonts"
+FONT_BUDGET = 300 * 1024
 
 
 class PageParser(HTMLParser):
@@ -288,6 +294,67 @@ def check_redirect_stubs(site: Site):
     return problems
 
 
+def fonts_manifest(site: Site):
+    """The (name, sha256) pairs FONTS.sha256 records. Only the checksum
+    lines are pairs; every # line is the provenance metadata
+    sha256sum skips, so the parser may ignore it."""
+    path = site.source / FONT_DIR / "FONTS.sha256"
+    entries = []
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^([0-9a-f]{64})  (.+)$", line)
+            if m:
+                entries.append((m.group(2), m.group(1)))
+    return entries
+
+
+@check("fonts-present")
+def check_fonts_present(site: Site):
+    """Every file FONTS.sha256 names is in the build's font directory."""
+    problems = []
+    for name, _ in fonts_manifest(site):
+        if not (site.build / FONT_DIR / name).is_file():
+            problems.append(f"{FONT_DIR}: build is missing {name}")
+    return problems
+
+
+@check("fonts-checksums")
+def check_fonts_checksums(site: Site):
+    """Every built font file matches the hash FONTS.sha256 recorded: a
+    changed byte in either place is a failure."""
+    problems = []
+    for name, digest in fonts_manifest(site):
+        path = site.build / FONT_DIR / name
+        if not path.is_file():
+            continue  # absence is fonts-present's finding, not this one's
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            problems.append(f"{FONT_DIR}/{name}: sha256 does not match FONTS.sha256")
+    return problems
+
+
+@check("fonts-licences")
+def check_fonts_licences(site: Site):
+    """Each family's OFL licence sits beside its files in the build —
+    the fonts ship with their licence (SPEC.md standing boundary)."""
+    problems = []
+    for name in ("OFL-Inter.txt", "OFL-JetBrainsMono.txt"):
+        if not (site.build / FONT_DIR / name).is_file():
+            problems.append(f"{FONT_DIR}: build is missing the licence {name}")
+    return problems
+
+
+@check("fonts-budget")
+def check_fonts_budget(site: Site):
+    """The font files together stay at or under the 300 KB budget
+    (ruling 11)."""
+    total = sum(path.stat().st_size for path in (site.build / FONT_DIR).glob("*.woff2"))
+    if total > FONT_BUDGET:
+        return [
+            f"{FONT_DIR}: the fonts total {total} bytes, over the {FONT_BUDGET}-byte budget"
+        ]
+    return []
+
+
 # ── Fixtures ──
 #
 # Each check is written against a state that fails it: MUTATIONS maps
@@ -354,6 +421,32 @@ def write_fixture(root: Path):
         '<a href="docs/page/">relative</a></body></html>',
         encoding="utf-8",
     )
+    # The font bundle (SS2): the source carries fonts + licences +
+    # FONTS.sha256, Jekyll copies them into the build. The blobs are
+    # fakes with real hashes — the checks read bytes, not fonts. The
+    # source path mirrors the real tree, whose source root is docs/
+    # and whose fonts sit at docs/docs/assets/fonts: here, that is
+    # <source>/docs/assets/fonts — the same path fonts_manifest reads.
+    fonts_dir = source / "docs" / "assets" / "fonts"
+    fonts_dir.mkdir(parents=True)
+    built_fonts = build / "docs" / "assets" / "fonts"
+    built_fonts.mkdir(parents=True)
+    blobs = {
+        "Inter.woff2": b"inter-font-blob",
+        "JetBrainsMono-Regular.woff2": b"jbmono-regular-blob",
+        "JetBrainsMono-Medium.woff2": b"jbmono-medium-blob",
+        "JetBrainsMono-Bold.woff2": b"jbmono-bold-blob",
+        "OFL-Inter.txt": b"inter licence text",
+        "OFL-JetBrainsMono.txt": b"jbmono licence text",
+    }
+    manifest = ["# fixture provenance"]
+    for name, blob in blobs.items():
+        (fonts_dir / name).write_bytes(blob)
+        (built_fonts / name).write_bytes(blob)
+        manifest.append(hashlib.sha256(blob).hexdigest() + "  " + name)
+    (fonts_dir / "FONTS.sha256").write_text(
+        "\n".join(manifest) + "\n", encoding="utf-8"
+    )
     return source, build
 
 
@@ -367,6 +460,18 @@ MUTATIONS = {
         (build / "old" / "index.html").unlink(),
         (build / "extra.html").unlink(),
     ),
+    "fonts-present": lambda source, build: (
+        build / "docs" / "assets" / "fonts" / "Inter.woff2"
+    ).unlink(),
+    "fonts-checksums": lambda source, build: (
+        build / "docs" / "assets" / "fonts" / "JetBrainsMono-Bold.woff2"
+    ).write_bytes(b"tampered"),
+    "fonts-licences": lambda source, build: (
+        build / "docs" / "assets" / "fonts" / "OFL-Inter.txt"
+    ).unlink(),
+    "fonts-budget": lambda source, build: (
+        build / "docs" / "assets" / "fonts" / "Inter.woff2"
+    ).write_bytes(b"x" * (301 * 1024)),
 }
 
 
@@ -383,7 +488,8 @@ def run_self_test() -> int:
             bad_root = Path(tmp) / name / "bad"
             clean_root.mkdir(parents=True)
             bad_root.mkdir(parents=True)
-            clean = Site(*write_fixture(clean_root))
+            clean_source, clean_build = write_fixture(clean_root)
+            clean = Site(clean_build, clean_source)
             source, build = write_fixture(bad_root)
             MUTATIONS[name](source, build)
             bad = Site(build, source)
