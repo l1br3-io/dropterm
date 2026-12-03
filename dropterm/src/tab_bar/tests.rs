@@ -1327,6 +1327,56 @@ fn row_widths(visual: &mut gpui::VisualTestContext, tabs: usize) -> Vec<gpui::Pi
         .collect()
 }
 
+/// A long title lays on one line (owner ruling 2026-12-03): its label
+/// is as tall as a short one's, at any strip height. The heights are
+/// two laid boxes read against each other, never a pixel count: a
+/// runner's font and scale factor are not this machine's.
+#[gpui::test]
+fn a_long_title_lays_on_one_line(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut heights = Vec::new();
+    for label in ["Terminal", LONG_LABEL] {
+        let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let height = visual
+            .debug_bounds("tab-label-1")
+            .unwrap_or_else(|| panic!("a {label:?} label lays"))
+            .size
+            .height;
+        heights.push((label, height));
+    }
+    assert_eq!(
+        heights[1].1, heights[0].1,
+        "a long title wraps: {} against {}",
+        heights[1].1, heights[0].1
+    );
+}
+
+/// A long title leaves the close glyph its place (owner ruling
+/// 2026-12-03): the truncating label shrinks inside the row, so the
+/// glyph still stands a padding in from the row's right edge, past
+/// the label's end.
+#[gpui::test]
+fn a_long_title_leaves_the_close_glyph_its_place(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    reframe(&mut visual, &host, |host| host.label = LONG_LABEL);
+    let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+    let label = visual.debug_bounds("tab-label-1").expect("the label lays");
+    let close = visual
+        .debug_bounds("tab-close-1")
+        .expect("the close glyph lays");
+    assert!(
+        label.origin.x + label.size.width <= close.origin.x,
+        "the label ends ahead of the close glyph: {label:?} against {close:?}"
+    );
+    let row_inner_right = row.origin.x + row.size.width - gpui::px(BUTTON_PADDING_X);
+    assert!(
+        close.origin.x + close.size.width <= row_inner_right,
+        "the close glyph keeps its place at the row's right edge: {close:?} in {row:?}"
+    );
+}
+
 /// Many tabs never push the corner off the strip and never squeeze a
 /// row: the `+` and the gear lay inside the section at any tab count,
 /// every row keeps the width its own title asks for (a title past the
