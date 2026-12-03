@@ -480,6 +480,10 @@ pub enum HostEvent {
     /// decision 13): `true` when a `dropterm.tab_chips` handler
     /// stands, `false` after a reload into none.
     TabChipsProvider { present: bool },
+    /// The tab rows seat's truth at every load/reload (tab-rows spec):
+    /// `true` when a `dropterm.tab_rows` handler stands, `false` after
+    /// a reload into none.
+    TabRowsProvider { present: bool },
     /// One `dropterm.tabs` verb the port took (panel-bands decision
     /// 16): the call answered `true`, and the shell applies it
     /// through the path the strip's own callback takes. A refusal
@@ -1392,6 +1396,7 @@ fn host_thread(
                 &generation.lua,
                 &generation.tab_title,
                 &generation.tab_chips,
+                &generation.tab_rows,
                 &generation.commands,
                 &generation.panel_views,
                 plugins_dir,
@@ -2029,7 +2034,8 @@ impl Drop for PluginStamp<'_> {
 /// registries — the event-bus table behind `dropterm.on`/`emit`, the
 /// tab-title provider seat behind `dropterm.tab_title`, the
 /// decoration seat behind `dropterm.tab_chips` (panel-bands decision
-/// 13), and the command registry behind `dropterm.command` — plus
+/// 13), the tab rows seat behind `dropterm.tab_rows` (tab-rows spec),
+/// and the command registry behind `dropterm.command` — plus
 /// the owner stamp the loader sets around each script's exec (every
 /// registration reads it into its entry's `owner` field: the ctx
 /// carry's routing,
@@ -2042,6 +2048,7 @@ struct Generation {
     registry: Table,
     tab_title: Table,
     tab_chips: Table,
+    tab_rows: Table,
     commands: Table,
     panel_views: Table,
     current_plugin: Rc<std::cell::RefCell<Option<String>>>,
@@ -2080,7 +2087,7 @@ impl Generation {
         // One progress seat per generation (progress-slot spec): a
         // chip never outlives the interpreter that opened it.
         let progress: SharedProgress = Rc::new(RefCell::new(ProgressSeat::default()));
-        let (registry, tab_title, tab_chips, commands, panel_views) = match install_port(
+        let (registry, tab_title, tab_chips, tab_rows, commands, panel_views) = match install_port(
             &lua,
             events,
             frame,
@@ -2113,6 +2120,7 @@ impl Generation {
             registry,
             tab_title,
             tab_chips,
+            tab_rows,
             commands,
             panel_views,
             current_plugin: Rc::clone(current_plugin),
@@ -2179,7 +2187,8 @@ fn install_bounds(
 /// table behind `dropterm.on`/`dropterm.emit` (`WezTerm`'s
 /// registry-table design), the tab-title provider seat behind
 /// `dropterm.tab_title` (tab-titles spec), the decoration seat behind
-/// `dropterm.tab_chips` (panel-bands decision 13), the
+/// `dropterm.tab_chips` (panel-bands decision 13), the tab rows seat
+/// behind `dropterm.tab_rows` (tab-rows spec), the
 /// command registry behind `dropterm.command` (script-commands
 /// spec), the module served to `require('dropterm')` through
 /// `package.loaded` (the stdlib's own module cache — no require-path
@@ -2210,7 +2219,7 @@ fn install_port(
     tabs: &SharedTabs,
     panels: &SharedPanels,
     progress: &SharedProgress,
-) -> mlua::Result<(Table, Table, Table, Table, Table)> {
+) -> mlua::Result<(Table, Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
 
     let on_table = registry.clone();
@@ -2331,6 +2340,30 @@ fn install_port(
                 "the tab chips source was replaced"
             } else {
                 "a tab chips source registered"
+            },
+        );
+        Ok(())
+    })?;
+
+    // The tab rows seat (tab-rows spec): the decoration seat's shape,
+    // one handler and the last registration wins, each observable step
+    // spending its line.
+    let tab_rows_seat = lua.create_table()?;
+    let rows_for_register = tab_rows_seat.clone();
+    let rows_events = events.clone();
+    let rows_owner = Rc::clone(current_plugin);
+    let tab_rows = lua.create_function(move |lua, handler: Function| {
+        let replaced = rows_for_register.get::<Option<Table>>(1)?.is_some();
+        let entry = lua.create_table()?;
+        entry.set("handler", handler)?;
+        entry.set("owner", rows_owner.borrow().clone())?;
+        rows_for_register.set(1, entry)?;
+        log(
+            &rows_events,
+            if replaced {
+                "the tab rows source was replaced"
+            } else {
+                "a tab rows source registered"
             },
         );
         Ok(())
@@ -2907,6 +2940,7 @@ fn install_port(
     module.set("status_segment", status_segment)?;
     module.set("tab_title", tab_title)?;
     module.set("tab_chips", tab_chips)?;
+    module.set("tab_rows", tab_rows)?;
     module.set("command", command)?;
     module.set("send_text", send_text)?;
     module.set("dialog", dialog)?;
@@ -2926,6 +2960,7 @@ fn install_port(
         registry,
         tab_title_seat,
         tab_chips_seat,
+        tab_rows_seat,
         command_table,
         panel_views,
     ))
@@ -4144,6 +4179,7 @@ fn load_scripts(
     lua: &Lua,
     tab_title: &Table,
     tab_chips: &Table,
+    tab_rows: &Table,
     commands: &Table,
     panel_views: &Table,
     dir: &Path,
@@ -4221,6 +4257,7 @@ fn load_scripts(
     }
     sync_tab_title_provider(tab_title, events);
     sync_tab_chips_provider(tab_chips, events);
+    sync_tab_rows_provider(tab_rows, events);
     sync_commands(commands, events);
     sync_panel_views(panel_views, events);
 }
@@ -4292,6 +4329,14 @@ fn sync_tab_title_provider(seat: &Table, events: &Sender<HostEvent>) {
 fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
     let present = read_provider(seat, "the tab chips seat", events).is_some();
     let _ = events.send(HostEvent::TabChipsProvider { present });
+}
+
+/// Report the tab rows seat's truth at every load/reload (tab-rows
+/// spec): present when a `dropterm.tab_rows` handler stands, absent
+/// after a reload into none: the asking side's gate.
+fn sync_tab_rows_provider(seat: &Table, events: &Sender<HostEvent>) {
+    let present = read_provider(seat, "the tab rows seat", events).is_some();
+    let _ = events.send(HostEvent::TabRowsProvider { present });
 }
 
 /// Report the live command registry — name + description per entry,
@@ -8266,6 +8311,7 @@ end)"
                         | HostEvent::CommandsSync { .. }
                         | HostEvent::TabTitleProvider { .. }
                         | HostEvent::TabChipsProvider { .. }
+                        | HostEvent::TabRowsProvider { .. }
                         | HostEvent::PanelViewsSync { .. }
                         | HostEvent::PanelAnswer { .. }
                         // The generation births send one marker
@@ -9778,6 +9824,97 @@ end)"
                 .iter()
                 .any(|event| matches!(event, HostEvent::TabChips { token: 2, .. })),
             "no source, no reply: {after:?}"
+        );
+    }
+
+    // --- the tab rows source (tab-rows spec; TR3, R1) ---
+
+    /// The tab rows source takes one seat, each registration spending
+    /// its line, and the load reports the seat present: the naming and
+    /// badge seats' rule.
+    #[test]
+    fn a_tab_rows_source_takes_one_seat_and_reports_present() {
+        let dir = TempDir::new("tabrows");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function() return {{}} end)\n\
+                 d.tab_rows(function() return nil end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // The spawning wake is the generation's first load.
+        host.send(HostCommand::Reload);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRowsProvider { present: true }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        assert!(
+            lines
+                .iter()
+                .any(|line| bare(line) == "a tab rows source registered"),
+            "the first registration spends its line: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| bare(line) == "the tab rows source was replaced"),
+            "the replacement spends its: {lines:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabRowsProvider { present: true })),
+            "the load reports the seat present: {events:?}"
+        );
+    }
+
+    /// The tab rows seat reports at every load/reload (the decoration
+    /// seat's rule): present while a `dropterm.tab_rows` handler
+    /// stands, empty after a reload into none.
+    #[test]
+    fn the_tab_rows_seat_reports_empty_after_a_reload_into_none() {
+        let dir = TempDir::new("tabrows-reload");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function() return {{}} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::Reload);
+        let first = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRowsProvider { present: true }),
+            LONG_WAIT,
+        );
+        assert!(
+            first
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabRowsProvider { present: true })),
+            "the load reports the seat present: {first:?}"
+        );
+        // The edit drops the registration whole: a reload into a
+        // script with no source clears the seat, the empty report
+        // included.
+        script(&dir, "rows.lua", &format!("{PORT}\nprint('no source')"));
+        host.send(HostCommand::Reload);
+        let reloaded = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRowsProvider { present: false }),
+            LONG_WAIT,
+        );
+        assert!(
+            reloaded
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabRowsProvider { present: false })),
+            "the reload reports the cleared seat: {reloaded:?}"
         );
     }
 
@@ -14125,7 +14262,7 @@ end)
         assert_eq!(
             prints(&lines),
             [
-                "port\tclipboard command dialog emit on output panel_view panels progress send_text state status_segment styles tab_chips tab_title tabs".to_owned(),
+                "port\tclipboard command dialog emit on output panel_view panels progress send_text state status_segment styles tab_chips tab_rows tab_title tabs".to_owned(),
                 "clipboard\tread write".to_owned(),
             ],
             "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"
