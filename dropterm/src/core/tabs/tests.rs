@@ -340,6 +340,19 @@ fn a_pin_prefixes_the_title_ahead_of_any_attention_marker() {
     assert_eq!(title_prefix(true, Attention::Bell), "\u{1f4cc} \u{1f514} ");
 }
 
+/// A title's line breaks become single spaces (owner ruling
+/// 2026-12-03): the strip lays one line, whatever a script or a
+/// rename put in the title.
+#[test]
+fn a_title_s_line_breaks_become_spaces() {
+    assert_eq!(one_line("two\nlines"), "two lines");
+    assert_eq!(one_line("a\r\nb"), "a b");
+    assert_eq!(one_line("a\n\nb"), "a b");
+    assert_eq!(one_line(" leading and trailing\n "), "leading and trailing");
+    assert_eq!(one_line("\n"), "");
+    assert_eq!(one_line("plain"), "plain");
+}
+
 #[test]
 fn an_unpinned_tab_prefixes_the_attention_marker_alone() {
     assert_eq!(title_prefix(false, Attention::None), "");
