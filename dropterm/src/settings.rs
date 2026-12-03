@@ -43,10 +43,11 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::select::{Select, SelectEvent, SelectState};
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
@@ -238,6 +239,13 @@ pub(crate) struct SettingsState {
     pub(crate) profile_selection: Option<usize>,
     pub(crate) profile_draft: Option<dropterm::core::settings::ProfileDraft>,
     pub(crate) profile_delete_armed: Option<usize>,
+    /// The font families the drawer's last open scanned
+    /// (`font_list::load_monospace_families`). The global page's
+    /// picker and the profile form's family dropdown are both built
+    /// from it, and a form pick resolves its row against it, so a
+    /// click never reads a list the dropdown did not show. Empty
+    /// until the drawer first opens.
+    pub(crate) font_families: Vec<String>,
     /// The Keybindings page's search (display-only; the page
     /// re-filters its rows), the armed capture's row id, and the
     /// standing conflict (the arming row and the holder). Owned ids:
@@ -278,6 +286,7 @@ impl Default for SettingsState {
             profile_selection: None,
             profile_draft: None,
             profile_delete_armed: None,
+            font_families: Vec::new(),
             keybind_search: String::new(),
             keybind_capture: None,
             keybind_conflict: None,
@@ -291,10 +300,22 @@ impl Default for SettingsState {
     }
 }
 
+/// The profile form's "Input and suggestions" states (per-profile
+/// settings, profile-pane-options O5).
+struct PickInputs {
+    /// One dropdown per dropdown row of `PROFILE_PICK_ROWS`, in table
+    /// order, each with its confirm subscription.
+    dropdowns: Vec<(Entity<SelectState<Vec<SharedString>>>, gpui::Subscription)>,
+    /// The autosuggestion-delay input.
+    delay: Entity<InputState>,
+}
+
 /// The profile form's Kit states, rebuilt whenever the draft's
 /// identity changes (a fresh Add/Clone/Edit, or an env-row count
 /// change): every field input seeded from the draft, the scheme
-/// picker with its leading Inherit row.
+/// picker with its leading Inherit row, the family dropdown with its
+/// leading global row, the opacity slider, and the "Input and
+/// suggestions" section.
 struct FormInputs {
     name: Entity<InputState>,
     command: Entity<InputState>,
@@ -304,6 +325,11 @@ struct FormInputs {
     env: Vec<(Entity<InputState>, Entity<InputState>)>,
     scheme: Entity<SelectState<Vec<SharedString>>>,
     _scheme_subscription: gpui::Subscription,
+    font: Entity<SelectState<Vec<SharedString>>>,
+    _font_subscription: gpui::Subscription,
+    opacity: Entity<SliderState>,
+    _opacity_subscription: gpui::Subscription,
+    picks: PickInputs,
 }
 
 /// Which draft the form's inputs were built for — the mode/index
@@ -381,13 +407,23 @@ pub(crate) struct SettingsWindow {
 }
 
 impl SettingsWindow {
+    /// The drawer's one font scan per open, handed to the shell on the
+    /// way: the profile form's family dropdown and its picks read it.
+    fn scan_font_families(shell: &Entity<Shell>, cx: &mut App) -> Vec<String> {
+        let families = font_list::load_monospace_families();
+        shell.update(cx, |shell, _| {
+            shell.settings.font_families.clone_from(&families);
+        });
+        families
+    }
+
     /// Build every Kit state against the shell's live config. The
     /// event subscriptions route to the shell's funnels (the buffer,
     /// the write path) — the drawer never applies anything itself,
     /// the echo drives every apply.
     pub(crate) fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let config = shell.read(cx).config.clone();
-        let families = font_list::load_monospace_families();
+        let families = Self::scan_font_families(&shell, cx);
         let inputs = Self::build_inputs(&shell, &config, window, cx);
         let sliders = Self::build_sliders(&shell, &config, window, cx);
         let dropdowns = Self::build_dropdowns(&shell, &config, window, cx);
@@ -2335,6 +2371,24 @@ fn open_plugins_dir(dir: &std::path::Path) {
     }
 }
 
+/// The profile form's font-family dropdown: its leading row, which
+/// unsets the field (follow the global family).
+const PROFILE_FONT_GLOBAL_ROW: &str = "Use the global font";
+
+/// The whole-number opacity a slider position stands for: the global
+/// slider's own release conversion ([`settings::slider_release_write`]),
+/// so a profile figure and a global commit round alike. `None` for a
+/// range value, which the form's single-thumb slider never carries.
+fn opacity_figure(value: SliderValue) -> Option<u8> {
+    let SliderValue::Single(position) = value else {
+        return None;
+    };
+    match settings::slider_release_write(ConfigKey::Opacity, position) {
+        Some(settings::PlannedWrite::Opacity(figure)) => Some(figure),
+        _ => None,
+    }
+}
+
 /// One labeled field row with its control and, when a Save rejected
 /// it, the inline error under the control: the label in a fixed
 /// left column, the control filling the rest, the error indented to
@@ -2644,6 +2698,9 @@ impl SettingsWindow {
                 }
             },
         );
+        let (font, font_subscription) = Self::build_font_select(&shell, draft, window, cx);
+        let (opacity, opacity_subscription) = Self::build_opacity_slider(&shell, draft, window, cx);
+        let picks = Self::build_picks(&shell, draft, &input, window, cx);
         self.form = (
             wanted,
             Some(FormInputs {
@@ -2655,8 +2712,171 @@ impl SettingsWindow {
                 env,
                 scheme,
                 _scheme_subscription: scheme_subscription,
+                font,
+                _font_subscription: font_subscription,
+                opacity,
+                _opacity_subscription: opacity_subscription,
+                picks,
             }),
         );
+    }
+
+    /// The profile form's "Input and suggestions" states (per-profile
+    /// settings, profile-pane-options O5): the delay's text input
+    /// through the form's own input builder, and one dropdown per
+    /// dropdown row of `PROFILE_PICK_ROWS`, in table order, each built
+    /// from its row list and opened on the draft's pick. A confirmed
+    /// row resolves against the list the options were built from
+    /// (never the popover's snapshot) and hands its row to the shell's
+    /// one pick handler, keyed by the row's field.
+    fn build_picks(
+        shell: &Entity<Shell>,
+        draft: &settings::ProfileDraft,
+        input: &impl Fn(&str, ProfileField, &mut Window, &mut App) -> Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> PickInputs {
+        let delay = input(
+            &draft.autosuggestions_delay_ms,
+            ProfileField::AutosuggestionsDelay,
+            window,
+            cx,
+        );
+        let mut dropdowns = Vec::new();
+        for row in &settings::PROFILE_PICK_ROWS {
+            let (rows, selected): (&[&str], usize) = match row.control {
+                settings::ProfilePickControl::Boolean => (
+                    settings::BOOLEAN_PICK_ROWS,
+                    settings::profile_boolean_selected(draft.boolean_pick(row.field)),
+                ),
+                settings::ProfilePickControl::Mode => (
+                    settings::MODE_PICK_ROWS,
+                    settings::profile_mode_selected(draft.input_mode),
+                ),
+                settings::ProfilePickControl::Delay => continue,
+            };
+            let options: Vec<SharedString> = rows
+                .iter()
+                .map(|label| SharedString::from(label.to_string()))
+                .collect();
+            let select = cx.new(|cx| {
+                SelectState::new(
+                    options,
+                    Some(gpui_component::IndexPath::default().row(selected)),
+                    window,
+                    cx,
+                )
+            });
+            let target = shell.clone();
+            let field = row.field;
+            let subscription = cx.subscribe(
+                &select,
+                move |_emitter: Entity<SelectState<Vec<SharedString>>>,
+                      event: &SelectEvent<Vec<SharedString>>,
+                      cx: &mut App| {
+                    // The confirmed label is a row of the list the
+                    // options were built from; a label off it writes
+                    // nothing.
+                    let SelectEvent::Confirm(Some(label)) = event else {
+                        return;
+                    };
+                    if let Some(index) = rows
+                        .iter()
+                        .position(|candidate| *candidate == label.as_ref())
+                    {
+                        target.update(cx, |shell, cx| {
+                            shell.profile_draft_pick(field, index, cx);
+                        });
+                    }
+                },
+            );
+            dropdowns.push((select, subscription));
+        }
+        PickInputs { dropdowns, delay }
+    }
+
+    /// The profile form's font-family dropdown: "Use the global font"
+    /// leading, then the global page's font list (the drawer's scan,
+    /// held by the shell), opened on the draft's pick. A confirmed row
+    /// resolves against the list the options were built from (never
+    /// the popover's snapshot) and hands its row to the shell.
+    fn build_font_select(
+        shell: &Entity<Shell>,
+        draft: &settings::ProfileDraft,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Entity<SelectState<Vec<SharedString>>>, gpui::Subscription) {
+        let families = shell.read(cx).settings.font_families.clone();
+        let options: Vec<SharedString> = once(PROFILE_FONT_GLOBAL_ROW.to_string())
+            .chain(families.iter().cloned())
+            .map(SharedString::from)
+            .collect();
+        let selected = gpui_component::IndexPath::default().row(settings::profile_font_selected(
+            draft.font_name.as_deref(),
+            &families,
+        ));
+        let select = cx.new(|cx| SelectState::new(options, Some(selected), window, cx));
+        let target = shell.clone();
+        let subscription = cx.subscribe(
+            &select,
+            move |_emitter: Entity<SelectState<Vec<SharedString>>>,
+                  event: &SelectEvent<Vec<SharedString>>,
+                  cx: &mut App| {
+                // Row 0 is the global row; the family rows offset by
+                // one.
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                let row = if label.as_ref() == PROFILE_FONT_GLOBAL_ROW {
+                    Some(0)
+                } else {
+                    families
+                        .iter()
+                        .position(|family| *family == label.as_ref())
+                        .map(|row| row + 1)
+                };
+                if let Some(row) = row {
+                    target.update(cx, |shell, cx| shell.profile_draft_font_name(row, cx));
+                }
+            },
+        );
+        (select, subscription)
+    }
+
+    /// The profile form's opacity slider: the global control's band,
+    /// seeded at the draft's figure, else the global's, so switching
+    /// the override on lands on what the tab already renders. A drag
+    /// writes as it goes and the release writes its final figure: the
+    /// draft is a buffer, so both land.
+    fn build_opacity_slider(
+        shell: &Entity<Shell>,
+        draft: &settings::ProfileDraft,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Entity<SliderState>, gpui::Subscription) {
+        let (min, max) = slider_band(ConfigKey::Opacity);
+        let global_opacity = shell.read(cx).config.opacity;
+        let seeded = f32::from(draft.opacity.unwrap_or(global_opacity));
+        let slider = cx.new(|cx| {
+            let mut slider = SliderState::new().min(min).max(max);
+            slider.set_value(seeded, window, cx);
+            slider
+        });
+        let target = shell.clone();
+        let subscription = cx.subscribe(
+            &slider,
+            move |_emitter: Entity<SliderState>, event: &SliderEvent, cx: &mut App| {
+                let value = match event {
+                    SliderEvent::Change(value) | SliderEvent::Release(value) => *value,
+                };
+                if let Some(figure) = opacity_figure(value) {
+                    target.update(cx, |shell, cx| {
+                        shell.profile_draft_opacity(true, figure, cx);
+                    });
+                }
+            },
+        );
+        (slider, subscription)
     }
 
     /// Render the form from the draft (the inputs are the built Kit
@@ -2698,6 +2918,45 @@ impl SettingsWindow {
             error_for(ProfileField::Scheme),
             cx,
         ));
+        card = card.child(field_row(
+            "Font family",
+            Select::new(&form.font).w_full(),
+            None,
+            cx,
+        ));
+        // The opacity override: the toggle paints off the draft (the
+        // plugin checkboxes' rule, it holds no state of its own) and
+        // hands the slider's figure to the shell; the slider and its
+        // readout show only while the override is on.
+        let opacity = form.opacity.clone();
+        let shell = self.shell.clone();
+        let toggle = Switch::new("profile-opacity-override")
+            .label("Set for this profile")
+            .checked(draft.opacity.is_some())
+            .on_click(move |on: &bool, _window, cx| {
+                if let Some(figure) = opacity_figure(opacity.read(cx).value()) {
+                    shell.update(cx, |shell, cx| shell.profile_draft_opacity(*on, figure, cx));
+                }
+            });
+        let mut control = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .items_center()
+            .child(toggle);
+        if draft.opacity.is_some() {
+            let readout = opacity_figure(form.opacity.read(cx).value())
+                .map_or_else(String::new, |figure| figure.to_string());
+            control = control
+                .child(Slider::new(&form.opacity).accessibility_label("Opacity"))
+                .child(gpui::div().text_size(gpui::px(12.)).child(readout));
+        }
+        card = card.child(field_row(
+            "Opacity",
+            control,
+            error_for(ProfileField::Opacity),
+            cx,
+        ));
         card = card.children(self.env_rows_element(form, &error_for, cx));
         let target = self.shell.clone();
         card = card.child(small_button(
@@ -2707,6 +2966,8 @@ impl SettingsWindow {
                 target.update(cx, Shell::profile_draft_env_add);
             },
         ));
+        card = card.child(self.plugin_picks_element(draft, cx));
+        card = card.children(Self::suggestions_element(form, &error_for, cx));
         let cancel = self.shell.clone();
         let save = self.shell.clone();
         card = card.child(
@@ -2721,6 +2982,40 @@ impl SettingsWindow {
                 })),
         );
         card.into_any_element()
+    }
+
+    /// The "Input and suggestions" section (per-profile settings,
+    /// profile-pane-options O5), rendered from the row table alone: a
+    /// caption, then each dropdown and the delay input in form order,
+    /// the delay's error under its field.
+    fn suggestions_element(
+        form: &FormInputs,
+        error_for: &impl Fn(ProfileField) -> Option<String>,
+        cx: &App,
+    ) -> Vec<gpui::AnyElement> {
+        let caption = gpui::div()
+            .text_size(gpui::px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .child("Input and suggestions")
+            .into_any_element();
+        let mut elements = vec![caption];
+        let mut dropdowns = form.picks.dropdowns.iter();
+        for row in &settings::PROFILE_PICK_ROWS {
+            let (control, error): (gpui::AnyElement, Option<String>) =
+                if row.control == settings::ProfilePickControl::Delay {
+                    (
+                        Input::new(&form.picks.delay).w_full().into_any_element(),
+                        error_for(row.field),
+                    )
+                } else {
+                    let (select, _) = dropdowns
+                        .next()
+                        .expect("one dropdown per dropdown row of the table");
+                    (Select::new(select).w_full().into_any_element(), None)
+                };
+            elements.push(field_row(row.label, control, error, cx).into_any_element());
+        }
+        elements
     }
 
     /// The env rows editor: one key/value pair per row with the
@@ -2763,6 +3058,61 @@ impl SettingsWindow {
                 env.into_any_element()
             })
             .collect()
+    }
+
+    /// The profile form's Plugins section (profile-plugin-scope): one
+    /// checkbox per plugin the scan knows, a listed id nothing scans
+    /// checked and marked not installed, and the one-line rule. The
+    /// boxes hold no state: each paints its row's checked state off
+    /// the draft, and a press hands the next value to the shell.
+    fn plugin_picks_element(&self, draft: &settings::ProfileDraft, cx: &App) -> impl IntoElement {
+        let scanned: Vec<String> = self
+            .shell
+            .read(cx)
+            .plugin_manifests
+            .iter()
+            .map(|plugin| plugin.id.clone())
+            .collect();
+        let scanned: Vec<&str> = scanned.iter().map(String::as_str).collect();
+        let mut list = v_flex().gap_1();
+        for (index, (id, checked, installed)) in
+            settings::plugin_pick_rows(&scanned, draft.plugins.as_deref())
+                .into_iter()
+                .enumerate()
+        {
+            let shell = self.shell.clone();
+            let pressed = id.clone();
+            let mut row = h_flex().gap_2().items_center().child(
+                Checkbox::new(("profile-plugin", index))
+                    .label(id.clone())
+                    .checked(checked)
+                    .debug_selector(move || format!("profile-plugin-{pressed}"))
+                    .on_click(move |next: &bool, _window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.profile_draft_plugin_toggle(&id, *next, cx);
+                        });
+                    }),
+            );
+            if !installed {
+                row = row.child(
+                    gpui::div()
+                        .text_size(gpui::px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child("not installed"),
+                );
+            }
+            list = list.child(row);
+        }
+        let rule = gpui::div()
+            .text_size(gpui::px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .child("All checked = every plugin.");
+        field_row(
+            "Plugins",
+            v_flex().gap_1().child(list).child(rule),
+            None,
+            cx,
+        )
     }
 
     /// The Keybindings page: the search box, the grouped rows (a
@@ -4285,6 +4635,25 @@ mod tests {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
+            font_name: None,
+            opacity: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: None,
+            images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 

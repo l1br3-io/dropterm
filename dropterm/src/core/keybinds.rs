@@ -115,14 +115,21 @@ pub fn band_from_toggle_id(id: &str) -> Option<&str> {
 
 /// One script-registered command, as the host's sync reports it and
 /// the editor renders it: the slug (the registry key, the row's
-/// label), the description shown under it, and — through [`Self::id`]
-/// — the persisted `custom_key_binds` key the capture flow commits
-/// under. A live command is runtime state, so the strings are owned;
-/// a command ships unbound, its row's binding always a custom entry.
+/// label), the description shown under it, the plugin that registered
+/// it, and — through [`Self::id`] — the persisted `custom_key_binds`
+/// key the capture flow commits under. A live command is runtime
+/// state, so the strings are owned; a command ships unbound, its row's
+/// binding always a custom entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandRow {
     pub name: String,
     pub description: String,
+    /// The plugin that registered the command, as the registry entry
+    /// stamps it: the id a tab's plugin scope holds the row to. `None`
+    /// for an ownerless entry (a handler registered from inside a
+    /// handler), which stands in no scope: representable, never an
+    /// error.
+    pub plugin: Option<String>,
 }
 
 impl CommandRow {
@@ -918,6 +925,7 @@ mod registry_tests {
         let commands = [CommandRow {
             name: "paste-uptime".to_owned(),
             description: "Paste system uptime into the pane".to_owned(),
+            plugin: Some("uptime".to_owned()),
         }];
         // The command row ships no defaults: unbound displays None,
         // and its custom entry is as owned as any builtin's.

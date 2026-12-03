@@ -58,6 +58,7 @@ plugin: copy its folder into `plugins/` and it runs. Rows marked
 | Shell profiles *(manifest-only)* | offered profiles on the Plugins page; nothing runs until you add one | [ssh-profiles](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/ssh-profiles/README.md) | [profiles](#profiles) |
 | Settings rows | typed rows on the Plugins page, values on every dispatch | [toggle-greet](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/toggle-greet/README.md) | [settings rows](#settings-rows) |
 | Tab titles and chips | naming and decorating tabs | [tab-titles-by-dir](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-titles-by-dir/README.md) | [script tab titles](tab-titles.md) |
+| Filling a tab | a tab's rows, wrap choice, and class in place of its title | [tab-rows](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-rows/README.md) | [filling a tab](bands.md#filling-a-tab-droptermtab_rows) |
 | Acting on tabs | open, select, close, rename, move, pin | [tab-tools](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-tools/README.md) | [acting on tabs](bands.md#acting-on-tabs-droptermtabs) |
 | Terminal events | bell, title, child-exit, exit, focus | [bell-notify](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/bell-notify/README.md) | [terminal events](#terminal-events) |
 | State | memory that survives restarts | [pomodoro](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/pomodoro/README.md) | [state](#state) |
@@ -70,6 +71,23 @@ Two facts cut across every row: edits under `plugins/` hot-reload in
 place ([timeouts and reloads](#timeouts-and-reloads)), and none of
 this is a sandbox - [the trust model](#the-trust-model-stated-plainly)
 holds for every row.
+
+One surface is absent from the table on purpose: suggestions. The
+ghost text and the completions menu are not a plugin's to extend -
+they stay built in, and completions for your own commands go in
+`completions.toml` beside the config
+([the completions data file](configuration.md#the-completions-data-file)).
+
+A profile scopes the per-tab rows. Its `plugins` list names the
+plugins whose tab-facing output reaches that profile's tabs: tab titles
+and chips, terminal events, script commands, and context-menu rows
+([profiles](configuration.md#profiles)). Unset, the profile runs every
+plugin. The list is read at every dispatch, so an edit holds from the
+next one, with no respawn. Whatever the list says, the app-wide
+surfaces stay shared: panels, rail sections, bands, styles, dialogs,
+output channels, and plugin settings. The keybind editor lists every
+command; a chord bound to one the active tab's profile leaves out does
+nothing.
 
 ## Authoring a plugin with the kit
 
@@ -183,8 +201,8 @@ The script starts with:
 The full Lua 5.4 standard library is available (io, os, string,
 and the rest). The only DropTerm names are: on, emit, command,
 send_text, dialog, panel_view, output, state, progress, clipboard,
-panels, tabs, tab_title, tab_chips, styles. Nothing else. A name
-outside this list raises when it runs.
+panels, tabs, tab_title, tab_chips, tab_rows, styles. Nothing else. A
+name outside this list raises when it runs.
 
 FACTS THAT BREAK PLUGINS WHEN FORGOTTEN
 
@@ -275,6 +293,7 @@ https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples )
 - to know when a job or shell ends -> job-exit
 - settings rows that steer a command -> toggle-greet
 - tabs named after their directory -> tab-titles-by-dir
+- to fill a tab with rows in place of its title -> tab-rows
 - to act on tabs from the script -> tab-tools
 - a band of your own -> bottom-band
 - to restyle what DropTerm paints -> accent-styles
@@ -784,9 +803,11 @@ and the slot keeps its prior - never a raise into the terminal.
 Interactive slots report back over the bus under one event name,
 `slot-event`, with one payload shape - four keys, no others:
 `surface`, `slot`, `element_id`, `kind`. The dialog surface, the
-chips band's [progress chip](#progress), and the panel views produce
-them today. The shape is pinned by test on
-both sides. A dialog's answer can carry two more keys, `request_id`
+chips band's [progress chip](#progress), the panel views, and a chip
+inside a tab row ([filling a tab](bands.md#filling-a-tab-droptermtab_rows))
+produce them today. The shape is pinned by test on
+both sides. On the tab surface `slot` is a number, the tab's id; on
+every other it is a string. A dialog's answer can carry two more keys, `request_id`
 and `value`, and only when it has them - [the input and pick
 kinds](#input-and-pick-kinds) below; a panel field's two events carry
 `value` too ([panel fields](#panel-fields)); every other event has
@@ -1088,10 +1109,12 @@ keeps the theme's color).
 ### Bands, chips, and tabs
 
 A view seated in a band lays chips, and a plugin can declare its own
-band, act on the tabs with `dropterm.tabs`, and decorate them with
-`dropterm.tab_chips` - [the bands page](bands.md) covers the manifest
-key, the chip's keys and its click, the ctx a band view receives, and
-when it is asked. `dropterm.status_segment` is retired: a chip
+band, act on the tabs with `dropterm.tabs`, decorate them with
+`dropterm.tab_chips`, and fill them with `dropterm.tab_rows` - [the
+bands page](bands.md) covers the manifest key, the chip's keys and its
+click, the ctx a band view receives, when it is asked, and [what a
+filled tab shows](bands.md#filling-a-tab-droptermtab_rows).
+`dropterm.status_segment` is retired: a chip
 replaces it. `dropterm.tab_title` names a tab whenever a provider is
 registered - [their own page](tab-titles.md) covers the provider
 contract, the ask gating, and the stale ladder.

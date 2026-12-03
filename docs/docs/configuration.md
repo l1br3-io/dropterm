@@ -136,7 +136,7 @@ What you do to a band is state, not config, and it lives in `panels.ron` under t
 | `version` | the file's schema version, `1` today |
 | `bands` | one entry per band, keyed by the band's id |
 
-An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. An edge you move by hand stands over the declaration.
+An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. The height is a minimum: a band grows past it, up to half the column, while its chips need more rows, and shrinks back when they fit again. An edge you move by hand stands over the declaration.
 
 A missing file is the default state, at no line. One that does not parse, or carries another version, is one line and the defaults, and nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
 
@@ -381,11 +381,30 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `name` | required | The profile's id - matched exactly, case-sensitively. | - |
 | `command` | required | The run line, split on whitespace like `args`. | next spawn |
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
-| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | live |
-| `font_size` | unset | Font size in points for this profile's tabs. | live |
+| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | on the config echo |
+| `font_size` | unset | Font size in points for this profile's tabs. | on the config echo |
+| `font_name` | unset | Font family for this profile's tabs; unset follows the global `font_name`. | on the config echo |
+| `opacity` | unset | Background opacity for this profile's tabs, on the global `opacity`'s scale; unset follows the global `opacity`. | on the config echo |
 | `scrollback_lines` | unset | Scrollback capacity; capacity is fixed when the terminal is created. | next spawn |
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
+| `input_ghost` | unset | Ghost text over the prompt row for this profile's tabs; unset follows the global `input_ghost`. | on the config echo |
+| `input_menu` | unset | The completion menu for this profile's tabs; unset follows the global `input_menu`. | on the config echo |
+| `input_auto_popup` | unset | The menu popping up as you type for this profile's tabs; unset follows the global `input_auto_popup`. | on the config echo |
+| `input_descriptions` | unset | Descriptions on this profile's menu rows; unset follows the global `input_descriptions`. | on the config echo |
+| `input_badges` | unset | Type badges on this profile's menu rows; unset follows the global `input_badges`. | on the config echo |
+| `input_icons` | unset | Icons on this profile's menu rows; unset follows the global `input_icons`. | on the config echo |
+| `input_argument_hint` | unset | The argument hint line above this profile's menu; unset follows the global `input_argument_hint`. | on the config echo |
+| `input_compact_rows` | unset | Compact menu rows for this profile's tabs; unset follows the global `input_compact_rows`. | on the config echo |
+| `autosuggestions_paths_enabled` | unset | Path completion joining this profile's suggestions; unset follows the global `autosuggestions_paths_enabled`. | on the config echo |
+| `autosuggestions_commands_enabled` | unset | Command-name completion joining this profile's suggestions; unset follows the global `autosuggestions_commands_enabled`. | on the config echo |
+| `autosuggestions_history_context` | unset | History keeping its directory context for this profile's tabs; unset follows the global `autosuggestions_history_context`. | on the config echo |
+| `autosuggestions_delay_ms` | unset | The suggest idle delay in milliseconds for this profile's tabs, any whole number up to 65535; unset follows the global `autosuggestions_delay_ms`. | on the config echo |
+| `images_enabled` | unset | Inline images in this profile's tabs; unset follows the global `images_enabled`. | on the config echo |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
+| `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
+| `shell_integration` | unset | Whether this profile's shells get the integration injected; unset follows the global `shell_integration`. | next spawn |
+| `bell_notification_enabled` | unset | Whether a bell in this profile's tabs posts a notification while the terminal is hidden; unset follows the global `bell_notification_enabled`. | at the next bell |
+| `close_confirmation_enabled` | unset | Whether closing one of this profile's tabs asks first while it runs a process; unset follows the global `close_confirmation_enabled`. | at the next close |
 
 The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
 
@@ -422,7 +441,7 @@ One key loads and persists today but changes no behavior:
 
 ## The completions data file
 
-One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The curated five commands (`git`, `cargo`, `docker`, `systemctl`, `npm`) are built in; this file extends the table with your own commands - a command you declare adds beside the built-ins, and a command you re-declare replaces its built-in entry whole (the one way to give a built-in's entries descriptions). DropTerm ships a generated core tier to start from: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) in the repository - ninety-two commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT) - copy it to the config directory and edit from there.
+One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary, `git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands; this file extends the table with your own commands - a command you declare adds beside the built-ins, and a command you re-declare replaces its built-in entry whole. DropTerm ships that tier's file to start from: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) in the repository - ninety-two commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT) - copy it to the config directory and edit from there. Whatever the file says reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`, and under `native`, the default, an entry suggests nothing.
 
 ```toml
 # ~/.config/io.github.l1br3_io.dropterm/completions.toml
@@ -458,7 +477,8 @@ The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, 
 Rules the loader holds:
 
 - **No executable content - ever.** The schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one. Data imports; scripts never arrive.
-- The file is optional. No file, an unreadable file, or an invalid file is exactly the built-in behavior - the curated five, unchanged.
+- The file is optional. No file, an unreadable file, or an invalid file is exactly the built-in behavior - the embedded floor and the installed tier, unchanged.
+- **The installed tier is one file, first found.** The loader walks the user data directory (`~/.local/share` on Linux) ahead of the system data directories, each under the app id, and reads the first `completions-extended.toml` it meets. A file at `~/.local/share/io.github.l1br3_io.dropterm/completions-extended.toml` therefore stands in for the packaged one whole, and *Extended completions* switches that file off with it. That seat belongs to the package; an override belongs in this file, which replaces the one command it re-declares and leaves every other alone.
 - Entries sort by name at load (the match policy - strict prefix, must extend, shortest wins, ties alphabetical - rides sorted lists); an unsorted file is fine.
 - An edit applies live: the file is watched alongside the `.ron` files, so saving it reloads the table, and tabs already open pick it up at their next typed prefix. A tab you open reads it fresh.
 

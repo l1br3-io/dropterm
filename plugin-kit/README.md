@@ -151,3 +151,7 @@ cost a green plugin its behavior once:
   list above is what it cannot see.
 - A surface waived in [coverage.md](coverage.md) has no example, and
   none is promised.
+- Suggestions are not a plugin surface: the ghost text and the
+  completions menu stay built in, and completions for a user's own
+  commands go in `completions.toml` beside the config
+  ([the completions data file](../docs/docs/configuration.md#the-completions-data-file)).

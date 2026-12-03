@@ -362,7 +362,7 @@ const TABLE_CLASSES: &[(&str, &str)] = &[
 ];
 
 /// The stub's module surface and the vocabulary's module names are
-/// held equal, both directions (chunk Task 3): the sixteen names the
+/// held equal, both directions (chunk Task 3): the seventeen names the
 /// port installs, and not one beside them. A name added to the stub
 /// without the table — or dropped from either — fails here.
 #[test]
@@ -497,6 +497,7 @@ fn stub_pin_the_shapes_are_exact_and_the_module_is_bound_and_returned() {
         "dropterm.ProgressOptions",
         "dropterm.PanelBounds",
         "dropterm.TabDecoration",
+        "dropterm.TabContent",
         "dropterm.SpannedAnswer",
         "dropterm.RowsAnswer",
         "dropterm.PanelRow",

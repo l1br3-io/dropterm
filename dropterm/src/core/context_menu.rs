@@ -18,7 +18,7 @@
 //! divider of their own; which of them stand is the user's list.
 
 use crate::core::plugins_manifest::{DeclaredMenuRow, MenuWhen, ScannedPlugin};
-use crate::core::profile::Profile;
+use crate::core::profile::{PluginScope, Profile};
 
 /// One rendered row of the context menu: an actionable item, the
 /// profiles submenu (only while ≥1 profile exists), the More
@@ -291,11 +291,16 @@ pub enum MenuEntry {
 /// The menu one open shows over `site`, and the listed addresses
 /// nothing declares: `rows(profiles)` with the plugin group spliced in
 /// before the last divider, or untouched when no plugin row stands.
+/// Under `scope` a plugin the scope refuses contributes no row, while
+/// the host rows and the profile folders stand. `undeclared` is read
+/// off the whole list either way: a refused row is declared, not
+/// missing.
 pub fn compose_menu(
     profiles: &[Profile],
     manifests: &[ScannedPlugin],
     order: Option<&[String]>,
     site: &MenuSite,
+    scope: Option<&PluginScope>,
 ) -> (Vec<MenuEntry>, Vec<String>) {
     // Every declared row, in the scan's order. A listed row is looked
     // up among all of them, so one whose `when` does not hold is
@@ -332,6 +337,10 @@ pub fn compose_menu(
             }
         }
     }
+    let plugin_rows: Vec<PluginMenuRow> = plugin_rows
+        .into_iter()
+        .filter(|row| scope.is_none_or(|scope| scope.allows(Some(&row.plugin))))
+        .collect();
     let host: Vec<MenuEntry> = rows(profiles).into_iter().map(MenuEntry::Host).collect();
     if plugin_rows.is_empty() {
         return (host, undeclared);
@@ -515,6 +524,25 @@ mod tests {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
+            font_name: None,
+            opacity: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: None,
+            images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
@@ -745,6 +773,7 @@ mod tests {
                     &manifests,
                     order.as_deref(),
                     &MenuSite::default(),
+                    None,
                 );
                 assert_eq!(menu, untitled, "for {profiles:?} with {order:?}");
                 assert!(undeclared.is_empty(), "for {profiles:?} with {order:?}");
@@ -753,12 +782,58 @@ mod tests {
     }
 
     #[test]
+    fn compose_menu_under_a_scope_drops_the_refused_plugins_rows() {
+        let ops = || menu_plugin("ops", &[("Build", "build", MenuWhen::Always)]);
+        let aaa = || menu_plugin("aaa", &[("Three", "three", MenuWhen::Always)]);
+        let profiles = vec![profile("ssh-web")];
+        let only = PluginScope::Only(["aaa".to_owned()].into_iter().collect());
+
+        // The scan's order and the user's list alike: only `aaa`'s row
+        // stands. A refused row is declared, so it is never reported
+        // as an address nothing declares.
+        for order in [None, Some(list(&["ops/build", "aaa/three"]))] {
+            let (menu, undeclared) = compose_menu(
+                &profiles,
+                &[ops(), aaa()],
+                order.as_deref(),
+                &MenuSite::default(),
+                Some(&only),
+            );
+            assert_eq!(
+                plugin_rows(&menu),
+                [("aaa".to_owned(), "Three".to_owned())],
+                "under {order:?}"
+            );
+            assert!(undeclared.is_empty(), "under {order:?}: {undeclared:?}");
+        }
+        // The host rows and the profile folders stand as they would
+        // with `aaa` alone; `None` composes as today, every row.
+        let (alone, _) = compose_menu(&profiles, &[aaa()], None, &MenuSite::default(), None);
+        let (scoped, _) = compose_menu(
+            &profiles,
+            &[ops(), aaa()],
+            None,
+            &MenuSite::default(),
+            Some(&only),
+        );
+        assert_eq!(scoped, alone);
+        let (every, _) = compose_menu(&profiles, &[ops(), aaa()], None, &MenuSite::default(), None);
+        assert_eq!(
+            plugin_rows(&every),
+            [
+                ("ops".to_owned(), "Build".to_owned()),
+                ("aaa".to_owned(), "Three".to_owned())
+            ]
+        );
+    }
+
+    #[test]
     fn a_plugin_group_stands_above_the_app_tail_behind_its_own_divider() {
         // One row: the host rows up to Clear Scrollback, the group's
         // divider, the row, the host's own divider, then the app-level
         // tail — More, Settings, Quit.
         let ops = menu_plugin("ops", &[("Build", "build", MenuWhen::Always)]);
-        let (menu, undeclared) = compose_menu(&[], &[ops], None, &MenuSite::default());
+        let (menu, undeclared) = compose_menu(&[], &[ops], None, &MenuSite::default(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             menu,
@@ -798,7 +873,7 @@ mod tests {
             ],
         );
         let aaa = menu_plugin("aaa", &[("Three", "three", MenuWhen::Always)]);
-        let (menu, undeclared) = compose_menu(&[], &[zzz, aaa], None, &MenuSite::default());
+        let (menu, undeclared) = compose_menu(&[], &[zzz, aaa], None, &MenuSite::default(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             plugin_rows(&menu),
@@ -823,8 +898,13 @@ mod tests {
         );
         let zzz = menu_plugin("zzz", &[("Three", "three", MenuWhen::Always)]);
         let order = Some(list(&["zzz/three", "aaa/one"]));
-        let (menu, undeclared) =
-            compose_menu(&[], &[aaa, zzz], order.as_deref(), &MenuSite::default());
+        let (menu, undeclared) = compose_menu(
+            &[],
+            &[aaa, zzz],
+            order.as_deref(),
+            &MenuSite::default(),
+            None,
+        );
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             plugin_rows(&menu),
@@ -841,7 +921,8 @@ mod tests {
         // any of them.
         let aaa = menu_plugin("aaa", &[("One", "one", MenuWhen::Always)]);
         let order = Some(list(&["aaa/one", "ghost/x", "ghost/x", "aaa/missing"]));
-        let (menu, undeclared) = compose_menu(&[], &[aaa], order.as_deref(), &MenuSite::default());
+        let (menu, undeclared) =
+            compose_menu(&[], &[aaa], order.as_deref(), &MenuSite::default(), None);
         assert_eq!(plugin_rows(&menu), [("aaa".to_owned(), "One".to_owned())]);
         assert_eq!(undeclared, ["ghost/x".to_owned(), "aaa/missing".to_owned()]);
     }
@@ -856,7 +937,8 @@ mod tests {
             ],
         );
         let order = Some(list(&["zzz/two", "zzz/one", "zzz/two"]));
-        let (menu, undeclared) = compose_menu(&[], &[zzz], order.as_deref(), &MenuSite::default());
+        let (menu, undeclared) =
+            compose_menu(&[], &[zzz], order.as_deref(), &MenuSite::default(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             plugin_rows(&menu),
@@ -871,7 +953,7 @@ mod tests {
     fn a_when_row_that_does_not_hold_is_absent_and_not_reported() {
         // Unset: the rows whose `when` holds at the site, and only
         // those.
-        let (menu, undeclared) = compose_menu(&[], &[ops()], None, &selected());
+        let (menu, undeclared) = compose_menu(&[], &[ops()], None, &selected(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             plugin_rows(&menu),
@@ -880,7 +962,7 @@ mod tests {
                 ("ops".to_owned(), "Test".to_owned()),
             ]
         );
-        let (menu, undeclared) = compose_menu(&[], &[ops()], None, &worded());
+        let (menu, undeclared) = compose_menu(&[], &[ops()], None, &worded(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             plugin_rows(&menu),
@@ -892,7 +974,7 @@ mod tests {
         // Set: a listed row whose `when` does not hold is absent, and
         // its address is not one "nothing declares".
         let order = Some(list(&["ops/build", "ops/test", "ops/lint"]));
-        let (menu, undeclared) = compose_menu(&[], &[ops()], order.as_deref(), &selected());
+        let (menu, undeclared) = compose_menu(&[], &[ops()], order.as_deref(), &selected(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             plugin_rows(&menu),
@@ -902,7 +984,7 @@ mod tests {
             ]
         );
         let order = Some(list(&["ops/lint"]));
-        let (menu, undeclared) = compose_menu(&[], &[ops()], order.as_deref(), &selected());
+        let (menu, undeclared) = compose_menu(&[], &[ops()], order.as_deref(), &selected(), None);
         assert!(plugin_rows(&menu).is_empty(), "{menu:?}");
         assert!(undeclared.is_empty(), "{undeclared:?}");
     }
@@ -914,7 +996,7 @@ mod tests {
         // folder keeps its seat after Duplicate Tab.
         let profiles = [profile("ssh-web")];
         let ops = menu_plugin("ops", &[("Build", "build", MenuWhen::Always)]);
-        let (menu, undeclared) = compose_menu(&profiles, &[ops], None, &MenuSite::default());
+        let (menu, undeclared) = compose_menu(&profiles, &[ops], None, &MenuSite::default(), None);
         assert!(undeclared.is_empty(), "{undeclared:?}");
         assert_eq!(
             menu,
