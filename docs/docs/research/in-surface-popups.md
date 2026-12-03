@@ -167,8 +167,8 @@ toplevels of their own.
 
 ## What this revisits
 
-The 2026-11-23 record, [settings-window](settings-window.md): its shape
-is superseded, its height finding stands, and its record is not edited.
+The 2026-11-23 settings-window record (deleted 2026-12-03): its shape
+is superseded, its height finding stands.
 
 ## Left open
 
@@ -184,9 +184,9 @@ is superseded, its height finding stands, and its record is not edited.
 ## Sources
 
 - The owner's report, 2026-11-30, quoted in finding 1.
-- [settings-window](settings-window.md), 2026-11-23 — findings 1 and 3,
-  the height measurement, and the pairing this record retires; read
-  2026-11-30.
+- The settings-window record, 2026-11-23 (deleted 2026-12-03) —
+  findings 1 and 3, the height measurement, and the pairing this record
+  retires; read 2026-11-30.
 - `gnome-extension/window.js`, `#shape` — `make_above()` and `stick()`;
   read 2026-11-30 at `f1996ac`.
 - `dropterm/src/core/config.rs` — `DEFAULT_HEIGHT_PERCENT`; read

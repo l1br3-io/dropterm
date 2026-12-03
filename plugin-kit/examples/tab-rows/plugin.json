@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Tab rows",
+  "activation": ["on_startup"],
+  "styles": [
+    { "selector": "tab.remote", "declarations": { "background": "#331122", "color": "#ff9999" } }
+  ]
+}

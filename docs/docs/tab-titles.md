@@ -51,6 +51,8 @@ A reload that registers the provider again is no arrival: nothing is cleared and
 
 A manual rename (the strip's inline rename, a double-click) stays authoritative: title churn and fresh script answers never clobber it. Clearing the rename - committing an empty one - returns to the provider's standing answer at once, never a flicker of the default in between.
 
+One caveat, for a tab that a `dropterm.tab_rows` source fills ([filling a tab](bands.md#filling-a-tab-droptermtab_rows)): there the rename changes the tab's `name`, the source is asked again with it, and the plugin is trusted to show the new name, since the rows are its own. The app keeps showing the name on hover, so it is never lost.
+
 ## Decorating tabs
 
 A second seat decorates the strip without touching its labels: `dropterm.tab_chips(handler)` receives the tab list, each row `{ id, title, cwd, profile }`, and answers per tab id a badge, a class, and a tip. [The bands page](bands.md#decorating-tabs-droptermtab_chips) holds the contract; the recipe:
@@ -69,3 +71,5 @@ dropterm.tab_chips(function(tabs)
   return out
 end)
 ```
+
+A third seat goes further and fills a tab's content outright, rows in place of the title: `dropterm.tab_rows` ([filling a tab](bands.md#filling-a-tab-droptermtab_rows)).
