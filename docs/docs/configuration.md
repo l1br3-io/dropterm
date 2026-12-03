@@ -127,6 +127,20 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 
 Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). A name the registry does not know falls back to the GitHub pair and is never rewritten. All nine keys apply live.
 
+### Background image
+
+`background_image` (default unset) paints one image under the terminal grid, behind every default-background cell - a cell an app paints with its own background (a vim theme, `SGR 41`) keeps covering it. Unset, the panes show the flat scheme background, and the other two keys do nothing.
+
+A leading `~` expands against your home directory (`~/Pictures/wall.jpg`; a bare `~` is the home itself). Nothing else expands - no `$VAR`, no `~user` - and any other path is used as given, a relative path resolving against the directory DropTerm was started from. The file keeps what you typed; the expansion happens when the image is resolved.
+
+`background_image_mode` (default `Cover`) decides how the image fills the pane. `Cover` scales it to fill the pane and crops the overflow at the pane's edge; `Contain` scales it to fit whole and centers it, the scheme background showing beside it; `Stretch` fills the pane exactly, ignoring the image's own proportions.
+
+`background_image_opacity` (default `100`) is how much of the image shows - the readability knob over a busy wallpaper. It composes with `opacity`: the desktop shows through exactly `1 - opacity` with or without an image, and at `0` you are back to the flat paint.
+
+PNG, JPEG, GIF, and WebP decode, through the same guard the inline images use: dimensions up to 8192 px a side and a 16.7-megapixel budget, so a 6K wallpaper is over it and is refused. An animated file paints its first frame.
+
+A dead or undecodable path logs one quiet `dropterm:` line and the panes stay on the flat scheme background - never an error surface. The cache keys by path, failures included: the same path stays flat until the path changes or DropTerm restarts, and an edited file at the same path needs a restart to reload. The three keys themselves apply live: a changed path, fit, or image opacity lands on the running panes on the next tick, no restart.
+
 ## Bands
 
 The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it), a band's right-click menu moves or hides it, and its handle resizes it.
