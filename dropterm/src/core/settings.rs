@@ -2176,6 +2176,14 @@ pub fn plan_profile_save(
             if !errors.is_empty() {
                 return ProfileSavePlan::Invalid { errors };
             }
+            // No form row buffers the pane-option picks yet
+            // (profile-pane-options O4 lands them): like `input_mode`
+            // just below, Add follows the global and Clone carries its
+            // source's, so the form never drops a hand-set value.
+            let carried = match &draft.mode {
+                ProfileDraftMode::Clone { source } => Some(source),
+                ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
+            };
             let added = Profile {
                 name: draft.name.trim().to_string(),
                 command: draft.command.trim().to_string(),
@@ -2205,6 +2213,23 @@ pub fn plan_profile_save(
                     // the base whole).
                     ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
                 },
+                input_ghost: carried.and_then(|source| source.input_ghost),
+                input_menu: carried.and_then(|source| source.input_menu),
+                input_auto_popup: carried.and_then(|source| source.input_auto_popup),
+                input_descriptions: carried.and_then(|source| source.input_descriptions),
+                input_badges: carried.and_then(|source| source.input_badges),
+                input_icons: carried.and_then(|source| source.input_icons),
+                input_argument_hint: carried.and_then(|source| source.input_argument_hint),
+                input_compact_rows: carried.and_then(|source| source.input_compact_rows),
+                autosuggestions_paths_enabled: carried
+                    .and_then(|source| source.autosuggestions_paths_enabled),
+                autosuggestions_commands_enabled: carried
+                    .and_then(|source| source.autosuggestions_commands_enabled),
+                autosuggestions_history_context: carried
+                    .and_then(|source| source.autosuggestions_history_context),
+                autosuggestions_delay_ms: carried
+                    .and_then(|source| source.autosuggestions_delay_ms),
+                images_enabled: carried.and_then(|source| source.images_enabled),
                 // The plugin list is the draft's own in every mode,
                 // like the override text: seeding copied the source's
                 // list into a Clone.
