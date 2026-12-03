@@ -85,7 +85,10 @@ use crate::core::status::{
     ItemMissing, ItemStanding, ProgressItem, ProgressOpen, ProgressOptions, ProgressSeat,
     StatusInputs,
 };
-use crate::core::tabs::{TabChipValue, TabDecoration, TabTitleAsk, TabTitleValue, TabVerb};
+use crate::core::tabs::{
+    TabChipValue, TabContent, TabDecoration, TabRowValue, TabRowsAsk, TabTitleAsk, TabTitleValue,
+    TabVerb,
+};
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
 };
@@ -174,6 +177,18 @@ pub enum HostCommand {
         /// Every tab's row, in strip order: the tab list's state the
         /// source reads.
         tabs: Vec<TabTitleAsk>,
+    },
+    /// Ask the tab rows source over every tab, one interpreter trip
+    /// (tab-rows spec). The reply lands as [`HostEvent::TabRows`]
+    /// matched by token; a tab whose entry the source malformed omits
+    /// from the reply (that tab keeps its prior content), and a trip
+    /// past the soft bound replies stale, dropped whole at the drain.
+    QueryTabRows {
+        /// The drain-side match key; the reply carries it back.
+        token: u64,
+        /// Every tab's row, in strip order: the tab list's state the
+        /// source reads.
+        tabs: Vec<TabRowsAsk>,
     },
     /// Ask every registered panel view for its content, one
     /// interpreter trip (panel-slot spec). The reply lands as
@@ -484,6 +499,18 @@ pub enum HostEvent {
     /// `true` when a `dropterm.tab_rows` handler stands, `false` after
     /// a reload into none.
     TabRowsProvider { present: bool },
+    /// Every tab's content off one [`HostCommand::QueryTabRows`],
+    /// matched by token (tab-rows spec): `None` is the app's own tab
+    /// (the entry was absent, nil, or empty), `Some` the class, the
+    /// wrap choice, and the rows. A tab whose entry the source
+    /// malformed is absent (its prior content keeps), a raising trip
+    /// costs one line and lands nothing, and `stale` marks a trip that
+    /// outlived the soft bound: the drain drops the whole reply.
+    TabRows {
+        token: u64,
+        stale: bool,
+        values: Vec<TabRowValue>,
+    },
     /// One `dropterm.tabs` verb the port took (panel-bands decision
     /// 16): the call answered `true`, and the shell applies it
     /// through the path the strip's own callback takes. A refusal
@@ -1527,6 +1554,19 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::QueryTabRows { token, tabs } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    query_tab_rows(&generation, token, &tabs, events, &frame);
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::PanelAsk {
                     token,
                     views,
@@ -1874,6 +1914,7 @@ fn host_thread(
                             Ok(
                                 query @ (HostCommand::QueryTabTitles { .. }
                                 | HostCommand::QueryTabChips { .. }
+                                | HostCommand::QueryTabRows { .. }
                                 | HostCommand::PanelAsk { .. }),
                             ) => {
                                 held = Some(query);
@@ -4553,6 +4594,135 @@ fn tab_entry(lua: &Lua, answer: Option<&Table>, tab: u32) -> Result<Option<TabDe
     }
 }
 
+/// Call the tab rows source over the whole tab list, one interpreter
+/// trip (tab-rows spec), the soft/hard bounds over the trip whole.
+/// The source receives every tab's row and answers, per tab id, a
+/// table of `class`, `wrap`, and `rows`; a tab the answer leaves out,
+/// or whose entry is nil or empty, is the app's own tab. A nil answer
+/// is the empty one: every tab returns to the app's own. A malformed
+/// entry (any other key, a value of the wrong type, a field row, an
+/// entry that is not a table) costs one line and omits its tab from
+/// the reply, so that tab keeps its prior content. The shared rows
+/// parse's dropped-key notes are logged one line each, as a view's
+/// are. A raising trip costs one line and answers nothing; an answer
+/// that is neither a table nor nil lands nothing. No source registered
+/// sends no reply at all. Past the soft bound the reply is flagged
+/// stale, and a hard-cap abort sends no reply.
+fn query_tab_rows(
+    generation: &Generation,
+    token: u64,
+    tabs: &[TabRowsAsk],
+    events: &Sender<HostEvent>,
+    frame: &Rc<TimeoutFrame>,
+) {
+    let Some(source) = read_provider(&generation.tab_rows, "the tab rows seat", events) else {
+        return;
+    };
+    let list: Vec<serde_json::Value> = tabs
+        .iter()
+        .map(|ask| {
+            let mut row =
+                serde_json::json!({ "id": ask.tab, "title": ask.title, "name": ask.name });
+            if let Some(object) = row.as_object_mut() {
+                put_tab_facts(object, ask);
+            }
+            row
+        })
+        .collect();
+    let reply = |values: Vec<TabRowValue>| {
+        let stale = frame.started.get().elapsed() >= SOFT_BOUND;
+        let _ = events.send(HostEvent::TabRows {
+            token,
+            stale,
+            values,
+        });
+    };
+    frame.begin(true, format_args!("the tab rows query"));
+    let _stamp = frame.stamp_plugin(seat_owner(&generation.tab_rows));
+    let Ok(ctx) = generation.lua.to_value(&list) else {
+        // Unreachable for a JSON payload; honest if it ever fires: no
+        // reply, every tab keeps its content.
+        return;
+    };
+    let answer = match source.call::<mlua::Value>(ctx) {
+        Ok(answer) => answer,
+        Err(err) => {
+            if frame.hard_tripped.get() {
+                // The hook logged the reload line; the abort unwinds:
+                // no reply, every tab keeps its content.
+                return;
+            }
+            log(events, format!("the tab rows source raised: {err}"));
+            reply(Vec::new());
+            return;
+        }
+    };
+    let answer = match answer {
+        // A nil answer is the empty one: every tab is the app's own.
+        mlua::Value::Nil => None,
+        mlua::Value::Table(answer) => Some(answer),
+        _ => {
+            log(
+                events,
+                "the tab rows source answered without a table: nothing lands",
+            );
+            reply(Vec::new());
+            return;
+        }
+    };
+    let mut values = Vec::new();
+    for ask in tabs {
+        match tab_rows_entry(&generation.lua, answer.as_ref(), ask.tab) {
+            Ok((content, drops)) => {
+                for line in &drops {
+                    log(events, line.clone());
+                }
+                values.push(TabRowValue {
+                    tab: ask.tab,
+                    content,
+                });
+            }
+            Err(verdict) => {
+                log(
+                    events,
+                    format!("the tab rows source's entry for tab {} {verdict}", ask.tab),
+                );
+            }
+        }
+    }
+    reply(values);
+}
+
+/// One asked tab's entry off the tab rows source's answer (tab-rows
+/// spec): `Ok(None)` is the app's own tab (the entry was absent, nil,
+/// or empty), `Ok(Some)` the class, the wrap choice, and the rows, and
+/// `Err` the verdict that completes the refusal's line, since the tab
+/// omits from the reply and keeps its prior content. The shared rows
+/// parse's dropped-key notes ride back beside the content.
+fn tab_rows_entry(
+    lua: &Lua,
+    answer: Option<&Table>,
+    tab: u32,
+) -> Result<(Option<TabContent>, Vec<String>), String> {
+    let Some(answer) = answer else {
+        return Ok((None, Vec::new()));
+    };
+    match answer.get::<mlua::Value>(tab) {
+        Ok(mlua::Value::Nil) => Ok((None, Vec::new())),
+        Ok(entry @ mlua::Value::Table(_)) => {
+            let json = lua
+                .from_value::<serde_json::Value>(entry)
+                .map_err(|err| format!("would not convert: {err}"))?;
+            let mut drops = Vec::new();
+            crate::core::tabs::parse_tab_content(&json, &mut drops)
+                .map(|content| (content, drops))
+                .map_err(|refusal| format!("was refused: {refusal}"))
+        }
+        Ok(_) => Err("was refused: the entry is not a table".to_owned()),
+        Err(err) => Err(format!("would not read: {err}")),
+    }
+}
+
 /// The owner a provider seat's handler registered under: the plugin
 /// whose settings and stamp an ask over that seat runs with, read as
 /// the registry entries store it. `None` when the seat will not read,
@@ -4568,11 +4738,14 @@ fn seat_owner(seat: &Table) -> Option<String> {
 /// only when the tab has it. An absent fact is an absent key
 /// (`status_ctx`'s rule): a JSON null crosses into Lua as a sentinel
 /// userdata, which a handler's `if ctx.cwd then` reads as true.
-fn put_tab_facts(row: &mut serde_json::Map<String, serde_json::Value>, ask: &TabTitleAsk) {
-    if let Some(cwd) = &ask.cwd {
+fn put_tab_facts(
+    row: &mut serde_json::Map<String, serde_json::Value>,
+    ask: &impl crate::core::tabs::TabAsk,
+) {
+    if let Some(cwd) = ask.cwd() {
         row.insert("cwd".to_owned(), serde_json::json!(cwd));
     }
-    if let Some(profile) = &ask.profile {
+    if let Some(profile) = ask.profile() {
         row.insert("profile".to_owned(), serde_json::json!(profile));
     }
 }
@@ -9915,6 +10088,482 @@ end)"
                 .iter()
                 .any(|event| matches!(event, HostEvent::TabRowsProvider { present: false })),
             "the reload reports the cleared seat: {reloaded:?}"
+        );
+    }
+
+    // --- the tab rows query (tab-rows spec; R2, R3, R4, R11) ---
+
+    /// Send one tab rows ask under `token`.
+    fn ask_rows(host: &LuaHost, token: u64, tabs: &[TabRowsAsk]) {
+        host.send(HostCommand::QueryTabRows {
+            token,
+            tabs: tabs.to_vec(),
+        });
+    }
+
+    /// One ask row by hand: the tab, its raw report, and the name the
+    /// strip shows (its default title), with neither a folder nor a
+    /// profile name.
+    fn rows_row(tab: u32, title: &str) -> TabRowsAsk {
+        TabRowsAsk {
+            tab,
+            title: title.to_owned(),
+            name: format!("Terminal {}", tab + 1),
+            cwd: None,
+            profile: None,
+        }
+    }
+
+    /// The tab rows source answers per tab (tab-rows spec): the tab
+    /// list crosses as the source reads it (`id`, `title`, `name`, the
+    /// folder, and the profile name, nil when a tab has neither), the
+    /// three keys cross whole, and a tab the answer leaves out, or
+    /// gives an empty `rows`, is the app's own tab.
+    #[test]
+    fn a_tab_rows_source_answers_per_tab_with_the_tab_s_name() {
+        use crate::core::slots::{PanelChip, PanelItem, PanelRow, Span};
+
+        let dir = TempDir::new("tabrows-ask");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function() return 'replaced' end)\n\
+                 d.tab_rows(function(tabs)\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     if tab.title == 'ssh' then\n\
+                       out[tab.id] = {{ class = 'remote', wrap = true, rows = {{\n\
+                         {{ chip = 'host', text = tostring(tab.name) }},\n\
+                         {{ text = 'the name' }},\n\
+                       }} }}\n\
+                     elseif tab.title == 'wrap' then\n\
+                       out[tab.id] = {{ wrap = true }}\n\
+                     elseif tab.title == 'seen' then\n\
+                       out[tab.id] = {{ class = tostring(tab.id) .. '|' .. tab.title .. '|' .. tab.name\n\
+                         .. '|' .. tostring(tab.cwd) .. '|' .. tostring(tab.profile) }}\n\
+                     elseif tab.title == 'bare' then\n\
+                       out[tab.id] = {{ class = tostring(tab.id) .. '|' .. tostring(tab.cwd) .. '|' .. tostring(tab.profile) }}\n\
+                     elseif tab.title == 'empty' then\n\
+                       out[tab.id] = {{ rows = {{}} }}\n\
+                     end\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(
+            &host,
+            3,
+            &[
+                rows_row(0, "ssh"),
+                rows_row(1, "wrap"),
+                TabRowsAsk {
+                    tab: 2,
+                    title: "seen".to_owned(),
+                    name: "Terminal 3".to_owned(),
+                    cwd: Some("/srv/app".to_owned()),
+                    profile: Some("ops".to_owned()),
+                },
+                rows_row(3, "bare"),
+                rows_row(4, "empty"),
+                rows_row(5, "vim"),
+            ],
+        );
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 3, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabRows {
+            token: 3,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert!(!*stale, "a swift trip replies fresh: {events:?}");
+        assert_eq!(
+            values,
+            &vec![
+                TabRowValue {
+                    tab: 0,
+                    content: Some(TabContent {
+                        class: Some("remote".to_owned()),
+                        wrap: true,
+                        rows: Some(vec![
+                            PanelItem::Chip(PanelChip {
+                                chip: "host".to_owned(),
+                                text: Some("Terminal 1".to_owned()),
+                                spans: None,
+                                badge: None,
+                                tip: None,
+                                class: None,
+                                copy: None,
+                                action: None,
+                            }),
+                            PanelItem::Row(PanelRow {
+                                spans: vec![Span {
+                                    text: "the name".to_owned(),
+                                    class: None,
+                                    id: None,
+                                    style: Vec::new(),
+                                }],
+                                id: None,
+                                class: None,
+                                style: Vec::new(),
+                            }),
+                        ]),
+                    }),
+                },
+                TabRowValue {
+                    tab: 1,
+                    content: Some(TabContent {
+                        class: None,
+                        wrap: true,
+                        rows: None,
+                    }),
+                },
+                TabRowValue {
+                    tab: 2,
+                    content: Some(TabContent {
+                        class: Some("2|seen|Terminal 3|/srv/app|ops".to_owned()),
+                        wrap: false,
+                        rows: None,
+                    }),
+                },
+                TabRowValue {
+                    tab: 3,
+                    content: Some(TabContent {
+                        class: Some("3|nil|nil".to_owned()),
+                        wrap: false,
+                        rows: None,
+                    }),
+                },
+                TabRowValue {
+                    tab: 4,
+                    content: None,
+                },
+                TabRowValue {
+                    tab: 5,
+                    content: None,
+                },
+            ],
+            "each asked tab answers in order, the name among the ask's facts: {events:?}"
+        );
+    }
+
+    /// A malformed entry costs one line and omits its tab from the
+    /// reply, so that tab keeps its prior content; its siblings land.
+    /// A field row is the one row a view takes and a tab refuses.
+    #[test]
+    fn a_malformed_tab_rows_entry_costs_one_line_and_omits_its_tab() {
+        let dir = TempDir::new("tabrows-refusal");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function(tabs)\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     if tab.title == 'field' then\n\
+                       out[tab.id] = {{ rows = {{ {{ field = 'search' }} }} }}\n\
+                     elseif tab.title == 'wrap' then\n\
+                       out[tab.id] = {{ wrap = 'yes' }}\n\
+                     elseif tab.title == 'string' then\n\
+                       out[tab.id] = 'remote'\n\
+                     else\n\
+                       out[tab.id] = {{ class = 'ok' }}\n\
+                     end\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(
+            &host,
+            1,
+            &[
+                rows_row(0, "field"),
+                rows_row(1, "wrap"),
+                rows_row(2, "string"),
+                rows_row(3, "vim"),
+            ],
+        );
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        let refusals: Vec<String> = lines
+            .iter()
+            .filter(|line| line.contains("was refused"))
+            .map(|line| bare(line).to_owned())
+            .collect();
+        assert_eq!(
+            refusals,
+            vec![
+                "the tab rows source's entry for tab 0 was refused: a row is a field; no text input goes inside a tab".to_owned(),
+                "the tab rows source's entry for tab 1 was refused: the 'wrap' key is not a boolean".to_owned(),
+                "the tab rows source's entry for tab 2 was refused: the entry is not a table".to_owned(),
+            ],
+            "one line per malformed entry, naming its tab: {lines:?}"
+        );
+        let Some(HostEvent::TabRows { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![TabRowValue {
+                tab: 3,
+                content: Some(TabContent {
+                    class: Some("ok".to_owned()),
+                    wrap: false,
+                    rows: None,
+                }),
+            }],
+            "the malformed tabs are left out and their sibling lands: {events:?}"
+        );
+    }
+
+    /// A raising source costs one line and answers nothing, so every
+    /// tab keeps its prior content.
+    #[test]
+    fn a_raising_tab_rows_source_costs_one_line_and_lands_nothing() {
+        let dir = TempDir::new("tabrows-raise");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function()\n\
+                   error('the source broke')\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(&host, 1, &[rows_row(0, "ssh"), rows_row(1, "vim")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let raises = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("the tab rows source raised"))
+            .count();
+        assert_eq!(raises, 1, "one line names the raise: {events:?}");
+        let Some(HostEvent::TabRows {
+            token: 1,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert!(!*stale, "a raise is not a slow trip: {events:?}");
+        assert!(
+            values.is_empty(),
+            "no tab is answered, so every tab keeps its content: {events:?}"
+        );
+    }
+
+    /// A `nil` answer returns every tab to the app's own (R11): after
+    /// a first answer that fills two tabs, the next ask's `nil` leaves
+    /// every asked tab with no content.
+    #[test]
+    fn a_nil_tab_rows_answer_clears_every_tab() {
+        let dir = TempDir::new("tabrows-nil");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 local round = 0\n\
+                 d.tab_rows(function(tabs)\n\
+                   round = round + 1\n\
+                   if round > 1 then return nil end\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     out[tab.id] = {{ rows = {{ {{ text = 'filled' }} }} }}\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        let filled = |tab| TabRowValue {
+            tab,
+            content: Some(TabContent {
+                class: None,
+                wrap: false,
+                rows: Some(vec![crate::core::slots::PanelItem::Row(
+                    crate::core::slots::PanelRow {
+                        spans: vec![crate::core::slots::Span {
+                            text: "filled".to_owned(),
+                            class: None,
+                            id: None,
+                            style: Vec::new(),
+                        }],
+                        id: None,
+                        class: None,
+                        style: Vec::new(),
+                    },
+                )]),
+            }),
+        };
+        ask_rows(&host, 1, &[rows_row(0, "ssh"), rows_row(1, "vim")]);
+        let first = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabRows { values, .. }) = first.last() else {
+            panic!("the first reply lands: {first:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![filled(0), filled(1)],
+            "the first answer fills both tabs: {first:?}"
+        );
+        ask_rows(&host, 2, &[rows_row(0, "ssh"), rows_row(1, "vim")]);
+        let second = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 2, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabRows { values, .. }) = second.last() else {
+            panic!("the second reply lands: {second:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![
+                TabRowValue {
+                    tab: 0,
+                    content: None
+                },
+                TabRowValue {
+                    tab: 1,
+                    content: None
+                },
+            ],
+            "a nil answer leaves every asked tab with no content: {second:?}"
+        );
+    }
+
+    /// A tab rows trip past the soft bound replies stale, matched by
+    /// token, still carries its values (the drain side decides to drop
+    /// them), and costs exactly one line.
+    #[test]
+    fn a_tab_rows_trip_past_the_soft_bound_replies_stale() {
+        let dir = TempDir::new("tabrows-stale");
+        // The slow source sleeps wall-clock time (os.clock would spin
+        // the CPU the parallel suite shares), then spins a few
+        // instructions so the debug hook gets its look past the bound.
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function()\n\
+                   io.popen('sleep 0.2'):close()\n\
+                   local i = 0\n\
+                   while i < 200000 do i = i + 1 end\n\
+                   return {{}}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(&host, 1, &[rows_row(0, "ssh")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let soft_bound_lines = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("ran past the soft bound"))
+            .count();
+        let Some(HostEvent::TabRows {
+            token: 1,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the stale reply still lands: {events:?}")
+        };
+        assert!(
+            *stale,
+            "a trip past the soft bound replies stale: {events:?}"
+        );
+        assert_eq!(
+            values,
+            &vec![TabRowValue {
+                tab: 0,
+                content: None,
+            }],
+            "the stale reply carries its values: {events:?}"
+        );
+        assert_eq!(soft_bound_lines, 1, "the stale trip costs exactly one line");
+    }
+
+    /// A script that calls a name this binary does not install is
+    /// skipped with one line, at the call, and a sound plugin beside
+    /// it still loads and answers: the raise stops that one script,
+    /// never the load. This is TR8's ground: a binary without
+    /// `dropterm.tab_rows` skips whole a plugin that calls it at its
+    /// top level, so the name lives in a call of its own.
+    #[test]
+    fn a_script_calling_an_unknown_name_is_skipped_with_one_line() {
+        let dir = TempDir::new("unknown-name");
+        script(
+            &dir,
+            "broken.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('slot-event', function() print('broken', 'saw it') end)\n\
+                 d.no_such_name(1)"
+            ),
+        );
+        script(
+            &dir,
+            "sound.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('wake', function() print('sound', 'ran') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        let skips: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("skipped broken: "))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            skips.len(),
+            1,
+            "one line skips the script that called an unknown name: {lines:?}"
+        );
+        assert!(
+            skips[0].contains("attempt to call a nil value"),
+            "the line names the call: {skips:?}"
+        );
+        assert!(
+            lines.iter().any(|line| bare(line) == "loaded sound"),
+            "the sound neighbor loads: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| bare(line) == "sound\tran"),
+            "the neighbor's handler answers the bus event: {lines:?}"
         );
     }
 

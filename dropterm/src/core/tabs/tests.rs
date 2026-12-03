@@ -926,6 +926,11 @@ fn a_tab_rows_answer_parses_per_tab() {
         "an empty rows is no replacement"
     );
     assert_eq!(
+        parse_content(&serde_json::json!({ "rows": {} })),
+        Ok(None),
+        "an empty table is no rows: a Lua table with nothing in it crosses as an object"
+    );
+    assert_eq!(
         parse_content(&serde_json::json!({})),
         Ok(None),
         "an entry with no key is none"
