@@ -1041,6 +1041,11 @@ pub(crate) struct Shell {
     /// `sync_tab_titles` asks through it and the tick's drain lands
     /// replies through it.
     tab_chips: dropterm::core::tabs::TabTitleAsks,
+    /// The tab rows ask state (tab-rows spec): the two seats' shape
+    /// over its own row, which carries the tab's name too, so a rename
+    /// re-asks this seat alone. `sync_tab_titles` asks through it and
+    /// the tick's drain lands replies through it.
+    tab_rows: dropterm::core::tabs::TabTitleAsks<dropterm::core::tabs::TabRowsAsk>,
     /// The tab mirror (panel-bands decision 16): the fleet's ids in
     /// strip order as they last crossed to the host, the diff the
     /// push reads. The `dropterm.tabs` verbs are judged against it.
@@ -1637,6 +1642,7 @@ impl Shell {
             command_timer_logged: (false, None, None),
             tab_titles,
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
+            tab_rows: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
             panels_mirror: Vec::new(),
             tab_scopes_pushed: TabScopes::new(),
@@ -6933,9 +6939,11 @@ impl Shell {
     /// ask material, every tab's row (its latched report, folder, and
     /// profile name), and asks through the Lua host for each provider
     /// with tabs due: the title provider's for the due rows, the
-    /// strip's decoration source's for the whole list (panel-bands
-    /// decision 13). Change-gated, never a per-tick ask, and nobody
-    /// is asked with no provider known (tab-titles spec).
+    /// strip's decoration source's and the tab rows source's for the
+    /// whole list (panel-bands decision 13; tab-rows spec). The tab
+    /// rows row carries the tab's name too, so a rename is a change
+    /// for that seat alone. Change-gated, never a per-tick ask, and
+    /// nobody is asked with no provider known (tab-titles spec).
     fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
         for id in ids {
@@ -6950,11 +6958,17 @@ impl Shell {
         }
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
+        let tab_rows = self.tab_rows.ask_due(&self.tabs.rows_asks());
         // The decoration source receives the whole list whenever its
         // gate fires, so the due rows are the gate's word alone.
         if let Some((token, _)) = self.tab_chips.ask_due(&rows) {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: rows });
+        }
+        // The tab rows source receives the whole list on the same word.
+        if let Some((token, tabs)) = tab_rows {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::QueryTabRows { token, tabs });
         }
         if let Some((token, tabs)) = titles {
             self.lua_host
@@ -8532,13 +8546,26 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
-                dropterm::core::lua_host::HostEvent::TabRowsProvider { .. }
-                | dropterm::core::lua_host::HostEvent::TabRows { .. } => {}
+                dropterm::core::lua_host::HostEvent::TabRowsProvider { present } => {
+                    self.tab_rows.note_provider(present);
+                    // A load that ends with no source returns every
+                    // tab to the app's own (tab-rows spec, R11). The
+                    // badge seat above keeps its decorations painted
+                    // when its source leaves; this seat clears.
+                    if !present && self.tabs.clear_content() {
+                        cx.notify();
+                    }
+                }
                 dropterm::core::lua_host::HostEvent::TabChips {
                     token,
                     stale,
                     values,
                 } => self.land_tab_chips(token, stale, values, cx),
+                dropterm::core::lua_host::HostEvent::TabRows {
+                    token,
+                    stale,
+                    values,
+                } => self.land_tab_rows(token, stale, values, cx),
                 dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
                     self.tab_titles.note_provider(present);
                     self.close_dialog(cx);
@@ -8631,6 +8658,26 @@ impl Shell {
             for value in values {
                 self.tabs
                     .note_decoration(TabId(value.tab), value.decoration);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The tab rows reply's landing step (tab-rows spec), the
+    /// decoration's own shape: a matched reply writes each tab's
+    /// content (`None` is the app's own tab and clears it), a tab the
+    /// source malformed is absent and keeps its prior, and a stale or
+    /// superseded reply drops whole.
+    fn land_tab_rows(
+        &mut self,
+        token: u64,
+        stale: bool,
+        values: Vec<dropterm::core::tabs::TabRowValue>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(values) = self.tab_rows.apply_reply(token, stale, values) {
+            for value in values {
+                self.tabs.note_content(TabId(value.tab), value.content);
             }
             cx.notify();
         }
@@ -23187,6 +23234,271 @@ deploy:line('deploy started')";
                 "the label is the record's title whatever the source returned"
             );
         }
+    }
+
+    // --- the tab rows round trip (tab-rows spec; R2, R3, R7, R11) ---
+
+    use dropterm::core::slots::{PanelChip, PanelItem, PanelRow, Span};
+
+    /// One tab's content as the record holds it (tab-rows spec): what
+    /// the tab rows source answered, `None` for the app's own tab.
+    fn tab_content(
+        cx: &gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        id: TabId,
+    ) -> Option<dropterm::core::tabs::TabContent> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .and_then(|tab| tab.content.clone())
+        })
+    }
+
+    /// The fixture's filled content: a chip, then the tab's name.
+    fn filled_content(name: &str) -> dropterm::core::tabs::TabContent {
+        dropterm::core::tabs::TabContent {
+            class: None,
+            wrap: false,
+            rows: Some(vec![
+                PanelItem::Chip(PanelChip {
+                    chip: "host".to_owned(),
+                    text: Some("⇄".to_owned()),
+                    spans: None,
+                    badge: None,
+                    tip: None,
+                    class: None,
+                    copy: None,
+                    action: None,
+                }),
+                PanelItem::Row(PanelRow {
+                    spans: vec![Span {
+                        text: name.to_owned(),
+                        class: None,
+                        id: None,
+                        style: Vec::new(),
+                    }],
+                    id: None,
+                    class: None,
+                    style: Vec::new(),
+                }),
+            ]),
+        }
+    }
+
+    /// How many asks each seat of the tab rows fixture has had, as its
+    /// handler wrote them to the `asks` channel.
+    fn tab_rows_asks(shell: &Shell, seat: &str) -> usize {
+        output_lines(shell, "rows", "asks")
+            .unwrap_or_default()
+            .iter()
+            .filter(|line| line.as_str() == seat)
+            .count()
+    }
+
+    /// A Shell over one tab rows source on a real host (tab-rows
+    /// spec). The source fills a tab whose report starts `ssh ` (a
+    /// chip and its name), asks `wrap` for a tab whose name is long,
+    /// and leaves every other tab the app's own. It also takes the
+    /// badge seat, and each seat's handler writes one line to the
+    /// `asks` channel per ask; every load writes one to `loads`. Three
+    /// tabs stand when it returns, in order: the plain one (no
+    /// report), `ssh web-prod`, and one named by hand with more than
+    /// twenty-four letters.
+    fn shell_over_a_tab_rows_source(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 3]) {
+        let dir = ScratchDir::new("tabrows");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.output('loads'):line('loaded')\n\
+             d.tab_rows(function(tabs)\n\
+               d.output('asks'):line('rows')\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { rows = { { chip = 'host', text = '⇄' }, { text = tab.name } } }\n\
+                 elseif #tab.name > 24 then\n\
+                   out[tab.id] = { wrap = true }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)\n\
+             d.tab_chips(function()\n\
+               d.output('asks'):line('chips')\n\
+               return {}\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let plain = shell.tabs.spawn(false);
+                let remote = shell.tabs.spawn(false);
+                let lengthy = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(remote, Some("ssh web-prod".to_owned()), None)
+                );
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(lengthy, "a name with more than twenty-four letters in it")
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [plain, remote, lengthy]
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, tabs[1]).is_some(),
+            "the source's arrival asks every tab and its answers land",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// The tab rows round trip (tab-rows spec): the pump's startup
+    /// mark wakes the host, its load delivers the source, the arrival
+    /// asks every tab, and the answer lands on the tabs it names
+    /// alone: the `ssh` tab is filled with its chip and its name, the
+    /// long-named tab takes its wrap choice, and the plain tab is the
+    /// app's own.
+    #[gpui::test]
+    fn the_tab_rows_round_trip_fills_the_named_tab_and_leaves_the_other(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [plain, remote, lengthy]) = shell_over_a_tab_rows_source(cx);
+        assert_eq!(
+            tab_content(cx, &shell, remote),
+            Some(filled_content("Terminal 2")),
+            "the named tab's record holds its content, the name it was asked with"
+        );
+        assert_eq!(
+            tab_content(cx, &shell, lengthy),
+            Some(dropterm::core::tabs::TabContent {
+                class: None,
+                wrap: true,
+                rows: None,
+            }),
+            "the long-named tab takes its wrap choice and replaces nothing"
+        );
+        assert_eq!(
+            tab_content(cx, &shell, plain),
+            None,
+            "a tab the answer leaves out holds none"
+        );
+    }
+
+    /// A reload that registers the seat again is no arrival (R11):
+    /// nothing is cleared and nothing is asked. A reload that ends with
+    /// no source returns every tab to the app's own.
+    #[gpui::test]
+    fn a_reload_into_no_tab_rows_source_returns_every_tab_to_the_app_s_own(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, dir, [_plain, remote, lengthy]) = shell_over_a_tab_rows_source(cx);
+        let script = dir.0.join("plugins").join("rows").join("plugin.lua");
+        let loads = |shell: &Shell| output_lines(shell, "rows", "loads").map(|lines| lines.len());
+        // The same script again: the generation is rebuilt and the
+        // seat registered afresh, and the standing content stays.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| loads(shell.read(cx)).is_some_and(|count| count >= 2)),
+            "the reload loads the script again",
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (1, 1),
+                "a re-registered seat is no arrival: nobody is asked again"
+            );
+        });
+        assert_eq!(
+            tab_content(cx, &shell, remote),
+            Some(filled_content("Terminal 2")),
+            "the standing content stays across the reload"
+        );
+        assert!(
+            tab_content(cx, &shell, lengthy).is_some(),
+            "and so does the wrap choice"
+        );
+        // The edit drops the registration whole: a reload into a
+        // script with no source clears every tab.
+        std::fs::write(
+            script,
+            "local d = require('dropterm')\nd.output('loads'):line('no source')",
+        )
+        .expect("the sourceless script writes");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || {
+                tab_content(cx, &shell, remote).is_none()
+                    && tab_content(cx, &shell, lengthy).is_none()
+            },
+            "a reload into no tab rows source returns every tab to the app's own",
+        );
+    }
+
+    /// A rename re-asks the tab rows source alone (R7): the tab's name
+    /// is ask material for that seat, and the badge seat, which never
+    /// sees the name, is not asked again.
+    #[gpui::test]
+    fn a_rename_re_asks_the_tab_rows_source_alone(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (1, 1),
+                "each seat is asked once on its arrival"
+            );
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(shell.tabs.commit_rename(remote, "work"));
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, remote) == Some(filled_content("work")),
+            "the rename re-asks the source, and the new name lands in its answer",
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (2, 1),
+                "one more tab rows ask, and no new badge ask"
+            );
+        });
     }
 
     // --- the tab verbs through the shell (panel-bands decision 16) ---
