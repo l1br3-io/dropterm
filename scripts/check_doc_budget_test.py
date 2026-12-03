@@ -144,16 +144,9 @@ class DocBudgetTests(unittest.TestCase):
     def test_readme_at_its_bar_passes(self):
         self.assertEqual(self.tree({"README.md": README_1000}), [])
 
-    def test_readme_bar_bites_once_dr3_removes_the_exemption(self):
-        # README.md is over its bar today, so it is in PENDING_REWRITE
-        # until DR3: silent now, one line when its task lands.
-        self.assertEqual(self.tree({"README.md": README_1001}), [])
-        saved = check_doc_budget.PENDING_REWRITE
-        check_doc_budget.PENDING_REWRITE = saved - {"README.md"}
-        try:
-            self.assertEqual(len(self.tree({"README.md": README_1001})), 1)
-        finally:
-            check_doc_budget.PENDING_REWRITE = saved
+    def test_readme_one_word_over_fails(self):
+        # DR3 removed README.md from PENDING_REWRITE: its bar bites.
+        self.assertEqual(len(self.tree({"README.md": README_1001})), 1)
 
     # --- the class table is total over the on-site tree (DR-2) ---
 
