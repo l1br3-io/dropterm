@@ -8532,7 +8532,8 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
-                dropterm::core::lua_host::HostEvent::TabRowsProvider { .. } => {}
+                dropterm::core::lua_host::HostEvent::TabRowsProvider { .. }
+                | dropterm::core::lua_host::HostEvent::TabRows { .. } => {}
                 dropterm::core::lua_host::HostEvent::TabChips {
                     token,
                     stale,
