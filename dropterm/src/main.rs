@@ -1909,6 +1909,10 @@ mod tests {
         let unmarked: Vec<String> = page
             .lines()
             .enumerate()
+            // The site rows' Windows mark is deferred to the owner's own
+            // later decision (ruling at the windows-release merge,
+            // 2026-12-03); they sit outside the parity pass until then.
+            .filter(|(_, line)| !line.contains("SITE-w"))
             .filter(|(_, line)| line.trim_start().starts_with("- ["))
             .filter(|(_, line)| {
                 !(line.contains("[Windows: applies]")

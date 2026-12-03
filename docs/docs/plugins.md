@@ -72,6 +72,12 @@ place ([timeouts and reloads](#timeouts-and-reloads)), and none of
 this is a sandbox - [the trust model](#the-trust-model-stated-plainly)
 holds for every row.
 
+One surface is absent from the table on purpose: suggestions. The
+ghost text and the completions menu are not a plugin's to extend -
+they stay built in, and completions for your own commands go in
+`completions.toml` beside the config
+([the completions data file](configuration.md#the-completions-data-file)).
+
 A profile scopes the per-tab rows. Its `plugins` list names the
 plugins whose tab-facing output reaches that profile's tabs: tab titles
 and chips, terminal events, script commands, and context-menu rows

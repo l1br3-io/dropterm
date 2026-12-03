@@ -17,7 +17,7 @@ On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an 
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Before laying files down it `ldd`s the binary and, when a runtime library is missing (slim server images often lack the X11 pair below), installs that library's distro package — the one sudo'd step, skipped in favor of naming the packages when sudo is unavailable. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started. The one command is Linux's; on Windows, take the installer or the zip — [On Windows](#on-windows).
+resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Before laying files down it `ldd`s the binary and, when a runtime library is missing (slim server images often lack the X11 pair below), installs that library's distro package — the one sudo'd step, skipped in favor of naming the packages when sudo is unavailable. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started. The one command runs on Linux and on an Apple-Silicon Mac ([On macOS](#on-macos) says when a release carries the macOS build); on Windows, take the installer or the zip — [On Windows](#on-windows).
 
 ### From a release
 
@@ -75,7 +75,15 @@ sudo just install
 
 ### On macOS
 
-DropTerm builds and runs on an Apple-Silicon Mac from source — that is the supported distribution shape there (no `.app`, DMG, signing, or notarization; [the portability plan](docs/docs/research/portability-plan.md) records the ruling). You need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
+DropTerm installs on an Apple-Silicon Mac with the same one command as on Linux. The releases carry a macOS build — `dropterm-<version>-aarch64-macos.tar.gz`, Apple-Silicon only — once the macOS port is complete; until then the command says so, and building from source, below, is the path:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
+```
+
+It installs `~/.local/bin/dropterm` and seats the optional completions file under `~/Library/Application Support/io.github.l1br3_io.dropterm/`, where the binary reads it. No `.app`, DMG, signing, or notarization; [the portability plan](docs/docs/research/portability-plan.md) records the ruling.
+
+To build from source you need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
 
 ```sh
 cargo build --locked        # target/release/dropterm

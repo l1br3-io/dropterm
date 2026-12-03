@@ -126,7 +126,7 @@ primary fetches (2026-12-02):
 - **DropTerm's position**: the skill exists at
   `plugin-kit/skills/plugin-authoring/` (frontmatter `name:
   plugin-authoring` + trigger description,
-  [SKILL.md](../../../plugin-kit/skills/dropterm-plugin-authoring/SKILL.md):1-8) and
+  [SKILL.md](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/skills/dropterm-plugin-authoring/SKILL.md):1-8) and
   the exact install command is already printed on the served Plugins page
   and in-repo ([plugins.md](../plugins.md):54): `npx skills add
   https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/plugin-authoring -y`.
