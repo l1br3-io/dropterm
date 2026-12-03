@@ -9,15 +9,22 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  {% assign cur = page.url | default: '/docs/' %}
+  {% assign on_theming = false %}
+  {% if cur == '/docs/theming/' or cur == '/docs/theming.html' %}{% assign on_theming = true %}{% endif %}
+  {% if on_theming %}
   <script>
     // Restore the picked scheme before first paint: no flash of the
     // default. No localStorage (privacy mode, blocked storage): the
-    // docs wear their own classic chrome.
+    // docs wear their own classic chrome. The picker — and this
+    // restore — live on the theming page only; every other page
+    // reads in the classic chrome.
     try {
       var s = localStorage.getItem("dropterm-docs-scheme");
       if (s) document.documentElement.dataset.scheme = s;
     } catch (e) {}
   </script>
+  {% endif %}
   <style>
     /* --- the docs' own chrome, plus the twelve registry schemes --
        The default — no pick, or the Classic dot — is DropTerm's own
@@ -58,7 +65,11 @@
     }
     /* A pick re-themes everything through the registry's own
        palettes; these derivations replace the classic hand-picked
-       values for as long as the pick stands. */
+       values for as long as the pick stands — one uniform rule per
+       token, both directions, so they hold on the five light
+       schemes too. This block must out-rank :root's literals
+       (0,1,1 vs 0,1,0); scheme blocks then override --bg, --text,
+       and --accent, and the derivations follow them. */
     html[data-scheme] {
       --muted: color-mix(in oklab, var(--text) 55%, var(--bg));
       --border: color-mix(in oklab, var(--text) 20%, var(--bg));
@@ -124,16 +135,6 @@
     html[data-scheme="tokyo-night-storm"] {
       color-scheme: dark;
       --bg: #24283b; --text: #a9b1d6; --accent: #7da6ff;
-    }
-
-    /* --- derivations (uniform per token, both directions) --- */
-    html {
-      --muted: color-mix(in oklab, var(--text) 55%, var(--bg));
-      --border: color-mix(in oklab, var(--text) 20%, var(--bg));
-      --panel: color-mix(in oklab, var(--text) 7%, var(--bg));
-      --code-bg: color-mix(in oklab, var(--text) 9%, var(--bg));
-      --accent-underline: color-mix(in srgb, var(--accent) 35%, transparent);
-      --sel: color-mix(in srgb, var(--accent) 28%, transparent);
     }
 
     /* --- base --- */
@@ -214,7 +215,6 @@
       background: color-mix(in oklab, var(--text) 9%, var(--bg));
       color: var(--accent);
       font-weight: 600;
-      box-shadow: inset 2px 0 0 var(--accent);
     }
     .sidebar-foot {
       margin-top: auto;
@@ -226,9 +226,11 @@
     .sidebar-foot a:hover { color: var(--accent); }
 
     /* --- the scheme picker: the docs wear the classic chrome by
-       default, and the twelve registry schemes are one click away
-       in the sidebar foot — a quiet accessory, out of the reading
-       column. --- */
+       default; the twelve registry schemes are one click away on
+       the theming page — the one page where schemes are the
+       subject — and its pick rides localStorage from there. The
+       rules below ship in the shared style but only the theming
+       page renders the markup. --- */
     .scheme-picker { margin: 0 0 0.8rem; }
     .scheme-picker .scheme-label {
       font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
@@ -386,8 +388,7 @@
            redirect_from stubs, so both the href and the active check
            must carry the /docs segment or no entry ever highlights.
            Groups and entries mirror docs/docs/index.md — keep the
-           two in sync. -->
-      {% assign cur = page.url | default: '/docs/' %}
+           two in sync. cur is assigned at the top of <head>. -->
       <section class="nav-group">
         <h2>Start here</h2>
         <ul>
@@ -450,6 +451,7 @@
       </section>
     </nav>
     <div class="sidebar-foot">
+      {% if on_theming %}
       <div class="scheme-picker" role="group" aria-label="Docs color scheme">
         <span class="scheme-label">Scheme</span>
         <div class="scheme-dots">
@@ -472,6 +474,7 @@
           <button type="button" class="scheme-dot" data-scheme="tokyo-night-storm" style="--dot:#24283b" title="Tokyo Night Storm" aria-label="Tokyo Night Storm" aria-pressed="false"></button>
         </div>
       </div>
+      {% endif %}
       <p style="margin:0;">
         <a href="{{ site.github_repo_url }}">GitHub</a>
       </p>
@@ -487,10 +490,13 @@
       <a href="{{ site.github_repo_url }}/blob/main/docs/{{ page.path }}">Improve this page on GitHub</a>
     </p>
   </main>
+  {% if on_theming %}
   <script>
     // The scheme picker: one click re-themes the docs through the
     // registry's own palettes; the pick rides localStorage like the
-    // app's scheme pin rides the config.
+    // app's scheme pin rides the config. The picker renders on the
+    // theming page only — the one page where schemes are the
+    // subject — so the rest of the docs read in quiet classic.
     (function () {
       var root = document.documentElement;
       var dots = Array.prototype.slice.call(document.querySelectorAll(".scheme-dot"));
@@ -511,5 +517,6 @@
       if (saved && saved !== root.dataset.scheme) apply(saved);
     })();
   </script>
+  {% endif %}
 </body>
 </html>
