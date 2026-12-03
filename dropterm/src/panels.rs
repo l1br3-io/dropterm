@@ -314,11 +314,19 @@ impl BandContainer {
         }
     }
 
+    /// The most a band takes of a column `column_px` tall: half of
+    /// it, and never under the height floor, so a short column still
+    /// lays a band. A drag clamps to it, and a band growing to wrap
+    /// its chips stops there.
+    pub fn cap(column_px: u32) -> u32 {
+        (column_px / 2).max(MIN_BAND_HEIGHT)
+    }
+
     /// Resize the band to `height_px`, clamped (panel-bands spec, the
     /// open question's heights): never under the floor, never over
-    /// half the column, so a band never takes the column whole.
+    /// [`Self::cap`], so a band never takes the column whole.
     pub fn resize(&mut self, height_px: u32, column_px: u32) {
-        self.height_px = height_px.clamp(MIN_BAND_HEIGHT, (column_px / 2).max(MIN_BAND_HEIGHT));
+        self.height_px = height_px.clamp(MIN_BAND_HEIGHT, Self::cap(column_px));
     }
 
     /// Move the band to the column's `edge`.
@@ -659,6 +667,15 @@ pub struct ChipPlace {
 /// default height, one more per height unit, never none.
 pub fn band_rows(height_px: u32) -> usize {
     usize::try_from((height_px / DEFAULT_BAND_HEIGHT).max(1)).unwrap_or(1)
+}
+
+/// The height `rows` chip rows lay in, the inverse of [`band_rows`]
+/// over a whole count: one height unit per row, and nothing for none.
+/// A count past u32 saturates.
+pub fn rows_height(rows: usize) -> u32 {
+    u32::try_from(rows)
+        .unwrap_or(u32::MAX)
+        .saturating_mul(DEFAULT_BAND_HEIGHT)
 }
 
 /// The chip fit (panel-bands rulings 26 and 29). Chips lay left to
