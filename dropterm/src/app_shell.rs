@@ -8765,8 +8765,8 @@ impl Shell {
 
     /// One tab's content as the strip lays it (tab-rows spec, R4,
     /// R10): each chip through the band's chip painter under the tab's
-    /// address, each text row as a view's is laid, and the wrap choice
-    /// as the source gave it.
+    /// address, each text row as a view's is laid, and the class and
+    /// the wrap choice as the source gave them.
     fn lay_tab_content(
         tab: u32,
         content: &dropterm::core::tabs::TabContent,
@@ -8776,6 +8776,7 @@ impl Shell {
     ) -> tab_bar::RowContent {
         use dropterm::core::slots::PanelItem;
         tab_bar::RowContent {
+            class: content.class.clone(),
             wrap: content.wrap,
             items: content
                 .rows
