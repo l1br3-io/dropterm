@@ -1124,6 +1124,31 @@ def check_mobile_nav_control(site: Site):
     return problems
 
 
+@check("icon-names-resolve")
+def check_icon_names_resolve(site: Site):
+    """Every icon value docs_nav.json gives has a when in the icon
+    include (DS10), so a renamed icon in the data cannot silently
+    render nothing."""
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    include = site.source / "_includes" / "icon.html"
+    if not include.is_file():
+        return ["_includes/icon.html: the source carries no icon include"]
+    text = include.read_text(encoding="utf-8")
+    problems = []
+    for card in data.get("home_cards", []):
+        name = card.get("icon")
+        if not name:
+            problems.append(
+                f"docs_nav.json: the card for {card.get('path')!r} carries no icon"
+            )
+            continue
+        if not re.search(rf"when\s+['\"]{re.escape(name)}['\"]", text):
+            problems.append(f"_includes/icon.html: no when for the icon {name!r}")
+    return problems
+
+
 @check("docs-navbar")
 def check_docs_navbar(site: Site):
     """Every docs page's navbar carries the five parts (DS2): the
@@ -2033,6 +2058,14 @@ def write_fixture(root: Path):
         + "\n",
         encoding="utf-8",
     )
+    # The icon include (DS10): the file exists, with a when the
+    # fixture's data cannot name — the file-missing red is what
+    # icon-names-resolve first sees.
+    (source / "_includes").mkdir(parents=True)
+    (source / "_includes" / "icon.html").write_text(
+        '{% case include.name %}{% when "fixture" %}<svg></svg>{% endcase %}\n',
+        encoding="utf-8",
+    )
     (source / "docs/page.md").write_text(
         "---\nredirect_from:\n  - /old/\n---\n\n# Page\n\nBody text.\n",
         encoding="utf-8",
@@ -2500,6 +2533,26 @@ MUTATIONS = {
             "☰</label>",
             "",
         ),
+        encoding="utf-8",
+    ),
+    "icon-names-resolve": lambda source, build: (
+        source / "_data" / "docs_nav.json"
+    ).write_text(
+        json.dumps(
+            {
+                "groups": [
+                    {
+                        "title": title,
+                        "pages": [{"path": p, "label": l} for p, l, _h in pages],
+                    }
+                    for title, pages in FIXTURE_NAV
+                ],
+                "home_cards": [
+                    {"path": "howto.md", "icon": "bogus", "blurb": "x"},
+                ],
+            }
+        )
+        + "\n",
         encoding="utf-8",
     ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(
