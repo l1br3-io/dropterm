@@ -365,22 +365,74 @@
       ],
       "kind": "content"
     },
-    "/docs/plugins/": {
-      "h1": "plugins",
+    "/docs/plugin-authoring/": {
+      "kind": "content",
       "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "authoring-a-plugin-with-the-kit",
+        "authoring-with-a-chat-model",
+        "theme-svg-external-link"
+      ],
+      "h1": null
+    },
+    "/docs/plugin-dialogs/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "dialogs",
+        "input-and-pick-kinds",
+        "theme-svg-external-link"
+      ],
+      "h1": null
+    },
+    "/docs/plugin-manifest/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "activation",
+        "commands",
+        "menu-rows",
+        "panels",
+        "permissions",
+        "profiles",
+        "settings-rows",
+        "the-manifest",
+        "theme-svg-external-link"
+      ],
+      "h1": null
+    },
+    "/docs/plugin-runtime/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "settings-in-ctx",
+        "terminal-events",
+        "the-runtime",
+        "theme-svg-external-link",
+        "timeouts-and-reloads",
+        "typed-answers"
+      ],
+      "h1": null
+    },
+    "/docs/plugins/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
         "activation",
         "authoring-a-plugin-with-the-kit",
         "authoring-with-a-chat-model",
         "bands-chips-and-tabs",
         "clipboard",
         "clipboard-change",
-        "commands",
         "commands-and-send_text",
         "dialogs",
         "input-and-pick-kinds",
-        "main-content",
         "menu-rows",
-        "nav-toggle",
         "nothing-here-protects-a-secret",
         "output-channels",
         "panel-fields",
@@ -388,7 +440,6 @@
         "panels",
         "panels-1",
         "permissions",
-        "plugins",
         "profiles",
         "progress",
         "settings-and-state",
@@ -401,13 +452,13 @@
         "the-manifest",
         "the-runtime",
         "the-trust-model-stated-plainly",
-        "theme-toggle",
+        "theme-svg-external-link",
         "timeouts-and-reloads",
         "typed-answers",
         "what-a-plugin-can-do",
         "what-a-value-may-be"
       ],
-      "kind": "content"
+      "h1": null
     },
     "/docs/releases/": {
       "h1": "release-notes",
