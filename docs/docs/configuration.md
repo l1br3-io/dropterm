@@ -387,6 +387,19 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `opacity` | unset | Background opacity for this profile's tabs, on the global `opacity`'s scale; unset follows the global `opacity`. | next spawn |
 | `scrollback_lines` | unset | Scrollback capacity; capacity is fixed when the terminal is created. | next spawn |
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
+| `input_ghost` | unset | Ghost text over the prompt row for this profile's tabs; unset follows the global `input_ghost`. | on the config echo |
+| `input_menu` | unset | The completion menu for this profile's tabs; unset follows the global `input_menu`. | on the config echo |
+| `input_auto_popup` | unset | The menu popping up as you type for this profile's tabs; unset follows the global `input_auto_popup`. | on the config echo |
+| `input_descriptions` | unset | Descriptions on this profile's menu rows; unset follows the global `input_descriptions`. | on the config echo |
+| `input_badges` | unset | Type badges on this profile's menu rows; unset follows the global `input_badges`. | on the config echo |
+| `input_icons` | unset | Icons on this profile's menu rows; unset follows the global `input_icons`. | on the config echo |
+| `input_argument_hint` | unset | The argument hint line above this profile's menu; unset follows the global `input_argument_hint`. | on the config echo |
+| `input_compact_rows` | unset | Compact menu rows for this profile's tabs; unset follows the global `input_compact_rows`. | on the config echo |
+| `autosuggestions_paths_enabled` | unset | Path completion joining this profile's suggestions; unset follows the global `autosuggestions_paths_enabled`. | on the config echo |
+| `autosuggestions_commands_enabled` | unset | Command-name completion joining this profile's suggestions; unset follows the global `autosuggestions_commands_enabled`. | on the config echo |
+| `autosuggestions_history_context` | unset | History keeping its directory context for this profile's tabs; unset follows the global `autosuggestions_history_context`. | on the config echo |
+| `autosuggestions_delay_ms` | unset | The suggest idle delay in milliseconds for this profile's tabs, any whole number up to 65535; unset follows the global `autosuggestions_delay_ms`. | on the config echo |
+| `images_enabled` | unset | Inline images in this profile's tabs; unset follows the global `images_enabled`. | on the config echo |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
 | `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
 
