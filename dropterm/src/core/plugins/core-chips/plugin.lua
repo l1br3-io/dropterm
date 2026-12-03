@@ -124,3 +124,17 @@ d.panel_view('activity', { container = 'chips', title = 'Activity' }, function(c
       tip = 'Output landed while the terminal was hidden' },
   } }
 end)
+
+-- The pasted chip (py-6 revival): the tab's paste ledger count,
+-- pluralized, absent at zero — the visibility is the conditionality.
+-- Its click is the images panel's door.
+d.panel_view('pasted', { container = 'chips', title = 'Pasted images' }, function(ctx)
+  local count = ctx.pasted
+  if not count or count == 0 then return nil end
+  local noun = count == 1 and 'image' or 'images'
+  return { rows = {
+    { chip = 'pasted', text = '▦ ' .. count .. ' ' .. noun,
+      tip = count .. ' pasted ' .. noun .. '. Click to open the images panel.',
+      action = 'open_images_panel' },
+  } }
+end)
