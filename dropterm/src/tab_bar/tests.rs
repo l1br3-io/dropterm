@@ -1328,34 +1328,47 @@ fn row_widths(visual: &mut gpui::VisualTestContext, tabs: usize) -> Vec<gpui::Pi
 }
 
 /// A long title lays on one line (owner ruling 2026-12-03): its label
-/// is as tall as a short one's, at any strip height. The heights are
-/// two laid boxes read against each other, never a pixel count: a
-/// runner's font and scale factor are not this machine's.
+/// is as tall as a short one's, at the host's own height and at the
+/// default band's. The heights are laid boxes read against each other,
+/// never a pixel count: a runner's font and scale factor are not this
+/// machine's.
 #[gpui::test]
 fn a_long_title_lays_on_one_line(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let mut heights = Vec::new();
+    let mut short = Vec::new();
+    let mut long = Vec::new();
     for label in ["Terminal", LONG_LABEL] {
         let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
         reframe(&mut visual, &host, |host| host.label = label);
-        let height = visual
-            .debug_bounds("tab-label-1")
-            .unwrap_or_else(|| panic!("a {label:?} label lays"))
-            .size
-            .height;
-        heights.push((label, height));
+        for height in [80., 32.] {
+            visual.simulate_resize(gpui::size(gpui::px(800.), gpui::px(height)));
+            visual.run_until_parked();
+            draw(&mut visual);
+            draw(&mut visual);
+            let laid = visual
+                .debug_bounds("tab-label-1")
+                .unwrap_or_else(|| panic!("a {label:?} label lays at {height}px"))
+                .size
+                .height;
+            if label == LONG_LABEL {
+                long.push((height, laid));
+            } else {
+                short.push((height, laid));
+            }
+        }
     }
     assert_eq!(
-        heights[1].1, heights[0].1,
-        "a long title wraps: {} against {}",
-        heights[1].1, heights[0].1
+        long, short,
+        "a long title wraps: {long:?} against {short:?}"
     );
 }
 
 /// A long title leaves the close glyph its place (owner ruling
 /// 2026-12-03): the truncating label shrinks inside the row, so the
-/// glyph still stands a padding in from the row's right edge, past
-/// the label's end.
+/// glyph still stands the row's padding in from its right edge. Both
+/// insets are that padding after the engine's rounding, so they are
+/// read against each other, a device pixel apart at most: a style
+/// constant compared with a laid box breaks at an odd scale factor.
 #[gpui::test]
 fn a_long_title_leaves_the_close_glyph_its_place(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -1366,14 +1379,16 @@ fn a_long_title_leaves_the_close_glyph_its_place(cx: &mut gpui::TestAppContext) 
     let close = visual
         .debug_bounds("tab-close-1")
         .expect("the close glyph lays");
+    let label_right = label.origin.x + label.size.width;
     assert!(
-        label.origin.x + label.size.width <= close.origin.x,
-        "the label ends ahead of the close glyph: {label:?} against {close:?}"
+        label_right <= close.origin.x && label_right <= row.origin.x + row.size.width,
+        "the label ends inside its row, ahead of the close glyph: {label:?} against {close:?} in {row:?}"
     );
-    let row_inner_right = row.origin.x + row.size.width - gpui::px(BUTTON_PADDING_X);
+    let glyph_inset = row.origin.x + row.size.width - (close.origin.x + close.size.width);
+    let label_inset = label.origin.x - row.origin.x;
     assert!(
-        close.origin.x + close.size.width <= row_inner_right,
-        "the close glyph keeps its place at the row's right edge: {close:?} in {row:?}"
+        glyph_inset <= label_inset + gpui::px(1.) && label_inset <= glyph_inset + gpui::px(1.),
+        "the close glyph keeps its place at the row's right edge: {glyph_inset:?} in from the row's right, the label {label_inset:?} in from its left"
     );
 }
 
