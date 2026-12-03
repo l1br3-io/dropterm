@@ -353,11 +353,15 @@ docs-check:
     if bad:
         raise SystemExit("dangling doc links:\n  " + "\n  ".join(bad))
     # The docs navigation gate and its tests (docs-nav) ride here, after
-    # the link lint. Captured and replayed only on failure — the same
-    # discipline as `quietly` — so a green `just check` stays silent.
+    # the link lint, with the word-budget gate and its tests beside
+    # them (site-structure DS-8). Captured and replayed only on
+    # failure — the same discipline as `quietly` — so a green `just
+    # check` stays silent.
     for cmd in (
         [sys.executable, "scripts/check_docs_nav.py"],
         [sys.executable, "-m", "unittest", "scripts/check_docs_nav_test.py"],
+        [sys.executable, "scripts/check_doc_budget.py"],
+        [sys.executable, "-m", "unittest", "scripts/check_doc_budget_test.py"],
     ):
         out = subprocess.run(cmd, capture_output=True, text=True)
         if out.returncode:
