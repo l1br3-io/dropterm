@@ -74,9 +74,9 @@ pub struct Profile {
     /// Font family the profile's tabs render with, stored verbatim.
     /// Load validates nothing: an unknown name is left to the font
     /// system's fallback, as the global `font_name` is, and the store
-    /// is never rewritten to strip it. Baked into the pane at spawn,
-    /// so an edit lands at the next spawn or respawn (Switch Profile
-    /// respawns). `None` (the default) follows the global
+    /// is never rewritten to strip it. Baked into the pane at spawn and
+    /// retuned on the config echo, so an edit lands on the profile's
+    /// live tabs. `None` (the default) follows the global
     /// `font_name`, and the key is left out of the store so a profile
     /// that never sets it keeps its pre-field bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -278,8 +278,8 @@ pub fn effective_font_size(profile: Option<&Profile>, global: u16) -> u16 {
 }
 
 /// The font family a tab under `profile` renders with: the profile's
-/// override, else the global pick. Baked at spawn, so an edit lands at
-/// the next spawn or respawn, never a live tab.
+/// override, else the global pick. Applied at spawn and in the live
+/// config-apply pass, like [`effective_scheme_name`].
 pub fn effective_font_name<'a>(profile: Option<&'a Profile>, global: &'a str) -> &'a str {
     profile
         .and_then(|profile| profile.font_name.as_deref())
