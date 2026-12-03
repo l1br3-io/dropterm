@@ -85,7 +85,10 @@ use crate::core::status::{
     ItemMissing, ItemStanding, ProgressItem, ProgressOpen, ProgressOptions, ProgressSeat,
     StatusInputs,
 };
-use crate::core::tabs::{TabChipValue, TabDecoration, TabTitleAsk, TabTitleValue, TabVerb};
+use crate::core::tabs::{
+    TabChipValue, TabContent, TabDecoration, TabRowValue, TabRowsAsk, TabTitleAsk, TabTitleValue,
+    TabVerb,
+};
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
 };
@@ -181,6 +184,18 @@ pub enum HostCommand {
         /// Every tab's row, in strip order: the tab list's state the
         /// source reads.
         tabs: Vec<TabTitleAsk>,
+    },
+    /// Ask the tab rows source over every tab, one interpreter trip
+    /// (tab-rows spec). The reply lands as [`HostEvent::TabRows`]
+    /// matched by token; a tab whose entry the source malformed omits
+    /// from the reply (that tab keeps its prior content), and a trip
+    /// past the soft bound replies stale, dropped whole at the drain.
+    QueryTabRows {
+        /// The drain-side match key; the reply carries it back.
+        token: u64,
+        /// Every tab's row, in strip order: the tab list's state the
+        /// source reads.
+        tabs: Vec<TabRowsAsk>,
     },
     /// Ask every registered panel view for its content, one
     /// interpreter trip (panel-slot spec). The reply lands as
@@ -301,6 +316,15 @@ pub enum HostCommand {
     PanelChip {
         /// The view the chip paints in.
         view: String,
+        /// The chip's own id, the event's `element_id`.
+        chip: String,
+    },
+    /// A chip's press inside a tab row (tab-rows spec): delivered to
+    /// the plugin holding the `dropterm.tab_rows` seat alone, as a
+    /// `slot-event` whose `slot` is the tab's id, a number.
+    TabChip {
+        /// The tab the chip paints in.
+        tab: u32,
         /// The chip's own id, the event's `element_id`.
         chip: String,
     },
@@ -499,6 +523,22 @@ pub enum HostEvent {
     /// decision 13): `true` when a `dropterm.tab_chips` handler
     /// stands, `false` after a reload into none.
     TabChipsProvider { present: bool },
+    /// The tab rows seat's truth at every load/reload (tab-rows spec):
+    /// `true` when a `dropterm.tab_rows` handler stands, `false` after
+    /// a reload into none.
+    TabRowsProvider { present: bool },
+    /// Every tab's content off one [`HostCommand::QueryTabRows`],
+    /// matched by token (tab-rows spec): `None` is the app's own tab
+    /// (the entry was absent, nil, or empty), `Some` the class, the
+    /// wrap choice, and the rows. A tab whose entry the source
+    /// malformed is absent (its prior content keeps), a raising trip
+    /// costs one line and lands nothing, and `stale` marks a trip that
+    /// outlived the soft bound: the drain drops the whole reply.
+    TabRows {
+        token: u64,
+        stale: bool,
+        values: Vec<TabRowValue>,
+    },
     /// One `dropterm.tabs` verb the port took (panel-bands decision
     /// 16): the call answered `true`, and the shell applies it
     /// through the path the strip's own callback takes. A refusal
@@ -761,6 +801,16 @@ impl LuaHost {
     pub fn panel_chip(&self, view: &str, chip: &str) {
         self.send(HostCommand::PanelChip {
             view: view.to_owned(),
+            chip: chip.to_owned(),
+        });
+    }
+
+    /// A chip's press inside a tab row (tab-rows spec): reaches the
+    /// plugin holding the `dropterm.tab_rows` seat alone, as
+    /// `chip:press` with the tab's id.
+    pub fn tab_chip(&self, tab: u32, chip: &str) {
+        self.send(HostCommand::TabChip {
+            tab,
             chip: chip.to_owned(),
         });
     }
@@ -1423,6 +1473,7 @@ fn host_thread(
                 &generation.lua,
                 &generation.tab_title,
                 &generation.tab_chips,
+                &generation.tab_rows,
                 &generation.commands,
                 &generation.panel_views,
                 plugins_dir,
@@ -1557,6 +1608,19 @@ fn host_thread(
                     }
                     let scopes = tab_scopes.borrow();
                     query_tab_chips(&generation, token, &tabs, &scopes, events, &frame);
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
+                HostCommand::QueryTabRows { token, tabs } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    query_tab_rows(&generation, token, &tabs, events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1862,6 +1926,59 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::TabChip { tab, chip } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The seat is the truth about who answers: the
+                    // plugin holding `dropterm.tab_rows`, read as the
+                    // queries read it. The press is the owner's alone.
+                    let Some(owner) = seat_owner(&generation.tab_rows) else {
+                        log(
+                            events,
+                            format!(
+                                "tab chip press on tab {tab} reached nobody: \
+                                 no tab rows source is registered"
+                            ),
+                        );
+                        continue;
+                    };
+                    // No ctx tab is ever set on this dispatch, so a
+                    // handler's send_text keeps its standing drop.
+                    let payload = TabChipEvent {
+                        surface: "tab",
+                        slot: tab,
+                        element_id: chip.clone(),
+                        kind: "chip:press",
+                    };
+                    let Ok(value) = generation.lua.to_value(&payload) else {
+                        log(
+                            events,
+                            format!("a tab chip press on tab {tab} would not convert"),
+                        );
+                        continue;
+                    };
+                    frame.begin(true, format_args!("a handler for '{}'", slots::SLOT_EVENT));
+                    let audience = BTreeSet::from([owner]);
+                    dispatch(
+                        &generation.lua,
+                        events,
+                        &generation.registry,
+                        slots::SLOT_EVENT,
+                        &value,
+                        &frame,
+                        &generation.settings,
+                        &generation.manifests,
+                        Audience::Plugins(&audience),
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::ClipboardChange { text } => {
                     if !scanned {
                         load(&mut state);
@@ -1935,6 +2052,7 @@ fn host_thread(
                             Ok(
                                 query @ (HostCommand::QueryTabTitles { .. }
                                 | HostCommand::QueryTabChips { .. }
+                                | HostCommand::QueryTabRows { .. }
                                 | HostCommand::PanelAsk { .. }),
                             ) => {
                                 held = Some(query);
@@ -1953,6 +2071,7 @@ fn host_thread(
                                 | HostCommand::RunMenuCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
+                                | HostCommand::TabChip { .. }
                                 | HostCommand::StartupMark { .. }
                                 | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
@@ -1998,6 +2117,17 @@ fn host_thread(
             return;
         }
     }
+}
+
+/// The payload of a tab chip's press (tab-rows spec, R6): the
+/// four-key `slot-event` shape with `slot` a number, the tab's id.
+/// [`slots::SlotEvent`] keeps its string slot for every other surface.
+#[derive(serde::Serialize)]
+struct TabChipEvent {
+    surface: &'static str,
+    slot: u32,
+    element_id: String,
+    kind: &'static str,
 }
 
 /// One timeout frame per top-level unit of Lua work — a command's
@@ -2096,7 +2226,8 @@ impl Drop for PluginStamp<'_> {
 /// registries — the event-bus table behind `dropterm.on`/`emit`, the
 /// tab-title provider seat behind `dropterm.tab_title`, the
 /// decoration seat behind `dropterm.tab_chips` (panel-bands decision
-/// 13), and the command registry behind `dropterm.command` — plus
+/// 13), the tab rows seat behind `dropterm.tab_rows` (tab-rows spec),
+/// and the command registry behind `dropterm.command` — plus
 /// the owner stamp the loader sets around each script's exec (every
 /// registration reads it into its entry's `owner` field: the ctx
 /// carry's routing,
@@ -2109,6 +2240,7 @@ struct Generation {
     registry: Table,
     tab_title: Table,
     tab_chips: Table,
+    tab_rows: Table,
     commands: Table,
     panel_views: Table,
     current_plugin: Rc<std::cell::RefCell<Option<String>>>,
@@ -2148,7 +2280,7 @@ impl Generation {
         // One progress seat per generation (progress-slot spec): a
         // chip never outlives the interpreter that opened it.
         let progress: SharedProgress = Rc::new(RefCell::new(ProgressSeat::default()));
-        let (registry, tab_title, tab_chips, commands, panel_views) = match install_port(
+        let (registry, tab_title, tab_chips, tab_rows, commands, panel_views) = match install_port(
             &lua,
             events,
             frame,
@@ -2182,6 +2314,7 @@ impl Generation {
             registry,
             tab_title,
             tab_chips,
+            tab_rows,
             commands,
             panel_views,
             current_plugin: Rc::clone(current_plugin),
@@ -2248,7 +2381,8 @@ fn install_bounds(
 /// table behind `dropterm.on`/`dropterm.emit` (`WezTerm`'s
 /// registry-table design), the tab-title provider seat behind
 /// `dropterm.tab_title` (tab-titles spec), the decoration seat behind
-/// `dropterm.tab_chips` (panel-bands decision 13), the
+/// `dropterm.tab_chips` (panel-bands decision 13), the tab rows seat
+/// behind `dropterm.tab_rows` (tab-rows spec), the
 /// command registry behind `dropterm.command` (script-commands
 /// spec), the module served to `require('dropterm')` through
 /// `package.loaded` (the stdlib's own module cache — no require-path
@@ -2280,7 +2414,7 @@ fn install_port(
     panels: &SharedPanels,
     tab_scopes: &SharedTabScopes,
     progress: &SharedProgress,
-) -> mlua::Result<(Table, Table, Table, Table, Table)> {
+) -> mlua::Result<(Table, Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
 
     let on_table = registry.clone();
@@ -2403,6 +2537,30 @@ fn install_port(
                 "the tab chips source was replaced"
             } else {
                 "a tab chips source registered"
+            },
+        );
+        Ok(())
+    })?;
+
+    // The tab rows seat (tab-rows spec): the decoration seat's shape,
+    // one handler and the last registration wins, each observable step
+    // spending its line.
+    let tab_rows_seat = lua.create_table()?;
+    let rows_for_register = tab_rows_seat.clone();
+    let rows_events = events.clone();
+    let rows_owner = Rc::clone(current_plugin);
+    let tab_rows = lua.create_function(move |lua, handler: Function| {
+        let replaced = rows_for_register.get::<Option<Table>>(1)?.is_some();
+        let entry = lua.create_table()?;
+        entry.set("handler", handler)?;
+        entry.set("owner", rows_owner.borrow().clone())?;
+        rows_for_register.set(1, entry)?;
+        log(
+            &rows_events,
+            if replaced {
+                "the tab rows source was replaced"
+            } else {
+                "a tab rows source registered"
             },
         );
         Ok(())
@@ -2979,6 +3137,7 @@ fn install_port(
     module.set("status_segment", status_segment)?;
     module.set("tab_title", tab_title)?;
     module.set("tab_chips", tab_chips)?;
+    module.set("tab_rows", tab_rows)?;
     module.set("command", command)?;
     module.set("send_text", send_text)?;
     module.set("dialog", dialog)?;
@@ -2998,6 +3157,7 @@ fn install_port(
         registry,
         tab_title_seat,
         tab_chips_seat,
+        tab_rows_seat,
         command_table,
         panel_views,
     ))
@@ -4292,6 +4452,7 @@ fn load_scripts(
     lua: &Lua,
     tab_title: &Table,
     tab_chips: &Table,
+    tab_rows: &Table,
     commands: &Table,
     panel_views: &Table,
     dir: &Path,
@@ -4369,6 +4530,7 @@ fn load_scripts(
     }
     sync_tab_title_provider(tab_title, events);
     sync_tab_chips_provider(tab_chips, events);
+    sync_tab_rows_provider(tab_rows, events);
     sync_commands(commands, events);
     sync_panel_views(panel_views, events);
 }
@@ -4440,6 +4602,14 @@ fn sync_tab_title_provider(seat: &Table, events: &Sender<HostEvent>) {
 fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
     let present = read_provider(seat, "the tab chips seat", events).is_some();
     let _ = events.send(HostEvent::TabChipsProvider { present });
+}
+
+/// Report the tab rows seat's truth at every load/reload (tab-rows
+/// spec): present when a `dropterm.tab_rows` handler stands, absent
+/// after a reload into none: the asking side's gate.
+fn sync_tab_rows_provider(seat: &Table, events: &Sender<HostEvent>) {
+    let present = read_provider(seat, "the tab rows seat", events).is_some();
+    let _ = events.send(HostEvent::TabRowsProvider { present });
 }
 
 /// Report the live command registry — name, description, and owning
@@ -4598,7 +4768,7 @@ fn query_tab_chips(
         .map(|ask| {
             let mut row = serde_json::json!({ "id": ask.tab, "title": ask.title });
             if let Some(object) = row.as_object_mut() {
-                put_tab_facts(object, ask);
+                put_tab_facts(object, *ask);
             }
             row
         })
@@ -4685,6 +4855,135 @@ fn tab_entry(lua: &Lua, answer: Option<&Table>, tab: u32) -> Result<Option<TabDe
     }
 }
 
+/// Call the tab rows source over the whole tab list, one interpreter
+/// trip (tab-rows spec), the soft/hard bounds over the trip whole.
+/// The source receives every tab's row and answers, per tab id, a
+/// table of `class`, `wrap`, and `rows`; a tab the answer leaves out,
+/// or whose entry is nil or empty, is the app's own tab. A nil answer
+/// is the empty one: every tab returns to the app's own. A malformed
+/// entry (any other key, a value of the wrong type, a field row, an
+/// entry that is not a table) costs one line and omits its tab from
+/// the reply, so that tab keeps its prior content. The shared rows
+/// parse's dropped-key notes are logged one line each, as a view's
+/// are. A raising trip costs one line and answers nothing; an answer
+/// that is neither a table nor nil lands nothing. No source registered
+/// sends no reply at all. Past the soft bound the reply is flagged
+/// stale, and a hard-cap abort sends no reply.
+fn query_tab_rows(
+    generation: &Generation,
+    token: u64,
+    tabs: &[TabRowsAsk],
+    events: &Sender<HostEvent>,
+    frame: &Rc<TimeoutFrame>,
+) {
+    let Some(source) = read_provider(&generation.tab_rows, "the tab rows seat", events) else {
+        return;
+    };
+    let list: Vec<serde_json::Value> = tabs
+        .iter()
+        .map(|ask| {
+            let mut row =
+                serde_json::json!({ "id": ask.tab, "title": ask.title, "name": ask.name });
+            if let Some(object) = row.as_object_mut() {
+                put_tab_facts(object, ask);
+            }
+            row
+        })
+        .collect();
+    let reply = |values: Vec<TabRowValue>| {
+        let stale = frame.started.get().elapsed() >= SOFT_BOUND;
+        let _ = events.send(HostEvent::TabRows {
+            token,
+            stale,
+            values,
+        });
+    };
+    frame.begin(true, format_args!("the tab rows query"));
+    let _stamp = frame.stamp_plugin(seat_owner(&generation.tab_rows));
+    let Ok(ctx) = generation.lua.to_value(&list) else {
+        // Unreachable for a JSON payload; honest if it ever fires: no
+        // reply, every tab keeps its content.
+        return;
+    };
+    let answer = match source.call::<mlua::Value>(ctx) {
+        Ok(answer) => answer,
+        Err(err) => {
+            if frame.hard_tripped.get() {
+                // The hook logged the reload line; the abort unwinds:
+                // no reply, every tab keeps its content.
+                return;
+            }
+            log(events, format!("the tab rows source raised: {err}"));
+            reply(Vec::new());
+            return;
+        }
+    };
+    let answer = match answer {
+        // A nil answer is the empty one: every tab is the app's own.
+        mlua::Value::Nil => None,
+        mlua::Value::Table(answer) => Some(answer),
+        _ => {
+            log(
+                events,
+                "the tab rows source answered without a table: nothing lands",
+            );
+            reply(Vec::new());
+            return;
+        }
+    };
+    let mut values = Vec::new();
+    for ask in tabs {
+        match tab_rows_entry(&generation.lua, answer.as_ref(), ask.tab) {
+            Ok((content, drops)) => {
+                for line in &drops {
+                    log(events, line.clone());
+                }
+                values.push(TabRowValue {
+                    tab: ask.tab,
+                    content,
+                });
+            }
+            Err(verdict) => {
+                log(
+                    events,
+                    format!("the tab rows source's entry for tab {} {verdict}", ask.tab),
+                );
+            }
+        }
+    }
+    reply(values);
+}
+
+/// One asked tab's entry off the tab rows source's answer (tab-rows
+/// spec): `Ok(None)` is the app's own tab (the entry was absent, nil,
+/// or empty), `Ok(Some)` the class, the wrap choice, and the rows, and
+/// `Err` the verdict that completes the refusal's line, since the tab
+/// omits from the reply and keeps its prior content. The shared rows
+/// parse's dropped-key notes ride back beside the content.
+fn tab_rows_entry(
+    lua: &Lua,
+    answer: Option<&Table>,
+    tab: u32,
+) -> Result<(Option<TabContent>, Vec<String>), String> {
+    let Some(answer) = answer else {
+        return Ok((None, Vec::new()));
+    };
+    match answer.get::<mlua::Value>(tab) {
+        Ok(mlua::Value::Nil) => Ok((None, Vec::new())),
+        Ok(entry @ mlua::Value::Table(_)) => {
+            let json = lua
+                .from_value::<serde_json::Value>(entry)
+                .map_err(|err| format!("would not convert: {err}"))?;
+            let mut drops = Vec::new();
+            crate::core::tabs::parse_tab_content(&json, &mut drops)
+                .map(|content| (content, drops))
+                .map_err(|refusal| format!("was refused: {refusal}"))
+        }
+        Ok(_) => Err("was refused: the entry is not a table".to_owned()),
+        Err(err) => Err(format!("would not read: {err}")),
+    }
+}
+
 /// The owner a provider seat's handler registered under: the plugin
 /// whose settings and stamp an ask over that seat runs with, read as
 /// the registry entries store it. `None` when the seat will not read,
@@ -4700,11 +4999,14 @@ fn seat_owner(seat: &Table) -> Option<String> {
 /// only when the tab has it. An absent fact is an absent key
 /// (`status_ctx`'s rule): a JSON null crosses into Lua as a sentinel
 /// userdata, which a handler's `if ctx.cwd then` reads as true.
-fn put_tab_facts(row: &mut serde_json::Map<String, serde_json::Value>, ask: &TabTitleAsk) {
-    if let Some(cwd) = &ask.cwd {
+fn put_tab_facts(
+    row: &mut serde_json::Map<String, serde_json::Value>,
+    ask: &impl crate::core::tabs::TabAsk,
+) {
+    if let Some(cwd) = ask.cwd() {
         row.insert("cwd".to_owned(), serde_json::json!(cwd));
     }
-    if let Some(profile) = &ask.profile {
+    if let Some(profile) = ask.profile() {
         row.insert("profile".to_owned(), serde_json::json!(profile));
     }
 }
@@ -8505,6 +8807,7 @@ end)"
                         | HostEvent::CommandsSync { .. }
                         | HostEvent::TabTitleProvider { .. }
                         | HostEvent::TabChipsProvider { .. }
+                        | HostEvent::TabRowsProvider { .. }
                         | HostEvent::PanelViewsSync { .. }
                         | HostEvent::PanelAnswer { .. }
                         // The generation births send one marker
@@ -10455,6 +10758,634 @@ end)"
                 .iter()
                 .any(|event| matches!(event, HostEvent::TabChips { token: 2, .. })),
             "no source, no reply: {after:?}"
+        );
+    }
+
+    // --- the tab rows source (tab-rows spec; TR3, R1) ---
+
+    /// The tab rows source takes one seat, each registration spending
+    /// its line, and the load reports the seat present: the naming and
+    /// badge seats' rule.
+    #[test]
+    fn a_tab_rows_source_takes_one_seat_and_reports_present() {
+        let dir = TempDir::new("tabrows");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function() return {{}} end)\n\
+                 d.tab_rows(function() return nil end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // The spawning wake is the generation's first load.
+        host.send(HostCommand::Reload);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRowsProvider { present: true }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        assert!(
+            lines
+                .iter()
+                .any(|line| bare(line) == "a tab rows source registered"),
+            "the first registration spends its line: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| bare(line) == "the tab rows source was replaced"),
+            "the replacement spends its: {lines:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabRowsProvider { present: true })),
+            "the load reports the seat present: {events:?}"
+        );
+    }
+
+    /// The tab rows seat reports at every load/reload (the decoration
+    /// seat's rule): present while a `dropterm.tab_rows` handler
+    /// stands, empty after a reload into none.
+    #[test]
+    fn the_tab_rows_seat_reports_empty_after_a_reload_into_none() {
+        let dir = TempDir::new("tabrows-reload");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function() return {{}} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::Reload);
+        let first = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRowsProvider { present: true }),
+            LONG_WAIT,
+        );
+        assert!(
+            first
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabRowsProvider { present: true })),
+            "the load reports the seat present: {first:?}"
+        );
+        // The edit drops the registration whole: a reload into a
+        // script with no source clears the seat, the empty report
+        // included.
+        script(&dir, "rows.lua", &format!("{PORT}\nprint('no source')"));
+        host.send(HostCommand::Reload);
+        let reloaded = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRowsProvider { present: false }),
+            LONG_WAIT,
+        );
+        assert!(
+            reloaded
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabRowsProvider { present: false })),
+            "the reload reports the cleared seat: {reloaded:?}"
+        );
+    }
+
+    // --- the tab rows query (tab-rows spec; R2, R3, R4, R11) ---
+
+    /// Send one tab rows ask under `token`.
+    fn ask_rows(host: &LuaHost, token: u64, tabs: &[TabRowsAsk]) {
+        host.send(HostCommand::QueryTabRows {
+            token,
+            tabs: tabs.to_vec(),
+        });
+    }
+
+    /// One ask row by hand: the tab, its raw report, and the name the
+    /// strip shows (its default title), with neither a folder nor a
+    /// profile name.
+    fn rows_row(tab: u32, title: &str) -> TabRowsAsk {
+        TabRowsAsk {
+            tab,
+            title: title.to_owned(),
+            name: format!("Terminal {}", tab + 1),
+            cwd: None,
+            profile: None,
+        }
+    }
+
+    /// The tab rows source answers per tab (tab-rows spec): the tab
+    /// list crosses as the source reads it (`id`, `title`, `name`, the
+    /// folder, and the profile name, nil when a tab has neither), the
+    /// three keys cross whole, and a tab the answer leaves out, or
+    /// gives an empty `rows`, is the app's own tab.
+    #[test]
+    fn a_tab_rows_source_answers_per_tab_with_the_tab_s_name() {
+        use crate::core::slots::{PanelChip, PanelItem, PanelRow, Span};
+
+        let dir = TempDir::new("tabrows-ask");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function() return 'replaced' end)\n\
+                 d.tab_rows(function(tabs)\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     if tab.title == 'ssh' then\n\
+                       out[tab.id] = {{ class = 'remote', wrap = true, rows = {{\n\
+                         {{ chip = 'host', text = tostring(tab.name) }},\n\
+                         {{ text = 'the name' }},\n\
+                       }} }}\n\
+                     elseif tab.title == 'wrap' then\n\
+                       out[tab.id] = {{ wrap = true }}\n\
+                     elseif tab.title == 'seen' then\n\
+                       out[tab.id] = {{ class = tostring(tab.id) .. '|' .. tab.title .. '|' .. tab.name\n\
+                         .. '|' .. tostring(tab.cwd) .. '|' .. tostring(tab.profile) }}\n\
+                     elseif tab.title == 'bare' then\n\
+                       out[tab.id] = {{ class = tostring(tab.id) .. '|' .. tostring(tab.cwd) .. '|' .. tostring(tab.profile) }}\n\
+                     elseif tab.title == 'empty' then\n\
+                       out[tab.id] = {{ rows = {{}} }}\n\
+                     end\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(
+            &host,
+            3,
+            &[
+                rows_row(0, "ssh"),
+                rows_row(1, "wrap"),
+                TabRowsAsk {
+                    tab: 2,
+                    title: "seen".to_owned(),
+                    name: "Terminal 3".to_owned(),
+                    cwd: Some("/srv/app".to_owned()),
+                    profile: Some("ops".to_owned()),
+                },
+                rows_row(3, "bare"),
+                rows_row(4, "empty"),
+                rows_row(5, "vim"),
+            ],
+        );
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 3, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabRows {
+            token: 3,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert!(!*stale, "a swift trip replies fresh: {events:?}");
+        assert_eq!(
+            values,
+            &vec![
+                TabRowValue {
+                    tab: 0,
+                    content: Some(TabContent {
+                        class: Some("remote".to_owned()),
+                        wrap: true,
+                        rows: Some(vec![
+                            PanelItem::Chip(PanelChip {
+                                chip: "host".to_owned(),
+                                text: Some("Terminal 1".to_owned()),
+                                spans: None,
+                                badge: None,
+                                tip: None,
+                                class: None,
+                                copy: None,
+                                action: None,
+                            }),
+                            PanelItem::Row(PanelRow {
+                                spans: vec![Span {
+                                    text: "the name".to_owned(),
+                                    class: None,
+                                    id: None,
+                                    style: Vec::new(),
+                                }],
+                                id: None,
+                                class: None,
+                                style: Vec::new(),
+                            }),
+                        ]),
+                    }),
+                },
+                TabRowValue {
+                    tab: 1,
+                    content: Some(TabContent {
+                        class: None,
+                        wrap: true,
+                        rows: None,
+                    }),
+                },
+                TabRowValue {
+                    tab: 2,
+                    content: Some(TabContent {
+                        class: Some("2|seen|Terminal 3|/srv/app|ops".to_owned()),
+                        wrap: false,
+                        rows: None,
+                    }),
+                },
+                TabRowValue {
+                    tab: 3,
+                    content: Some(TabContent {
+                        class: Some("3|nil|nil".to_owned()),
+                        wrap: false,
+                        rows: None,
+                    }),
+                },
+                TabRowValue {
+                    tab: 4,
+                    content: None,
+                },
+                TabRowValue {
+                    tab: 5,
+                    content: None,
+                },
+            ],
+            "each asked tab answers in order, the name among the ask's facts: {events:?}"
+        );
+    }
+
+    /// A malformed entry costs one line and omits its tab from the
+    /// reply, so that tab keeps its prior content; its siblings land.
+    /// A field row is the one row a view takes and a tab refuses.
+    #[test]
+    fn a_malformed_tab_rows_entry_costs_one_line_and_omits_its_tab() {
+        let dir = TempDir::new("tabrows-refusal");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function(tabs)\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     if tab.title == 'field' then\n\
+                       out[tab.id] = {{ rows = {{ {{ field = 'search' }} }} }}\n\
+                     elseif tab.title == 'wrap' then\n\
+                       out[tab.id] = {{ wrap = 'yes' }}\n\
+                     elseif tab.title == 'string' then\n\
+                       out[tab.id] = 'remote'\n\
+                     else\n\
+                       out[tab.id] = {{ class = 'ok' }}\n\
+                     end\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(
+            &host,
+            1,
+            &[
+                rows_row(0, "field"),
+                rows_row(1, "wrap"),
+                rows_row(2, "string"),
+                rows_row(3, "vim"),
+            ],
+        );
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        let refusals: Vec<String> = lines
+            .iter()
+            .filter(|line| line.contains("was refused"))
+            .map(|line| bare(line).to_owned())
+            .collect();
+        assert_eq!(
+            refusals,
+            vec![
+                "the tab rows source's entry for tab 0 was refused: a row is a field; no text input goes inside a tab".to_owned(),
+                "the tab rows source's entry for tab 1 was refused: the 'wrap' key is not a boolean".to_owned(),
+                "the tab rows source's entry for tab 2 was refused: the entry is not a table".to_owned(),
+            ],
+            "one line per malformed entry, naming its tab: {lines:?}"
+        );
+        let Some(HostEvent::TabRows { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![TabRowValue {
+                tab: 3,
+                content: Some(TabContent {
+                    class: Some("ok".to_owned()),
+                    wrap: false,
+                    rows: None,
+                }),
+            }],
+            "the malformed tabs are left out and their sibling lands: {events:?}"
+        );
+    }
+
+    /// A raising source costs one line and answers nothing, so every
+    /// tab keeps its prior content.
+    #[test]
+    fn a_raising_tab_rows_source_costs_one_line_and_lands_nothing() {
+        let dir = TempDir::new("tabrows-raise");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function()\n\
+                   error('the source broke')\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(&host, 1, &[rows_row(0, "ssh"), rows_row(1, "vim")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let raises = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("the tab rows source raised"))
+            .count();
+        assert_eq!(raises, 1, "one line names the raise: {events:?}");
+        let Some(HostEvent::TabRows {
+            token: 1,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert!(!*stale, "a raise is not a slow trip: {events:?}");
+        assert!(
+            values.is_empty(),
+            "no tab is answered, so every tab keeps its content: {events:?}"
+        );
+    }
+
+    /// A `nil` answer returns every tab to the app's own (R11): after
+    /// a first answer that fills two tabs, the next ask's `nil` leaves
+    /// every asked tab with no content.
+    #[test]
+    fn a_nil_tab_rows_answer_clears_every_tab() {
+        let dir = TempDir::new("tabrows-nil");
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 local round = 0\n\
+                 d.tab_rows(function(tabs)\n\
+                   round = round + 1\n\
+                   if round > 1 then return nil end\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     out[tab.id] = {{ rows = {{ {{ text = 'filled' }} }} }}\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        let filled = |tab| TabRowValue {
+            tab,
+            content: Some(TabContent {
+                class: None,
+                wrap: false,
+                rows: Some(vec![crate::core::slots::PanelItem::Row(
+                    crate::core::slots::PanelRow {
+                        spans: vec![crate::core::slots::Span {
+                            text: "filled".to_owned(),
+                            class: None,
+                            id: None,
+                            style: Vec::new(),
+                        }],
+                        id: None,
+                        class: None,
+                        style: Vec::new(),
+                    },
+                )]),
+            }),
+        };
+        ask_rows(&host, 1, &[rows_row(0, "ssh"), rows_row(1, "vim")]);
+        let first = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabRows { values, .. }) = first.last() else {
+            panic!("the first reply lands: {first:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![filled(0), filled(1)],
+            "the first answer fills both tabs: {first:?}"
+        );
+        ask_rows(&host, 2, &[rows_row(0, "ssh"), rows_row(1, "vim")]);
+        let second = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 2, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabRows { values, .. }) = second.last() else {
+            panic!("the second reply lands: {second:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![
+                TabRowValue {
+                    tab: 0,
+                    content: None
+                },
+                TabRowValue {
+                    tab: 1,
+                    content: None
+                },
+            ],
+            "a nil answer leaves every asked tab with no content: {second:?}"
+        );
+    }
+
+    /// A tab rows trip past the soft bound replies stale, matched by
+    /// token, still carries its values (the drain side decides to drop
+    /// them), and costs exactly one line.
+    #[test]
+    fn a_tab_rows_trip_past_the_soft_bound_replies_stale() {
+        let dir = TempDir::new("tabrows-stale");
+        // The slow source sleeps wall-clock time (os.clock would spin
+        // the CPU the parallel suite shares), then spins a few
+        // instructions so the debug hook gets its look past the bound.
+        script(
+            &dir,
+            "rows.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_rows(function()\n\
+                   io.popen('sleep 0.2'):close()\n\
+                   local i = 0\n\
+                   while i < 200000 do i = i + 1 end\n\
+                   return {{}}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_rows(&host, 1, &[rows_row(0, "ssh")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabRows { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let soft_bound_lines = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("ran past the soft bound"))
+            .count();
+        let Some(HostEvent::TabRows {
+            token: 1,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the stale reply still lands: {events:?}")
+        };
+        assert!(
+            *stale,
+            "a trip past the soft bound replies stale: {events:?}"
+        );
+        assert_eq!(
+            values,
+            &vec![TabRowValue {
+                tab: 0,
+                content: None,
+            }],
+            "the stale reply carries its values: {events:?}"
+        );
+        assert_eq!(soft_bound_lines, 1, "the stale trip costs exactly one line");
+    }
+
+    /// A script that calls a name this binary does not install is
+    /// skipped with one line, at the call, and a sound plugin beside
+    /// it still loads and answers: the raise stops that one script,
+    /// never the load. This is TR8's ground: a binary without
+    /// `dropterm.tab_rows` skips whole a plugin that calls it at its
+    /// top level, so the name lives in a call of its own.
+    #[test]
+    fn a_script_calling_an_unknown_name_is_skipped_with_one_line() {
+        let dir = TempDir::new("unknown-name");
+        script(
+            &dir,
+            "broken.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('slot-event', function() print('broken', 'saw it') end)\n\
+                 d.no_such_name(1)"
+            ),
+        );
+        script(
+            &dir,
+            "sound.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('wake', function() print('sound', 'ran') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let events = events_until_quiet(&host);
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        let skips: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("skipped broken: "))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            skips.len(),
+            1,
+            "one line skips the script that called an unknown name: {lines:?}"
+        );
+        assert!(
+            skips[0].contains("attempt to call a nil value"),
+            "the line names the call: {skips:?}"
+        );
+        assert!(
+            lines.iter().any(|line| bare(line) == "loaded sound"),
+            "the sound neighbor loads: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| bare(line) == "sound\tran"),
+            "the neighbor's handler answers the bus event: {lines:?}"
+        );
+    }
+
+    // --- a tab chip's press (tab-rows spec; R6) ---
+
+    /// A chip's press inside a tab reaches the plugin holding the
+    /// `tab_rows` seat alone: `chip:press` with `surface = 'tab'`, the
+    /// tab's id as the slot, a number, and the chip's id. A neighbor's
+    /// handler hears nothing.
+    #[test]
+    fn a_tab_chip_press_reaches_its_owner_alone_with_the_tab_id() {
+        let dir = TempDir::new("tab-chip-press");
+        script(
+            &dir,
+            "owner.lua",
+            &format!(
+                "{PORT}\n{}",
+                r"d.on('slot-event', function(p)
+  local keys = {}
+  for key in pairs(p) do keys[#keys + 1] = key end
+  table.sort(keys)
+  d.output('saw'):line(table.concat(keys, ',') .. '|' .. p.element_id .. '|' .. p.kind
+    .. '|' .. tostring(p.slot) .. '|' .. p.surface)
+end)
+d.tab_rows(function() return {} end)"
+            ),
+        );
+        script(
+            &dir,
+            "neighbor.lua",
+            &format!(
+                "{PORT}\n{}",
+                r"d.on('slot-event', function(p)
+  d.output('neighbor-saw-' .. string.gsub(p.kind, ':', '-'))
+end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        host.tab_chip(3, "run");
+        let events = events_until_quiet(&host);
+        let owner_lines: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputLine { plugin, text, .. } if plugin == "owner" => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            owner_lines,
+            ["element_id,kind,slot,surface|run|chip:press|3|tab".to_owned()],
+            "the owner's handler saw the press, its four keys and the slot a number: {events:?}"
+        );
+        assert!(
+            opened_channels(&events)
+                .iter()
+                .all(|(plugin, _)| plugin != "neighbor"),
+            "the neighbor heard nothing: {events:?}"
         );
     }
 
@@ -14806,7 +15737,7 @@ end)
         assert_eq!(
             prints(&lines),
             [
-                "port\tclipboard command dialog emit on output panel_view panels progress send_text state status_segment styles tab_chips tab_title tabs".to_owned(),
+                "port\tclipboard command dialog emit on output panel_view panels progress send_text state status_segment styles tab_chips tab_rows tab_title tabs".to_owned(),
                 "clipboard\tread write".to_owned(),
             ],
             "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"
