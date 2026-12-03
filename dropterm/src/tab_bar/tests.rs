@@ -219,6 +219,24 @@ fn a_rename_commits_through_core_and_sticks_against_answers() {
     assert!(!list.commit_rename(TabId(99), "x"));
 }
 
+/// A row's label lays a broken title on one line (owner ruling
+/// 2026-12-03): `rows()` composes the label through core's `one_line`,
+/// so a line break a rename or a script put in the title never reaches
+/// the strip as a second line. The record keeps what was written; the
+/// strip's test host builds its rows by hand and cannot show this.
+#[test]
+fn a_row_s_label_lays_a_broken_title_on_one_line() {
+    let mut list = TabList::default();
+    let first = list.spawn(false);
+    assert!(list.commit_rename(first, BROKEN_LABEL));
+    assert_eq!(
+        list.records()[0].title,
+        BROKEN_LABEL,
+        "the record keeps the break"
+    );
+    assert_eq!(list.rows()[0].label, "two lines");
+}
+
 #[test]
 fn move_to_reorders_through_core_keeping_the_active_tab() {
     let mut list = TabList::default();
@@ -1326,6 +1344,11 @@ fn row_widths(visual: &mut gpui::VisualTestContext, tabs: usize) -> Vec<gpui::Pi
         })
         .collect()
 }
+
+/// A title a script or a rename can carry: a line break in the middle.
+/// No wrapping mode removes one, since the shaper splits on it, so
+/// only flattening the title keeps the row to a single line.
+const BROKEN_LABEL: &str = "two\nlines";
 
 /// A long title lays on one line (owner ruling 2026-12-03): its label
 /// is as tall as a short one's, at the host's own height and at the

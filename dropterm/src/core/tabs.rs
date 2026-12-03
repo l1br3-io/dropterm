@@ -89,6 +89,21 @@ pub fn title_prefix(pinned: bool, attention: Attention) -> String {
     prefix
 }
 
+/// The title as the strip's row lays it: on one line (owner ruling
+/// 2026-12-03). A line break is the one wrap no truncation removes,
+/// since the shaper splits on it, and a script's answer, a rename
+/// verb, or the CLI's rename can put one there. Each break and the
+/// whitespace around it become a single space; a title made of
+/// nothing else lays empty.
+pub fn one_line(title: &str) -> String {
+    title
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Which neighbors a bulk close sweep covers: every tab but the
 /// anchor, or only those right of it (the per-tab menu's Close Other
 /// Tabs and Close Tabs to the Right rows).
