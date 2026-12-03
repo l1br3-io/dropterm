@@ -31,7 +31,35 @@
     return pre.textContent;
   }
 
-  var helpers = { languageOf: languageOf, copyText: copyText };
+  // The contents list's nesting (DS8): h3 under the h2 before it, a
+  // leading h3 promoted to the top level, everything in document
+  // order. Pure — the DOM half collects, this only nests.
+  function tocTree(headings) {
+    var tree = [];
+    var current = null;
+    for (var i = 0; i < headings.length; i++) {
+      var heading = headings[i];
+      var entry = {
+        level: heading.level,
+        id: heading.id,
+        text: heading.text,
+        children: [],
+      };
+      if (heading.level <= 2 || !current) {
+        tree.push(entry);
+        current = entry;
+      } else {
+        current.children.push(entry);
+      }
+    }
+    return tree;
+  }
+
+  var helpers = {
+    languageOf: languageOf,
+    copyText: copyText,
+    tocTree: tocTree,
+  };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = helpers;
     return;
@@ -103,6 +131,133 @@
     var wrappers = document.querySelectorAll(WRAPPER_SELECTOR);
     for (var i = 0; i < wrappers.length; i++) {
       decorate(wrappers[i]);
+    }
+    buildToc();
+  }
+
+  // ── the contents list (DS8) ──
+
+  var TOC_WIDE = "(min-width: 1200px)";
+
+  function tocHeadings() {
+    var article = document.querySelector("article");
+    if (!article) {
+      return [];
+    }
+    var heads = article.querySelectorAll("h2[id], h3[id]");
+    var out = [];
+    for (var i = 0; i < heads.length; i++) {
+      out.push({
+        level: heads[i].tagName === "H3" ? 3 : 2,
+        id: heads[i].id,
+        text: heads[i].textContent,
+      });
+    }
+    return out;
+  }
+
+  function tocLink(entry) {
+    var link = document.createElement("a");
+    link.href = "#" + entry.id;
+    link.textContent = entry.text;
+    return link;
+  }
+
+  function tocList(tree) {
+    var list = document.createElement("ul");
+    for (var i = 0; i < tree.length; i++) {
+      var item = document.createElement("li");
+      item.appendChild(tocLink(tree[i]));
+      if (tree[i].children.length) {
+        item.appendChild(tocList(tree[i].children));
+      }
+      list.appendChild(item);
+    }
+    return list;
+  }
+
+  // The current section, while scrolling: the heading crossing the
+  // band just under the navbar lights its link. Without observers,
+  // the list still works — it just never lights.
+  function watchSections(container, headings) {
+    if (typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    var byId = {};
+    var links = container.querySelectorAll("a[href^='#']");
+    for (var i = 0; i < links.length; i++) {
+      byId[links[i].hash.slice(1)] = links[i];
+    }
+    var observer = new IntersectionObserver(
+      function (entries) {
+        for (var j = 0; j < entries.length; j++) {
+          if (!entries[j].isIntersecting) {
+            continue;
+          }
+          var id = entries[j].target.id;
+          for (var k = 0; k < links.length; k++) {
+            links[k].removeAttribute("aria-current");
+          }
+          if (byId[id]) {
+            byId[id].setAttribute("aria-current", "true");
+          }
+        }
+      },
+      { rootMargin: "-15% 0px -75% 0px" },
+    );
+    for (var n = 0; n < headings.length; n++) {
+      var target = document.getElementById(headings[n].id);
+      if (target) {
+        observer.observe(target);
+      }
+    }
+  }
+
+  function buildToc() {
+    var container = document.querySelector(".docs-toc");
+    if (!container) {
+      return;
+    }
+    container.textContent = "";
+    var headings = tocHeadings();
+    // Under three headings there is nothing worth a list.
+    if (headings.length < 3) {
+      return;
+    }
+    var tree = tocTree(headings);
+    var wide = window.matchMedia(TOC_WIDE).matches;
+    var box;
+    if (wide) {
+      box = container;
+    } else {
+      // A disclosure above the article; without scripts the page
+      // never carries one.
+      box = document.createElement("details");
+      box.className = "docs-toc-box";
+      var summary = document.createElement("summary");
+      summary.textContent = "On this page";
+      box.appendChild(summary);
+    }
+    box.appendChild(tocList(tree));
+    container.appendChild(box);
+    watchSections(container, headings);
+    if (!wide && typeof window.matchMedia === "function") {
+      var query = window.matchMedia(TOC_WIDE);
+      var onChange = function () {
+        if (query.matches) {
+          buildToc();
+          if (query.removeEventListener) {
+            query.removeEventListener("change", onChange);
+          } else if (query.removeListener) {
+            query.removeListener(onChange);
+          }
+        }
+      };
+      if (query.addEventListener) {
+        query.addEventListener("change", onChange);
+      } else if (query.addListener) {
+        query.addListener(onChange);
+      }
     }
   }
 

@@ -101,9 +101,20 @@
       {% endif %}
     </nav>
     {% endif %}
+    {% comment %}
+      The contents list (DS8): an empty nav docs.js fills from the
+      article's h2[id] and h3[id]; with scripts off it is empty and
+      nothing depends on it. The home carries none. Right of the
+      article from 1200 px, a disclosure above it below that.
+    {% endcomment %}
+    <div class="docs-body">
     <article class="content">
       {{ content }}
     </article>
+    {% if page.path != "docs/index.md" %}
+    <nav class="docs-toc" aria-label="On this page"></nav>
+    {% endif %}
+    </div>
     <p class="edit-link">
       <a href="{{ site.github_repo_url }}/blob/main/docs/{{ page.path }}">Improve this page on GitHub</a>
     </p>

@@ -317,6 +317,92 @@ div.highlighter-rouge::before {
   border: 0;
 }
 
+/* --- contents list (DS8) --- */
+/* Below 1200 px the list is a disclosure above the article (docs.js
+   builds the details); from 1200 px it is the article's right
+   column, sticky under the navbar. Without scripts the container is
+   empty and the page is exactly as it was. */
+.docs-body {
+  display: flex;
+  flex-direction: column;
+}
+.docs-toc {
+  order: -1;
+  margin: 0 auto 1.5rem;
+  max-width: 42rem;
+  width: 100%;
+}
+.docs-toc-box,
+.docs-toc > ul {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+}
+.docs-toc summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.docs-toc ul {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+.docs-toc ul ul {
+  margin: 0;
+  padding-left: 0.9rem;
+}
+.docs-toc li {
+  margin: 0.15rem 0;
+}
+.docs-toc a {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.docs-toc a:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+.docs-toc a[aria-current] {
+  color: var(--accent);
+  font-weight: 600;
+}
+@media (min-width: 1200px) {
+  .docs-body {
+    display: grid;
+    grid-template-columns: minmax(0, 42rem) 14rem;
+    gap: 2.5rem;
+    justify-content: center;
+    align-items: start;
+  }
+  .docs-toc {
+    order: 0;
+    margin: 0;
+    max-width: none;
+    width: auto;
+    position: sticky;
+    top: calc(var(--docs-nav-height) + 1rem);
+    max-height: calc(100vh - var(--docs-nav-height) - 2rem);
+    overflow-y: auto;
+  }
+  .docs-toc summary {
+    display: none;
+  }
+  .docs-toc-box,
+  .docs-toc > ul {
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+  .docs-toc ul {
+    border-left: 1px solid var(--border);
+    padding-left: 0.75rem;
+  }
+}
+
 /* --- content --- */
 main { padding: 2.5rem 2rem 4rem; }
 .content {
