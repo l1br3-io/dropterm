@@ -151,6 +151,48 @@ a:focus-visible, .nav-button:focus-visible, .theme-toggle:focus-visible { outlin
 .sidebar-foot a { color: var(--text-muted); }
 .sidebar-foot a:hover { color: var(--accent); }
 
+/* --- pager (DS4) --- */
+.docs-pager {
+  display: flex;
+  gap: 1rem;
+  max-width: 42rem;
+  margin: 1rem auto 0;
+}
+.docs-pager-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 0.15rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.docs-pager-card:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.docs-pager-next {
+  align-items: flex-end;
+  text-align: right;
+}
+.docs-pager-direction {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-tertiary);
+}
+.docs-pager-label {
+  font-family: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.docs-pager-group {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
 /* --- content --- */
 main { padding: 2.5rem 2rem 4rem; }
 .content {

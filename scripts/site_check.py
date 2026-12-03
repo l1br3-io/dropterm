@@ -1063,6 +1063,85 @@ def check_docs_sidebar_from_nav(site: Site):
     return problems
 
 
+PAGER_BLOCK = re.compile(r'<nav class="docs-pager"[^>]*>(.*?)</nav>', re.S)
+
+
+@check("docs-pager")
+def check_docs_pager(site: Site):
+    """The pager's previous and next equal the page's neighbours in
+    the navigation flattened in the file's order (DS4): absent on the
+    home, on research records (which the navigation does not list),
+    and at the two ends; each card a plain link naming the direction,
+    the label, and the group title, and resolving in the build."""
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    flat = []
+    for g in data["groups"]:
+        for p in g["pages"]:
+            flat.append(
+                (pretty_url("docs/" + p["path"]), p["label"], g["title"], p["path"])
+            )
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        pager = PAGER_BLOCK.search(raw)
+        stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
+        page_url = ("/" + stem + "/") if stem else "/"
+        entry = next((e for e in flat if e[0] == page_url), None)
+        if entry is None:
+            if pager is not None:
+                problems.append(
+                    f"{rel}: a pager on a page the navigation does not list"
+                )
+            continue
+        if entry[3] == "index.md":
+            if pager is not None:
+                problems.append(f"{rel}: a pager on the home")
+            continue
+        if pager is None:
+            problems.append(f"{rel}: no pager")
+            continue
+        idx = [e[0] for e in flat].index(page_url)
+        expected = []
+        if idx > 0:
+            expected.append(("prev", flat[idx - 1]))
+        if idx < len(flat) - 1:
+            expected.append(("next", flat[idx + 1]))
+        cards = re.findall(
+            r'<a class="docs-pager-card docs-pager-(prev|next)" href="([^"]*)">(.*?)</a>',
+            pager.group(1),
+            re.S,
+        )
+        if len(cards) != len(expected):
+            problems.append(
+                f"{rel}: {len(cards)} pager cards, expected {len(expected)}"
+            )
+            continue
+        for (side, href, inner), (_exp_side, exp) in zip(cards, expected):
+            target = site.internal_target(rel, href)
+            exp_target = site.build / exp[0].lstrip("/") / "index.html"
+            if target is None or not target.is_file() or target != exp_target:
+                problems.append(f"{rel}: the {side} card links {href}, not {exp[0]}")
+            direction = re.search(
+                r'<span class="docs-pager-direction">(.*?)</span>', inner, re.S
+            )
+            if direction is None or direction.group(1).strip() != (
+                "Previous" if side == "prev" else "Next"
+            ):
+                problems.append(f"{rel}: the {side} card's direction is wrong")
+            label = re.search(
+                r'<span class="docs-pager-label">(.*?)</span>', inner, re.S
+            )
+            if label is None or label.group(1).strip() != exp[1]:
+                problems.append(f"{rel}: the {side} card's label is not {exp[1]!r}")
+            group = re.search(
+                r'<span class="docs-pager-group">(.*?)</span>', inner, re.S
+            )
+            if group is None or group.group(1).strip() != exp[2]:
+                problems.append(f"{rel}: the {side} card's group is not {exp[2]!r}")
+    return problems
+
+
 # ── The download page (DL3) ──
 #
 # The page renders what GitHub has actually published, so the checks
@@ -1389,6 +1468,29 @@ def fixture_sidebar(current=None, research=False):
     return "".join(parts)
 
 
+def fixture_pager(prev=None, nxt=None):
+    """The built pager (DS4): two plain-link cards, each carrying the
+    direction, the page's label, and its group title."""
+
+    def card(side, entry):
+        href, label, group = entry
+        direction = "Previous" if side == "prev" else "Next"
+        return (
+            f'<a class="docs-pager-card docs-pager-{side}" href="{href}">'
+            f'<span class="docs-pager-direction">{direction}</span>'
+            f'<span class="docs-pager-label">{label}</span>'
+            f'<span class="docs-pager-group">{group}</span></a>'
+        )
+
+    parts = ['<nav class="docs-pager" aria-label="Pagination">']
+    if prev:
+        parts.append(card("prev", prev))
+    if nxt:
+        parts.append(card("next", nxt))
+    parts.append("</nav>")
+    return "".join(parts)
+
+
 def fixture_docs_page(
     title,
     with_script=True,
@@ -1397,6 +1499,8 @@ def fixture_docs_page(
     body="",
     current=None,
     research=False,
+    prev=None,
+    nxt=None,
 ):
     """A built docs page in the shape DS2's chrome checks demand: the
     skip link first, the navbar with its five parts, the theme script
@@ -1404,7 +1508,8 @@ def fixture_docs_page(
     targets, the Improve-this-page link — every one optional, so the
     mutations can strip one thing at a time. The sidebar renders the
     fixture navigation; `current` marks the page's own entry,
-    `research` swaps it for the decision-log form."""
+    `research` swaps it for the decision-log form; `prev`/`nxt` build
+    the pager's neighbour cards (DS4)."""
     parts = ["<!doctype html><html><head><title>" + title + "</title>"]
     if with_script:
         parts.append('<script>var t="dropterm-theme";</script>')
@@ -1439,6 +1544,8 @@ def fixture_docs_page(
             '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
             "Improve this page on GitHub</a></p>"
         )
+    if prev or nxt:
+        parts.append(fixture_pager(prev=prev, nxt=nxt))
     parts.append("</body></html>")
     return "".join(parts)
 
@@ -1641,6 +1748,8 @@ def write_fixture(root: Path):
         fixture_docs_page(
             "t",
             current="/dropterm/docs/page/",
+            prev=("/dropterm/docs/", "Introduction", "Group"),
+            nxt=("/dropterm/docs/extra/", "Extra", "Group"),
             body='<a href="/dropterm/">home</a>'
             '<img src="/dropterm/assets/pic.png" alt="p">',
         ),
@@ -1670,7 +1779,12 @@ def write_fixture(root: Path):
     )
     (build / "docs/extra").mkdir(parents=True)
     (build / "docs/extra/index.html").write_text(
-        fixture_docs_page("extra", current="/dropterm/docs/extra/"),
+        fixture_docs_page(
+            "extra",
+            current="/dropterm/docs/extra/",
+            prev=("/dropterm/docs/page/", "Page", "Group"),
+            nxt=("/dropterm/docs/research/README/", "Decision log", "Notes"),
+        ),
         encoding="utf-8",
     )
     # The decision log and one research record (DS3): the log is a
@@ -1678,7 +1792,11 @@ def write_fixture(root: Path):
     # not in the navigation and marks the log aria-current="true".
     (build / "docs/research/README").mkdir(parents=True)
     (build / "docs/research/README/index.html").write_text(
-        fixture_docs_page("Decision log", current="/dropterm/docs/research/README/"),
+        fixture_docs_page(
+            "Decision log",
+            current="/dropterm/docs/research/README/",
+            prev=("/dropterm/docs/extra/", "Extra", "Group"),
+        ),
         encoding="utf-8",
     )
     (build / "docs/research/note").mkdir(parents=True)
@@ -1953,6 +2071,12 @@ MUTATIONS = {
         fixture_docs_page("t", current="/dropterm/docs/page/").replace(
             ' aria-current="page"', ""
         ),
+        encoding="utf-8",
+    ),
+    "docs-pager": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page("t", current="/dropterm/docs/page/"),
         encoding="utf-8",
     ),
     "no-inline-style-on-docs": lambda source, build: (
