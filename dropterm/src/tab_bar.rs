@@ -154,7 +154,7 @@ pub(crate) struct RowVm {
 /// this frontend's pane owns the engine, so the record keeps only the
 /// presentation state, with every transition resolved through core's
 /// own calls.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TabRecord {
     pub(crate) id: TabId,
     /// The resolved display title (core's `resolve_title` output,
@@ -174,6 +174,11 @@ pub(crate) struct TabRecord {
     /// and a tip, never a label. The session saves none of it; the
     /// source answers again at the next launch.
     pub(crate) decoration: Option<TabDecoration>,
+    /// The tab rows source's answer for this tab (tab-rows spec),
+    /// landed by the shell's drain: the style class, the wrap choice,
+    /// and the rows that replace the title and the badge. The session
+    /// saves none of it; the source answers again at the next launch.
+    pub(crate) content: Option<dropterm::core::tabs::TabContent>,
     /// The tab's working directory (the engine's `/proc` cwd read,
     /// the same input the libcosmic retitle path caches) — the cwd
     /// title modes' input.
@@ -217,7 +222,7 @@ pub(crate) struct TabRecord {
 /// clearing through core's `Attention` transition, titles through
 /// `resolve_title`. The bar renders from it; nothing here duplicates
 /// the model.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct TabList {
     tabs: Vec<TabRecord>,
     active: usize,
@@ -239,6 +244,7 @@ impl TabList {
             shell_title: None,
             script_title: None,
             decoration: None,
+            content: None,
             cwd: None,
             title_override: None,
             pinned: false,
@@ -409,6 +415,59 @@ impl TabList {
         true
     }
 
+    /// Lands one tab's content, the tab rows drain's write path
+    /// (tab-rows spec): the field takes the answer (`None` is the
+    /// app's own tab and clears it), and the display title never
+    /// moves, since what a tab shows inside the row is the source's
+    /// while the record's title stays the name the app asks with and
+    /// shows on hover. Returns whether the content moved; an unknown
+    /// id lands nothing.
+    pub(crate) fn note_content(
+        &mut self,
+        id: TabId,
+        content: Option<dropterm::core::tabs::TabContent>,
+    ) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return false;
+        };
+        if tab.content == content {
+            return false;
+        }
+        tab.content = content;
+        true
+    }
+
+    /// Returns every tab to the app's own (tab-rows spec, R11): the
+    /// tab rows seat's report of no source clears each record's
+    /// content. Returns whether any moved.
+    pub(crate) fn clear_content(&mut self) -> bool {
+        let mut moved = false;
+        for tab in &mut self.tabs {
+            moved |= tab.content.take().is_some();
+        }
+        moved
+    }
+
+    /// The tab rows source's ask material: one row per tab in strip
+    /// order, [`Self::ask_rows`]' facts plus the tab's `name`, the
+    /// title the strip shows (a user rename first, without the pin and
+    /// attention marks).
+    pub(crate) fn rows_asks(&self) -> Vec<dropterm::core::tabs::TabRowsAsk> {
+        self.tabs
+            .iter()
+            .map(|tab| dropterm::core::tabs::TabRowsAsk {
+                tab: tab.id.0,
+                title: tab.shell_title.clone().unwrap_or_default(),
+                name: tab.title.clone(),
+                cwd: tab
+                    .cwd
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+                profile: tab.profile.clone(),
+            })
+            .collect()
+    }
+
     /// The ask material: one row per tab in strip order (the raw
     /// report, the folder, and the profile name), what the title
     /// provider's ctx and the decoration source's tab list are made
@@ -563,6 +622,7 @@ impl TabList {
             shell_title: None,
             script_title: None,
             decoration: None,
+            content: None,
             cwd,
             last_running_comm: None,
             pasted_images: Vec::new(),
@@ -639,6 +699,7 @@ impl TabList {
             shell_title: None,
             script_title: None,
             decoration: None,
+            content: None,
             cwd,
             title_override,
             pinned,
