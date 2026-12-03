@@ -947,7 +947,7 @@ const TITLE_FONT_SIZE: f32 = 14.0;
 /// the default title, `Terminal 30`, whole at 14 px in the UI sans
 /// (77 px in Noto Sans). An empty title lays at the same floor. Widest
 /// no matter how long the title: past the cap the title lays on one
-/// line, cut with an ellipsis.
+/// line, cut with an ellipsis (owner ruling 2026-12-03).
 const MIN_BUTTON_WIDTH: f32 = 128.0;
 const MAX_BUTTON_WIDTH: f32 = 200.0;
 /// The hairline's alpha — the strip foreground at low strength,
@@ -1543,11 +1543,13 @@ impl TabBarView {
                 .child(gpui_component::input::Input::new(state).appearance(false))
                 .into_any_element()
         } else {
-            // One line, cut with an ellipsis (owner ruling 2026-12-03).
+            // One line, cut with an ellipsis (owner ruling 2026-12-03):
             // gpui's default wraps a label wider than its slot, and a
-            // row is 26 px tall in the default strip, so the lines
-            // past the first were cut off. `min_w_0` lets the label
-            // give its room to the badge and the close glyph.
+            // row has room for one line in the default strip, so the
+            // row would clip every line past the first. `min_w_0`
+            // states outright the minimum the engine otherwise infers
+            // from `truncate`'s clip, so the shrink does not hang on
+            // that rule.
             let mut label = gpui::div()
                 .flex_shrink(1.)
                 .min_w_0()
