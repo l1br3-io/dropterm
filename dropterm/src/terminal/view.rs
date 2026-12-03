@@ -3271,7 +3271,9 @@ impl PaneRequest {
     /// frontends share) plus the appearance seams re-resolving the
     /// profile id (the libcosmic `spawn_terminal`'s own chain — the
     /// preset's overrides, else the global picks; the plain arm is
-    /// literally [`boot_colors`], the gm-2 one-chain pin).
+    /// literally [`boot_colors`], the gm-2 one-chain pin). The
+    /// injection decision reads the same profile's `shell_integration`
+    /// override, else the global.
     pub(crate) fn for_command(
         command: &dropterm::core::spawn::SpawnCommand,
         cwd: Option<std::path::PathBuf>,
@@ -3279,21 +3281,27 @@ impl PaneRequest {
         user_schemes: &[dropterm::core::theme_files::UserScheme],
     ) -> Self {
         let parts = dropterm::core::spawn::spawn_parts(command, config);
-        // The injection decision, applied once here (shell-integration
-        // spec, SI-6): this is the one construction path every spawn
-        // shares — the app shell and the walk harness alike — so the
-        // emitters ride whatever argv this request builds. A skip
-        // keeps the parts byte-for-byte; the unsupported shells'
-        // silence is the suite's default (`/bin/sh` never integrates,
-        // never logs).
-        let parts = match dropterm::core::shell_integration::decide(command, &parts, config) {
-            dropterm::core::shell_integration::Injection::Injected(parts) => parts,
-            dropterm::core::shell_integration::Injection::Skipped(_) => parts,
-        };
         let profile = parts
             .profile_id
             .as_deref()
             .and_then(|id| dropterm::core::profile::find(&config.profiles, id));
+        // The injection decision, applied once here (shell-integration
+        // spec, SI-6): this is the one construction path every spawn
+        // shares — the app shell and the walk harness alike — so the
+        // emitters ride whatever argv this request builds. The switch
+        // is the spawn's effective one, the profile's override else
+        // the global, read once here, so an edit governs the shells
+        // spawned after it. A skip keeps the parts byte-for-byte; the
+        // unsupported shells' silence is the suite's default (`/bin/sh`
+        // never integrates, never logs).
+        let parts = match dropterm::core::shell_integration::decide(
+            command,
+            &parts,
+            dropterm::core::profile::effective_shell_integration(profile, config.shell_integration),
+        ) {
+            dropterm::core::shell_integration::Injection::Injected(parts) => parts,
+            dropterm::core::shell_integration::Injection::Skipped(_) => parts,
+        };
         let colors = match profile {
             // The boot-time mode resolution mirrors `boot_colors`'s
             // (the one-chain pin): `System` follows the real OS mode
