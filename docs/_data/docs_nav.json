@@ -1,0 +1,75 @@
+{
+  "_comment": "The one docs navigation (SPEC-docs-nav.md): order in this file is order on screen — the sidebar's, the prev/next chain's, and the home cards'. Formatting rules: two-space indent; one page per line; keys in the order path, label (path, icon, blurb for cards). Keys beginning with _ are comments and are skipped by the renderer.",
+  "groups": [
+    {
+      "title": "Getting started",
+      "pages": [
+        { "path": "index.md", "label": "Introduction" },
+        { "path": "howto.md", "label": "Common tasks" }
+      ]
+    },
+    {
+      "title": "The terminal",
+      "pages": [
+        { "path": "command-palette.md", "label": "Command palette" },
+        { "path": "settings.md", "label": "Settings window" },
+        { "path": "bands.md", "label": "Bands and chips" },
+        { "path": "panel-containers.md", "label": "Panel containers" },
+        { "path": "sessions.md", "label": "Session persistence" },
+        { "path": "animation.md", "label": "Slide animation" },
+        { "path": "theming.md", "label": "Theming" },
+        { "path": "rich-input.md", "label": "Rich input" },
+        { "path": "autosuggestions.md", "label": "Autosuggestions" },
+        { "path": "shell-integration.md", "label": "Shell integration" },
+        { "path": "images.md", "label": "Inline images" },
+        { "path": "bell.md", "label": "Bell notifications" },
+        { "path": "status-bar.md", "label": "Status bar (retired)" }
+      ]
+    },
+    {
+      "title": "Reference",
+      "pages": [
+        { "path": "configuration.md", "label": "Configuration" },
+        { "path": "keybindings.md", "label": "Keybindings" },
+        { "path": "cli.md", "label": "CLI reference" },
+        { "path": "dbus.md", "label": "D-Bus contract" },
+        { "path": "known-issues.md", "label": "Known issues" },
+        { "path": "memory-diagnostics.md", "label": "Memory diagnostics" }
+      ]
+    },
+    {
+      "title": "Extend it",
+      "pages": [
+        { "path": "plugins.md", "label": "Plugins" },
+        { "path": "script-commands.md", "label": "Script commands" },
+        { "path": "tab-titles.md", "label": "Tab titles" },
+        { "path": "styling.md", "label": "Styling" },
+        { "path": "status-segments.md", "label": "Status segments (retired)" }
+      ]
+    },
+    {
+      "title": "Contribute",
+      "pages": [
+        { "path": "development.md", "label": "Development" },
+        { "path": "testing.md", "label": "Testing" },
+        { "path": "architecture.md", "label": "Architecture" }
+      ]
+    },
+    {
+      "title": "Help",
+      "pages": [
+        { "path": "faq.md", "label": "FAQ" },
+        { "path": "releases.md", "label": "Release notes" },
+        { "path": "research/README.md", "label": "Research & decision log" }
+      ]
+    }
+  ],
+  "home_cards": [
+    { "path": "howto.md", "icon": "tasks", "blurb": "The exact key or verb for what you want to do, one hop from the detail." },
+    { "path": "configuration.md", "icon": "sliders", "blurb": "Every config key with its values and default, profiles, and direct editing." },
+    { "path": "keybindings.md", "icon": "keyboard", "blurb": "Every default chord, and how to rebind it." },
+    { "path": "cli.md", "icon": "terminal", "blurb": "Script the running instance: new tabs, the tab verbs, `--is-visible`." },
+    { "path": "plugins.md", "icon": "puzzle", "blurb": "Your own Lua 5.4 scripts: commands, chips, dialogs, panel views, hot reload." },
+    { "path": "theming.md", "icon": "palette", "blurb": "The theme pin, the built-in color schemes, and your own scheme files." }
+  ]
+}
