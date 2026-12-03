@@ -4894,7 +4894,7 @@ fn a_save_with_every_pick_set_writes_each_override() {
 #[test]
 fn the_pick_rows_cover_every_pane_option_field_once() {
     // The form renders the section from the table alone: each of the
-    // fourteen fields stands in exactly one row, with a label, and
+    // seventeen fields stands in exactly one row, with a label, and
     // its control is the one its kind takes — the mode and the delay
     // their own, every boolean the three-entry dropdown.
     let mut fields: Vec<String> = PROFILE_PICK_ROWS
@@ -4917,6 +4917,9 @@ fn the_pick_rows_cover_every_pane_option_field_once() {
         "AutosuggestionsHistoryContext",
         "AutosuggestionsDelay",
         "ImagesEnabled",
+        "ShellIntegration",
+        "BellNotificationEnabled",
+        "CloseConfirmationEnabled",
     ]
     .iter()
     .map(|field| (*field).to_string())
@@ -5019,4 +5022,189 @@ fn each_boolean_field_buffers_only_its_own_pick() {
         "a text input is no boolean field's to write"
     );
     assert_eq!(draft.boolean_pick(ProfileField::InputMode), None);
+}
+
+// --- the behavior picks: the draft model (per-profile settings,
+// profile-behavior B4) ---
+
+/// The three behavior fields, in `PROFILE_PICK_ROWS` order.
+const BEHAVIOR_FIELDS: [ProfileField; 3] = [
+    ProfileField::ShellIntegration,
+    ProfileField::BellNotificationEnabled,
+    ProfileField::CloseConfirmationEnabled,
+];
+
+/// The draft's three behavior picks, the same order.
+fn behavior_picks(draft: &ProfileDraft) -> [Option<bool>; 3] {
+    [
+        draft.shell_integration,
+        draft.bell_notification_enabled,
+        draft.close_confirmation_enabled,
+    ]
+}
+
+/// A profile's three behavior overrides, the same order.
+fn behavior_overrides(profile: &Profile) -> [Option<bool>; 3] {
+    [
+        profile.shell_integration,
+        profile.bell_notification_enabled,
+        profile.close_confirmation_enabled,
+    ]
+}
+
+/// The three picks [`every_behavior_pick_set`] sets, the same order:
+/// each against its global default, so a pick left following the
+/// global cannot read as a set override.
+const EVERY_BEHAVIOR_SET: [Option<bool>; 3] = [Some(false), Some(false), Some(false)];
+
+/// A profile with every behavior pick set.
+fn every_behavior_pick_set() -> Profile {
+    Profile {
+        shell_integration: EVERY_BEHAVIOR_SET[0],
+        bell_notification_enabled: EVERY_BEHAVIOR_SET[1],
+        close_confirmation_enabled: EVERY_BEHAVIOR_SET[2],
+        ..sourced_profile()
+    }
+}
+
+#[test]
+fn draft_seeding_carries_every_behavior_pick_into_clone_and_edit_forms() {
+    // A Clone draft copies the source's picks verbatim, an Edit draft
+    // seeds from the profile, and an Add draft starts unset: follow
+    // the global.
+    let source = every_behavior_pick_set();
+    let clone = ProfileDraft::clone_of(&source, std::slice::from_ref(&source));
+    let edit = ProfileDraft::edit(0, &source);
+    assert_eq!(behavior_picks(&clone), EVERY_BEHAVIOR_SET);
+    assert_eq!(behavior_picks(&edit), EVERY_BEHAVIOR_SET);
+    let add = ProfileDraft::add();
+    assert!(behavior_picks(&add).iter().all(Option::is_none));
+}
+
+#[test]
+fn each_behavior_field_buffers_only_its_own_pick() {
+    // The field-to-slot mapping behind the form's dropdowns and the
+    // shell's one pick handler: every behavior field reads back the
+    // pick written under it, an earlier pick stands as the next is
+    // written, and no pane-option pick moves.
+    let mut draft = ProfileDraft::add();
+    // The picks accumulate, alternating on and off, so a field left
+    // unwritten cannot read as written.
+    let mut expected = [None; 3];
+    for (index, field) in BEHAVIOR_FIELDS.iter().enumerate() {
+        let pick = Some(index % 2 == 0);
+        assert!(draft.set_boolean_pick(*field, pick), "under {field:?}");
+        expected[index] = pick;
+        assert_eq!(
+            behavior_picks(&draft),
+            expected,
+            "after a pick under {field:?}"
+        );
+        assert_eq!(draft.boolean_pick(*field), pick);
+    }
+    assert!(
+        boolean_picks(&draft).iter().all(Option::is_none),
+        "no pane-option pick is a behavior field's to write"
+    );
+}
+
+#[test]
+fn a_behavior_pick_rides_an_edit_save_both_ways() {
+    // "Off" writes an explicit false, an override and never an unset
+    // key; "Use the global setting" writes the field back to unset,
+    // and an unset field leaves the stored profile as an absent key.
+    let profiles = [sourced_profile()];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    for field in BEHAVIOR_FIELDS {
+        assert!(draft.set_boolean_pick(field, Some(false)));
+    }
+    let written = write_of(&draft, &profiles);
+    assert_eq!(behavior_overrides(&written[0]), EVERY_BEHAVIOR_SET);
+
+    let mut cleared = ProfileDraft::edit(0, &written[0]);
+    for field in BEHAVIOR_FIELDS {
+        assert!(cleared.set_boolean_pick(field, None));
+    }
+    let restored = write_of(&cleared, &written);
+    assert!(behavior_overrides(&restored[0]).iter().all(Option::is_none));
+    let stored = ron::to_string(&restored[0]).expect("the stored profile serializes");
+    for key in [
+        "shell_integration",
+        "bell_notification_enabled",
+        "close_confirmation_enabled",
+    ] {
+        assert!(!stored.contains(key), "`{key}` stored as {stored}");
+    }
+}
+
+#[test]
+fn a_save_with_every_behavior_pick_set_writes_each_override() {
+    // Edit and Clone alike: every pick rides the Save as its field, an
+    // Add carries none, and an untouched Edit of a profile with every
+    // pick set is still the empty transaction — the seeding
+    // round-trips each field.
+    let profiles = [sourced_profile()];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    for field in BEHAVIOR_FIELDS {
+        assert!(draft.set_boolean_pick(field, Some(true)));
+    }
+    let written = write_of(&draft, &profiles);
+    assert_eq!(
+        behavior_overrides(&written[0]),
+        [Some(true), Some(true), Some(true)]
+    );
+
+    let source = every_behavior_pick_set();
+    let clone = ProfileDraft::clone_of(&source, std::slice::from_ref(&source));
+    let written = write_of(&clone, std::slice::from_ref(&source));
+    assert_eq!(
+        behavior_overrides(written.last().expect("the appended clone")),
+        EVERY_BEHAVIOR_SET
+    );
+
+    let mut add = ProfileDraft::add();
+    add.name = "top".to_string();
+    add.command = "htop".to_string();
+    let written = write_of(&add, &[]);
+    assert!(behavior_overrides(&written[0]).iter().all(Option::is_none));
+
+    let untouched = ProfileDraft::edit(0, &source);
+    assert_eq!(
+        plan_profile_save(&untouched, std::slice::from_ref(&source), None, &[]),
+        ProfileSavePlan::Unchanged
+    );
+}
+
+#[test]
+fn an_offers_in_place_edit_keeps_the_written_behavior_picks() {
+    // A plugin's declaration names none of the behavior keys: an
+    // in-place update keeps what the user wrote, and a fresh Add
+    // carries nothing, whatever the offer holds.
+    let written = every_behavior_pick_set();
+    let declared = Profile {
+        command: "ssh web-2".to_string(),
+        ..sourced_profile()
+    };
+    let ProfileSavePlan::Write {
+        profiles: updated, ..
+    } = plan_profile_offer(
+        &offer_of(declared.clone()),
+        std::slice::from_ref(&written),
+        None,
+        &[],
+    )
+    else {
+        panic!("an in-place write");
+    };
+    assert_eq!(updated[0].command, "ssh web-2");
+    assert_eq!(behavior_overrides(&updated[0]), EVERY_BEHAVIOR_SET);
+
+    let fresh = plan_profile_offer(&offer_of(declared), &[], None, &[]);
+    let ProfileSavePlan::Write {
+        profiles: added, ..
+    } = fresh
+    else {
+        panic!("a fresh add");
+    };
+    assert!(behavior_overrides(&added[0]).iter().all(Option::is_none));
 }
