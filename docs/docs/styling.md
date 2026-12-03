@@ -9,7 +9,7 @@ Plugins style DropTerm with CSS conventions: a selector-matched,
 specificity-ordered cascade of declarations over the whole surface -
 app chrome included. The model reads like CSS on purpose: element
 names, classes, ids, specificity, source order - with DropTerm's
-own fail-by-rule culture: one log line, the declaration drops,
+fail-by-rule culture: one log line, the declaration drops,
 nothing raises into the terminal.
 
 ## Declarations
@@ -37,7 +37,7 @@ need), and the ANSI words
 `bright_white` forms. A token resolves at paint through the scheme -
 a theme or scheme flip re-resolves every rule live. An unknown
 property or value costs one `dropterm:` log line and drops that one
-declaration; the rest of the rule stands. There is no `opacity` and
+declaration; the rest of the rule stands. No `opacity` and
 no script-set alpha anywhere - the dim story is a `color` rule,
 nothing multiplies on top.
 
@@ -47,8 +47,8 @@ One compound selector: an optional element name leading, then
 `.class` parts and one optional `#id`, in any order -
 `tab.active`, `.warn`, `#main-meter`, `dialog-button.accent`.
 Specificity is the CSS tuple (ids, then classes, then the element
-name), inline declarations above all. There are no
-`!important`, no pseudo-classes, no descendant or child combinators,
+name), inline declarations above all. No `!important`, no
+pseudo-classes, no descendant or child combinators,
 and no media queries - in v1 and, by the ruling's shape, likely ever
 (a growth arrives as its own additive ruling).
 

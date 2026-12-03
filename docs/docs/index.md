@@ -5,7 +5,7 @@ title: Documentation
 # DropTerm
 
 Bind `dropterm` to a key. The terminal drops down from the top (or bottom)
-edge of the screen; press the key again and it rises — your shell session
+edge; press the key again and it rises — your shell session
 still running behind it.
 
 It is a true layer-shell overlay — not a minimize/restore window trick — so
