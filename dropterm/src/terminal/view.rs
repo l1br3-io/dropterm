@@ -904,10 +904,6 @@ impl TerminalPane {
     /// an early return when the pane already carries it — an idle
     /// tick repaints nothing. The identity is the bake's own: the
     /// same pixels `Arc`, the same fit, the same `show`.
-    #[expect(
-        dead_code,
-        reason = "the boot and tick land in G5; this is the arm they hand through"
-    )]
     pub(crate) fn set_background(&mut self, backdrop: Option<Backdrop>, cx: &mut Context<Self>) {
         let same = match (&self.skin.backdrop, &backdrop) {
             (Some(held), Some(next)) => {
@@ -3529,6 +3525,19 @@ pub(crate) fn boot_pane(
     pane.update(cx, |pane, cx| {
         pane.set_opacity(request.appearance.opacity, cx);
         pane.set_font_family(&family, cx);
+        // The backdrop lands beside the opacity, before the first
+        // frame: every boot site funnels through this block, and the
+        // resolve is the path-keyed cache's one door (a dead or
+        // undecodable path resolves `None` — the pane boots flat).
+        let backdrop = config.background_image.as_ref().and_then(|path| {
+            super::backdrop::resolve(
+                path,
+                config.background_image_mode,
+                config.background_image_opacity,
+                request.appearance.opacity,
+            )
+        });
+        pane.set_background(backdrop, cx);
         pane.shell_signals = shell_signals;
     });
     Some((terminal, pane))
