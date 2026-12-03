@@ -353,8 +353,14 @@
     }
     .stage-icon {
       margin-bottom: var(--space-sm);
-      font-size: 2rem;
       display: block;
+    }
+    /* The stage icon is the include's svg (landing LD6): sized to
+       where the 2rem emoji stood, in the text colour through
+       currentColor. */
+    .stage-icon svg {
+      width: 32px;
+      height: 32px;
     }
     .stage h3 { margin-bottom: var(--space-xs); }
     .stage p {

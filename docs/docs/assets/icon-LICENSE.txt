@@ -5,8 +5,9 @@ and vendored by hand from its icons/ directory into
 docs/_includes/icon.html.
 Icons copied: list-todo, sliders-horizontal, keyboard, terminal,
 puzzle, palette, panel-top-open, layers, activity, sparkles, braces,
-cpu, monitor, folder-cog, plug, git-branch (the block and grid icons
-landing added). The terminal icon is among the package's
+cpu, monitor, folder-cog, plug, git-branch, arrow-down-to-line,
+code-xml, corner-down-left (the block, grid, and stage icons landing
+added). The terminal icon is among the package's
 Feather-derived icons, so the MIT notice at the end covers it too.
 
 The package's LICENSE file follows, byte for byte.
