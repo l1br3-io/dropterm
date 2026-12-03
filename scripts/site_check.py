@@ -787,7 +787,60 @@ HOME_DESCRIPTION = (
     "A native, Yakuake/Guake-style drop-down terminal built for COSMIC, "
     "GNOME, X11, macOS, and Windows. Written in Rust on GPUI."
 )
-HOME_SECTIONS = ("hero", "why", "prose-section", "how", "features", "get-started")
+# The landing copy (LD2): the spec's block table, which the page
+# renders and the check holds it to, byte for byte. The icon is the
+# include name the block carries; the title and text are what a reader
+# sees (visible text, markup aside).
+FEATURE_BLOCKS = (
+    (
+        "panel-top-open",
+        "A terminal you summon, not manage",
+        "The panel anchors to a screen edge, stays out of Alt-Tab and the dock, "
+        "and returns focus where it was when it hides. The session stays alive "
+        "while it is hidden — only the surface goes.",
+    ),
+    (
+        "layers",
+        "Tabs, profiles, and sessions",
+        "Tabs, rename, drag reorder, profiles that respawn a tab under "
+        "ssh web-prod in place. Open tabs and their titles save across "
+        "restarts; restore is automatic.",
+    ),
+    (
+        "activity",
+        "The chips band",
+        "A slim narrating strip: foreground process, directory with git branch, "
+        "last command and its cost, scrolled-back lines, clock. Most chips "
+        "copy on click.",
+    ),
+    (
+        "sparkles",
+        "Rich input",
+        "Opt in with input_mode and the tab's own history ghosts the rest of "
+        "your command. Right accepts, Alt+Right takes a word, and your shell's "
+        "own editing and history stay intact.",
+    ),
+    (
+        "braces",
+        "Extend it in Lua",
+        "A plugin is a Lua 5.4 script in your config directory: commands for "
+        "the keybindings editor, tab titles, chips, dialogs, panel views, "
+        "state that survives restarts. Hot-reloaded, with the full-trust "
+        "model stated plainly.",
+    ),
+)
+
+# The home page's regions in the order landing has built so far (LD2:
+# the five feature blocks replace the Why grid). Each task keeps this
+# true to what the page shows once it is done.
+HOME_SECTIONS = (
+    "hero",
+    "feature-blocks",
+    "prose-section",
+    "how",
+    "features",
+    "get-started",
+)
 
 
 def home_html(site: Site):
@@ -920,28 +973,65 @@ def check_home_hero_visual(site: Site):
 
 @check("home-section-order")
 def check_home_section_order(site: Site):
-    """The home page's regions keep today's order: nav, hero, Why
-    DropTerm?, the prose band, How it works, Features, Get started,
-    footer."""
+    """The home page's regions keep the order landing has built so far
+    (LD2): nav, hero, the five feature blocks, the prose band, How it
+    works, Features, Get started, footer."""
     html = home_html(site)
     if html is None:
         return ["index.html: the build carries no home page"]
+
+    def position(name):
+        m = re.search(rf'<(?:section|div)\b[^>]*class="{name}"', html)
+        return m.start() if m else -1
+
     marks = [("the nav", html.find('<nav class="site-nav">'))]
-    marks += [
-        (f'section "{name}"', html.find(f'<section class="{name}"'))
-        for name in HOME_SECTIONS
-    ]
+    marks += [(f'section "{name}"', position(name)) for name in HOME_SECTIONS]
     marks.append(("the footer", html.find("<footer>")))
     problems = []
-    for name, position in marks:
-        if position < 0:
+    for name, at in marks:
+        if at < 0:
             problems.append(f"index.html: {name} is missing")
-    seen = [(name, position) for name, position in marks if position >= 0]
+    seen = [(name, at) for name, at in marks if at >= 0]
     for (before_name, before), (after_name, after) in zip(seen, seen[1:]):
         if not before < after:
             problems.append(
                 f"index.html: {before_name} does not come before {after_name}"
             )
+    return problems
+
+
+@check("home-feature-blocks")
+def check_home_feature_blocks(site: Site):
+    """The five feature blocks (LD2): exactly the spec's table — each an
+    icon from the include and its title and text byte for byte — and
+    the Why DropTerm? grid they replace gone from the page."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    blocks = re.findall(r'<article class="feature">(.*?)</article>', html, re.S)
+    problems = []
+    if len(blocks) != len(FEATURE_BLOCKS):
+        problems.append(
+            f"index.html: {len(blocks)} feature blocks rendered, "
+            f"expected {len(FEATURE_BLOCKS)}"
+        )
+    for block, (icon, title, text) in zip(blocks, FEATURE_BLOCKS):
+        if '<svg class="icon" aria-hidden="true"' not in block:
+            problems.append(
+                f"index.html: the block {title!r} carries no icon from the include"
+            )
+        h3 = re.search(r'<h3 class="feature-title">(.*?)</h3>', block, re.S)
+        found = visible_text(h3.group(1)) if h3 else "(none)"
+        if found != title:
+            problems.append(f"index.html: a block reads {found!r}, expected {title!r}")
+        p = re.search(r'<p class="feature-text">(.*?)</p>', block, re.S)
+        found = visible_text(p.group(1)) if p else "(none)"
+        if found != text:
+            problems.append(
+                f"index.html: the block {title!r} does not carry its text byte for byte"
+            )
+    if "Why DropTerm?" in visible_text(html):
+        problems.append('index.html: the "Why DropTerm?" grid is still on the page')
     return problems
 
 
@@ -1072,6 +1162,20 @@ def nav_data(source: Path):
     if not path.is_file():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def requested_icons(source: Path):
+    """Every icon name the source's pages ask the include for, as
+    (file, name) — landing renders icons straight from its templates
+    (LD2), not through the navigation data."""
+    out = []
+    for path in sorted(source.glob("*.html")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(
+            r'{%\s*include\s+icon\.html\s+name=["\']([^"\']+)["\']\s*%}', text
+        ):
+            out.append((path.relative_to(source).as_posix(), m.group(1)))
+    return out
 
 
 @check("docs-css-linked-once")
@@ -1346,9 +1450,9 @@ def check_mobile_nav_control(site: Site):
 
 @check("icon-names-resolve")
 def check_icon_names_resolve(site: Site):
-    """Every icon value docs_nav.json gives has a when in the icon
-    include (DS10), so a renamed icon in the data cannot silently
-    render nothing."""
+    """Every icon value docs_nav.json gives, and every icon name a
+    source page asks the include for (LD2), has a when in the icon
+    include (DS10), so a renamed icon cannot silently render nothing."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
@@ -1366,6 +1470,9 @@ def check_icon_names_resolve(site: Site):
             continue
         if not re.search(rf"when\s+['\"]{re.escape(name)}['\"]", text):
             problems.append(f"_includes/icon.html: no when for the icon {name!r}")
+    for page, name in requested_icons(site.source):
+        if not re.search(rf"when\s+['\"]{re.escape(name)}['\"]", text):
+            problems.append(f"{page}: no when for the icon {name!r}")
     return problems
 
 
@@ -2509,9 +2616,17 @@ def write_fixture(root: Path):
     )
     # The home page in the shape SS6's checks demand of the built one:
     # a full document from the layout — doctype, nav with the toggle,
-    # the pinned title/description, the six sections in order, footer,
-    # theme script, main landmark — still carrying the internal links
-    # internal-links walks.
+    # the pinned title/description, the landing sections in order,
+    # footer, theme script, main landmark — still carrying the internal
+    # links internal-links walks.
+    home_blocks = "".join(
+        '<article class="feature">'
+        '<span class="feature-icon" aria-hidden="true">'
+        '<svg class="icon" aria-hidden="true"></svg></span>'
+        f'<h3 class="feature-title">{title}</h3>'
+        f'<p class="feature-text">{text}</p></article>'
+        for _icon, title, text in FEATURE_BLOCKS
+    )
     (build / "index.html").write_text(
         "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
         '<meta name="description" content="' + HOME_DESCRIPTION + '">'
@@ -2534,7 +2649,9 @@ def write_fixture(root: Path):
         '<a href="/dropterm/docs/page/">page</a>'
         '<a href="docs/page/">relative</a>'
         "</section>"
-        '<section class="why"><h2>why</h2></section>'
+        '<div class="feature-blocks"><div class="container">'
+        + home_blocks
+        + "</div></div>"
         '<section class="prose-section"><h2>prose</h2></section>'
         '<section class="how"><h2>how</h2></section>'
         '<section class="features"><h2>features</h2></section>'
@@ -2769,14 +2886,23 @@ MUTATIONS = {
         '<nav class="site-nav"></nav>'
         "<main>"
         '<section class="hero"><h1>hero</h1></section>'
-        '<section class="features"><h2>features</h2></section>'
-        '<section class="why"><h2>why</h2></section>'
         '<section class="prose-section"><h2>prose</h2></section>'
+        '<div class="feature-blocks"></div>'
         '<section class="how"><h2>how</h2></section>'
+        '<section class="features"><h2>features</h2></section>'
         '<section class="get-started"><h2>get started</h2></section>'
         "</main>"
         "<footer><p>footer</p></footer>"
         "</body></html>",
+        encoding="utf-8",
+    ),
+    "home-feature-blocks": lambda source, build: (build / "index.html").write_text(
+        # The first block renamed out of the shape the check reads: a
+        # block whose markup does not match is a block that silently
+        # stopped being one.
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace('<article class="feature">', '<article class="feature-x">', 1),
         encoding="utf-8",
     ),
     "theme-script-in-head": lambda source, build: (
@@ -2907,25 +3033,32 @@ MUTATIONS = {
         encoding="utf-8",
     ),
     "icon-names-resolve": lambda source, build: (
-        source / "_data" / "docs_nav.json"
-    ).write_text(
-        json.dumps(
-            {
-                "groups": [
-                    {
-                        "title": title,
-                        "pages": [{"path": p, "label": l} for p, l, _h in pages],
-                    }
-                    for title, pages in FIXTURE_NAV
-                ],
-                "home_cards": [
-                    {"path": p, "icon": i, "blurb": b} for p, i, b in FIXTURE_CARDS
-                ]
-                + [{"path": "howto.md", "icon": "bogus", "blurb": "x"}],
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+        (source / "_data" / "docs_nav.json").write_text(
+            json.dumps(
+                {
+                    "groups": [
+                        {
+                            "title": title,
+                            "pages": [{"path": p, "label": l} for p, l, _h in pages],
+                        }
+                        for title, pages in FIXTURE_NAV
+                    ],
+                    "home_cards": [
+                        {"path": p, "icon": i, "blurb": b} for p, i, b in FIXTURE_CARDS
+                    ]
+                    + [{"path": "howto.md", "icon": "bogus", "blurb": "x"}],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        ),
+        # The LD2 half: a source page asking the include for an icon
+        # the include has no when for.
+        (source / "download.html").write_text(
+            "---\nlayout: marketing\npermalink: /download/\n---\n\n"
+            '{% include icon.html name="bogus-svg" %}\n# Download\n',
+            encoding="utf-8",
+        ),
     ),
     "docs-home": lambda source, build: (build / "docs" / "index.html").write_text(
         fixture_docs_home().replace(

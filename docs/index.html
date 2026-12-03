@@ -51,17 +51,40 @@ og-type: website
   </div>
 </section>
 
-<section class="why">
+<!-- The five feature blocks (landing LD2): the spec's block table,
+     byte for byte, where the "Why DropTerm?" grid stood. A div, not a
+     section: the spec's rule that every section after the hero has a
+     heading leaves this region no heading to carry, and inventing one
+     is wording the spec does not approve. -->
+<div class="feature-blocks">
   <div class="container">
-    <h2>Why DropTerm?</h2>
-    <div class="grid">
-      <div class="card"><h3>A terminal you summon, not manage</h3><p>The panel anchors to a screen edge, stays out of Alt-Tab and the dock, and returns focus where it was when it hides. The session stays alive while it is hidden — only the surface goes.</p></div>
-      <div class="card"><h3>Rust on GPUI, no web view</h3><p>The render stack is GPUI over each platform's native surfaces. An always-on RAM log and a memory-diagnostics page ship in the box, so the footprint is published where you can read it.</p></div>
-      <div class="card"><h3>The same key everywhere</h3><p>Layer-shell on COSMIC and Wayland; a GNOME Shell extension and an X11 window mode where layer-shell is missing; source builds on macOS, a Windows port under way. Where a desktop can't do something — the slide on GNOME — DropTerm switches it off and the docs say so.</p></div>
-      <div class="card"><h3>Extend it in Lua</h3><p>A plugin is a Lua 5.4 script in your config directory: commands for the keybindings editor, tab titles, chips, dialogs, panel views, state that survives restarts. Hot-reloaded, with the full-trust model stated plainly.</p></div>
-    </div>
+    <article class="feature">
+      <span class="feature-icon" aria-hidden="true">{% include icon.html name="panel-top-open" %}</span>
+      <h3 class="feature-title">A terminal you summon, not manage</h3>
+      <p class="feature-text">The panel anchors to a screen edge, stays out of Alt-Tab and the dock, and returns focus where it was when it hides. The session stays alive while it is hidden — only the surface goes.</p>
+    </article>
+    <article class="feature">
+      <span class="feature-icon" aria-hidden="true">{% include icon.html name="layers" %}</span>
+      <h3 class="feature-title">Tabs, profiles, and sessions</h3>
+      <p class="feature-text">Tabs, rename, drag reorder, profiles that respawn a tab under <code>ssh web-prod</code> in place. Open tabs and their titles save across restarts; restore is automatic.</p>
+    </article>
+    <article class="feature">
+      <span class="feature-icon" aria-hidden="true">{% include icon.html name="activity" %}</span>
+      <h3 class="feature-title">The chips band</h3>
+      <p class="feature-text">A slim narrating strip: foreground process, directory with git branch, last command and its cost, scrolled-back lines, clock. Most chips copy on click.</p>
+    </article>
+    <article class="feature">
+      <span class="feature-icon" aria-hidden="true">{% include icon.html name="sparkles" %}</span>
+      <h3 class="feature-title">Rich input</h3>
+      <p class="feature-text">Opt in with <code>input_mode</code> and the tab's own history ghosts the rest of your command. Right accepts, Alt+Right takes a word, and your shell's own editing and history stay intact.</p>
+    </article>
+    <article class="feature">
+      <span class="feature-icon" aria-hidden="true">{% include icon.html name="braces" %}</span>
+      <h3 class="feature-title">Extend it in Lua</h3>
+      <p class="feature-text">A plugin is a Lua 5.4 script in your config directory: commands for the keybindings editor, tab titles, chips, dialogs, panel views, state that survives restarts. Hot-reloaded, with the full-trust model stated plainly.</p>
+    </article>
   </div>
-</section>
+</div>
 
 <section class="prose-section">
   <div class="container">
