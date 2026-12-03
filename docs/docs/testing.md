@@ -362,9 +362,11 @@ The two pins' rows (owner ruling, 2026-11-29), on the build that carries them:
 
 ### macOS surface (the Mac walks — macos-surface)
 
-Owner-run on the Mac, one build from source (`cargo build` in the
-checkout, the binary at `target/debug/dropterm`; the distribution
-ruling is build-from-source, no `.app`). No summon path exists yet
+Owner-run on the Mac, on a build from source (`cargo build` in the
+checkout, the binary at `target/debug/dropterm`), which stands for
+these rows until the releases carry the macOS tarball: the
+distribution shape is `dropterm-<version>-aarch64-macos.tar.gz`
+through `install.sh`, no `.app`. No summon path exists yet
 (the hotkey is `macos-hotkey`'s module, the verb transport
 `macos-transport`'s) — a launch boots showing, a re-show after a
 hide is a relaunch, and the toggle-coalescing rows below walk when a

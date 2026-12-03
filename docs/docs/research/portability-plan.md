@@ -118,7 +118,7 @@ the rulings):
 | KDE Plasma | layer-shell | expected; session 3 open |
 | GNOME | xdg-toplevel + the Shell extension | blocked on the missing protocol — the guard exits cleanly today; the plain-window backend rides Phase 3, the extension is Phase 4 |
 | X11 | PopUp / topmost | guard refuses; the Phase 4 backend's first design input (session 5's dock-band finding) is banked |
-| macOS | PopUp | Phase 5 (maybe) |
+| macOS | PopUp | the surface, hotkey, and transport modules are merged; `macos-release` builds the release tarball behind the `MACOS_RELEASE` flag and `install.sh` installs it (wording true 2026-12-03; the `merged (<sha>)` line is written at the merge, the plan's own rule) |
 | Windows | PopUp | every module of the port is agent-side complete — six merged to main, the hotkey, powershell, and wsl branches riding the end-of-initiative batch (W22); the release workflow builds the per-user installer and the zip beside the Linux assets; the walk rows stand at testing.md's WR-w1 to WR-w3 and the checklist carries its parity marks (wording true 2026-12-03; the `merged (<sha>)` line is written at the merge, the plan's own rule) |
 
 ## The decision stack
