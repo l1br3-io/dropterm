@@ -64,12 +64,14 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # CI mirrors the maintainer's local gate (`just check` on
-      # rustc 1.97): floating stable drifts ahead of it — 1.99's
-      # clippy already flags pre-existing test code (`assert_is_empty`
-      # & co) that the local gate accepts. Bump this with the local
-      # toolchain.
+      # rustc 1.99.1): the pins age, and clippy is not monotonic
+      # across versions — 1.97 flagged `Duration::from_secs(60)`,
+      # 1.98 flagged dead Windows-cfg code and a closure the local
+      # gate accepts, 1.99.1 flags none of them, so a stale pin
+      # fails CI on lints the local gate never sees. Bump this with
+      # the local toolchain.
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.97.0
+        uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: rustfmt, clippy
 
@@ -120,7 +122,7 @@ jobs:
         run: xcodebuild -downloadComponent MetalToolchain || true
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.98.0
+        uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: clippy
 
@@ -161,7 +163,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.98.0
+        uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: clippy
 

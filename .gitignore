@@ -6,6 +6,9 @@
 # Jekyll build output (just docs-serve / actions/jekyll-build-pages)
 docs/_site/
 .jekyll-cache/
+# The fetched latest release (just docs-release): generated, never
+# committed — a committed copy would be a written-down version.
+docs/_data/release.json
 .bundle/
 .tasks
 .zcode-site/

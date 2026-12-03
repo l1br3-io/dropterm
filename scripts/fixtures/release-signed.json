@@ -1,0 +1,37 @@
+{
+  "tag_name": "v9.9.9",
+  "published_at": "2026-12-03T00:00:00Z",
+  "html_url": "https://github.com/l1br3-io/dropterm/releases/tag/v9.9.9",
+  "assets": [
+    {
+      "name": "dropterm-9.9.9-x86_64.tar.gz",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/dropterm-9.9.9-x86_64.tar.gz",
+      "size": 24117248
+    },
+    {
+      "name": "dropterm-9.9.9-aarch64.tar.gz",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/dropterm-9.9.9-aarch64.tar.gz",
+      "size": 23068672
+    },
+    {
+      "name": "sha256sums",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/sha256sums",
+      "size": 420
+    },
+    {
+      "name": "sha256sums.sig",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/sha256sums.sig",
+      "size": 313
+    },
+    {
+      "name": "v9.9.9.tar.gz",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/v9.9.9.tar.gz",
+      "size": 3460301
+    },
+    {
+      "name": "vendor.tar",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/vendor.tar",
+      "size": 1000519680
+    }
+  ]
+}

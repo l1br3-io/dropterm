@@ -139,9 +139,108 @@ jobs:
   # Assemble the artifact set and checksums always (dry-run proves the
   # whole pipeline without publishing); publish only on a tag push,
   # after the tag ↔ Cargo.toml version guard.
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ci.yml windows job's image and toolchain line (the same
+      # compiler the tests and the walks run on).
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # No just here: its deps recipe exits 1 off Linux (the
+      # justfile's own gate). The binary is GUI-subsystem in release
+      # builds (windows-release task 2) and carries its icon and
+      # version info from the build script (task 1).
+      - name: Build the release binary (locked)
+        run: cargo build --release --locked -p dropterm
+
+      # Inno Setup 6.7.1 is on the windows-latest image's Tools list
+      # (Windows Server 2025, image version 20261124.341.2); whether
+      # iscc is on PATH is the dry run's to show.
+      - name: Compile the installer
+        shell: bash
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+          iscc "/DDropTermVersion=$ver" "res/packaging/windows/dropterm.iss"
+
+      # The zip is the Windows twin of the tarball: the program, the
+      # note, and the optional completions, flat.
+      - name: Zip the program with the note
+        shell: bash
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+          mkdir zip-stage
+          cp target/release/dropterm.exe res/packaging/windows/README-zip.txt data/completions-extended.toml zip-stage/
+          (cd zip-stage && 7z a -tzip "../dropterm-${ver}-x86_64-windows.zip" dropterm.exe README-zip.txt completions-extended.toml)
+
+      - name: Upload the Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            res/packaging/windows/DropTerm-Setup-*.exe
+            dropterm-*-x86_64-windows.zip
+          if-no-files-found: error
+
+  # The macOS tarball, the Linux build job's steps on the mac runner:
+  # the same usr/ tree, which `just rootdir=stage install` stages on
+  # Darwin as the binary and the completions file. It always runs, dry
+  # runs included, so the lane is proven before anything publishes; the
+  # release job keeps the tarball out of a published release while
+  # MACOS_RELEASE is off. The arch token is the literal aarch64:
+  # `uname -m` says arm64 on the runner.
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ci.yml mac job's step: gpui-pre-apple's build script
+      # compiles Metal shaders, and the runner image may not preinstall
+      # the component. `just deps` (through build-release) downloads it
+      # when missing.
+      - name: Ensure Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain || true
+
+      # The ci.yml install line on the Darwin asset: the binary comes
+      # straight from GitHub Releases, pinned (ci.yml's comment there
+      # says why not the just.systems installer).
+      - name: Install just
+        run: |
+          ver=1.59.0
+          mkdir -p "$HOME/.local/bin"
+          curl --proto '=https' --tlsv1.2 -sSfL --retry 3 \
+            "https://github.com/casey/just/releases/download/${ver}/just-${ver}-aarch64-apple-darwin.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin" just
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the release binary (locked)
+        run: just build-release --locked
+
+      - name: Stage install tree and tarball
+        run: |
+          just rootdir=stage install
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+          tar -C stage -czf "dropterm-${ver}-aarch64-macos.tar.gz" usr
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dropterm-*-aarch64-macos.tar.gz
+          if-no-files-found: error
+
   release:
     name: assemble + publish
-    needs: [vendor, build, test]
+    needs: [vendor, build, test, build-windows, build-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -169,6 +268,14 @@ jobs:
         run: |
           set -eu
           mkdir -p out
+          # A tag push carries the macOS tarball only while the
+          # MACOS_RELEASE repository variable reads true: the owner's
+          # publish flag for macOS. A dry run assembles the whole set
+          # regardless.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ vars.MACOS_RELEASE }}" != "true" ]; then
+            rm -rf dist/macos
+            echo "::notice::MACOS_RELEASE is off - the macOS tarball stays out of this release (a dry run assembles it)"
+          fi
           find dist -type f -exec cp {} out/ \;
           if [ "${{ github.event_name }}" = "push" ]; then
             tag="${GITHUB_REF_NAME}"

@@ -62,6 +62,8 @@ dropterm --is-visible && echo "the terminal is up"
 if dropterm --is-visible; then ...; fi   # exit code branch
 ```
 
+On Windows in a release build, `dropterm.exe` is a GUI program: cmd.exe does not wait for it, so a script there writes `start /wait dropterm.exe --is-visible`; PowerShell waits when it captures the output.
+
 The running instance serves the answer over D-Bus (a read-only `Visible` property on the bus name it already owns), so the query is cheap and works from any process.
 
 ## Plugin verbs

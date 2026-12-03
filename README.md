@@ -17,7 +17,7 @@ On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an 
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Before laying files down it `ldd`s the binary and, when a runtime library is missing (slim server images often lack the X11 pair below), installs that library's distro package — the one sudo'd step, skipped in favor of naming the packages when sudo is unavailable. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started.
+resolves the latest release, verifies the checksums file's SSH signature and the tarball against the verified checksums, and installs the `usr/` tree into `~/.local` — no sudo. Before laying files down it `ldd`s the binary and, when a runtime library is missing (slim server images often lack the X11 pair below), installs that library's distro package — the one sudo'd step, skipped in favor of naming the packages when sudo is unavailable. Inspect before running: `curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh`. Knobs (`DROPTERM_VERSION`, `DROPTERM_PREFIX`, `DROPTERM_NO_MODIFY_PATH`) and the exact file list are in the script header. Works from v0.6.0 on, which is when signed checksums started. The one command runs on Linux and on an Apple-Silicon Mac ([On macOS](#on-macos) says when a release carries the macOS build); on Windows, take the installer or the zip — [On Windows](#on-windows).
 
 ### From a release
 
@@ -37,6 +37,12 @@ ARM machines take the `dropterm-0.5.0-aarch64.tar.gz` asset instead. The release
 On GNOME the extension lands in `/usr/share/gnome-shell/extensions/dropterm@l1br3-io.github.io/`. GNOME's Shell reads that directory once per session, so log out and back in after installing, and again after upgrading, before the extension (experimental) can be switched on. The first DropTerm start after that login offers to turn it on, on its setup wizard's GNOME extension page (**Turn on**, or **Skip**); with it on, the terminal opens at the edge of the screen instead of wherever the desktop puts it ([known issues](docs/docs/known-issues.md)).
 
 The binary loads two X11 libraries on every desktop, Wayland included, because both backends are compiled into it and the session picks one at run time: `libxcb.so.1` and `libxkbcommon-x11.so.0` (`libxcb1` and `libxkbcommon-x11-0` on Debian and Ubuntu). `ldd dropterm` shows whether both are present, and its list is the whole of the X11 side: the graphics driver loads its own libraries at run time, which `ldd` cannot see. The official installer runs that same check itself and installs the missing libraries' packages through apt, dnf, pacman, or zypper before writing anything; the manual tarball steps above leave the check to you.
+
+### On Windows
+
+Windows builds ship on the [releases page](https://github.com/l1br3-io/dropterm/releases) in two shapes: the installer, `DropTerm-Setup-<version>.exe`, which installs per user — no password, a Start-menu entry, an uninstall entry in the Apps list; and the zip, `dropterm-<version>-x86_64-windows.zip`, which runs from anywhere — unzip it and start `dropterm.exe`, with the note inside describing the optional completions file. Both are unsigned, so the first run meets Windows' "Windows protected your PC" warning: choose **More info**, then **Run anyway** ([known issues](docs/docs/known-issues.md)).
+
+The drop-down works the way the other platforms' do: `Ctrl+`` ` is the built-in summon key, changeable in Settings; Start with Windows is asked once in the setup wizard; and every WSL distribution on the machine lists in the shell dropdown, alongside PowerShell. DropTerm runs on Windows 10 from version 1809 and on Windows 11, 64-bit. winget, Scoop, and Chocolatey are not part of this release — take the installer or the zip from the releases page.
 
 ### From source
 
@@ -69,7 +75,15 @@ sudo just install
 
 ### On macOS
 
-DropTerm builds and runs on an Apple-Silicon Mac from source — that is the supported distribution shape there (no `.app`, DMG, signing, or notarization; [the portability plan](docs/docs/research/portability-plan.md) records the ruling). You need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
+DropTerm installs on an Apple-Silicon Mac with the same one command as on Linux. The releases carry a macOS build — `dropterm-<version>-aarch64-macos.tar.gz`, Apple-Silicon only — once the macOS port is complete; until then the command says so, and building from source, below, is the path:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
+```
+
+It installs `~/.local/bin/dropterm` and seats the optional completions file under `~/Library/Application Support/io.github.l1br3_io.dropterm/`, where the binary reads it. No `.app`, DMG, signing, or notarization; [the portability plan](docs/docs/research/portability-plan.md) records the ruling.
+
+To build from source you need Xcode's command-line tools with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` fetches it when the shader build says it is missing) and Rust 1.98 or newer — the `gpui-pre` macOS snapshot's own floor:
 
 ```sh
 cargo build --locked        # target/release/dropterm

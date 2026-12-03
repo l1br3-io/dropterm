@@ -118,8 +118,8 @@ the rulings):
 | KDE Plasma | layer-shell | expected; session 3 open |
 | GNOME | xdg-toplevel + the Shell extension | blocked on the missing protocol — the guard exits cleanly today; the plain-window backend rides Phase 3, the extension is Phase 4 |
 | X11 | PopUp / topmost | guard refuses; the Phase 4 backend's first design input (session 5's dock-band finding) is banked |
-| macOS | PopUp | Phase 5 (maybe) |
-| Windows | PopUp | builds-only in CI until test hardware exists |
+| macOS | PopUp | merged (70932009): the surface, hotkey, and transport modules are on main; `macos-release` builds the release tarball behind the `MACOS_RELEASE` flag and `install.sh` installs it; the macOS asset publishes when the owner sets the flag |
+| Windows | PopUp | merged (fbe510f7): every module of the port is on main; the release workflow builds the per-user installer and the zip beside the Linux assets; the walk rows stand at testing.md's WR-w1 to WR-w3 and the checklist carries its parity marks; the dry run and the WR walk remain before the first Windows assets publish |
 
 ## The decision stack
 

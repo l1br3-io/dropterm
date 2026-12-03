@@ -3496,7 +3496,7 @@ pub fn shell_dropdown_options() -> Vec<String> {
         let dirs: Vec<PathBuf> = std::env::var_os("PATH")
             .as_deref()
             .map(std::env::split_paths)
-            .map(|paths| paths.collect())
+            .map(Iterator::collect)
             .unwrap_or_default();
         with_wsl_rows(
             windows_shell_options_from(
