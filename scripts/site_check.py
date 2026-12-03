@@ -50,48 +50,58 @@ FONT_BUDGET = 300 * 1024
 
 
 class PageParser(HTMLParser):
-    """Collects every href/src value and a page's visible text.
+    """Collects every href/src value with its tag, each <style> block,
+    and a page's visible text.
 
     Visible means what a reader sees: everything after <body> except
-    script, style, and template content. The extractor is kept
-    deterministic and stable on purpose — later site modules diff
-    their output against a baseline captured with exactly this code.
+    script and template content. The extractor is kept deterministic
+    and stable on purpose — later site modules diff their output
+    against a baseline captured with exactly this code.
     """
 
-    SKIP_TEXT = {"script", "style", "template"}
+    SKIP_TEXT = {"script", "template"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.refs = []
+        self.refs = []  # (tag, rel, attribute, value)
+        self.styles = []  # <style> block text, for the CSS assertions
         self.text = []
-        self._skip = 0
+        self._stack = []
         self._in_head = False
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.SKIP_TEXT:
-            self._skip += 1
-        elif tag == "head":
+        self._stack.append(tag)
+        if tag == "head":
             self._in_head = True
+        rel = dict(attrs).get("rel", "")
         for name, value in attrs:
             if name in ("href", "src") and value:
-                self.refs.append((name, value))
+                self.refs.append((tag, rel, name, value))
 
     def handle_startendtag(self, tag, attrs):
         # A self-closing tag opens and closes at once: the refs still
-        # count, the skip depth must not.
+        # count, the stack must not.
+        rel = dict(attrs).get("rel", "")
         for name, value in attrs:
             if name in ("href", "src") and value:
-                self.refs.append((name, value))
+                self.refs.append((tag, rel, name, value))
 
     def handle_endtag(self, tag):
-        if tag in self.SKIP_TEXT and self._skip:
-            self._skip -= 1
-        elif tag == "head":
+        if tag == "head":
             self._in_head = False
+        # Pop to the matching open tag, tolerating the implied ends
+        # HTML parsing allows (<li>, <p>).
+        while self._stack:
+            if self._stack.pop() == tag:
+                break
 
     def handle_data(self, data):
-        if not self._skip and not self._in_head:
-            self.text.append(data)
+        if "style" in self._stack:
+            self.styles.append(data)
+            return
+        if self._in_head or any(t in self.SKIP_TEXT for t in self._stack):
+            return
+        self.text.append(data)
 
 
 def parse_page(path: Path) -> PageParser:
@@ -247,7 +257,7 @@ def check_internal_links(site: Site):
     directory URL to its index.html."""
     problems = []
     for rel, page in site.pages():
-        for attr, value in page.refs:
+        for tag, _rel, attr, value in page.refs:
             target = site.internal_target(rel, value)
             if target is not None and not target.is_file():
                 problems.append(f'{rel}: {attr} "{value}" does not resolve')
@@ -355,6 +365,106 @@ def check_fonts_budget(site: Site):
     return []
 
 
+def _off_origin(value: str) -> bool:
+    """An off-origin reference: http(s)://… or the //host form."""
+    v = value.strip()
+    if v.startswith("//"):
+        return True
+    m = SCHEME.match(v)
+    return bool(m and m.group(0).lower() in ("http:", "https:"))
+
+
+CSS_URL = re.compile(
+    r"url\(\s*['\"]?([^'\")]+)|@import\s+(?:url\(\s*)?['\"]?([^'\");]+)", re.I
+)
+
+
+@check("no-third-party")
+def check_no_third_party(site: Site):
+    """No built page points a subresource off-origin: a src, a <link>
+    href, a CSS url() or @import — in a page's <style> blocks or in a
+    built .css file — or the //host form. Plain <a href> navigations
+    to other sites are allowed (SPEC-site-shell standing boundary:
+    self-host everything)."""
+    problems = []
+    for rel, page in site.pages():
+        for tag, link_rel, attr, value in page.refs:
+            # <a href> is a navigation the visitor follows, not a
+            # resource the page pulls; rel="canonical" is crawler
+            # metadata nothing is fetched for (every redirect stub
+            # carries one, absolute, from jekyll-redirect-from).
+            # Everything else with an href/src is a subresource.
+            if (tag == "a" and attr == "href") or (
+                tag == "link" and "canonical" in link_rel.lower()
+            ):
+                continue
+            if _off_origin(value):
+                problems.append(f'{rel}: off-origin {attr} on <{tag}> "{value}"')
+        for css in page.styles:
+            for m in CSS_URL.finditer(css):
+                value = (m.group(1) or m.group(2)).strip()
+                if _off_origin(value):
+                    problems.append(f'{rel}: off-origin CSS url "{value}"')
+    for css_path in sorted(site.build.rglob("*.css")):
+        rel = css_path.relative_to(site.build).as_posix()
+        for m in CSS_URL.finditer(
+            css_path.read_text(encoding="utf-8", errors="replace")
+        ):
+            value = (m.group(1) or m.group(2)).strip()
+            if _off_origin(value):
+                problems.append(f'{rel}: off-origin CSS url "{value}"')
+    return problems
+
+
+FONT_FACE = re.compile(r"@font-face\s*\{([^}]*)\}", re.I | re.S)
+
+
+@check("font-face-resolves")
+def check_font_face_resolves(site: Site):
+    """Every @font-face source in the built CSS resolves to a file in
+    the build, relative to the stylesheet that names it (a browser's
+    rule, so relative urls need no baseurl); both families are
+    declared, each with font-display: swap."""
+    problems = []
+    families = {}
+    for css_path in sorted(site.build.rglob("*.css")):
+        rel = css_path.relative_to(site.build).as_posix()
+        css = css_path.read_text(encoding="utf-8", errors="replace")
+        for block in FONT_FACE.finditer(css):
+            body = block.group(1)
+            family_m = re.search(r'font-family\s*:\s*["\']?([^"\';]+)', body, re.I)
+            display_m = re.search(r"font-display\s*:\s*([^;\s]+)", body, re.I)
+            src_m = re.search(r'src\s*:[^;]*?url\(\s*["\']?([^"\')]+)', body, re.I)
+            family = family_m.group(1).strip() if family_m else "?"
+            families.setdefault(family, []).append(
+                display_m.group(1).strip() if display_m else None
+            )
+            if not src_m:
+                problems.append(f"{rel}: @font-face for {family} has no url() source")
+                continue
+            target = src_m.group(1).strip()
+            if target.startswith("data:"):
+                continue
+            if target.startswith("/"):
+                base = site.baseurl
+                if base and (target == base or target.startswith(base + "/")):
+                    target = target[len(base) :] or "/"
+                resolved = Path(os.path.normpath(site.build / target.lstrip("/")))
+            else:
+                resolved = Path(os.path.normpath(css_path.parent / target))
+            if not resolved.is_file():
+                problems.append(
+                    f'{rel}: @font-face source "{target}" ({family}) does not resolve'
+                )
+    for family, displays in sorted(families.items()):
+        if any(display is None for display in displays):
+            problems.append(f"@font-face for {family} lacks font-display: swap")
+    for family in ("Inter", "JetBrains Mono"):
+        if family not in families:
+            problems.append(f"no @font-face declares the family {family}")
+    return problems
+
+
 # ── Fixtures ──
 #
 # Each check is written against a state that fails it: MUTATIONS maps
@@ -417,8 +527,27 @@ def write_fixture(root: Path):
     )
     (build / "index.html").write_text(
         "<!doctype html><html><head><title>root</title></head><body>"
+        '<link rel="stylesheet" href="/dropterm/docs/assets/site.css">'
         '<a href="/dropterm/docs/page/">page</a>'
+        '<a href="https://github.com/l1br3-io/dropterm">GitHub</a>'
         '<a href="docs/page/">relative</a></body></html>',
+        encoding="utf-8",
+    )
+    # The stylesheet (SS3): both families declared with resolvable
+    # sources and font-display: swap — the state font-face-resolves
+    # demands; the fonts themselves were written above.
+    (build / "docs" / "assets").mkdir(parents=True)
+    (build / "docs" / "assets" / "site.css").write_text(
+        "@font-face {\n"
+        '  font-family: "Inter";\n'
+        '  src: url("fonts/Inter.woff2") format("woff2");\n'
+        "  font-display: swap;\n"
+        "}\n"
+        "@font-face {\n"
+        '  font-family: "JetBrains Mono";\n'
+        '  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");\n'
+        "  font-display: swap;\n"
+        "}\n",
         encoding="utf-8",
     )
     # The font bundle (SS2): the source carries fonts + licences +
@@ -472,6 +601,22 @@ MUTATIONS = {
     "fonts-budget": lambda source, build: (
         build / "docs" / "assets" / "fonts" / "Inter.woff2"
     ).write_bytes(b"x" * (301 * 1024)),
+    "no-third-party": lambda source, build: (build / "index.html").write_text(
+        "<!doctype html><html><head><title>root</title></head><body>"
+        '<link rel="stylesheet" href="https://fonts.google.example/css?family=Inter">'
+        '<a href="/dropterm/docs/page/">page</a></body></html>',
+        encoding="utf-8",
+    ),
+    "font-face-resolves": lambda source, build: (
+        build / "docs" / "assets" / "site.css"
+    ).write_text(
+        "@font-face {\n"
+        '  font-family: "Inter";\n'
+        '  src: url("fonts/Missing.woff2") format("woff2");\n'
+        "  font-display: swap;\n"
+        "}\n",
+        encoding="utf-8",
+    ),
 }
 
 
