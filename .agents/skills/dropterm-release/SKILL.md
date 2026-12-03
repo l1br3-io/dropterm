@@ -17,9 +17,11 @@ description: The guided release ritual for DropTerm — the agent as flight guid
 A release is two public artifacts telling one story — the annotated
 `v<version>` tag and the GitHub Release that CI publishes from it
 (both per-arch tarballs, the source archive, the signed `sha256sums`
-and its `sha256sums.sig`, `vendor.tar`, and the Windows pair — the
+and its `sha256sums.sig`, `vendor.tar`, the Windows pair — the
 installer `DropTerm-Setup-<ver>.exe` and the zip
-`dropterm-<ver>-x86_64-windows.zip`).
+`dropterm-<ver>-x86_64-windows.zip` — and the macOS tarball
+`dropterm-<ver>-aarch64-macos.tar.gz`, published only while the
+repository variable `MACOS_RELEASE` reads `true`).
 
 You are the flight guide, not a spectator and not a gatekeeper. The
 maintainer decides and types everything public; you do everything
@@ -233,6 +235,9 @@ equals the gated HEAD — then take over the watching entirely:
   GitHub's
   auto-generated notes; the curated prose lives in releases.md and
   the metainfo, not there.
+- The macOS tarball (`dropterm-<ver>-aarch64-macos.tar.gz`) follows
+  the flag: on the page when `gh variable list` shows `MACOS_RELEASE`
+  as `true`, absent otherwise (the assemble step's notice says so).
 - On red: stop, report the failed job verbatim, lay out the two
   honest recoveries (playbook). Never delete or move a published tag.
 
@@ -276,4 +281,7 @@ Verification is green, not that the steps ran.
       tarballs, the source archive, `vendor.tar`, `sha256sums`,
       `sha256sums.sig`, and the Windows pair (`DropTerm-Setup-<ver>.exe`,
       `dropterm-<ver>-x86_64-windows.zip`)
+- [ ] the macOS tarball, `dropterm-<ver>-aarch64-macos.tar.gz`, is on
+      the page when `gh variable list` shows `MACOS_RELEASE` as `true`,
+      and absent when it does not
 - [ ] the working tree is clean
