@@ -2059,6 +2059,142 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
     );
 }
 
+// --- a filled tab's class and fill (tab-rows spec; TR13, R10) ---
+
+/// A hand-built row for the resolve pins: unmarked, undecorated, and
+/// wearing `content` when given.
+fn classed_row(id: u32, is_active: bool, content: Option<RowContent>) -> RowVm {
+    RowVm {
+        id: TabId(id),
+        label: format!("tab {id}"),
+        name: format!("tab {id}"),
+        is_active,
+        is_pinned: false,
+        attention: Attention::None,
+        decoration: None,
+        content,
+    }
+}
+
+/// A content wearing the `remote` class and nothing else.
+fn remote_class() -> RowContent {
+    RowContent {
+        class: Some("remote".to_owned()),
+        wrap: false,
+        items: Vec::new(),
+    }
+}
+
+/// An engine holding one manifest rule.
+fn engine_with_rule(
+    selector: &str,
+    declarations: &serde_json::Value,
+) -> std::cell::RefCell<dropterm::core::style_engine::StyleSet> {
+    use dropterm::core::style_engine::{Rule, RuleOrigin, StyleSet};
+    let parsed = dropterm::core::style_engine::parse_declarations(declarations);
+    assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
+    let mut engine = StyleSet::default();
+    engine.replace_manifest(vec![Rule {
+        origin: RuleOrigin::Manifest {
+            plugin: "tabber".to_owned(),
+        },
+        selector: dropterm::core::style_engine::parse_selector(selector).expect("parses"),
+        declarations: parsed.declarations,
+    }]);
+    std::cell::RefCell::new(engine)
+}
+
+/// A `tab.<class>` rule's `background` resolves for the tab that wears
+/// the class through its content (tab-rows spec, TR13), active or not,
+/// and for no other tab.
+#[test]
+fn a_tab_class_background_resolves_for_the_tab_that_wears_it() {
+    let fill = crate::band::parse_hex("#331122");
+    let rows = vec![
+        classed_row(1, true, Some(remote_class())),
+        classed_row(2, false, Some(remote_class())),
+        classed_row(3, false, None),
+    ];
+    let engine = engine_with_rule(
+        "tab.remote",
+        &serde_json::json!({ "background": "#331122" }),
+    );
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
+    assert_eq!(
+        styles[0].background, fill,
+        "the active row's style carries the fill"
+    );
+    assert_eq!(
+        styles[1].background, fill,
+        "and the inactive row's carries it"
+    );
+    assert_eq!(
+        styles[2].background, None,
+        "and a row without the class carries none"
+    );
+}
+
+/// A filled tab's class reaches its style node as the badge's does
+/// (tab-rows spec, R10): a `tab.<class>` rule's color and weight reach
+/// the filled tab alone.
+#[test]
+fn a_filled_tab_s_class_reaches_its_style_node() {
+    let rows = vec![
+        classed_row(1, false, Some(remote_class())),
+        classed_row(2, false, None),
+    ];
+    let engine = engine_with_rule(
+        "tab.remote",
+        &serde_json::json!({ "color": "red", "font-weight": "bold" }),
+    );
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
+    assert_eq!(
+        styles[0].color,
+        Some(hsla(200, 40, 40)),
+        "the filled tab wears its class's rule"
+    );
+    assert_eq!(styles[0].weight, Some(gpui::FontWeight::BOLD));
+    assert_eq!(
+        styles[1].color, None,
+        "and the tab beside it keeps today's look"
+    );
+}
+
+/// The active tab keeps its highlight over a class fill (tab-rows
+/// spec, TR13): the fill shows on an inactive tab alone.
+#[test]
+fn an_active_tab_keeps_its_highlight_over_a_class_fill() {
+    let pill = hsla(245, 245, 245);
+    let fill = hsla(40, 200, 40);
+    let style = TabStyle {
+        color: None,
+        weight: None,
+        background: Some(fill),
+    };
+    assert_eq!(
+        row_fill(true, style, pill),
+        Some(pill),
+        "the active row keeps its highlight"
+    );
+    assert_eq!(
+        row_fill(false, style, pill),
+        Some(fill),
+        "an inactive row wears its class's fill"
+    );
+    assert_eq!(
+        row_fill(
+            false,
+            TabStyle {
+                background: None,
+                ..style
+            },
+            pill
+        ),
+        None,
+        "an inactive row without a fill paints none"
+    );
+}
+
 /// A decorated tab wears its badge inside its row, and no other tab
 /// wears one.
 #[gpui::test]
@@ -2183,6 +2319,7 @@ fn a_replaced_tab_lays_its_marks_then_its_rows_then_the_close_glyph(cx: &mut gpu
         host.content = vec![(
             1,
             RowContent {
+                class: None,
                 wrap: false,
                 items: filled_items(fg, 1, "the name"),
             },
@@ -2229,6 +2366,7 @@ fn a_replaced_tab_keeps_the_width_band_and_never_squeezes(cx: &mut gpui::TestApp
         host.content = vec![(
             2,
             RowContent {
+                class: None,
                 wrap: false,
                 items: vec![RowItem::Chip(row_chip(2, fg, "run", "▶"))],
             },
@@ -2256,6 +2394,7 @@ fn a_replaced_tab_keeps_the_width_band_and_never_squeezes(cx: &mut gpui::TestApp
         host.content = vec![(
             2,
             RowContent {
+                class: None,
                 wrap: false,
                 items: long,
             },
@@ -2290,6 +2429,7 @@ fn a_replaced_tab_s_hover_tip_is_its_name(cx: &mut gpui::TestAppContext) {
         host.content = vec![(
             1,
             RowContent {
+                class: None,
                 wrap: false,
                 items: filled_items(fg, 1, "⇄"),
             },
@@ -2328,6 +2468,7 @@ fn the_rename_box_takes_a_replaced_tab_and_hands_it_back(cx: &mut gpui::TestAppC
         host.content = vec![(
             1,
             RowContent {
+                class: None,
                 wrap: false,
                 items: filled_items(fg, 1, "the name"),
             },
