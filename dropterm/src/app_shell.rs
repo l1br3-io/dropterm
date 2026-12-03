@@ -17610,6 +17610,9 @@ deploy:line('deploy started')";
                     autosuggestions_history_context: None,
                     autosuggestions_delay_ms: String::new(),
                     images_enabled: None,
+                    shell_integration: None,
+                    bell_notification_enabled: None,
+                    close_confirmation_enabled: None,
                     env_rows: Vec::new(),
                     errors: Vec::new(),
                 });
@@ -17700,6 +17703,9 @@ deploy:line('deploy started')";
                     autosuggestions_history_context: None,
                     autosuggestions_delay_ms: String::new(),
                     images_enabled: None,
+                    shell_integration: None,
+                    bell_notification_enabled: None,
+                    close_confirmation_enabled: None,
                     env_rows: Vec::new(),
                     errors: Vec::new(),
                 });
@@ -33480,6 +33486,49 @@ end)";
             None,
             "the global row writes the unset field"
         );
+    }
+
+    /// The behavior dropdowns share the handler (profile-behavior B4):
+    /// a confirmed row under each of the three fields writes that
+    /// field alone, on the same rows as every boolean dropdown.
+    #[gpui::test]
+    fn a_behavior_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "behavior-pick");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+        for field in [
+            ProfileField::ShellIntegration,
+            ProfileField::BellNotificationEnabled,
+            ProfileField::CloseConfirmationEnabled,
+        ] {
+            confirm_pick(&shell, cx, field, 1);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                Some(true),
+                "the on row under {field:?}"
+            );
+            confirm_pick(&shell, cx, field, 2);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                Some(false),
+                "the off row under {field:?}"
+            );
+            confirm_pick(&shell, cx, field, 3);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                Some(false),
+                "a stale row under {field:?} writes nothing"
+            );
+            confirm_pick(&shell, cx, field, 0);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                None,
+                "the global row under {field:?}"
+            );
+        }
     }
 
     /// The mode dropdown shares the handler: "Rich" and "Native" write
