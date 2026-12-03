@@ -24,8 +24,16 @@ const release = (() => {
 // DD-4: a broken link or anchor fails the build. Wave runs "warn"
 // and "ignore" here; this site does not. The markdown-link hook is a
 // function rather than the string "throw" so a broken link's message
-// names the file and the fix.
+// names the file and the fix — with one tolerated exception: the
+// research records name ../../llms.txt, the Jekyll-root copy the
+// cutover retired (DD-11); the served copy lives at the site root
+// (static/llms.txt) and the rendered page's relative href resolves
+// there in the browser, so the link is left as written. Every other
+// broken markdown link throws.
 function onBrokenMarkdownLinks({ sourceFilePath, url }) {
+  if (url === "../../llms.txt") {
+    return undefined;
+  }
   throw new Error(
     `Broken markdown link in ${sourceFilePath}: ${url}. ` +
       "Fix the link's target; this site never ships a broken link."
@@ -36,15 +44,27 @@ function onBrokenMarkdownLinks({ sourceFilePath, url }) {
 // porting-architecture record by its file path, and Jekyll's
 // relative-links plugin resolved that to the record's URL. The record
 // ships as a static file now, so this remark plugin re-points such
-// links the same way; no page's bytes change.
+// links the same way; no page's bytes change. The same habit carries
+// the llms.txt links: nine research records name ../../llms.txt, the
+// file is deleted from the Jekyll paths (DD-11), and its content
+// serves from static/ at the site root — the absolute form names the
+// same URL the Jekyll page's relative link resolved to, and scheme'd
+// links are external to the link checker.
+const SITE_ROOT = "https://l1br3-io.github.io/dropterm";
 function resolveRecordLinks() {
   const recordFile = "porting-architecture.html";
   const recordUrl = "/docs/research/porting-architecture/";
   function visit(node) {
     if (node.type === "link" && typeof node.url === "string") {
       const [bare, hash = ""] = node.url.split("#", 2);
+      const relative = !bare.startsWith("/") && !/:\/\//.test(bare);
       if (bare === recordFile || bare.endsWith("/" + recordFile)) {
         node.url = recordUrl + (hash ? `#${hash}` : "");
+      } else if (
+        relative &&
+        (bare === "llms.txt" || bare.endsWith("/llms.txt"))
+      ) {
+        node.url = `${SITE_ROOT}/llms.txt` + (hash ? `#${hash}` : "");
       }
     }
     for (const child of node.children ?? []) {

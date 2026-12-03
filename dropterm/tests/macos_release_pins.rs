@@ -655,7 +655,7 @@ fn macos_release_faq_and_index_no_longer_say_planned() {
     // A guard clause, green before this lane and after it: the site
     // description never called macOS planned, and it stays that way.
     assert!(
-        !repo_file("docs/_config.yml").contains("planned"),
+        !repo_file("docs/docusaurus.config.js").contains("planned"),
         "the site description calls a platform planned"
     );
 }
