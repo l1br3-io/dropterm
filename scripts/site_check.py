@@ -128,6 +128,19 @@ class Site:
         self.baseurl = self._baseurl()
         self._pages = None
 
+    def config_value(self, key: str):
+        """A top-level string setting from the source's _config.yml."""
+        config = self.source / "_config.yml"
+        if config.is_file():
+            m = re.search(
+                rf'^{key}:\s*["\']?([^"\'#\n]+)',
+                config.read_text(encoding="utf-8"),
+                re.M,
+            )
+            if m:
+                return m.group(1).strip()
+        return None
+
     def _baseurl(self) -> str:
         config = self.source / "_config.yml"
         if config.is_file():
@@ -901,6 +914,71 @@ def check_no_inline_style_on_docs(site: Site):
     return problems
 
 
+@check("docs-navbar")
+def check_docs_navbar(site: Site):
+    """Every docs page's navbar carries the five parts (DS2): the
+    wordmark to the site root, the tagline, the Docs item marked
+    current, the GitHub link from the config, the theme toggle —
+    exactly one, it moved here from the sidebar — and the empty search
+    slot that docs-search fills."""
+    repo = site.config_value("github_repo_url")
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        if '<nav class="docs-nav"' not in raw:
+            problems.append(f"{rel}: no docs navbar")
+            continue
+        wordmark = re.search(r'<a class="wordmark" href="([^"]*)"', raw)
+        if wordmark is None:
+            problems.append(f"{rel}: no wordmark in the navbar")
+        elif site.internal_target(rel, wordmark.group(1)) != site.build / "index.html":
+            problems.append(f"{rel}: the wordmark does not link the site root")
+        if "a cross-platform drop-down terminal" not in raw:
+            problems.append(f"{rel}: the tagline is missing")
+        docs_item = re.search(r'<a class="docs-nav-link"[^>]*>(.*?)</a>', raw, re.S)
+        if (
+            docs_item is None
+            or 'aria-current="page"' not in docs_item.group(0)
+            or docs_item.group(1).strip() != "Docs"
+        ):
+            problems.append(f"{rel}: the Docs item is missing or not marked current")
+        elif (
+            site.internal_target(
+                rel, re.search(r'href="([^"]*)"', docs_item.group(0)).group(1)
+            )
+            != site.build / "docs" / "index.html"
+        ):
+            problems.append(f"{rel}: the Docs item does not link the docs home")
+        github = re.findall(r'<a class="docs-nav-github"[^>]*href="([^"]*)"', raw)
+        if len(github) != 1 or github[0] != repo:
+            problems.append(
+                f"{rel}: the GitHub link is missing or not the config's repo"
+            )
+        if raw.count('id="theme-toggle"') != 1:
+            problems.append(f"{rel}: the theme toggle is not exactly once")
+        if "<div data-docs-search></div>" not in raw:
+            problems.append(f"{rel}: the empty search slot is missing")
+    return problems
+
+
+@check("skip-link-first")
+def check_skip_link_first(site: Site):
+    """The skip link is the document's first link, its text is the
+    acceptance's, and it targets the main landmark (DS2)."""
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        first = re.search(r"<a\b[^>]*>", raw)
+        if first is None or 'class="skip-link"' not in first.group(0):
+            problems.append(f"{rel}: the skip link is not the first link")
+            continue
+        if 'href="#main-content"' not in first.group(0):
+            problems.append(f"{rel}: the skip link does not target the main landmark")
+        if '<main id="main-content"' not in raw:
+            problems.append(f"{rel}: no main landmark carries the skip link's target")
+        if ">Skip to main content<" not in raw:
+            problems.append(f"{rel}: the skip link's text is missing")
+    return problems
+
+
 # ── The download page (DL3) ──
 #
 # The page renders what GitHub has actually published, so the checks
@@ -1185,10 +1263,11 @@ def fixture_docs_page(
     with_edit_link=True,
     body="",
 ):
-    """A built docs page in the shape SS7's hardening checks demand:
-    the theme script in <head>, the toggle in the body, the
-    Improve-this-page link — every one optional, so the mutations can
-    strip one thing at a time."""
+    """A built docs page in the shape DS2's chrome checks demand: the
+    skip link first, the navbar with its five parts, the theme script
+    in <head>, the docs.css link, the main landmark the skip link
+    targets, the Improve-this-page link — every one optional, so the
+    mutations can strip one thing at a time."""
     parts = ["<!doctype html><html><head><title>" + title + "</title>"]
     if with_script:
         parts.append('<script>var t="dropterm-theme";</script>')
@@ -1196,12 +1275,26 @@ def fixture_docs_page(
     # the state docs-css-linked-once demands.
     parts.append('<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">')
     parts.append("</head><body>")
+    parts.append('<a class="skip-link" href="#main-content">Skip to main content</a>')
+    parts.append('<nav class="docs-nav">')
+    parts.append(
+        '<a class="wordmark" href="/dropterm/">'
+        '<span class="chevron">▁</span> DropTerm</a>'
+        '<p class="docs-nav-tagline">a cross-platform drop-down terminal</p>'
+        '<a class="docs-nav-link" aria-current="page" href="/dropterm/docs/">Docs</a>'
+        '<a class="docs-nav-github" href="https://github.com/l1br3-io/dropterm" '
+        'aria-label="GitHub repository"><svg aria-hidden="true"></svg></a>'
+    )
     if with_toggle:
         parts.append(
             '<button type="button" id="theme-toggle" '
             'aria-label="Switch to light theme"></button>'
         )
+    parts.append("<div data-docs-search></div>")
+    parts.append("</nav>")
+    parts.append('<main id="main-content">')
     parts.append("<h1>" + title + "</h1>" + body)
+    parts.append("</main>")
     if with_edit_link:
         parts.append(
             '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
@@ -1354,7 +1447,8 @@ def write_fixture(root: Path):
     build = root / "build"
     (source / "docs").mkdir(parents=True)
     (source / "_config.yml").write_text(
-        "title: Fixture\nbaseurl: /dropterm\nurl: https://site.test\n",
+        "title: Fixture\nbaseurl: /dropterm\nurl: https://site.test\n"
+        "github_repo_url: https://github.com/l1br3-io/dropterm\n",
         encoding="utf-8",
     )
     (source / "docs/page.md").write_text(
@@ -1378,6 +1472,13 @@ def write_fixture(root: Path):
     )
     (build / "assets").mkdir(parents=True)
     (build / "assets/pic.png").write_bytes(b"png")
+    # The docs home (DS2): the navbar's Docs item links /dropterm/docs/,
+    # so internal-links' clean twin needs it to resolve.
+    (build / "docs").mkdir(parents=True)
+    (build / "docs" / "index.html").write_text(
+        fixture_docs_page("docs home"),
+        encoding="utf-8",
+    )
     (build / "docs/page").mkdir(parents=True)
     (build / "docs/page/index.html").write_text(
         fixture_docs_page(
@@ -1656,6 +1757,21 @@ MUTATIONS = {
     ).write_text(
         fixture_docs_page("t").replace(
             '<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">', ""
+        ),
+        encoding="utf-8",
+    ),
+    "docs-navbar": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page("t").replace("<div data-docs-search></div>", ""),
+        encoding="utf-8",
+    ),
+    "skip-link-first": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page("t").replace(
+            '<a class="skip-link" href="#main-content">Skip to main content</a>',
+            '<a href="/dropterm/">home</a>',
         ),
         encoding="utf-8",
     ),
