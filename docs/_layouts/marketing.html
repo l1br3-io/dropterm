@@ -241,17 +241,44 @@
       font-style: italic;
     }
 
-    .feature-blocks, .how, .features {
+    .feature-blocks, .grid, .how {
       padding-block: var(--space-2xl);
       border-top: 1px solid var(--border);
     }
-    .how h2, .features h2 { text-align: center; }
-    .grid {
+    .how h2, .grid h2 { text-align: center; }
+    /* The grid's cards (landing LD3): three columns, two below 1024 px,
+       one below 768 px. */
+    .grid-cards {
       gap: var(--space-lg);
       margin-top: var(--space-xl);
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       display: grid;
     }
+    .grid-card {
+      padding: var(--space-lg);
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .grid-card:hover {
+      border-color: var(--accent);
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+    .grid-icon {
+      margin-bottom: var(--space-md);
+      display: block;
+    }
+    .grid-icon svg {
+      width: 28px;
+      height: 28px;
+    }
+    .grid-card .grid-title { margin-bottom: var(--space-xs); }
+    .grid-card .grid-text {
+      font-size: .875rem;
+      line-height: 1.5;
+    }
+    .grid-card .grid-text code { font-size: .8rem; }
 
     .prose-section {
       padding-block: var(--space-2xl);
@@ -342,33 +369,6 @@
       text-align: center;
     }
     .docs-link:hover { color: var(--text); }
-
-    .features .grid { grid-template-columns: repeat(3, 1fr); }
-    /* The Features grid's cards (landing LD3 replaces this section):
-       scoped here so the five blocks' article.feature styles its own
-       shape beside them until then. */
-    .features .feature {
-      padding: var(--space-lg);
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      transition: border-color .2s, box-shadow .2s;
-    }
-    .features .feature:hover {
-      border-color: var(--accent);
-      box-shadow: 0 0 20px var(--accent-glow);
-    }
-    .features .feature-icon {
-      margin-bottom: var(--space-md);
-      font-size: 1.75rem;
-      display: block;
-    }
-    .features .feature h3 { margin-bottom: var(--space-xs); }
-    .features .feature p {
-      font-size: .875rem;
-      line-height: 1.5;
-    }
-    .features .feature code { font-size: .8rem; }
 
     /* The five feature blocks (landing LD2): icon and text side by
        side, the icon alternating left and right on wide screens,
@@ -494,10 +494,10 @@
     .footer-inner a:hover { color: var(--text); }
 
     @media (max-width: 1024px) {
-      .features .grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-cards { grid-template-columns: repeat(2, 1fr); }
     }
     @media (max-width: 768px) {
-      .grid, .features .grid { grid-template-columns: 1fr; }
+      .grid-cards { grid-template-columns: 1fr; }
       .feature-blocks .feature {
         gap: var(--space-xs);
         grid-template-columns: 1fr;
