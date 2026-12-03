@@ -3193,53 +3193,48 @@ end)";
         rest
     }
 
-    /// The Output channels section of docs/docs/plugins.md (it moves
-    /// to plugin-output.md in DR5).
+    /// The Output channels section of docs/docs/plugin-output.md.
     fn output_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-output.md");
         let (_, rest) = docs
             .split_once("## Output channels")
-            .expect("docs/docs/plugins.md carries the Output channels section");
+            .expect("docs/docs/plugin-output.md carries the Output channels section");
         rest
     }
 
-    /// The Panels section of docs/docs/plugins.md (it moves to
-    /// plugin-panels.md in DR5).
+    /// The Panels section of docs/docs/plugin-panels.md.
     fn panels_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-panels.md");
         let (_, rest) = docs
             .split_once("\n## Panels\n")
-            .expect("docs/docs/plugins.md carries the Panels section");
+            .expect("docs/docs/plugin-panels.md carries the Panels section");
         rest
     }
 
-    /// The State section of docs/docs/plugins.md (it moves to
-    /// plugin-state.md in DR5).
+    /// The State section of docs/docs/plugin-state.md.
     fn state_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
         let (_, rest) = docs
             .split_once("\n## State\n")
-            .expect("docs/docs/plugins.md carries the State section");
+            .expect("docs/docs/plugin-state.md carries the State section");
         rest
     }
 
-    /// The Progress section of docs/docs/plugins.md (it moves to
-    /// plugin-output.md in DR5).
+    /// The Progress section of docs/docs/plugin-output.md.
     fn progress_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-output.md");
         let (_, rest) = docs
             .split_once("\n## Progress\n")
-            .expect("docs/docs/plugins.md carries the Progress section");
+            .expect("docs/docs/plugin-output.md carries the Progress section");
         rest
     }
 
-    /// The Clipboard section of docs/docs/plugins.md (it moves to
-    /// plugin-state.md in DR5).
+    /// The Clipboard section of docs/docs/plugin-state.md.
     fn clipboard_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
         let (_, rest) = docs
             .split_once("\n## Clipboard\n")
-            .expect("docs/docs/plugins.md carries the Clipboard section");
+            .expect("docs/docs/plugin-state.md carries the Clipboard section");
         rest
     }
 
@@ -3306,13 +3301,12 @@ end)";
   } }
 end)";
 
-    /// The Panel views section of docs/docs/plugins.md (it moves to
-    /// plugin-panels.md in DR5).
+    /// The Panel views section of docs/docs/plugin-panels.md.
     fn panel_views_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-panels.md");
         let (_, rest) = docs
             .split_once("## Panel views")
-            .expect("docs/docs/plugins.md carries the Panel views section");
+            .expect("docs/docs/plugin-panels.md carries the Panel views section");
         rest
     }
 

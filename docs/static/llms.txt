@@ -30,11 +30,14 @@ The site is the `docs/` directory built by Docusaurus under
 - [D-Bus contract](https://l1br3-io.github.io/dropterm/docs/dbus/): The V1 surface for integrators: the address, both interfaces' members, and the stability promise.
 - [Known issues](https://l1br3-io.github.io/dropterm/docs/known-issues/): The rough edges, with upstream links.
 - [Memory diagnostics](https://l1br3-io.github.io/dropterm/docs/memory-diagnostics/): The always-on RAM log: where it lives, how to read the curve, and the capture ladder.
-- [Plugins](https://l1br3-io.github.io/dropterm/docs/plugins/): The plugin contract: your own Lua 5.4 scripts under `plugins/`, the `dropterm.on`/`emit` event bus, hot reload, timeouts, and the full-trust model stated plainly.
+- [Plugins](https://l1br3-io.github.io/dropterm/docs/plugins/): The plugin contract: your own Lua 5.4 scripts under `plugins/`, what a plugin can do, the trust model stated plainly, and the reference pages' one-sentence map.
 - [Authoring with the kit](https://l1br3-io.github.io/dropterm/docs/plugin-authoring/): Authoring with the kit: the loop from an example to the validator's green line, the offline verbs, the skill, and the chat-model prompt that carries the whole contract.
 - [The manifest](https://l1br3-io.github.io/dropterm/docs/plugin-manifest/): The manifest: every plugin.json key - commands, menu rows, settings, profiles, activation, permissions, panels - with the scan's exact log lines.
 - [The runtime](https://l1br3-io.github.io/dropterm/docs/plugin-runtime/): The runtime: the plugin's settings on ctx, the event bus, the terminal's seven events, styled answers, and the timeout and reload rules.
 - [Dialogs](https://l1br3-io.github.io/dropterm/docs/plugin-dialogs/): Dialogs: the button dialog, the input and pick kinds, their closed keysets, and the slot-event answers they emit.
+- [Panels and panel views](https://l1br3-io.github.io/dropterm/docs/plugin-panels/): Panels and panel views: views docked into the rails, the fields they carry, and the Panel that groups them for the user to summon.
+- [Output and progress](https://l1br3-io.github.io/dropterm/docs/plugin-output/): Output and progress: the plugin's own visible log channels, and the progress chip with its percentage and cancel.
+- [State and clipboard](https://l1br3-io.github.io/dropterm/docs/plugin-state/): State and clipboard: the plugin's own key-value store across reloads and restarts, the clipboard verbs, and the change event.
 - [Script commands](https://l1br3-io.github.io/dropterm/docs/script-commands/): Plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`.
 - [Tab titles](https://l1br3-io.github.io/dropterm/docs/tab-titles/): Plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder.
 - [Styling](https://l1br3-io.github.io/dropterm/docs/styling/): The CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources.
