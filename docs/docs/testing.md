@@ -439,6 +439,14 @@ The site-parity initiative's walks (the site-shell module landed the foundation;
 - [ ] SITE-w1m - keyboard only (that harness): the skip link jumps to the article; at phone width the navigation opens, closes with Escape, and returns focus to its control; every control shows a visible focus ring in both modes
 - [ ] SITE-w1n - the docs home (that harness): the home shows the intro, the screenshot if supplied, the six cards, and every page one click away
 
+- [ ] SITE-w1o - the landing skeleton (harness: `just docs-serve` (or the deployed site once merged), a desktop browser at 1440 px and a window about 390 px wide, `/`): the sections appear in the approved order — nav, hero, the five feature blocks, the grid, How it works, the prose band, Get started, the footer in three columns — and every block and card reads as the spec's table has it; the hero subtitle carries "Built for COSMIC, GNOME, X11, macOS, and Windows"
+
+- [ ] SITE-w1p - the landing's ways out (that harness): "Install now →" lands on /download/ and no install command remains on the home; every footer link resolves; the docs navbar shows Download
+
+- [ ] SITE-w1q - the landing at both widths (that harness): at 1440 px and 390 px, in both modes, the page is readable with no horizontal scroll, the blocks alternate and then stack, and each icon renders in the mode's text colour; no hero screenshot is supplied, so the terminal mock is the hero's visual
+
+- [ ] SITE-w1r - the landing keyboard only (that harness): Tab reaches the calls to action, every footer link, and the toggle in DOM order, each with a visible focus ring in both modes
+
 ## The full checklist
 
 After building, check:
@@ -855,3 +863,11 @@ The site is the site-parity initiative's (2026-12-03): one stylesheet of tokens 
 - [ ] SITE-w1l - void: callouts were deferred on 2026-12-03 (owner ruling); the id stays so the other clauses keep theirs
 - [ ] SITE-w1m - keyboard only (the harness above): the skip link jumps to the article; at phone width the navigation opens, closes with Escape, and returns focus to its control; every control shows a visible focus ring in both modes. Evidence: a keyboard-only pass - the skip link landing on the article, the open, Escape-close, and focus-return cycle at 390 px, and a screenshot of the focus ring in each mode
 - [ ] SITE-w1n - the docs home (the harness above): the home shows the intro, the screenshot if supplied, the six cards, and every page one click away. Evidence: a screenshot of the home, each of the six cards opening its page, and the intro and closing pointer reading as they did before the rebuild
+
+- [ ] SITE-w1o - the landing skeleton (harness: `just docs-serve` (or the deployed site once merged), a desktop browser at 1440 px and a window about 390 px wide, `/`): the sections appear in the approved order — nav, hero, the five feature blocks, the grid, How it works, the prose band, Get started, the footer in three columns — and every block and card reads as the spec's table has it; the hero subtitle carries "Built for COSMIC, GNOME, X11, macOS, and Windows". Evidence: the home beside the spec's section list and its two copy tables, each block and card verified line for line, and the platform line read in the subtitle
+
+- [ ] SITE-w1p - the landing's ways out (the harness above): "Install now →" lands on /download/ and no install command remains on the home; every footer link resolves; the docs navbar shows Download. Evidence: the call to action opening the download page, the home read top to bottom with no install command found, each footer link opening its target, and Download visible in the docs navbar
+
+- [ ] SITE-w1q - the landing at both widths (the harness above): at 1440 px and 390 px, in both modes, the page is readable with no horizontal scroll, the blocks alternate and then stack, and each icon renders in the mode's text colour; no hero screenshot is supplied, so the terminal mock is the hero's visual. Evidence: a screenshot of the home at each width in each mode, the blocks alternating at 1440 px and stacked at 390 px, the icons read against the mode's text colour, and the mock showing with no layout shift
+
+- [ ] SITE-w1r - the landing keyboard only (the harness above): Tab reaches the calls to action, every footer link, and the toggle in DOM order, each with a visible focus ring in both modes. Evidence: a keyboard-only pass landing on each call to action, footer link, and the toggle in DOM order, and a screenshot of the focus ring in each mode
