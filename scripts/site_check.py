@@ -1019,6 +1019,97 @@ def check_home_hero_visual(site: Site):
     return problems
 
 
+# The closing band's lead (LD4): the spec's new line, byte for byte,
+# replacing "Three ways in. The one-liner verifies checksums before it
+# writes." — which stops being true whenever the download page
+# withholds the installer.
+CTA_LEAD = "The release tarballs, the checksum steps, and a build from source."
+
+
+@check("home-cta-band")
+def check_home_cta_band(site: Site):
+    """The Get started band is the closing call to action (LD4): the
+    heading, the spec's new lead byte for byte, a primary link to
+    /download/, and the existing dev-loop link."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    section = re.search(
+        r'<section class="get-started"[^>]*>(.*?)</section>', html, re.S
+    )
+    if section is None:
+        return ["index.html: the Get started section is missing"]
+    body = section.group(1)
+    problems = []
+    lead = re.search(r'<p class="subtitle">(.*?)</p>', body, re.S)
+    found = visible_text(lead.group(1)) if lead else "(none)"
+    if found != CTA_LEAD:
+        problems.append(f"index.html: the closing lead reads {found!r}")
+    cta = re.search(r'<a\b([^>]*)class="cta"[^>]*>(.*?)</a>', body, re.S)
+    if cta is None:
+        problems.append(
+            "index.html: the closing band carries no primary call to action"
+        )
+    else:
+        found = " ".join(cta.group(2).split())
+        if found != "Install now &rarr;":
+            problems.append(f"index.html: the closing call to action reads {found!r}")
+        href = re.search(r'href="([^"]*)"', cta.group(1))
+        if href is None or (
+            site.internal_target("index.html", href.group(1))
+            != site.build / "download" / "index.html"
+        ):
+            bad = href.group(1) if href else "(none)"
+            problems.append(
+                f"index.html: the closing call to action links {bad!r}, not /download/"
+            )
+    loop = re.search(r"<a\b[^>]*>(.*?)</a>", body, re.S)
+    links = re.findall(r"<a\b[^>]*>(.*?)</a>", body, re.S)
+    if not any("The dev loop" in unescape(l) for l in links):
+        problems.append(
+            "index.html: the dev-loop link is missing from the closing band"
+        )
+    return problems
+
+
+@check("home-no-install")
+def check_home_no_install(site: Site):
+    """The home page carries none of the install tabs' remains (LD4):
+    no tablist, no tab roles, no install command, and no inline script
+    in the page body — the theme script lives in the head, the
+    layout's. The ban reads the page with the hero mock cut out: its
+    chips band narrates `cargo build --locked` as the demo's last-run
+    line, LD1 pins that mock exactly as it stands, and the sentence
+    accounting keeps it, so the tabs' command blocks are what the ban
+    names — never the mock's."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    mock = html.find('<div class="terminal"')
+    if mock >= 0:
+        depth = 0
+        end = len(html)
+        for m in re.finditer(r"<(/?)div\b", html[mock:]):
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                end = mock + m.end()
+                break
+        html = html[:mock] + html[end:]
+    body = html[html.index("<body>") :]
+    problems = []
+    for needle, what in (
+        ('role="tablist"', "a tablist"),
+        ('role="tab"', "a tab role"),
+        ("curl -fsSL", "the install one-liner"),
+        ("cargo build --locked", "the build-from-source command"),
+    ):
+        if needle in html:
+            problems.append(f"index.html: {what} is still on the page")
+    if "<script" in body:
+        problems.append("index.html: an inline script remains in the page body")
+    return problems
+
+
 @check("home-section-order")
 def check_home_section_order(site: Site):
     """The home page's regions keep the order landing has built so far
@@ -2772,7 +2863,13 @@ def write_fixture(root: Path):
         '<div class="grid-cards">' + home_cards + "</div></div></section>"
         '<section class="prose-section"><h2>prose</h2></section>'
         '<section class="how"><h2>how</h2></section>'
-        '<section class="get-started"><h2>get started</h2></section>'
+        '<section class="get-started"><div class="container">'
+        "<h2>get started</h2>"
+        f'<p class="subtitle">{CTA_LEAD}</p>'
+        '<div class="cta-row">'
+        '<a href="/dropterm/download/" class="cta">Install now &rarr;</a>'
+        '<a href="/dropterm/docs/page/" class="cta-quiet">The dev loop &rarr;</a>'
+        "</div></div></section>"
         "</main>"
         "<footer><p>footer</p></footer>"
         "</body></html>",
@@ -3028,6 +3125,22 @@ MUTATIONS = {
         (build / "index.html")
         .read_text(encoding="utf-8")
         .replace('<div class="grid-card">', '<div class="grid-card-x">', 1),
+        encoding="utf-8",
+    ),
+    "home-cta-band": lambda source, build: (build / "index.html").write_text(
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace(CTA_LEAD, "Three ways in. The one-liner verifies checksums."),
+        encoding="utf-8",
+    ),
+    "home-no-install": lambda source, build: (build / "index.html").write_text(
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace(
+            "</main>",
+            '<div role="tablist"><code>curl -fsSL example.invalid | sh</code>'
+            "<script>var t=document;</script></div></main>",
+        ),
         encoding="utf-8",
     ),
     "theme-script-in-head": lambda source, build: (

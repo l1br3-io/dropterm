@@ -6,13 +6,13 @@ og-title: "DropTerm — the drop-down terminal for Linux and macOS"
 og-description: "Summon a full terminal at a keypress: tabs, profiles, rich input, and a Lua plugin system over a Rust/GPUI core."
 og-type: website
 ---
-<!-- The landing page's body: erode.dev's section skeleton rebuilt for
-     DropTerm (SPEC-site.md, D1–D13). The head, nav, footer, and the
-     sections' CSS live in _layouts/marketing.html now, on the
-     site.css tokens (SPEC-site-shell SS6) — this file is the page
-     itself, its install tabs and their script included, which landing
-     replaces. The title, description, and og fields above are the
-     old head's, carried byte for byte. -->
+<!-- The landing page's body: Wave's marketing skeleton in DropTerm's
+     words (SPEC-landing). The head, nav, footer, and the sections'
+     CSS live in _layouts/marketing.html, on the site.css tokens —
+     this file is the page itself. Since LD4 it carries no script of
+     its own: the tabs and their script are gone, the install commands
+     live on /download/. The title, description, and og fields above
+     are the old head's, carried byte for byte. -->
 <section class="hero">
   <div class="container">
     <h1>One keypress to your terminal.</h1>
@@ -159,75 +159,10 @@ og-type: website
 <section class="get-started" id="get-started">
   <div class="container">
     <h2>Get started</h2>
-    <p class="subtitle">Three ways in. The one-liner verifies checksums before it writes.</p>
-    <div class="code-wrapper">
-      <div class="tabs" role="tablist" aria-label="Install methods">
-        <button type="button" class="tab" role="tab" id="tab-one" aria-selected="true" aria-controls="panel-one">One command</button>
-        <button type="button" class="tab" role="tab" id="tab-release" aria-selected="false" aria-controls="panel-release" tabindex="-1">From a release</button>
-        <button type="button" class="tab" role="tab" id="tab-source" aria-selected="false" aria-controls="panel-source" tabindex="-1">From source</button>
-      </div>
-      <div class="code-block" role="tabpanel" id="panel-one" aria-labelledby="tab-one">
-        <div class="code-header"><span class="code-lang">sh</span></div>
-        <pre class="code-body"><code><span class="comment"># Resolves the latest release, verifies SSH-signed checksums,</span>
-<span class="comment"># installs to ~/.local — no sudo unless a runtime library is missing.</span>
-curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
-
-<span class="comment"># Inspect before running:</span>
-curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh</code></pre>
-      </div>
-      <div class="code-block" role="tabpanel" id="panel-release" aria-labelledby="tab-release" hidden>
-        <div class="code-header"><span class="code-lang">sh</span></div>
-        <pre class="code-body"><code>curl -LO https://github.com/l1br3-io/dropterm/releases/download/v0.5.0/dropterm-0.5.0-x86_64.tar.gz
-curl -LO https://github.com/l1br3-io/dropterm/releases/download/v0.5.0/sha256sums
-sha256sum -c --ignore-missing sha256sums
-tar -xzf dropterm-0.5.0-x86_64.tar.gz
-sudo cp -a usr/. /usr/
-
-<span class="comment"># ARM: the aarch64 asset instead. From v0.6.0 on, checksums carry an</span>
-<span class="comment"># SSH signature — the ssh-keygen -Y verify step is in keys/README.md.</span></code></pre>
-      </div>
-      <div class="code-block" role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden>
-        <div class="code-header"><span class="code-lang">sh</span></div>
-        <pre class="code-body"><code>git clone https://github.com/l1br3-io/dropterm &amp;&amp; cd dropterm
-cargo build --locked        <span class="comment"># target/release/dropterm</span>
-
-<span class="comment"># or the release binary and its platform assets:</span>
-just build-all</code></pre>
-      </div>
-      <a href="{{ '/docs/development/' | relative_url }}" class="docs-link">The dev loop &rarr;</a>
+    <p class="subtitle">The release tarballs, the checksum steps, and a build from source.</p>
+    <div class="cta-row">
+      <a href="{{ '/download/' | relative_url }}" class="cta">Install now &rarr;</a>
+      <a href="{{ '/docs/development/' | relative_url }}" class="cta-quiet">The dev loop &rarr;</a>
     </div>
   </div>
 </section>
-<script>
-document.querySelectorAll(".tabs").forEach(function (tabs) {
-  var section = tabs.closest("section");
-  function select(tab, focus) {
-    section.querySelectorAll('[role="tab"]').forEach(function (t) {
-      t.setAttribute("aria-selected", "false");
-      t.setAttribute("tabindex", "-1");
-    });
-    section.querySelectorAll('[role="tabpanel"]').forEach(function (p) { p.hidden = true; });
-    tab.setAttribute("aria-selected", "true");
-    tab.setAttribute("tabindex", "0");
-    var panel = section.querySelector("#" + tab.getAttribute("aria-controls"));
-    if (panel) panel.hidden = false;
-    if (focus) tab.focus();
-  }
-  tabs.addEventListener("click", function (e) {
-    var tab = e.target.closest('[role="tab"]');
-    if (tab) select(tab, false);
-  });
-  // ARIA APG tabs: arrow keys move focus and selection, Home/End jump.
-  tabs.addEventListener("keydown", function (e) {
-    var tabsAll = Array.prototype.slice.call(tabs.querySelectorAll('[role="tab"]'));
-    var i = tabsAll.indexOf(document.activeElement);
-    if (i < 0) return;
-    var next = null;
-    if (e.key === "ArrowRight") next = tabsAll[(i + 1) % tabsAll.length];
-    else if (e.key === "ArrowLeft") next = tabsAll[(i - 1 + tabsAll.length) % tabsAll.length];
-    else if (e.key === "Home") next = tabsAll[0];
-    else if (e.key === "End") next = tabsAll[tabsAll.length - 1];
-    if (next) { e.preventDefault(); select(next, true); }
-  });
-});
-</script>
