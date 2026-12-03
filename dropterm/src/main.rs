@@ -1927,4 +1927,33 @@ mod tests {
             unmarked.join(" | ")
         );
     }
+
+    // --- the release ritual's winget step (winget-package Task 1) ---
+    //
+    // The doc is the reference and the skill mirrors it, so one pin
+    // reads both: a step in one file alone is the drift the skill's
+    // contract forbids. The two commands are wingetcreate's two
+    // forms, the first submission and every release after, and each
+    // points at the installer the release ships.
+
+    /// The release ritual hands over the winget step.
+    #[test]
+    fn the_release_ritual_hands_over_the_winget_step() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        for (name, path) in [
+            ("the doc", "docs/docs/development.md"),
+            ("the skill", ".agents/skills/dropterm-release/SKILL.md"),
+        ] {
+            let full = format!("{root}/{path}");
+            let text = std::fs::read_to_string(&full).unwrap_or_else(|err| panic!("{full}: {err}"));
+            for needle in [
+                "wingetcreate new",
+                "wingetcreate update l1br3-io.DropTerm",
+                "--submit",
+                "DropTerm-Setup-<version>.exe",
+            ] {
+                assert!(text.contains(needle), "{name} carries `{needle}`");
+            }
+        }
+    }
 }

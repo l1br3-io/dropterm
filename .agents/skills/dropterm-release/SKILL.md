@@ -241,6 +241,21 @@ equals the gated HEAD — then take over the watching entirely:
 - On red: stop, report the failed job verbatim, lay out the two
   honest recoveries (playbook). Never delete or move a published tag.
 
+After the asset check, hand over the winget step. When the page
+carries `DropTerm-Setup-<version>.exe`, a manifest is due in
+`microsoft/winget-pkgs`; the maintainer types it in on Windows — you
+never run wingetcreate. Present the first release's submission as
+`wingetcreate new https://github.com/l1br3-io/dropterm/releases/download/v<version>/DropTerm-Setup-<version>.exe`,
+with the `PackageIdentifier` the tool offers edited to
+`l1br3-io.DropTerm` before Enter, and every release after as
+`wingetcreate update l1br3-io.DropTerm --urls <the same URL> --version <version> --submit`.
+Success is the pull request the tool opens on
+`microsoft/winget-pkgs`; the flight does not wait for its merge. The
+token is given at the tool's prompt, never on a command line. Nothing
+is committed here: the manifest set lives in `microsoft/winget-pkgs`,
+and the doc's **Keep winget current** step
+(`docs/docs/development.md#releasing`) is the reference.
+
 ## Phase 6 — Close of books
 
 Close per the house convention: the local working trackers
@@ -285,3 +300,5 @@ Verification is green, not that the steps ran.
       the page when `gh variable list` shows `MACOS_RELEASE` as `true`,
       and absent when it does not
 - [ ] the working tree is clean
+- [ ] the winget step handed over, or named as not due: the release
+      ships no Windows installer
