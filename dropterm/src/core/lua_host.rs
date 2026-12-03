@@ -300,6 +300,15 @@ pub enum HostCommand {
         /// The chip's own id, the event's `element_id`.
         chip: String,
     },
+    /// A chip's press inside a tab row (tab-rows spec): delivered to
+    /// the plugin holding the `dropterm.tab_rows` seat alone, as a
+    /// `slot-event` whose `slot` is the tab's id, a number.
+    TabChip {
+        /// The tab the chip paints in.
+        tab: u32,
+        /// The chip's own id, the event's `element_id`.
+        chip: String,
+    },
     /// The clipboard's text changed (clipboard-signal spec): delivered
     /// to the handlers of the plugins that declare `clipboard-watch`
     /// alone. `text` is what `clipboard.read()` would return, at most
@@ -773,6 +782,16 @@ impl LuaHost {
     pub fn panel_chip(&self, view: &str, chip: &str) {
         self.send(HostCommand::PanelChip {
             view: view.to_owned(),
+            chip: chip.to_owned(),
+        });
+    }
+
+    /// A chip's press inside a tab row (tab-rows spec): reaches the
+    /// plugin holding the `dropterm.tab_rows` seat alone, as
+    /// `chip:press` with the tab's id.
+    pub fn tab_chip(&self, tab: u32, chip: &str) {
+        self.send(HostCommand::TabChip {
+            tab,
             chip: chip.to_owned(),
         });
     }
@@ -1841,6 +1860,59 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::TabChip { tab, chip } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The seat is the truth about who answers: the
+                    // plugin holding `dropterm.tab_rows`, read as the
+                    // queries read it. The press is the owner's alone.
+                    let Some(owner) = seat_owner(&generation.tab_rows) else {
+                        log(
+                            events,
+                            format!(
+                                "tab chip press on tab {tab} reached nobody: \
+                                 no tab rows source is registered"
+                            ),
+                        );
+                        continue;
+                    };
+                    // No ctx tab is ever set on this dispatch, so a
+                    // handler's send_text keeps its standing drop.
+                    let payload = TabChipEvent {
+                        surface: "tab",
+                        slot: tab,
+                        element_id: chip.clone(),
+                        kind: "chip:press",
+                    };
+                    let Ok(value) = generation.lua.to_value(&payload) else {
+                        log(
+                            events,
+                            format!("a tab chip press on tab {tab} would not convert"),
+                        );
+                        continue;
+                    };
+                    frame.begin(true, format_args!("a handler for '{}'", slots::SLOT_EVENT));
+                    let audience = BTreeSet::from([owner]);
+                    dispatch(
+                        &generation.lua,
+                        events,
+                        &generation.registry,
+                        slots::SLOT_EVENT,
+                        &value,
+                        &frame,
+                        &generation.settings,
+                        &generation.manifests,
+                        Audience::Plugins(&audience),
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::ClipboardChange { text } => {
                     if !scanned {
                         load(&mut state);
@@ -1933,6 +2005,7 @@ fn host_thread(
                                 | HostCommand::RunMenuCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
+                                | HostCommand::TabChip { .. }
                                 | HostCommand::StartupMark { .. }
                                 | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
@@ -1977,6 +2050,17 @@ fn host_thread(
             return;
         }
     }
+}
+
+/// The payload of a tab chip's press (tab-rows spec, R6): the
+/// four-key `slot-event` shape with `slot` a number, the tab's id.
+/// [`slots::SlotEvent`] keeps its string slot for every other surface.
+#[derive(serde::Serialize)]
+struct TabChipEvent {
+    surface: &'static str,
+    slot: u32,
+    element_id: String,
+    kind: &'static str,
 }
 
 /// One timeout frame per top-level unit of Lua work — a command's
@@ -10564,6 +10648,67 @@ end)"
         assert!(
             lines.iter().any(|line| bare(line) == "sound\tran"),
             "the neighbor's handler answers the bus event: {lines:?}"
+        );
+    }
+
+    // --- a tab chip's press (tab-rows spec; R6) ---
+
+    /// A chip's press inside a tab reaches the plugin holding the
+    /// `tab_rows` seat alone: `chip:press` with `surface = 'tab'`, the
+    /// tab's id as the slot, a number, and the chip's id. A neighbor's
+    /// handler hears nothing.
+    #[test]
+    fn a_tab_chip_press_reaches_its_owner_alone_with_the_tab_id() {
+        let dir = TempDir::new("tab-chip-press");
+        script(
+            &dir,
+            "owner.lua",
+            &format!(
+                "{PORT}\n{}",
+                r"d.on('slot-event', function(p)
+  local keys = {}
+  for key in pairs(p) do keys[#keys + 1] = key end
+  table.sort(keys)
+  d.output('saw'):line(table.concat(keys, ',') .. '|' .. p.element_id .. '|' .. p.kind
+    .. '|' .. tostring(p.slot) .. '|' .. p.surface)
+end)
+d.tab_rows(function() return {} end)"
+            ),
+        );
+        script(
+            &dir,
+            "neighbor.lua",
+            &format!(
+                "{PORT}\n{}",
+                r"d.on('slot-event', function(p)
+  d.output('neighbor-saw-' .. string.gsub(p.kind, ':', '-'))
+end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "wake");
+        let _ = events_until_quiet(&host);
+        host.tab_chip(3, "run");
+        let events = events_until_quiet(&host);
+        let owner_lines: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OutputLine { plugin, text, .. } if plugin == "owner" => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            owner_lines,
+            ["element_id,kind,slot,surface|run|chip:press|3|tab".to_owned()],
+            "the owner's handler saw the press, its four keys and the slot a number: {events:?}"
+        );
+        assert!(
+            opened_channels(&events)
+                .iter()
+                .all(|(plugin, _)| plugin != "neighbor"),
+            "the neighbor heard nothing: {events:?}"
         );
     }
 

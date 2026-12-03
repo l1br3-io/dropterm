@@ -52,7 +52,7 @@ use gpui_component::menu::ContextMenuExt as _;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use notify::Watcher as _;
 
-use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
+use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipSeat, ChipVm};
 use crate::cli;
 // The shell's executor and action list, cfg-picked per backend
 // (macos-surface ms-2's seam): the layer-shell translation on
@@ -1243,7 +1243,7 @@ fn plugin_surfaces() -> (PanelContainer, PanelContainer, PanelRail) {
 /// chip wears the resolved text color on its one run; a spans chip
 /// keeps each span's own style, the row's way.
 fn chip_vm(
-    view: &str,
+    seat: ChipSeat,
     chip: &dropterm::core::slots::PanelChip,
     engine: &dropterm::core::style_engine::StyleSet,
     palette: &crate::band::ScriptPalette,
@@ -1290,7 +1290,7 @@ fn chip_vm(
     let fill = paint(style.background.as_ref()).unwrap_or(gpui::Hsla { a: 0.1, ..fg });
     ChipVm {
         key: ChipKey {
-            view: view.to_owned(),
+            seat,
             chip: chip.chip.clone(),
         },
         runs,
@@ -1307,13 +1307,6 @@ fn chip_vm(
             ChipClick::Press
         },
     }
-}
-
-/// A tab chip's address as a chip key's view (tab-rows spec): the chip
-/// lays in a tab, not a plugin view, and no view id carries a colon,
-/// so the two never meet.
-fn tab_chip_seat(tab: u32) -> String {
-    format!("tab:{tab}")
 }
 
 /// A filled tab's text row, laid as a view's is (tab-rows spec): the
@@ -6876,6 +6869,25 @@ impl Shell {
         );
     }
 
+    /// A tab chip's `scroll_to_bottom` (tab-rows spec, R6; TR15): the
+    /// chip's own pane jumps, active or not, through the pane's own
+    /// funnel. The engine's scroll is a touch and clears the
+    /// missed-activity mark; the jump is not a look at the tab, so a
+    /// mark that stood is set again.
+    fn scroll_tab_to_bottom(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let terminal = pane.read(cx).terminal.clone();
+        let marked = terminal.lock().expect("engine lock").missed_activity();
+        pane.update(cx, |pane, cx| {
+            pane.perform_term_action(crate::terminal::input::TermAction::ScrollToBottom, cx);
+        });
+        if marked {
+            terminal.lock().expect("engine lock").note_missed_activity();
+        }
+    }
+
     /// The bands the column lays (panel-bands): the set's bands that
     /// stand, each at its resolved edge. A band stands on content:
     /// the strip band by its own rule, any tab or one docked view
@@ -7062,10 +7074,7 @@ impl Shell {
             fg,
         );
         let copied = self.copied_among(&chips);
-        let shell_for_press = cx.entity();
-        let on_press: Rc<crate::band::ChipPressFn> = Rc::new(move |key, click, _window, cx| {
-            shell_for_press.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
-        });
+        let on_press = Self::chip_press_route(cx.entity());
         let docked: Vec<gpui::AnyElement> = chips
             .into_iter()
             .map(|chip| {
@@ -7094,7 +7103,7 @@ impl Shell {
     fn native_chips(&self, attention: gpui::Hsla, fg: gpui::Hsla) -> Vec<ChipVm> {
         let chip = |id: &str, text: String, color: gpui::Hsla, tip, click| ChipVm {
             key: ChipKey {
-                view: SHELL_CHIPS.to_owned(),
+                seat: ChipSeat::View(SHELL_CHIPS.to_owned()),
                 chip: id.to_owned(),
             },
             runs: vec![crate::band::StyledRun {
@@ -7155,7 +7164,13 @@ impl Shell {
                     .into_iter()
                     .find(|section| section.id == view.id)?;
                 Some(section.rows.into_iter().filter_map(|item| match item {
-                    LaidItem::Chip(chip) => Some(chip_vm(&view.id, &chip, engine, palette, fg)),
+                    LaidItem::Chip(chip) => Some(chip_vm(
+                        ChipSeat::View(view.id.clone()),
+                        &chip,
+                        engine,
+                        palette,
+                        fg,
+                    )),
                     _ => None,
                 }))
             })
@@ -7163,21 +7178,43 @@ impl Shell {
             .collect()
     }
 
-    /// A chip's click in a band (panel-bands decision 7): `copy`
-    /// writes the clipboard, `action` runs its host verb, and a chip
-    /// with neither reaches its view's owning plugin alone. The first
-    /// two send nothing to Lua.
+    /// Where every chip's click goes, a band's or a tab row's
+    /// (panel-bands decision 7; tab-rows spec): the shell's one press
+    /// fork.
+    fn chip_press_route(shell: Entity<Self>) -> Rc<crate::band::ChipPressFn> {
+        Rc::new(move |key, click, _window, cx| {
+            shell.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
+        })
+    }
+
+    /// A chip's click (panel-bands decision 7; tab-rows spec, R6). In
+    /// a band, `copy` writes the clipboard, `action` runs its host verb
+    /// on the active pane, and a chip with neither reaches its view's
+    /// owning plugin alone. Inside a tab, `action` runs on the chip's
+    /// own tab, active or not, and a press reaches the plugin holding
+    /// the tab rows seat. The first two send nothing to Lua.
     fn band_chip_pressed(&mut self, key: &ChipKey, click: &ChipClick, cx: &mut Context<Self>) {
-        match click {
-            ChipClick::Copy(payload) => self.chip_copy(key, payload, cx),
-            ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom) => {
+        match (&key.seat, click) {
+            (ChipSeat::View(view), ChipClick::Press) => {
+                self.lua_host.panel_chip(view, &key.chip);
+            }
+            (ChipSeat::Tab(tab), ChipClick::Press) => {
+                self.lua_host.tab_chip(*tab, &key.chip);
+            }
+            (_, ChipClick::Copy(payload)) => self.chip_copy(key, payload, cx),
+            (
+                ChipSeat::Tab(tab),
+                ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom),
+            ) => {
+                self.scroll_tab_to_bottom(TabId(*tab), cx);
+            }
+            (_, ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom)) => {
                 self.scroll_active_to_bottom(cx);
             }
-            ChipClick::Press => self.lua_host.panel_chip(&key.view, &key.chip),
             // The progress chip's click forks on the standing item
             // (panel-bands decision 8): the cancel intent while the
             // item is cancellable, and the copy otherwise.
-            ChipClick::Progress => {
+            (_, ChipClick::Progress) => {
                 let Some(item) = self.script_progress.clone() else {
                     return;
                 };
@@ -7188,7 +7225,7 @@ impl Shell {
                 }
             }
             // A verdict reports; a click on it does nothing.
-            ChipClick::Inert => {}
+            (_, ChipClick::Inert) => {}
         }
     }
 
@@ -7197,7 +7234,7 @@ impl Shell {
     fn chip_copy(&mut self, key: &ChipKey, payload: &str, cx: &mut Context<Self>) {
         println!(
             "dropterm: band chip copy {}.{} ({} bytes) at +{}ms",
-            key.view,
+            key.seat.label(),
             key.chip,
             payload.len(),
             self.boot.elapsed().as_millis()
@@ -8613,14 +8650,11 @@ impl Shell {
         let scroll = std::rc::Rc::clone(&self.strip_scroll);
         let rows = self.laid_rows(&palette, fg);
         let copied = self.chip_copied.as_ref().map(|(key, _)| key.clone());
+        let on_press = Self::chip_press_route(shell.clone());
         let bar = tab_bar::TabBarView::new(rows, strip, fg, scroll)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
             .row_height(row_height)
-            .chip_press(
-                self.band_font.clone(),
-                copied,
-                Rc::new(|_: &ChipKey, _: &ChipClick, _: &mut Window, _: &mut App| {}),
-            )
+            .chip_press(self.band_font.clone(), copied, on_press)
             .on_select({
                 let shell = shell.clone();
                 move |id, _window, cx: &mut App| {
@@ -8749,7 +8783,7 @@ impl Shell {
                 .flatten()
                 .filter_map(|item| match item {
                     PanelItem::Chip(chip) => Some(tab_bar::RowItem::Chip(chip_vm(
-                        &tab_chip_seat(tab),
+                        ChipSeat::Tab(tab),
                         chip,
                         engine,
                         palette,
@@ -16240,19 +16274,37 @@ mod tests {
             copy: None,
             action: None,
         };
-        let failed = chip_vm("v", &chip(Some("attention")), &engine, &palette, fg);
+        let failed = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(Some("attention")),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             failed.runs[0].color,
             tab_bar::hsla(200, 40, 40),
             "the builtin rule's token resolves to the scheme's bright-or-plain red"
         );
-        let remote = chip_vm("v", &chip(Some("remote")), &engine, &palette, fg);
+        let remote = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(Some("remote")),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             remote.runs[0].color,
             tab_bar::hsla(40, 200, 40),
             "the plugin's rule reaches its own chip"
         );
-        let plain = chip_vm("v", &chip(None), &engine, &palette, fg);
+        let plain = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(None),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             plain.runs[0].color, fg,
             "a chip with no class keeps the look"
@@ -18927,12 +18979,12 @@ deploy:line('deploy started')";
                     .read(cx)
                     .chip_copied
                     .as_ref()
-                    .map(|(key, _)| (key.view.clone(), key.chip.clone()))
+                    .map(|(key, _)| (key.seat.clone(), key.chip.clone()))
             })
         };
         assert_eq!(
             flashing(cx),
-            Some(("chips".to_owned(), "cwd".to_owned())),
+            Some((ChipSeat::View("chips".to_owned()), "cwd".to_owned())),
             "the chip flashes"
         );
         // The flashing chip still lays, its `✓` measured in the fit.
@@ -21371,7 +21423,7 @@ deploy:line('deploy started')";
     /// the chip `progress`.
     fn progress_chip_key() -> ChipKey {
         ChipKey {
-            view: SHELL_CHIPS.to_owned(),
+            seat: ChipSeat::View(SHELL_CHIPS.to_owned()),
             chip: "progress".to_owned(),
         }
     }
@@ -22411,6 +22463,229 @@ deploy:line('deploy started')";
                 "a {band}px strip gives the wrapping tab {lines} line(s): {long:?} against one of {short:?}"
             );
         }
+    }
+
+    // --- a tab chip's click (tab-rows spec; R5, R6, TR15) ---
+
+    /// A Shell over one tab rows source whose filled tab wears three
+    /// buttons (tab-rows spec): `run`, which reports its press to the
+    /// plugin; `copy`; and `jump`, the one host word. The filled tab is
+    /// the first tab (`ssh act`); the second is the plain, active one.
+    /// The plugin echoes every `slot-event` it sees into `saw`.
+    fn shell_over_tab_chip_actions(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 2]) {
+        let dir = ScratchDir::new("tabrows-chips");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('slot-event', function(p)\n\
+               d.output('saw'):line(p.surface .. ' ' .. p.element_id .. ' ' .. tostring(p.slot))\n\
+             end)\n\
+             d.tab_rows(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { rows = {\n\
+                     { chip = 'run', text = '▶' },\n\
+                     { chip = 'copy', text = '⧉', copy = 'copied from a tab' },\n\
+                     { chip = 'jump', text = '↓', action = 'scroll_to_bottom' },\n\
+                   } }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let filled = shell.tabs.spawn(false);
+                let plain = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(filled, Some("ssh act".to_owned()), None)
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [filled, plain]
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, tabs[0]).is_some(),
+            "the source's answer lands on the filled tab",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// A press on a tab chip selects no tab and reaches the plugin
+    /// (tab-rows spec, R5, R6): the chip stops the row's own press, and
+    /// the click lands as `chip:press` naming the tab.
+    #[gpui::test]
+    fn a_press_on_a_tab_chip_selects_no_tab_and_reaches_the_plugin(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_filled, plain]) = shell_over_tab_chip_actions(cx);
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tabs.active_id(),
+                Some(plain),
+                "the plain tab is the active one"
+            );
+        });
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-run");
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tabs.active_id(),
+                Some(plain),
+                "the press selects no tab"
+            );
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| output_lines(shell.read(cx), "rows", "saw").is_some()),
+            "the plugin's handler saw the press",
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                output_lines(shell.read(cx), "rows", "saw"),
+                Some(vec!["tab run 0".to_owned()]),
+                "the event names the tab surface and the tab's id"
+            );
+        });
+    }
+
+    /// A `copy` chip in a tab copies its value and flashes (tab-rows
+    /// spec, R6): the clipboard holds the value, the flash names the
+    /// tab's chip, and nothing reached Lua.
+    #[gpui::test]
+    fn a_copy_chip_in_a_tab_copies_and_flashes(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, tabs) = shell_over_tab_chip_actions(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-copy");
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text()),
+            Some("copied from a tab".to_owned()),
+            "the chip wrote its value"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell
+                    .chip_copied
+                    .as_ref()
+                    .map(|(key, _)| (key.seat.clone(), key.chip.clone())),
+                Some((ChipSeat::Tab(tabs[0].0), "copy".to_owned())),
+                "the tab's chip flashes"
+            );
+            assert_eq!(
+                output_lines(shell, "rows", "saw"),
+                None,
+                "nothing reached Lua"
+            );
+        });
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("tab-chip-0-copy").is_some(),
+            "the flashing chip still lays"
+        );
+    }
+
+    /// A tab chip's `action` scrolls its own tab to the bottom, active
+    /// or not, and keeps a background tab's missed-activity mark
+    /// (tab-rows spec, R6; TR15): the jump is not a look at the tab.
+    #[gpui::test]
+    fn a_tab_chip_s_action_scrolls_its_own_tab_to_bottom_and_keeps_its_mark(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, tabs @ [_filled, _plain]) = shell_over_tab_chip_actions(cx);
+        // Two live panes, one per tab. The panes are real I/O, a PTY
+        // and the engine's threads, so the boot owes gpui's
+        // `allow_parking`.
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+        let engines: Vec<Arc<Mutex<dropterm::core::terminal::Terminal>>> = tabs
+            .iter()
+            .map(|tab| {
+                let (engine, pane) = cx.update(|cx| {
+                    let request = view::PaneRequest::for_command(
+                        &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+                        None,
+                        &config,
+                        &[],
+                    );
+                    view::boot_pane(cx, &config, request, None, *tab, None).expect("the pane boots")
+                });
+                cx.update(|cx| {
+                    shell.update(cx, |shell, _| {
+                        shell.panes.insert(*tab, pane);
+                    });
+                });
+                engine
+            })
+            .collect();
+        let engine = |tab: usize| engines[tab].clone();
+        // Both shells print more lines than a pane shows, then both
+        // viewports scroll to the top of what they printed.
+        for pane in &engines {
+            pane.lock()
+                .expect("engine lock")
+                .input_no_scroll(b"printf 'line %s\\n' $(seq 1 120)\n".to_vec());
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engines
+            .iter()
+            .any(|pane| pane.lock().expect("engine lock").scrollbar().is_none())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for pane in &engines {
+            assert!(
+                pane.lock().expect("engine lock").scrollbar().is_some(),
+                "the shell printed its lines"
+            );
+            pane.lock()
+                .expect("engine lock")
+                .scroll(dropterm::core::terminal::TerminalScroll::Top);
+        }
+        let scrolled: Vec<u16> = engines
+            .iter()
+            .map(|pane| pane.lock().expect("engine lock").scrolled_back_lines())
+            .collect();
+        assert!(
+            scrolled.iter().all(|lines| *lines > 0),
+            "both viewports stand scrolled back: {scrolled:?}"
+        );
+        engine(0)
+            .lock()
+            .expect("engine lock")
+            .note_missed_activity();
+
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-jump");
+
+        assert_eq!(
+            engine(0).lock().expect("engine lock").scrolled_back_lines(),
+            0,
+            "the chip's own tab, not the active one, is at the bottom"
+        );
+        assert_eq!(
+            engine(1).lock().expect("engine lock").scrolled_back_lines(),
+            scrolled[1],
+            "the active tab's viewport is where it was"
+        );
+        assert!(
+            engine(0).lock().expect("engine lock").missed_activity(),
+            "and the background tab keeps its mark"
+        );
     }
 
     // --- the tab verbs through the shell (panel-bands decision 16) ---
