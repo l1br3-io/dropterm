@@ -843,6 +843,81 @@ def check_home_title_meta(site: Site):
     return problems
 
 
+@check("home-cta-download")
+def check_home_cta_download(site: Site):
+    """The home page's primary call to action keeps its label and lands
+    on /download/ (LD1) — the anchor to #get-started and with it the
+    install tabs' entry point are gone."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    cta = None
+    for m in re.finditer(r"<a\b([^>]*)>(.*?)</a>", html, re.S):
+        if 'class="cta"' in m.group(1):
+            cta = m
+            break
+    if cta is None:
+        return ["index.html: the primary call to action is missing"]
+    problems = []
+    label = " ".join(cta.group(2).split())
+    if label != "Install now &rarr;":
+        problems.append(
+            f'index.html: the call to action reads {label!r}, not "Install now"'
+        )
+    href = re.search(r'href="([^"]*)"', cta.group(1))
+    if href is None:
+        problems.append("index.html: the call to action carries no href")
+    elif (
+        site.internal_target("index.html", href.group(1))
+        != site.build / "download" / "index.html"
+    ):
+        problems.append(
+            f"index.html: the call to action links {href.group(1)!r}, not /download/"
+        )
+    return problems
+
+
+@check("home-hero-visual")
+def check_home_hero_visual(site: Site):
+    """The hero carries one visual slot (LD1): the supplied screenshot
+    when the build carries screenshot.webp, the CSS-drawn terminal mock
+    until then — never both, never neither. A rendered screenshot names
+    its alt text, its intrinsic size, and high fetch priority."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    problems = []
+    if '<div class="hero-visual">' not in html:
+        problems.append("index.html: the hero carries no visual slot")
+    mock = '<div class="terminal" role="img"' in html
+    img = re.search(r'<img class="hero-screenshot"[^>]*>', html)
+    supplied = (site.build / "docs" / "assets" / "screenshot.webp").is_file()
+    if supplied and img is None:
+        problems.append(
+            "index.html: the build carries a screenshot and the hero does not render it"
+        )
+    elif not supplied and img is not None:
+        problems.append(
+            "index.html: the hero renders a screenshot the build does not carry"
+        )
+    if mock and img is not None:
+        problems.append("index.html: the hero renders the mock and a screenshot")
+    if not mock and img is None:
+        problems.append("index.html: the hero renders no visual at all")
+    if img is not None:
+        if 'fetchpriority="high"' not in img.group(0):
+            problems.append(
+                "index.html: the screenshot is not fetched with high priority"
+            )
+        if not re.search(r'width="\d+"', img.group(0)) or not re.search(
+            r'height="\d+"', img.group(0)
+        ):
+            problems.append("index.html: the screenshot names no intrinsic size")
+        if re.search(r'alt=""', img.group(0)):
+            problems.append("index.html: the screenshot's alt text is empty")
+    return problems
+
+
 @check("home-section-order")
 def check_home_section_order(site: Site):
     """The home page's regions keep today's order: nav, hero, Why
@@ -2451,6 +2526,10 @@ def write_fixture(root: Path):
         "</nav>"
         "<main>"
         '<section class="hero"><h1>hero</h1>'
+        '<a href="/dropterm/download/" class="cta">Install now &rarr;</a>'
+        '<div class="hero-visual">'
+        '<div class="terminal" role="img" aria-label="m"><p>x</p></div>'
+        "</div>"
         '<img src="/dropterm/assets/pic.png" alt="p">'
         '<a href="/dropterm/docs/page/">page</a>'
         '<a href="docs/page/">relative</a>'
@@ -2659,6 +2738,31 @@ MUTATIONS = {
         '<meta name="description" content="Something else entirely">'
         "</head><body><main></main></body></html>",
         encoding="utf-8",
+    ),
+    "home-cta-download": lambda source, build: (build / "index.html").write_text(
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace(
+            'href="/dropterm/download/" class="cta"', 'href="#get-started" class="cta"'
+        ),
+        encoding="utf-8",
+    ),
+    "home-hero-visual": lambda source, build: (
+        (build / "docs" / "assets").mkdir(parents=True, exist_ok=True),
+        (build / "docs" / "assets" / "screenshot.webp").write_bytes(b"RIFFxxxx"),
+        # Both visuals at once: the slot contract broken on its both
+        # half (neither has its own red in the home checks above).
+        (build / "index.html").write_text(
+            (build / "index.html")
+            .read_text(encoding="utf-8")
+            .replace(
+                '<div class="hero-visual">',
+                '<div class="hero-visual">'
+                '<img class="hero-screenshot" src="/dropterm/docs/assets/screenshot.webp" '
+                'alt="s" width="12" height="12" fetchpriority="high">',
+            ),
+            encoding="utf-8",
+        ),
     ),
     "home-section-order": lambda source, build: (build / "index.html").write_text(
         "<!doctype html><html><head><title>" + HOME_TITLE + "</title></head><body>"
