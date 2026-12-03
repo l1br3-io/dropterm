@@ -465,6 +465,159 @@ def check_font_face_resolves(site: Site):
     return problems
 
 
+# The tokens (SS4): one stylesheet, two colour blocks, the ten colour
+# token names the spec's table fixes plus the two font stacks that do
+# not change with the mode.
+SITE_CSS = "docs/assets/site.css"
+TOKEN_NAMES = (
+    "--bg",
+    "--bg-panel",
+    "--bg-code",
+    "--text",
+    "--text-muted",
+    "--text-tertiary",
+    "--border",
+    "--accent",
+    "--accent-contrast",
+    "--accent-underline",
+)
+FONT_TOKEN_NAMES = ("--font-body", "--font-mono")
+
+# The spec's pair table: (foreground token, background tokens, minimum).
+# Each pair is the WCAG ratio of text on its backgrounds, computed in
+# both modes; --border is decorative and is not gated.
+CONTRAST_PAIRS = (
+    ("--text", ("--bg", "--bg-panel", "--bg-code"), 4.5),
+    ("--text-muted", ("--bg", "--bg-panel", "--bg-code"), 4.5),
+    ("--text-tertiary", ("--bg", "--bg-panel", "--bg-code"), 4.5),
+    ("--accent", ("--bg", "--bg-panel", "--bg-code"), 4.5),
+    ("--accent-contrast", ("--accent",), 4.5),
+    ("--accent", ("--bg", "--bg-panel"), 3.0),
+)
+
+# A colour literal in a layout's CSS: hex of 3-8 digits, rgb/rgba, or
+# hsl/hsla. Every colour must come from a token.
+COLOR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", re.I)
+
+
+def site_css_text(site: Site):
+    path = site.build / SITE_CSS
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def token_blocks(css: str):
+    dark = re.search(r":root\s*\{([^}]*)\}", css)
+    light = re.search(r'html\[data-theme=["\']light["\']\]\s*\{([^}]*)\}', css)
+    return dark, light
+
+
+def token_map(block: str):
+    out = {}
+    for m in re.finditer(r"^\s*(--[\w-]+)\s*:\s*([^;]+);", block, re.M):
+        out[m.group(1)] = m.group(2).strip()
+    return out
+
+
+def _luminance(hex6: str) -> float:
+    """WCAG relative luminance of an #rrggbb colour (an 8-digit hex
+    loses its alpha channel: the gated tokens carry none)."""
+    r, g, b = (int(hex6[i : i + 2], 16) / 255 for i in (0, 2, 4))
+
+    def channel(c):
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    lighter, darker = sorted((_luminance(fg_hex), _luminance(bg_hex)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _hex_of(value: str):
+    m = re.match(r"#([0-9a-fA-F]{6})", value)
+    return m.group(1) if m else None
+
+
+@check("tokens-exist")
+def check_tokens_exist(site: Site):
+    """Both token blocks are in site.css — :root dark and
+    html[data-theme="light"] light — and every token name from the
+    spec's table is defined in each, with the font stacks in :root."""
+    css = site_css_text(site)
+    if css is None:
+        return [f"{SITE_CSS}: the build carries no stylesheet"]
+    dark, light = token_blocks(css)
+    problems = []
+    if dark is None:
+        problems.append(f"{SITE_CSS}: no :root token block")
+    if light is None:
+        problems.append(f'{SITE_CSS}: no html[data-theme="light"] token block')
+    if dark is not None:
+        tokens = token_map(dark.group(1))
+        for name in TOKEN_NAMES + FONT_TOKEN_NAMES:
+            if name not in tokens:
+                problems.append(f"{SITE_CSS}: :root does not define {name}")
+    if light is not None:
+        tokens = token_map(light.group(1))
+        for name in TOKEN_NAMES:
+            if name not in tokens:
+                problems.append(f"{SITE_CSS}: the light block does not define {name}")
+    return problems
+
+
+@check("contrast")
+def check_contrast(site: Site):
+    """Every pair in the spec's contrast table meets its minimum in both
+    modes, computed from the token values with the WCAG formula."""
+    css = site_css_text(site)
+    if css is None:
+        return [f"{SITE_CSS}: the build carries no stylesheet"]
+    dark, light = token_blocks(css)
+    if dark is None or light is None:
+        return [f"{SITE_CSS}: contrast needs both token blocks"]
+    problems = []
+    for mode, block in (("dark", dark.group(1)), ("light", light.group(1))):
+        tokens = token_map(block)
+        for fg_name, bg_names, minimum in CONTRAST_PAIRS:
+            fg = _hex_of(tokens.get(fg_name, ""))
+            if fg is None:
+                problems.append(f"{SITE_CSS}: {mode} {fg_name} is not a hex colour")
+                continue
+            for bg_name in bg_names:
+                bg = _hex_of(tokens.get(bg_name, ""))
+                if bg is None:
+                    problems.append(f"{SITE_CSS}: {mode} {bg_name} is not a hex colour")
+                    continue
+                ratio = _contrast_ratio(fg, bg)
+                if ratio < minimum:
+                    problems.append(
+                        f"{SITE_CSS}: {mode} contrast {fg_name} on {bg_name} "
+                        f"is {ratio:.2f}, below the minimum {minimum}"
+                    )
+    return problems
+
+
+@check("no-color-literal")
+def check_no_color_literal(site: Site):
+    """No colour literal in the layouts' CSS — every colour comes from
+    a token, so a maintainer changes a colour once (SS4 gates
+    default.html; SS7 extends the walk to marketing.html)."""
+    problems = []
+    for name in ("default.html",):
+        path = site.source / "_layouts" / name
+        if not path.is_file():
+            continue
+        for style in parse_page(path).styles:
+            for m in COLOR_LITERAL.finditer(style):
+                problems.append(
+                    f'_layouts/{name}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
+                )
+    return problems
+
+
 # ── Fixtures ──
 #
 # Each check is written against a state that fails it: MUTATIONS maps
@@ -547,7 +700,46 @@ def write_fixture(root: Path):
         '  font-family: "JetBrains Mono";\n'
         '  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");\n'
         "  font-display: swap;\n"
+        "}\n"
+        # The spec's own token values: the fixture's clean twin must
+        # pass contrast, so it carries the real table.
+        ":root {\n"
+        "  color-scheme: dark;\n"
+        "  --bg: #0a0a0b;\n"
+        "  --bg-panel: #111113;\n"
+        "  --bg-code: #18181b;\n"
+        "  --text: #fafafa;\n"
+        "  --text-muted: #a1a1aa;\n"
+        "  --text-tertiary: #8a8a93;\n"
+        "  --border: #27272a;\n"
+        "  --accent: #7cb987;\n"
+        "  --accent-contrast: #0a0a0b;\n"
+        "  --accent-underline: #7cb98759;\n"
+        '  --font-body: "Inter", system-ui, sans-serif;\n'
+        '  --font-mono: "JetBrains Mono", ui-monospace, monospace;\n'
+        "}\n"
+        'html[data-theme="light"] {\n'
+        "  color-scheme: light;\n"
+        "  --bg: #ffffff;\n"
+        "  --bg-panel: #f4f4f5;\n"
+        "  --bg-code: #f4f4f5;\n"
+        "  --text: #18181b;\n"
+        "  --text-muted: #3f3f46;\n"
+        "  --text-tertiary: #52525b;\n"
+        "  --border: #e4e4e7;\n"
+        "  --accent: #2f6b3a;\n"
+        "  --accent-contrast: #ffffff;\n"
+        "  --accent-underline: #2f6b3a59;\n"
         "}\n",
+        encoding="utf-8",
+    )
+    # The layout no-color-literal reads: token-based, no literals —
+    # the state SS4 demands of docs/_layouts/default.html.
+    (source / "_layouts").mkdir(parents=True)
+    (source / "_layouts" / "default.html").write_text(
+        "<!doctype html><html><head><style>"
+        "a { color: var(--accent); }"
+        "</style></head><body>{{ content }}</body></html>",
         encoding="utf-8",
     )
     # The font bundle (SS2): the source carries fonts + licences +
@@ -615,6 +807,27 @@ MUTATIONS = {
         '  src: url("fonts/Missing.woff2") format("woff2");\n'
         "  font-display: swap;\n"
         "}\n",
+        encoding="utf-8",
+    ),
+    "tokens-exist": lambda source, build: (
+        build / "docs" / "assets" / "site.css"
+    ).write_text(
+        ":root {\n  --bg: #0a0a0b;\n}\n",
+        encoding="utf-8",
+    ),
+    "contrast": lambda source, build: (
+        build / "docs" / "assets" / "site.css"
+    ).write_text(
+        ":root {\n  --accent: #7cb987;\n}\n"
+        'html[data-theme="light"] {\n  --accent: #7cb987;\n}\n',
+        encoding="utf-8",
+    ),
+    "no-color-literal": lambda source, build: (
+        source / "_layouts" / "default.html"
+    ).write_text(
+        "<!doctype html><html><head><style>"
+        "a { color: #7cb987; }"
+        "</style></head><body>{{ content }}</body></html>",
         encoding="utf-8",
     ),
 }
