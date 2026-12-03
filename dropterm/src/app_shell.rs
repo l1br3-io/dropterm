@@ -4361,10 +4361,15 @@ impl Shell {
         // label is the description (the manifest requires one); the
         // chord hint resolves through the same effective-binding the
         // keybind rows use, a bound `script/<name>` showing its chord.
+        // The active tab's scope decides which rows stand
+        // (profile-plugin-scope): the catalog composes at the open, so
+        // the filter reads the scope then and costs nothing before.
+        let scope = self.tab_scope(self.tabs.active_id());
         let mut extra = dropterm::core::palette::band_rows(self.bands.ids(), custom_binds);
         extra.extend(
             self.script_commands
                 .iter()
+                .filter(|row| scope.allows(row.plugin.as_deref()))
                 .map(|row| dropterm::core::palette::Command {
                     id: row.id(),
                     label: if row.description.is_empty() {
@@ -5110,17 +5115,19 @@ impl Shell {
 
     /// The menu one open shows (context-menu-rows): the live scan and
     /// the live list composed fresh at the open, over the site the pane
-    /// read off the click — and, second, the listed addresses nothing
-    /// declares.
+    /// read off the click and the scope of the tab it opened on, and,
+    /// second, the listed addresses nothing declares.
     fn menu_entries(
         &self,
         site: &dropterm::core::context_menu::MenuSite,
+        scope: Option<&PluginScope>,
     ) -> (Vec<dropterm::core::context_menu::MenuEntry>, Vec<String>) {
         dropterm::core::context_menu::compose_menu(
             &self.config.profiles,
             &self.plugin_manifests,
             self.config.context_menu_rows.as_deref(),
             site,
+            scope,
         )
     }
 
@@ -5142,10 +5149,19 @@ impl Shell {
     /// that reveal one, the rescan and the config echo. Nothing missing
     /// is silent.
     fn note_menu_rows(&self) {
-        let (_, undeclared) = self.menu_entries(&dropterm::core::context_menu::MenuSite::default());
+        let undeclared = self.undeclared_menu_rows();
         if !undeclared.is_empty() {
             println!("dropterm: plugins: menu rows configured but not declared: {undeclared:?}");
         }
+    }
+
+    /// The addresses `context_menu_rows` lists that no plugin declares,
+    /// the list [`Self::note_menu_rows`] logs. Composed with no scope:
+    /// the log reports the list as written, whatever the active tab's
+    /// profile admits.
+    fn undeclared_menu_rows(&self) -> Vec<String> {
+        self.menu_entries(&dropterm::core::context_menu::MenuSite::default(), None)
+            .1
     }
 
     /// One terminal context-menu pick (gpui-chrome, py-5 the profile
@@ -7656,12 +7672,13 @@ impl Shell {
         }
     }
 
-    /// The plugin scope of the tab `id`, resolved from the live
-    /// config at the call: the per-tab lookup every shell-side filter
-    /// reads. Nothing is baked at spawn, so a profile edit holds from
-    /// the next dispatch.
-    fn tab_scope(&self, id: TabId) -> PluginScope {
-        plugin_scope(&self.config.profiles, self.tabs.profile_id_of(id))
+    /// The plugin scope of the tab `id`, resolved from the live config
+    /// at the call: the per-tab lookup every shell-side filter reads.
+    /// `None` (no active tab) is every plugin. Nothing is baked at
+    /// spawn, so a profile edit holds from the next dispatch.
+    fn tab_scope(&self, id: Option<TabId>) -> PluginScope {
+        let profile = id.and_then(|id| self.tabs.profile_id_of(id));
+        plugin_scope(&self.config.profiles, profile)
     }
 
     /// The scope map over the live tabs, the shape
@@ -7672,7 +7689,7 @@ impl Shell {
         self.tabs
             .records()
             .iter()
-            .filter_map(|tab| match self.tab_scope(tab.id) {
+            .filter_map(|tab| match self.tab_scope(Some(tab.id)) {
                 PluginScope::Only(plugins) => Some((tab.id.0, plugins)),
                 PluginScope::Every => None,
             })
@@ -7707,7 +7724,7 @@ impl Shell {
                 .map_or(PluginScope::Every, |plugins| {
                     PluginScope::Only(plugins.clone())
                 });
-            if before == self.tab_scope(id) {
+            if before == self.tab_scope(Some(id)) {
                 continue;
             }
             changed = true;
@@ -8598,7 +8615,10 @@ impl Shell {
                     .map(|pane| pane.read(cx).menu_site(window.mouse_position()))
                     .unwrap_or_default();
                 let (entries, more) = menu_shell.read_with(cx, |shell, _| {
-                    let (entries, _) = shell.menu_entries(&site);
+                    // The pane shown is the active tab's, so the menu
+                    // opens under that tab's scope.
+                    let scope = shell.tab_scope(shell.tabs.active_id());
+                    let (entries, _) = shell.menu_entries(&site, Some(&scope));
                     (entries, shell.more_state())
                 });
                 crate::context_menu::build_menu(
@@ -18839,9 +18859,9 @@ deploy:line('deploy started')";
         cx.update(|cx| {
             let shell = shell.read(cx);
             let [ssh, plain, top] = std::array::from_fn(|index| shell.tabs.records()[index].id);
-            assert_eq!(shell.tab_scope(ssh), PluginScope::Only(git_only()));
-            assert_eq!(shell.tab_scope(plain), PluginScope::Every);
-            assert_eq!(shell.tab_scope(top), PluginScope::Every);
+            assert_eq!(shell.tab_scope(Some(ssh)), PluginScope::Only(git_only()));
+            assert_eq!(shell.tab_scope(Some(plain)), PluginScope::Every);
+            assert_eq!(shell.tab_scope(Some(top)), PluginScope::Every);
             assert_eq!(
                 shell.tab_scopes(),
                 TabScopes::from([(ssh.0, git_only())]),
@@ -18983,7 +19003,7 @@ deploy:line('deploy started')";
         echo_the_store(&shell, &store, cx);
         keep_scratch(store);
         assert_eq!(
-            cx.update(|cx| shell.read(cx).tab_scope(ssh)),
+            cx.update(|cx| shell.read(cx).tab_scope(Some(ssh))),
             PluginScope::Every,
             "a dangling profile id is every plugin"
         );
@@ -19223,6 +19243,91 @@ deploy:line('deploy started')";
             (None, None, "Terminal 3".to_owned()),
             "with no rename the default shows, not the report"
         );
+    }
+
+    // --- a profile scopes its plugins: the palette and the menu (profile-plugin-scope P4) ---
+
+    /// One script command, registered by `plugin` (`None`: ownerless).
+    fn command_row(
+        name: &str,
+        description: &str,
+        plugin: Option<&str>,
+    ) -> dropterm::core::keybinds::CommandRow {
+        dropterm::core::keybinds::CommandRow {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            plugin: plugin.map(str::to_owned),
+        }
+    }
+
+    /// The script-command rows the palette would open over, by id.
+    fn script_rows(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<String> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .palette_catalog()
+                .iter()
+                .filter(|row| row.section == dropterm::core::palette::Section::ScriptCommands)
+                .map(|row| row.id.clone())
+                .collect()
+        })
+    }
+
+    /// The palette lists only the plugins the active tab's scope
+    /// admits: under a scoped tab the refused plugin's command and an
+    /// ownerless one are absent, and under a tab running every plugin
+    /// all three list.
+    #[gpui::test]
+    fn the_palette_under_a_scoped_tab_lists_only_its_plugins_commands(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-palette");
+        let [_ssh, plain, _top] = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.script_commands = vec![
+                    command_row("greet", "Say hello", Some("git")),
+                    command_row("build", "Build it", Some("core-chips")),
+                    command_row("loose", "No owner", None),
+                ];
+                let ids @ [ssh, _, _] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+                shell.tabs.select(ssh);
+                ids
+            })
+        });
+        assert_eq!(
+            script_rows(&shell, cx),
+            ["script/greet"],
+            "the scoped tab's palette lists its plugin's command alone"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.select(plain)));
+        assert_eq!(
+            script_rows(&shell, cx),
+            ["script/greet", "script/build", "script/loose"],
+            "a tab running every plugin lists all three, the ownerless one included"
+        );
+    }
+
+    /// `note_menu_rows` composes with no scope, so the undeclared-row
+    /// log stays whole: under a scoped active tab the list it prints
+    /// still carries a listed address nothing declares.
+    #[gpui::test]
+    fn note_menu_rows_still_logs_undeclared_rows(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-menu-log");
+        let logged = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let ssh = shell.tabs.records()[0].id;
+                shell.tabs.select(ssh);
+                shell.config.context_menu_rows = Some(vec!["ghost/row".to_owned()]);
+                shell.note_menu_rows();
+                (shell.tab_scope(Some(ssh)), shell.undeclared_menu_rows())
+            })
+        });
+        assert_eq!(
+            logged.0,
+            PluginScope::Only(git_only()),
+            "the active tab is the scoped one"
+        );
+        assert_eq!(logged.1, ["ghost/row"], "the list the log prints is whole");
     }
 
     // --- a band hides, moves, resizes, and remembers (panel-bands, PB8) ---
@@ -25456,7 +25561,7 @@ end)";
         // from.
         cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
         let compose = |cx: &mut gpui::TestAppContext, site: &MenuSite| {
-            cx.update(|cx| shell.read(cx).menu_entries(site))
+            cx.update(|cx| shell.read(cx).menu_entries(site, None))
         };
         // Unset: every row whose `when` holds, around the host rows.
         let (menu, undeclared) = compose(cx, &MenuSite::default());
