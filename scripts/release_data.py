@@ -20,10 +20,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ARCHES = ("x86_64", "aarch64")
+
+RELEASES_URL = "https://api.github.com/repos/l1br3-io/dropterm/releases/latest"
+DEFAULT_OUT = Path("docs/_data/release.json")
 
 CHECKSUMS_NAME = "sha256sums"
 SIGNATURE_NAME = "sha256sums.sig"
@@ -138,9 +144,41 @@ def write(normalized: dict, path: Path) -> None:
     path.write_text(render(normalized), encoding="utf-8")
 
 
-def fetch(opener) -> dict:
-    """Request the latest release from the GitHub API (task DL2)."""
-    raise ReleaseError("fetching the latest release is not implemented yet")
+def fetch(opener, token: str | None = None) -> dict:
+    """Request the latest release from the GitHub API.
+
+    `token` is the caller's GITHUB_TOKEN (or None); it rides the
+    Authorization header only when present, and is never logged. The
+    opener is an argument so tests inject fakes and nothing here
+    touches the network in a test run.
+    """
+    request = urllib.request.Request(
+        RELEASES_URL,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "dropterm-site-build",
+        },
+    )
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with opener.open(request, timeout=30) as response:
+            body = response.read()
+    except urllib.error.HTTPError as exc:
+        remaining = exc.headers.get("X-RateLimit-Remaining") if exc.headers else None
+        if exc.code in (403, 429) and remaining == "0":
+            raise ReleaseError(
+                f"{RELEASES_URL}: rate limit exhausted (HTTP {exc.code}); "
+                "set GITHUB_TOKEN to raise it"
+            ) from exc
+        raise ReleaseError(f"{RELEASES_URL}: HTTP {exc.code} {exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        raise ReleaseError(f"{RELEASES_URL}: {exc.reason}") from exc
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise ReleaseError(f"{RELEASES_URL}: invalid JSON ({exc})") from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -161,10 +199,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.from_file is not None:
             normalized = normalize(load_payload(args.from_file))
+            out = args.out
         else:
-            normalized = normalize(fetch(None))
-        if args.out is not None:
-            write(normalized, args.out)
+            normalized = normalize(
+                fetch(urllib.request.build_opener(), os.environ.get("GITHUB_TOKEN"))
+            )
+            # Fetching exists to produce the data file; printing is a
+            # --from convenience.
+            out = args.out or DEFAULT_OUT
+        if out is not None:
+            write(normalized, out)
         else:
             sys.stdout.write(render(normalized))
     except ReleaseError as exc:
