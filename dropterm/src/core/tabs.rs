@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::core::config::NewTabCwd;
+use crate::core::slots::{PanelContent, PanelError, PanelItem, parse_panel_content};
 use crate::core::terminal::Terminal;
 
 /// Unique identifier for a tab, monotonically increasing and never reused
@@ -604,6 +605,49 @@ pub struct TabTitleAsk {
     pub profile: Option<String>,
 }
 
+/// One entry of a tab rows ask (tab-rows spec): the wire form the
+/// shell sends the `dropterm.tab_rows` source for a tab. It is
+/// [`TabTitleAsk`] plus the tab's `name`: the title the strip shows, a
+/// user rename first, without the pin and attention marks. The source
+/// receives the name so a plugin that shows it shows a rename too (the
+/// rename is trusted to the plugin), which makes the name ask material
+/// for this seat alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabRowsAsk {
+    /// The tab's id: the reply's match key and the chip press's slot.
+    pub tab: u32,
+    /// The raw report, `""` when none ever landed.
+    pub title: String,
+    /// The title the strip shows on the tab, without its marks.
+    pub name: String,
+    /// The tab's working directory, when the engine reported one.
+    pub cwd: Option<String>,
+    /// The profile's name (a profile's name is its id), when the tab
+    /// launched under one.
+    pub profile: Option<String>,
+}
+
+/// The one fact every tab ask row carries: the tab it asks about, which
+/// is also the reply's match key. The ask gate is written over this, so
+/// each seat's gate holds its own row type and re-asks on the facts
+/// that row alone carries.
+pub trait TabAsk {
+    /// The tab this row asks about.
+    fn tab(&self) -> TabId;
+}
+
+impl TabAsk for TabTitleAsk {
+    fn tab(&self) -> TabId {
+        TabId(self.tab)
+    }
+}
+
+impl TabAsk for TabRowsAsk {
+    fn tab(&self) -> TabId {
+        TabId(self.tab)
+    }
+}
+
 /// One tab's answer off the host (tab-titles spec): `Some` is the
 /// provider's title — the empty string honored verbatim (spec OQ-1's
 /// pin) — and `None` is a nil, the no-opinion fall back to the
@@ -709,6 +753,113 @@ pub fn parse_tab_decoration(
     Ok((!decoration.is_empty()).then_some(decoration))
 }
 
+/// One tab's answer off `dropterm.tab_rows`: the style class, whether
+/// the tab's text wraps, and the rows that replace the app's own title
+/// and badge. `rows: None` is no replacement, so the app's own tab
+/// stands with the class and the wrap choice applied.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabContent {
+    /// The style hook: the row's `tab` node wears it as a class.
+    pub class: Option<String>,
+    /// Whether the tab's text wraps onto the lines the row has room
+    /// for; false lays one line, cut with an ellipsis.
+    pub wrap: bool,
+    /// The rows that replace the tab's title and badge.
+    pub rows: Option<Vec<PanelItem>>,
+}
+
+/// One tab rows entry's failure, typed: the source's bug, one line,
+/// and the tab keeps its prior answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabContentError {
+    /// The entry was not a table.
+    NotATable,
+    /// A key outside the three.
+    UnknownKey(String),
+    /// The `class` key held a value that is not a string.
+    ClassNotAString,
+    /// The `wrap` key held a value that is not a boolean.
+    WrapNotABoolean,
+    /// A row was a field: no text input goes inside a tab.
+    Field,
+    /// A row's own refusal, in the shared rows parse's words.
+    Row(PanelError),
+}
+
+impl std::fmt::Display for TabContentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotATable => write!(f, "the entry is not a table"),
+            Self::UnknownKey(key) => write!(
+                f,
+                "unknown key '{key}'; the keys are 'class', 'wrap', and 'rows'"
+            ),
+            Self::ClassNotAString => write!(f, "the 'class' key is not a string"),
+            Self::WrapNotABoolean => write!(f, "the 'wrap' key is not a boolean"),
+            Self::Field => write!(f, "a row is a field; no text input goes inside a tab"),
+            Self::Row(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Parse one tab's `dropterm.tab_rows` entry: a table whose keys are
+/// `class` (a string), `wrap` (a boolean), and `rows` (an array the
+/// shared rows parse reads, a view's own refusals included). Any other
+/// key is refused, as a value of the wrong type is. `None` is an entry
+/// carrying nothing effective: no class, the wrap flag off, and no
+/// rows or an empty one. The removed styling keys' drop notes land in
+/// `drops`, as a view's do.
+pub fn parse_tab_content(
+    entry: &serde_json::Value,
+    drops: &mut Vec<String>,
+) -> Result<Option<TabContent>, TabContentError> {
+    let Some(map) = entry.as_object() else {
+        return Err(TabContentError::NotATable);
+    };
+    let mut class = None;
+    let mut wrap = false;
+    let mut raw_rows = None;
+    for (key, value) in map {
+        match key.as_str() {
+            "class" => {
+                class = Some(
+                    value
+                        .as_str()
+                        .ok_or(TabContentError::ClassNotAString)?
+                        .to_owned(),
+                );
+            }
+            "wrap" => wrap = value.as_bool().ok_or(TabContentError::WrapNotABoolean)?,
+            "rows" => raw_rows = Some(value),
+            other => return Err(TabContentError::UnknownKey(other.to_owned())),
+        }
+    }
+    // The shared parse reads a whole content value, so the rows ride
+    // in as its rows-table form.
+    let rows = match raw_rows {
+        Some(raw) => {
+            let table = serde_json::json!({ "rows": raw });
+            let PanelContent::Rows { rows } =
+                parse_panel_content(&table, drops).map_err(TabContentError::Row)?
+            else {
+                unreachable!("a table whose one key is `rows` parses as rows")
+            };
+            rows
+        }
+        None => Vec::new(),
+    };
+    if rows.iter().any(|item| matches!(item, PanelItem::Field(_))) {
+        return Err(TabContentError::Field);
+    }
+    let content = TabContent {
+        class,
+        wrap,
+        rows: (!rows.is_empty()).then_some(rows),
+    };
+    let effective = content.class.is_some() || content.wrap || content.rows.is_some();
+    Ok(effective.then_some(content))
+}
+
 /// One `dropterm.tabs` verb on its way to the shell (panel-bands
 /// decision 16). The port answers a good call `true` and sends this;
 /// the shell applies it through the path the strip's own callback
@@ -741,20 +892,22 @@ pub enum TabVerb {
 /// holds one for the title provider and one for the strip's
 /// decoration source (panel-bands decision 13), each behind its own
 /// provider truth, since a plugin may name tabs, decorate them, or
-/// both. Provider presence (the sync report's truth, the only
-/// source), the rows its last ask sent, the outbound token, and the
-/// arrival arm. Pure state the shell's tick drives, so the ask
+/// both. The tab rows source holds a third, over its own row type
+/// (tab-rows spec). Provider presence (the sync report's truth, the
+/// only source), the rows its last ask sent, the outbound token, and
+/// the arrival arm. Pure state the shell's tick drives, so the ask
 /// gating (change-gated, never per-tick) is headless-testable beside
-/// the drain it feeds.
-#[derive(Debug, Default)]
-pub struct TabTitleAsks {
+/// the drain it feeds. `A` is the seat's ask row; the gate keys on the
+/// tab each row names.
+#[derive(Debug)]
+pub struct TabTitleAsks<A: TabAsk = TabTitleAsk> {
     /// Whether a provider is registered, per the last sync report.
     provider: bool,
     /// The rows the last ask sent, by tab: a row that differs from
     /// its entry is a change, and a tab with no entry is a spawn (ids
     /// never repeat within a run, so a closed tab's entry lingering
     /// is inert).
-    asked: HashMap<TabId, TabTitleAsk>,
+    asked: HashMap<TabId, A>,
     /// The outbound match key; replies carry it back, bumped per
     /// dispatch so a superseded reply cannot apply.
     token: u64,
@@ -764,7 +917,18 @@ pub struct TabTitleAsks {
     arrived: bool,
 }
 
-impl TabTitleAsks {
+impl<A: TabAsk> Default for TabTitleAsks<A> {
+    fn default() -> Self {
+        Self {
+            provider: false,
+            asked: HashMap::new(),
+            token: 0,
+            arrived: false,
+        }
+    }
+}
+
+impl<A: TabAsk + Clone + PartialEq> TabTitleAsks<A> {
     /// Apply the host's provider-sync report — present at every
     /// load/reload, absent included. A report naming a provider
     /// where none stood is an arrival, and arms one whole-row ask; a
@@ -793,21 +957,21 @@ impl TabTitleAsks {
     /// arrival, or one whose row differs from the one its last ask
     /// sent (a spawn is a tab with no entry). Change-gated, never
     /// per-tick.
-    pub fn ask_due(&mut self, tabs: &[TabTitleAsk]) -> Option<(u64, Vec<TabTitleAsk>)> {
+    pub fn ask_due(&mut self, tabs: &[A]) -> Option<(u64, Vec<A>)> {
         if !self.provider {
             return None;
         }
         let arrived = std::mem::take(&mut self.arrived);
-        let due: Vec<TabTitleAsk> = tabs
+        let due: Vec<A> = tabs
             .iter()
-            .filter(|ask| arrived || self.asked.get(&TabId(ask.tab)) != Some(*ask))
+            .filter(|ask| arrived || self.asked.get(&ask.tab()) != Some(*ask))
             .cloned()
             .collect();
         if due.is_empty() {
             return None;
         }
         self.asked
-            .extend(tabs.iter().map(|ask| (TabId(ask.tab), ask.clone())));
+            .extend(tabs.iter().map(|ask| (ask.tab(), ask.clone())));
         self.token += 1;
         Some((self.token, due))
     }
