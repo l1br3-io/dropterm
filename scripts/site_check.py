@@ -1007,6 +1007,61 @@ def check_download_no_data_state(site: Site):
     return problems
 
 
+@check("download-signed-state", states=("signed",))
+def check_download_signed_state(site: Site):
+    """The page in the signed state: the installer line with its
+    inspect-before-running variant beside it, what it does and its
+    three knobs in README's words, and the signature step in the
+    verify block, ahead of the checksum check as README runs it."""
+    release = state_release(site)
+    html = download_html(site)
+    if release is None or html is None:
+        return ["no download page or fixture release to check"]
+    problems = []
+    if "install.sh | sh" not in html:
+        problems.append("/download/: the installer line is missing")
+    if (
+        "install.sh -o install.sh &amp;&amp; less install.sh "
+        "&amp;&amp; sh install.sh" not in html
+    ):
+        problems.append("/download/: the inspect-before-running variant is missing")
+    if "ssh-keygen -Y verify" not in html:
+        problems.append("/download/: the verify block has no signature step")
+    if release["signature"] and release["signature"]["url"] not in html:
+        problems.append(f"/download/: {release['signature']['name']} is not linked")
+    for knob in ("DROPTERM_VERSION", "DROPTERM_PREFIX", "DROPTERM_NO_MODIFY_PATH"):
+        if knob not in html:
+            problems.append(f"/download/: the installer knob {knob} is missing")
+    return problems
+
+
+PACKAGE_FORMAT = re.compile(r"\.(dmg|msi|exe|deb|rpm|AppImage)\b")
+INSTALLER_LINE = "install.sh | sh"
+# The variant as it sits in the raw HTML: the && is escaped there, as
+# the home page's source tab escapes it.
+INSPECT_VARIANT = (
+    "install.sh -o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh"
+)
+
+
+@check("download-never-claims", states=("unsigned", "signed", "no-data"))
+def check_download_never_claims(site: Site):
+    """Never, in any state: a package format no release artifact backs,
+    and the installer line without the inspect variant beside it."""
+    html = download_html(site)
+    if html is None:
+        return ["no download page to check"]
+    problems = [
+        f"/download/: names a .{hit} package, which has no artifact"
+        for hit in sorted(set(PACKAGE_FORMAT.findall(html)))
+    ]
+    if INSTALLER_LINE in html and INSPECT_VARIANT not in html:
+        problems.append(
+            "/download/: the installer line appears without the inspect variant"
+        )
+    return problems
+
+
 @check("works-without-js")
 def check_works_without_js(site: Site):
     """In every nav and sidebar, each link is a plain href anchor and
@@ -1068,10 +1123,12 @@ def fixture_docs_page(
     return "".join(parts)
 
 
-def fixture_download_page():
-    """The built /download/ in the unsigned fixture state: the values
-    the download checks assert, computed from the fixture itself."""
-    r = fixture_release("unsigned")
+def fixture_download_page(state="unsigned"):
+    """The built /download/ in a fixture state: the values the download
+    checks assert, computed from the fixture itself. The signed state
+    carries the installer line with its inspect variant, the signature
+    step, and the knobs; the unsigned one, the notice instead."""
+    r = fixture_release(state)
     buttons = "".join(
         f'<a class="cta" href="{e["url"]}">Download for Linux {a}'
         f" ({size_label(e['size'])})</a>"
@@ -1083,10 +1140,43 @@ def fixture_download_page():
         for e, label in (
             *((e, f"Linux {a}") for a, e in r["tarballs"].items()),
             (r["checksums"], "SHA-256 checksums"),
+            *((r["signature"], "Signature") for _ in [0] if r["signature"]),
             (r["source_archive"], "Source archive"),
             (r["vendor_tar"], "Offline-rebuild snapshot"),
         )
     )
+    if r["signed"]:
+        onecommand = (
+            '<section class="dl-onecommand"><h2>One command</h2>'
+            '<div class="dl-panel"><p>One command:</p>'
+            "<pre><code>curl -fsSL https://raw.githubusercontent.com/"
+            "l1br3-io/dropterm/main/scripts/install.sh | sh</code></pre>"
+            "<p>Inspect before running:</p>"
+            "<pre><code>curl -fsSL https://raw.githubusercontent.com/"
+            "l1br3-io/dropterm/main/scripts/install.sh -o install.sh "
+            "&amp;&amp; less install.sh &amp;&amp; sh install.sh</code></pre>"
+            "<p>It resolves the latest release, verifies the checksums "
+            "file's SSH signature and the tarball against the verified "
+            "checksums, and installs the usr/ tree into ~/.local — no "
+            "sudo. Knobs (DROPTERM_VERSION, DROPTERM_PREFIX, "
+            "DROPTERM_NO_MODIFY_PATH) and the exact file list are in "
+            "the script header.</p></div></section>"
+        )
+        signature_lines = (
+            f"curl -LO {r['signature']['url']}\n"
+            "curl -LO https://raw.githubusercontent.com/l1br3-io/dropterm"
+            "/main/keys/allowed_signers\n"
+            "ssh-keygen -Y verify -f allowed_signers -I dropterm-release "
+            "-s sha256sums.sig -n file &lt; sha256sums\n"
+        )
+    else:
+        onecommand = (
+            '<section class="dl-onecommand"><h2>One command</h2>'
+            "<p>The one-command installer runs only against a release with "
+            "signed checksums. The latest release has none, so use a "
+            "tarball below.</p></section>"
+        )
+        signature_lines = ""
     return (
         "<!doctype html><html><head><title>Download DropTerm</title>"
         '<meta name="description" content="The current release.">'
@@ -1107,16 +1197,13 @@ def fixture_download_page():
         "<p>Prebuilt packages are published for Linux only; "
         "on macOS and Windows, build from source.</p>"
         "</section>"
-        '<section class="dl-onecommand"><h2>One command</h2>'
-        "<p>The one-command installer runs only against a release with "
-        "signed checksums. The latest release has none, so use a "
-        "tarball below.</p>"
-        "</section>"
+        f"{onecommand}"
         '<section class="dl-release"><h2>From a release</h2>'
         f"<table>{files}</table>"
         "<pre><code>"
         f"curl -LO {r['tarballs']['x86_64']['url']}\n"
         f"curl -LO {r['checksums']['url']}\n"
+        f"{signature_lines}"
         "sha256sum -c --ignore-missing sha256sums\n"
         f"tar -xzf {r['tarballs']['x86_64']['name']}\n"
         "sudo cp -a usr/. /usr/"
@@ -1517,6 +1604,31 @@ MUTATIONS = {
                 '<a href="https://github.com/l1br3-io/dropterm/releases">',
                 '<a href="https://example.com/releases">',
             ),
+            encoding="utf-8",
+        ),
+    },
+    "download-signed-state": {
+        "clean": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_page("signed"), encoding="utf-8"
+        ),
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_page("signed")
+            # The acceptance's named fixture: a signed page whose
+            # installer line has no inspect variant beside it.
+            .replace("Inspect before running:", "Run it directly:")
+            .replace(
+                "-o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh",
+                "",
+            ),
+            encoding="utf-8",
+        ),
+    },
+    "download-never-claims": {
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            (build / "download" / "index.html").read_text(encoding="utf-8")
+            + "<p>dropterm_1.0.deb for your desktop, or the .dmg.</p>"
+            "<code>curl -fsSL https://raw.githubusercontent.com/"
+            "l1br3-io/dropterm/main/scripts/install.sh | sh</code>",
             encoding="utf-8",
         ),
     },
