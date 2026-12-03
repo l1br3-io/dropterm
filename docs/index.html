@@ -1,9 +1,12 @@
 <!doctype html>
 <!-- The landing page: erode.dev's section skeleton rebuilt for DropTerm
      (SPEC-site.md, D1–D13). Self-contained on purpose — inline CSS, one
-     inline script, fonts from Google Fonts, favicon as a data URI — so
-     Jekyll passes the file through untouched (assumption A2). Every
-     internal link carries the /dropterm baseurl. -->
+     inline script, self-hosted fonts through docs/docs/assets/site.css,
+     favicon as a data URI — so Jekyll passes the file through untouched
+     (assumption A2). Every internal link carries the /dropterm baseurl;
+     there is no front matter yet, so no Liquid runs here and the paths
+     cannot go through relative_url (SS6 moves this head into the
+     marketing layout, where they can). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -14,9 +17,8 @@
 <meta property="og:description" content="Summon a full terminal at a keypress: tabs, profiles, rich input, and a Lua plugin system over a Rust/GPUI core.">
 <meta property="og:type" content="website">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='34' rx='6' fill='%231b1b1b'/%3E%3Cpath d='M13 15 L23 21 L13 27' fill='none' stroke='%237cb987' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='27' y='24' width='14' height='3' rx='1.5' fill='%23bebebe'/%3E%3Cpath d='M8 42 L32 54 L56 42 Z' fill='%23494f5c'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="preload" href="/dropterm/docs/assets/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/dropterm/docs/assets/site.css">
 <style>
 :root{
   --bg-primary:#0a0a0b;--bg-secondary:#111113;--bg-elevated:#18181b;

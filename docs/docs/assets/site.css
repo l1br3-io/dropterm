@@ -1,0 +1,38 @@
+/* docs/docs/assets/site.css — the site's one stylesheet
+   (SPEC-site-shell). SS3 carries the fonts; the token blocks, the base
+   element styles, and the toggle style land with SS4 and SS5. */
+/* Self-hosted Inter and JetBrains Mono (ruling 11: Latin subsets,
+   fetched by scripts/fetch-fonts.sh, provenance in FONTS.sha256 beside
+   them). The urls resolve against this file, so they need no baseurl.
+   font-display: swap keeps text on the fallback stack until the font
+   arrives. Inter ships one variable file covering every weight the
+   pages use; JetBrains Mono ships three statics — 400, 500, 700 — the
+   weights the headings and the chips band render in. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
