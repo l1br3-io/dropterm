@@ -504,6 +504,8 @@ fn test_profile(name: &str, command: &str, cwd: Option<PathBuf>) -> Profile {
         scrollback_lines: None,
         input_mode: None,
         plugins: None,
+        font_name: None,
+        opacity: None,
     }
 }
 

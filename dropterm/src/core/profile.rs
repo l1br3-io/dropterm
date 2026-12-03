@@ -71,6 +71,24 @@ pub struct Profile {
     /// `None` (the default) follows the global font size.
     #[serde(default)]
     pub font_size: Option<u16>,
+    /// Font family the profile's tabs render with, stored verbatim.
+    /// Load validates nothing: an unknown name is left to the font
+    /// system's fallback, as the global `font_name` is, and the store
+    /// is never rewritten to strip it. Baked into the pane at spawn,
+    /// so an edit lands at the next spawn or respawn (Switch Profile
+    /// respawns). `None` (the default) follows the global
+    /// `font_name`, and the key is left out of the store so a profile
+    /// that never sets it keeps its pre-field bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_name: Option<String>,
+    /// Background opacity the profile's tabs render with. Load
+    /// tolerates any `u8`: only the editor rejects a value outside
+    /// the global control's band, at Save, so a hand-edited figure is
+    /// the user's to keep. Baked at spawn with the same timing as
+    /// [`font_name`](Self::font_name). `None` (the default) follows
+    /// the global `opacity`, and the key is left out of the store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<u8>,
     /// Scrollback capacity the profile's terminals start with.
     /// Terminal-creation only (the global key's own timing): a
     /// running terminal's capacity never changes, so an edit affects
@@ -174,6 +192,24 @@ pub fn effective_font_size(profile: Option<&Profile>, global: u16) -> u16 {
         .unwrap_or(global)
 }
 
+/// The font family a tab under `profile` renders with: the profile's
+/// override, else the global pick. Baked at spawn, so an edit lands at
+/// the next spawn or respawn, never a live tab.
+pub fn effective_font_name<'a>(profile: Option<&'a Profile>, global: &'a str) -> &'a str {
+    profile
+        .and_then(|profile| profile.font_name.as_deref())
+        .unwrap_or(global)
+}
+
+/// The background opacity a tab under `profile` renders with: the
+/// profile's override, else the global pick. Same spawn timing as
+/// [`effective_font_name`].
+pub fn effective_opacity(profile: Option<&Profile>, global: u8) -> u8 {
+    profile
+        .and_then(|profile| profile.opacity)
+        .unwrap_or(global)
+}
+
 /// The scrollback capacity a terminal under `profile` starts with:
 /// the profile's override, else the global pick. Terminal-creation
 /// only — the same timing the global key itself carries.
@@ -246,6 +282,8 @@ mod tests {
             color_scheme: None,
             env: None,
             font_size: None,
+            font_name: None,
+            opacity: None,
             scrollback_lines: None,
             input_mode: None,
             plugins: None,
@@ -729,16 +767,139 @@ mod tests {
         assert!(!only(&["git"]).allows(None));
     }
 
+    // --- the font-name and opacity fields and seams (per-profile
+    // settings, profile-appearance F1) ---
+
+    #[test]
+    fn a_pre_initiative_profile_loads_with_font_name_and_opacity_unset() {
+        // The pre-field on-disk shape — neither key present — loads
+        // as "follow the global picks", never an error: the same
+        // additive-field leniency as every other Profile field.
+        let loaded: Profile =
+            ron::from_str(r#"(name: "ssh", command: "ssh web")"#).expect("old shape loads");
+        assert_eq!(loaded.font_name, None);
+        assert_eq!(loaded.opacity, None);
+    }
+
+    #[test]
+    fn a_profile_with_a_font_name_and_an_opacity_round_trips_through_ron() {
+        let stored = Profile {
+            font_name: Some("Mono".to_string()),
+            opacity: Some(90),
+            ..profile("ssh-prod", "ssh web-prod")
+        };
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back, stored);
+    }
+
+    #[test]
+    fn an_unknown_font_family_survives_verbatim() {
+        // Load validates nothing: a family no font system holds is
+        // handed back as written, the leniency the global `font_name`
+        // gets — the fallback is the renderer's, never a store
+        // rewrite.
+        let stored = Profile {
+            font_name: Some("No Such Family".to_string()),
+            ..profile("ssh-prod", "ssh web-prod")
+        };
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back.font_name.as_deref(), Some("No Such Family"));
+    }
+
+    #[test]
+    fn an_out_of_band_opacity_survives_verbatim() {
+        // Any `u8` loads: the editor alone rejects a value off the
+        // global control's band, at Save — so a hand-edited figure is
+        // the user's to keep, never a load error, never a rewrite.
+        let stored = Profile {
+            opacity: Some(200),
+            ..profile("ssh-prod", "ssh web-prod")
+        };
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back.opacity, Some(200));
+    }
+
+    #[test]
+    fn an_unset_font_name_and_opacity_are_skipped_on_serialize() {
+        // A profile that never set either stores its pre-field bytes:
+        // the unset keys are left out, not written as `None`.
+        let text = ron::to_string(&profile("ssh", "ssh web-prod")).expect("serialize");
+        assert!(!text.contains("font_name"), "serialized as {text}");
+        assert!(!text.contains("opacity"), "serialized as {text}");
+    }
+
+    #[test]
+    fn no_profile_renders_with_the_global_font_and_opacity() {
+        // The None arm of both seams: a plain tab, or a recorded id
+        // the list no longer carries — a dangling profile id is
+        // all-global, like every other seam.
+        assert_eq!(effective_font_name(None, "Global Mono"), "Global Mono");
+        assert_eq!(effective_opacity(None, 100), 100);
+    }
+
+    #[test]
+    fn an_unset_font_name_and_opacity_follow_the_global_picks() {
+        // The rule's `None` half: an unset override on the resolved
+        // profile is exactly the global value.
+        let inheritor = profile("ssh", "ssh web-prod");
+        assert_eq!(
+            effective_font_name(Some(&inheritor), "Global Mono"),
+            "Global Mono"
+        );
+        assert_eq!(effective_opacity(Some(&inheritor), 100), 100);
+    }
+
+    #[test]
+    fn a_profile_font_name_and_opacity_win_over_the_global_picks() {
+        // The override half of the rule: a set family and opacity
+        // apply whatever the global says.
+        let fixed = Profile {
+            font_name: Some("Mono".to_string()),
+            opacity: Some(80),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert_eq!(effective_font_name(Some(&fixed), "Global Mono"), "Mono");
+        assert_eq!(effective_opacity(Some(&fixed), 100), 80);
+    }
+
+    #[test]
+    fn a_font_name_override_leaves_the_opacity_global_and_vice_versa() {
+        // The rule is per field, not per profile: fixing the family
+        // never drags the opacity off the global pick, nor the other
+        // way round.
+        let only_font = Profile {
+            font_name: Some("Mono".to_string()),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert_eq!(effective_font_name(Some(&only_font), "Global Mono"), "Mono");
+        assert_eq!(effective_opacity(Some(&only_font), 100), 100);
+
+        let only_opacity = Profile {
+            opacity: Some(80),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert_eq!(
+            effective_font_name(Some(&only_opacity), "Global Mono"),
+            "Global Mono"
+        );
+        assert_eq!(effective_opacity(Some(&only_opacity), 100), 80);
+    }
+
     /// Every `Profile` field. Hand-kept because the config docs gate
     /// enumerates section defaults and `ProfilesSection::default()`
     /// carries an empty list, so it cannot see a `Profile` field; a
     /// later module appends its field here.
-    const PROFILE_FIELDS: [&str; 9] = [
+    const PROFILE_FIELDS: [&str; 11] = [
         "name",
         "command",
         "cwd",
         "color_scheme",
         "font_size",
+        "font_name",
+        "opacity",
         "scrollback_lines",
         "input_mode",
         "env",
