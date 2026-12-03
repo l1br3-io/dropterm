@@ -4963,3 +4963,51 @@ fn an_offers_in_place_edit_keeps_the_written_pane_options() {
     assert!(boolean_overrides(&added[0]).iter().all(Option::is_none));
     assert_eq!(added[0].autosuggestions_delay_ms, None);
 }
+
+#[test]
+fn each_boolean_field_buffers_only_its_own_pick() {
+    // The field-to-slot mapping behind the form's dropdowns and the
+    // shell's one pick handler (profile-pane-options O5): every
+    // boolean field reads back the pick written under it, no other
+    // pick moves, and a field outside the group moves nothing.
+    let mut draft = ProfileDraft::add();
+    let fields = [
+        ProfileField::InputGhost,
+        ProfileField::InputMenu,
+        ProfileField::InputAutoPopup,
+        ProfileField::InputDescriptions,
+        ProfileField::InputBadges,
+        ProfileField::InputIcons,
+        ProfileField::InputArgumentHint,
+        ProfileField::InputCompactRows,
+        ProfileField::AutosuggestionsPathsEnabled,
+        ProfileField::AutosuggestionsCommandsEnabled,
+        ProfileField::AutosuggestionsHistoryContext,
+        ProfileField::ImagesEnabled,
+    ];
+    // The picks accumulate: each turn writes one more field, and
+    // every earlier pick stands as written.
+    let mut expected = [None; 12];
+    for (index, field) in fields.iter().enumerate() {
+        let pick = Some(index % 2 == 0);
+        assert!(draft.set_boolean_pick(*field, pick), "under {field:?}");
+        expected[index] = pick;
+        assert_eq!(
+            boolean_picks(&draft),
+            expected,
+            "after a pick under {field:?}"
+        );
+        assert_eq!(draft.boolean_pick(*field), pick);
+    }
+    assert!(!draft.set_boolean_pick(ProfileField::InputMode, Some(true)));
+    assert!(!draft.set_boolean_pick(ProfileField::FontSize, Some(true)));
+    assert_eq!(
+        draft.input_mode, None,
+        "the mode is no boolean field's to write"
+    );
+    assert_eq!(
+        draft.font_size, "",
+        "a text input is no boolean field's to write"
+    );
+    assert_eq!(draft.boolean_pick(ProfileField::InputMode), None);
+}

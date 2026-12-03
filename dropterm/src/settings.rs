@@ -300,11 +300,22 @@ impl Default for SettingsState {
     }
 }
 
+/// The profile form's "Input and suggestions" states (per-profile
+/// settings, profile-pane-options O5).
+struct PickInputs {
+    /// One dropdown per dropdown row of `PROFILE_PICK_ROWS`, in table
+    /// order, each with its confirm subscription.
+    dropdowns: Vec<(Entity<SelectState<Vec<SharedString>>>, gpui::Subscription)>,
+    /// The autosuggestion-delay input.
+    delay: Entity<InputState>,
+}
+
 /// The profile form's Kit states, rebuilt whenever the draft's
 /// identity changes (a fresh Add/Clone/Edit, or an env-row count
 /// change): every field input seeded from the draft, the scheme
 /// picker with its leading Inherit row, the family dropdown with its
-/// leading global row, and the opacity slider.
+/// leading global row, the opacity slider, and the "Input and
+/// suggestions" section.
 struct FormInputs {
     name: Entity<InputState>,
     command: Entity<InputState>,
@@ -318,6 +329,7 @@ struct FormInputs {
     _font_subscription: gpui::Subscription,
     opacity: Entity<SliderState>,
     _opacity_subscription: gpui::Subscription,
+    picks: PickInputs,
 }
 
 /// Which draft the form's inputs were built for — the mode/index
@@ -2688,6 +2700,7 @@ impl SettingsWindow {
         );
         let (font, font_subscription) = Self::build_font_select(&shell, draft, window, cx);
         let (opacity, opacity_subscription) = Self::build_opacity_slider(&shell, draft, window, cx);
+        let picks = Self::build_picks(&shell, draft, &input, window, cx);
         self.form = (
             wanted,
             Some(FormInputs {
@@ -2703,8 +2716,83 @@ impl SettingsWindow {
                 _font_subscription: font_subscription,
                 opacity,
                 _opacity_subscription: opacity_subscription,
+                picks,
             }),
         );
+    }
+
+    /// The profile form's "Input and suggestions" states (per-profile
+    /// settings, profile-pane-options O5): the delay's text input
+    /// through the form's own input builder, and one dropdown per
+    /// dropdown row of `PROFILE_PICK_ROWS`, in table order, each built
+    /// from its row list and opened on the draft's pick. A confirmed
+    /// row resolves against the list the options were built from
+    /// (never the popover's snapshot) and hands its row to the shell's
+    /// one pick handler, keyed by the row's field.
+    fn build_picks(
+        shell: &Entity<Shell>,
+        draft: &settings::ProfileDraft,
+        input: &impl Fn(&str, ProfileField, &mut Window, &mut App) -> Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> PickInputs {
+        let delay = input(
+            &draft.autosuggestions_delay_ms,
+            ProfileField::AutosuggestionsDelay,
+            window,
+            cx,
+        );
+        let mut dropdowns = Vec::new();
+        for row in &settings::PROFILE_PICK_ROWS {
+            let (rows, selected): (&[&str], usize) = match row.control {
+                settings::ProfilePickControl::Boolean => (
+                    settings::BOOLEAN_PICK_ROWS,
+                    settings::profile_boolean_selected(draft.boolean_pick(row.field)),
+                ),
+                settings::ProfilePickControl::Mode => (
+                    settings::MODE_PICK_ROWS,
+                    settings::profile_mode_selected(draft.input_mode),
+                ),
+                settings::ProfilePickControl::Delay => continue,
+            };
+            let options: Vec<SharedString> = rows
+                .iter()
+                .map(|label| SharedString::from(label.to_string()))
+                .collect();
+            let select = cx.new(|cx| {
+                SelectState::new(
+                    options,
+                    Some(gpui_component::IndexPath::default().row(selected)),
+                    window,
+                    cx,
+                )
+            });
+            let target = shell.clone();
+            let field = row.field;
+            let subscription = cx.subscribe(
+                &select,
+                move |_emitter: Entity<SelectState<Vec<SharedString>>>,
+                      event: &SelectEvent<Vec<SharedString>>,
+                      cx: &mut App| {
+                    // The confirmed label is a row of the list the
+                    // options were built from; a label off it writes
+                    // nothing.
+                    let SelectEvent::Confirm(Some(label)) = event else {
+                        return;
+                    };
+                    if let Some(index) = rows
+                        .iter()
+                        .position(|candidate| *candidate == label.as_ref())
+                    {
+                        target.update(cx, |shell, cx| {
+                            shell.profile_draft_pick(field, index, cx);
+                        });
+                    }
+                },
+            );
+            dropdowns.push((select, subscription));
+        }
+        PickInputs { dropdowns, delay }
     }
 
     /// The profile form's font-family dropdown: "Use the global font"
@@ -2879,6 +2967,7 @@ impl SettingsWindow {
             },
         ));
         card = card.child(self.plugin_picks_element(draft, cx));
+        card = card.children(Self::suggestions_element(form, &error_for, cx));
         let cancel = self.shell.clone();
         let save = self.shell.clone();
         card = card.child(
@@ -2893,6 +2982,40 @@ impl SettingsWindow {
                 })),
         );
         card.into_any_element()
+    }
+
+    /// The "Input and suggestions" section (per-profile settings,
+    /// profile-pane-options O5), rendered from the row table alone: a
+    /// caption, then each dropdown and the delay input in form order,
+    /// the delay's error under its field.
+    fn suggestions_element(
+        form: &FormInputs,
+        error_for: &impl Fn(ProfileField) -> Option<String>,
+        cx: &App,
+    ) -> Vec<gpui::AnyElement> {
+        let caption = gpui::div()
+            .text_size(gpui::px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .child("Input and suggestions")
+            .into_any_element();
+        let mut elements = vec![caption];
+        let mut dropdowns = form.picks.dropdowns.iter();
+        for row in &settings::PROFILE_PICK_ROWS {
+            let (control, error): (gpui::AnyElement, Option<String>) =
+                if row.control == settings::ProfilePickControl::Delay {
+                    (
+                        Input::new(&form.picks.delay).w_full().into_any_element(),
+                        error_for(row.field),
+                    )
+                } else {
+                    let (select, _) = dropdowns
+                        .next()
+                        .expect("one dropdown per dropdown row of the table");
+                    (Select::new(select).w_full().into_any_element(), None)
+                };
+            elements.push(field_row(row.label, control, error, cx).into_any_element());
+        }
+        elements
     }
 
     /// The env rows editor: one key/value pair per row with the
