@@ -35,8 +35,8 @@ use crate::panels::strip_shows_chrome;
 use dropterm::core::config::Edge;
 use dropterm::core::tabs::{
     Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, close_tab,
-    commit_rename, insert_new_tab, move_target, next_default_title, reorder_tabs, resolve_title,
-    shell_title_from_report, sweep_targets, title_prefix,
+    commit_rename, insert_new_tab, move_target, next_default_title, one_line, reorder_tabs,
+    resolve_title, shell_title_from_report, sweep_targets, title_prefix,
 };
 
 // The inline rename's Escape (bound in the strip's key context; the
@@ -429,7 +429,9 @@ impl TabList {
     }
 
     /// The bar's view model: one row per tab, active flagged, labels
-    /// composed through core's `title_prefix`.
+    /// composed through core's `title_prefix` and `one_line`: the
+    /// marks ahead of a title that lays on one line whatever it
+    /// carries.
     pub(crate) fn rows(&self) -> Vec<RowVm> {
         let active = self.active;
         self.tabs
@@ -437,7 +439,11 @@ impl TabList {
             .enumerate()
             .map(|(index, tab)| RowVm {
                 id: tab.id,
-                label: format!("{}{}", title_prefix(tab.pinned, tab.attention), tab.title),
+                label: format!(
+                    "{}{}",
+                    title_prefix(tab.pinned, tab.attention),
+                    one_line(&tab.title)
+                ),
                 is_active: index == active,
                 is_pinned: tab.pinned,
                 attention: tab.attention,
