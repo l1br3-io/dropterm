@@ -6,7 +6,6 @@
 //! seat at spawn time; the injection decision below is this
 //! module's other half.
 
-use crate::core::config::DropTermConfig;
 use crate::core::spawn::{SpawnCommand, SpawnParts};
 use std::collections::HashMap;
 use std::path::Path;
@@ -99,8 +98,8 @@ pub enum Injection {
 /// one-word story, the log line's vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkipReason {
-    /// The config's kill switch is off: the whole path — seat,
-    /// argv, env — never runs.
+    /// The switch is off (the global key, or a profile's override):
+    /// the whole path — seat, argv, env — never runs.
     KillSwitch,
     /// The program's basename is not bash, zsh, or fish — `sh` (the
     /// default fallback), `nu`, `pwsh`, any program: spawn truth,
@@ -277,11 +276,14 @@ fn decide_against_seat(command: &SpawnCommand, parts: &SpawnParts, seat: &Path) 
 }
 
 /// The spawn's integration verdict (shell-integration spec): whether
-/// this spawn's argv/env gain the emitters. The kill switch gates
+/// this spawn's argv/env gain the emitters. `shell_integration` is the
+/// switch as the caller resolved it for this spawn, the profile's
+/// override else the global, through
+/// [`crate::core::profile::effective_shell_integration`]. Off gates
 /// whole — no materialization, no argv/env change, byte-identical to
 /// today — then the seat materializes, then the pure table decides.
-pub fn decide(command: &SpawnCommand, parts: &SpawnParts, config: &DropTermConfig) -> Injection {
-    if !config.shell_integration {
+pub fn decide(command: &SpawnCommand, parts: &SpawnParts, shell_integration: bool) -> Injection {
+    if !shell_integration {
         return Injection::Skipped(SkipReason::KillSwitch);
     }
     let Some(seat) = materialize() else {
@@ -407,7 +409,6 @@ mod tests {
 
     // --- the injection decision (SI-6) ---
 
-    use crate::core::config::DropTermConfig;
     use crate::core::spawn::{SpawnCommand, SpawnParts};
     use std::collections::HashMap;
 
@@ -672,20 +673,30 @@ mod tests {
 
     #[test]
     fn the_kill_switch_skips_whole_before_any_seat_work() {
-        // The one `decide` pin: the switch is consulted before
-        // materialization, so an off config never writes a byte —
-        // and answers Skipped(KillSwitch) with no seat to read.
-        let config = DropTermConfig {
-            shell_integration: false,
-            ..DropTermConfig::default()
-        };
-        match decide(
-            &shell_command("/bin/bash"),
-            &parts("/bin/bash", &[]),
-            &config,
-        ) {
+        // The off-switch `decide` pin: the switch is consulted before
+        // materialization, so an off switch never writes a byte — and
+        // answers Skipped(KillSwitch) with no seat to read.
+        match decide(&shell_command("/bin/bash"), &parts("/bin/bash", &[]), false) {
             Injection::Skipped(reason) => assert_eq!(reason, SkipReason::KillSwitch),
             Injection::Injected(_) => panic!("the kill switch skips whole"),
         }
+    }
+
+    #[test]
+    fn decide_skips_injection_under_a_profile_with_the_override_off() {
+        // The switch `decide` consults is the caller's resolved one: a
+        // profile that turns the integration off is the whole skip
+        // under a global on, before any seat work.
+        let unintegrated: crate::core::profile::Profile =
+            ron::from_str(r#"(name: "ssh", command: "ssh web", shell_integration: Some(false))"#)
+                .expect("profile loads");
+        assert_eq!(
+            decide(
+                &shell_command("/bin/bash"),
+                &parts("/bin/bash", &[]),
+                crate::core::profile::effective_shell_integration(Some(&unintegrated), true),
+            ),
+            Injection::Skipped(SkipReason::KillSwitch)
+        );
     }
 }
