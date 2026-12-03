@@ -603,10 +603,11 @@ def check_contrast(site: Site):
 @check("no-color-literal")
 def check_no_color_literal(site: Site):
     """No colour literal in the layouts' CSS — every colour comes from
-    a token, so a maintainer changes a colour once (SS4 gates
-    default.html; SS7 extends the walk to marketing.html)."""
+    a token, so a maintainer changes a colour once (SS4 gated
+    default.html; SS6 adds marketing.html, whose acceptance demands
+    the same, so SS7's extension lands here pre-done)."""
     problems = []
-    for name in ("default.html",):
+    for name in ("default.html", "marketing.html"):
         path = site.source / "_layouts" / name
         if not path.is_file():
             continue
@@ -615,6 +616,97 @@ def check_no_color_literal(site: Site):
                 problems.append(
                     f'_layouts/{name}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
                 )
+    return problems
+
+
+# The home page (SS6): its served shape and its words are pinned from
+# here on — the marketing layout serves it, the title and description
+# equal today's strings, and the sections keep today's order.
+HOME_TITLE = "DropTerm — the drop-down terminal for Linux and macOS"
+HOME_DESCRIPTION = (
+    "A native, Yakuake/Guake-style drop-down terminal built for COSMIC, "
+    "GNOME, X11, macOS, and Windows. Written in Rust on GPUI."
+)
+HOME_SECTIONS = ("hero", "why", "prose-section", "how", "features", "get-started")
+
+
+def home_html(site: Site):
+    path = site.build / "index.html"
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+@check("home-full-document")
+def check_home_full_document(site: Site):
+    """The built home page is a full document served from the marketing
+    layout: doctype, nav, hero, footer, the main landmark, the theme
+    script in the head, and the toggle in the body."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    problems = []
+    if not html.lstrip().lower().startswith("<!doctype html"):
+        problems.append("index.html: no doctype — no layout served it")
+    for name, needle in (
+        ("the nav", '<nav class="site-nav">'),
+        ("the hero", '<section class="hero"'),
+        ("the footer", "<footer>"),
+        ("the main landmark", "<main>"),
+        ("the theme script", "dropterm-theme"),
+        ("the toggle", 'id="theme-toggle"'),
+    ):
+        if needle not in html:
+            problems.append(f"index.html: {name} is missing")
+    return problems
+
+
+@check("home-title-meta")
+def check_home_title_meta(site: Site):
+    """The home page's <title> and meta description equal today's
+    strings, which stay pinned from here on (this module changes no
+    words; landing may not either)."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    problems = []
+    title = re.search(r"<title>(.*?)</title>", html, re.S)
+    if title is None or title.group(1) != HOME_TITLE:
+        found = title.group(1) if title else "(none)"
+        problems.append(f"index.html: title {found!r} is not the pinned string")
+    description = re.search(r'<meta name="description" content="(.*?)">', html)
+    if description is None or description.group(1) != HOME_DESCRIPTION:
+        found = description.group(1) if description else "(none)"
+        problems.append(
+            f"index.html: meta description {found!r} is not the pinned string"
+        )
+    return problems
+
+
+@check("home-section-order")
+def check_home_section_order(site: Site):
+    """The home page's regions keep today's order: nav, hero, Why
+    DropTerm?, the prose band, How it works, Features, Get started,
+    footer."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    marks = [("the nav", html.find('<nav class="site-nav">'))]
+    marks += [
+        (f'section "{name}"', html.find(f'<section class="{name}"'))
+        for name in HOME_SECTIONS
+    ]
+    marks.append(("the footer", html.find("<footer>")))
+    problems = []
+    for name, position in marks:
+        if position < 0:
+            problems.append(f"index.html: {name} is missing")
+    seen = [(name, position) for name, position in marks if position >= 0]
+    for (before_name, before), (after_name, after) in zip(seen, seen[1:]):
+        if not before < after:
+            problems.append(
+                f"index.html: {before_name} does not come before {after_name}"
+            )
     return problems
 
 
@@ -678,12 +770,36 @@ def write_fixture(root: Path):
         "</head><body></body></html>",
         encoding="utf-8",
     )
+    # The home page in the shape SS6's checks demand of the built one:
+    # a full document from the layout — doctype, nav with the toggle,
+    # the pinned title/description, the six sections in order, footer,
+    # theme script, main landmark — still carrying the internal links
+    # internal-links walks.
     (build / "index.html").write_text(
-        "<!doctype html><html><head><title>root</title></head><body>"
+        "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
+        '<meta name="description" content="' + HOME_DESCRIPTION + '">'
+        '<script>var t="dropterm-theme";</script>'
         '<link rel="stylesheet" href="/dropterm/docs/assets/site.css">'
+        "</head><body>"
+        '<nav class="site-nav">'
         '<a href="/dropterm/docs/page/">page</a>'
         '<a href="https://github.com/l1br3-io/dropterm">GitHub</a>'
-        '<a href="docs/page/">relative</a></body></html>',
+        '<button type="button" id="theme-toggle" aria-label="Switch to light theme"></button>'
+        "</nav>"
+        "<main>"
+        '<section class="hero"><h1>hero</h1>'
+        '<img src="/dropterm/assets/pic.png" alt="p">'
+        '<a href="/dropterm/docs/page/">page</a>'
+        '<a href="docs/page/">relative</a>'
+        "</section>"
+        '<section class="why"><h2>why</h2></section>'
+        '<section class="prose-section"><h2>prose</h2></section>'
+        '<section class="how"><h2>how</h2></section>'
+        '<section class="features"><h2>features</h2></section>'
+        '<section class="get-started"><h2>get started</h2></section>'
+        "</main>"
+        "<footer><p>footer</p></footer>"
+        "</body></html>",
         encoding="utf-8",
     )
     # The stylesheet (SS3): both families declared with resolvable
@@ -828,6 +944,34 @@ MUTATIONS = {
         "<!doctype html><html><head><style>"
         "a { color: #7cb987; }"
         "</style></head><body>{{ content }}</body></html>",
+        encoding="utf-8",
+    ),
+    "home-full-document": lambda source, build: (build / "index.html").write_text(
+        # A page served without the layout, the way a static copy
+        # without front matter lands: bare, no nav or footer.
+        "<!doctype html><html><head><title>" + HOME_TITLE + "</title></head>"
+        '<body><main><section class="hero"><h1>hero</h1></section></main></body></html>',
+        encoding="utf-8",
+    ),
+    "home-title-meta": lambda source, build: (build / "index.html").write_text(
+        "<!doctype html><html><head><title>Some other title</title>"
+        '<meta name="description" content="Something else entirely">'
+        "</head><body><main></main></body></html>",
+        encoding="utf-8",
+    ),
+    "home-section-order": lambda source, build: (build / "index.html").write_text(
+        "<!doctype html><html><head><title>" + HOME_TITLE + "</title></head><body>"
+        '<nav class="site-nav"></nav>'
+        "<main>"
+        '<section class="hero"><h1>hero</h1></section>'
+        '<section class="features"><h2>features</h2></section>'
+        '<section class="why"><h2>why</h2></section>'
+        '<section class="prose-section"><h2>prose</h2></section>'
+        '<section class="how"><h2>how</h2></section>'
+        '<section class="get-started"><h2>get started</h2></section>'
+        "</main>"
+        "<footer><p>footer</p></footer>"
+        "</body></html>",
         encoding="utf-8",
     ),
 }

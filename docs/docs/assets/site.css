@@ -23,6 +23,15 @@
      layouts carry no literals. */
   --mark: #451a03;
   --scrim: rgba(0, 0, 0, 0.35);
+  /* The home page's four, moved with the marketing layout (SS6): the
+     sticky nav's translucent wash and the cards' glow follow the
+     mode; the terminal mockup keeps its dark tier in both modes on
+     purpose — it is a picture of a terminal, and a picture stays
+     itself. */
+  --accent-glow: #7cb98729;
+  --bg-nav: #0a0a0bcc;
+  --bg-chips: #0d0d0f;
+  --text-ghost: #5a5a63;
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
 }
@@ -39,6 +48,10 @@ html[data-theme="light"] {
   --accent: #2f6b3a;
   --accent-contrast: #ffffff;
   --accent-underline: #2f6b3a59;
+  /* The home page's two mode-following extras: the glow tints to the
+     light accent, the nav wash to translucent white. */
+  --accent-glow: #2f6b3a29;
+  --bg-nav: #ffffffcc;
   /* A light amber for <mark>: dark text (which mark inherits) keeps
      its contrast, and the highlight stays visibly a highlight. */
   --mark: #fef3c7;
