@@ -120,7 +120,7 @@ The details live in the `docs/` directory:
 - [Rich input](docs/docs/rich-input.md) - the suggestions over your shell's own line behind `input_mode`: a ghost for the rest of the command and a completion menu, with the shell's editing, history, and key bindings intact; `native` (the bare shell) the default
 - [Shell integration](docs/docs/shell-integration.md) - DropTerm's own emitter scripts for bash, zsh, and fish, injected at spawn: prompt truth, exit codes, and cwd with no configuration, and the kill switch
 - [Settings](docs/docs/settings.md) - the eleven pages and when each edit applies
-- [Bands and chips](docs/docs/bands.md) - the chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, and `dropterm.tab_chips`
+- [Bands and chips](docs/docs/bands.md) - the chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, `dropterm.tab_chips`, and `dropterm.tab_rows`
 - [Session persistence](docs/docs/sessions.md) - what is saved, when, and how restore behaves
 - [Theming](docs/docs/theming.md) - the Application theme pin, the 12 built-in color schemes, and your own scheme files under `~/.config/io.github.l1br3_io.dropterm/themes/`
 - [Plugin authoring kit](plugin-kit/README.md) - the one path to hand an authoring agent: the loop (start from an example, edit against the schema and the stub, `plugin validate` to its bar, hand off the install), the offline verbs, the examples gallery with its generated corpus, and the loop as a skill under `plugin-kit/skills/`
