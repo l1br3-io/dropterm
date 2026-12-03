@@ -637,7 +637,7 @@ fn macos_release_walk_header_names_the_distribution_shape() {
 
 #[test]
 fn macos_release_faq_and_index_no_longer_say_planned() {
-    for page in ["docs/docs/faq.md", "docs/docs/index.md"] {
+    for page in ["docs/docs/faq.md", "docs/docs/index.mdx"] {
         let text = repo_file(page);
         assert!(
             !text.contains("macOS is planned") && !text.contains("macOS and Windows are planned"),

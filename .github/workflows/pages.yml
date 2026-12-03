@@ -1,9 +1,9 @@
 name: Pages
 
-# The docs site: docs/ is built into static HTML by GitHub's own
-# jekyll-build-pages image (the same plugin set native Pages builds
-# use) and deployed by deploy-pages. PRs build without deploying, so
-# a Jekyll error fails the pull request instead of the site.
+# The docs site: docs/ is a Docusaurus 3 site built by the committed
+# toolchain (docs/package.json, installed from its lockfile) and
+# deployed by deploy-pages. PRs build without deploying, so a broken
+# link or anchor fails the pull request instead of the site.
 on:
   push:
     branches: [main]
@@ -38,17 +38,25 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/release_data.py
 
-      # No Gemfile: the action's image carries the github-pages
-      # dependency set, and _config.yml lists only plugins GitHub
-      # Pages enables by default.
-      - uses: actions/jekyll-build-pages@v1
+      # DD-13: node 22, what the docs recipes' gate asks for; the npm
+      # cache rides the committed lockfile.
+      - uses: actions/setup-node@v4
         with:
-          source: docs
-          destination: ./_site
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install the docs toolchain
+        run: npm ci --prefix docs --ignore-scripts --no-audit --no-fund
+
+      # The build lands under target/site/build, where site-dir
+      # points: nothing the build produces sits in the working tree.
+      - name: Build the docs site
+        run: npm run build --prefix docs
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: ./_site
+          path: target/site/build
 
   deploy:
     # Main pushes and published releases — PR builds stop after the

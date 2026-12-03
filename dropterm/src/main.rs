@@ -1881,7 +1881,7 @@ mod tests {
         for (name, path) in [
             ("README", "README.md"),
             ("the FAQ", "docs/docs/faq.md"),
-            ("the index", "docs/docs/index.md"),
+            ("the index", "docs/docs/index.mdx"),
         ] {
             let full = format!("{root}/{path}");
             let text = std::fs::read_to_string(&full).unwrap_or_else(|err| panic!("{full}: {err}"));

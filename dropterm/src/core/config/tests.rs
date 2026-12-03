@@ -2265,11 +2265,11 @@ fn the_documented_key_counts_match_the_serialized_keys() {
     );
     assert_eq!(
         advertised_key_count(
-            include_str!("../../../../docs/docs/index.md"),
-            "docs/docs/index.md"
+            include_str!("../../../../docs/docs/index.mdx"),
+            "docs/docs/index.mdx"
         ),
         settings_keys,
-        "docs/docs/index.md's Configuration entry"
+        "docs/docs/index.mdx's Configuration entry"
     );
 }
 
