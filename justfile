@@ -315,8 +315,14 @@ docs-check:
         # A local `just docs-serve` leaves its build output under
         # docs/_site/ — gitignored, and not source to lint. carried/
         # beyond its README is the vendored gpui-component tree; its
-        # docs mentions are its own.
-        if "/_site/" not in f.as_posix() and "carried/gpui-component/" not in f.as_posix()
+        # docs mentions are its own. docs/node_modules/ is the docs
+        # toolchain's install (just docs-deps): npm's own READMEs are
+        # not source to lint either.
+        if (
+            "/_site/" not in f.as_posix()
+            and "carried/gpui-component/" not in f.as_posix()
+            and "/node_modules/" not in f.as_posix()
+        )
     ]
     link = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
     def anchors(text):
