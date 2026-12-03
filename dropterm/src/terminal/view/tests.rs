@@ -2645,6 +2645,28 @@ fn the_menus_paint_holds_no_pixel_of_its_own() {
     }
 }
 
+/// The boot's half of the per-profile pane options: `boot_pane`
+/// resolves the request's recorded profile id against the config and
+/// hands the profile to the one options builder, so a pane under a
+/// profile spawns with its overrides and a plain tab, or a dangling
+/// id, with the global set. The boot seats a real PTY (the
+/// pty-test-gate class), so the pin reads the wiring.
+#[test]
+fn boot_pane_hands_the_options_builder_the_requests_own_profile() {
+    let source = include_str!("../view.rs");
+    let body = function_source(source, "pub(crate) fn boot_pane(");
+    let resolve = body
+        .find("dropterm::core::profile::find(&config.profiles, id)")
+        .expect("the boot resolves the request's profile id against the config");
+    let hand = body
+        .find("suggest::pane_options(config, specs_table, profile)")
+        .expect("the boot hands the builder the resolved profile");
+    assert!(
+        resolve < hand,
+        "the profile is resolved before it is handed over"
+    );
+}
+
 // --- the covering report's third telling: a pasted path hides
 // until a backspace redraws the line ---
 
