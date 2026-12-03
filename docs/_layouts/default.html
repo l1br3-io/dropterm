@@ -72,6 +72,55 @@
     <p class="edit-link">
       <a href="{{ site.github_repo_url }}/blob/main/docs/{{ page.path }}">Improve this page on GitHub</a>
     </p>
+    {% comment %}
+      The pager (DS4): the neighbours in the navigation flattened in
+      the file's order. concat joins arrays; push would nest them.
+      Nothing renders until the scan has found this page in the
+      navigation, so the home — never scanned past — and the research
+      records, which the navigation does not list, carry no pager.
+    {% endcomment %}
+    {% assign nav = site.data.docs_nav %}
+    {% assign seen = false %}
+    {% assign has_prev = false %}
+    {% assign has_next = false %}
+    {% for group in nav.groups %}
+      {% for item in group.pages %}
+        {% assign rel = item.path | prepend: "docs/" %}
+        {% assign target = site.pages | where: "path", rel | first %}
+        {% if seen == true and has_next == false %}
+          {% assign has_next = true %}
+          {% assign next = target %}
+          {% assign next_label = item.label %}
+          {% assign next_group = group.title %}
+        {% endif %}
+        {% if target.url == page.url %}
+          {% assign seen = true %}
+        {% elsif seen == false %}
+          {% assign prev = target %}
+          {% assign prev_label = item.label %}
+          {% assign prev_group = group.title %}
+          {% assign has_prev = true %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if seen == true and page.path != "docs/index.md" %}
+    <nav class="docs-pager" aria-label="Pagination">
+      {% if has_prev == true %}
+      <a class="docs-pager-card docs-pager-prev" href="{{ prev.url | relative_url }}">
+        <span class="docs-pager-direction">Previous</span>
+        <span class="docs-pager-label">{{ prev_label }}</span>
+        <span class="docs-pager-group">{{ prev_group }}</span>
+      </a>
+      {% endif %}
+      {% if has_next == true %}
+      <a class="docs-pager-card docs-pager-next" href="{{ next.url | relative_url }}">
+        <span class="docs-pager-direction">Next</span>
+        <span class="docs-pager-label">{{ next_label }}</span>
+        <span class="docs-pager-group">{{ next_group }}</span>
+      </a>
+      {% endif %}
+    </nav>
+    {% endif %}
   </main>
   </div>
 </body>
