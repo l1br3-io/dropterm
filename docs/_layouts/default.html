@@ -66,6 +66,40 @@
   </aside>
 
   <main id="main-content">
+    {% comment %}
+      Breadcrumbs (DS5): Docs › group › page for a page in the
+      navigation; a research record, unlisted, shows Docs › its own
+      title. The home carries none. A crumb that is a page links; the
+      group is not a page and stays text.
+    {% endcomment %}
+    {% assign nav = site.data.docs_nav %}
+    {% assign crumb_group = "" %}
+    {% assign crumb_label = "" %}
+    {% assign in_nav = false %}
+    {% for group in nav.groups %}
+      {% for item in group.pages %}
+        {% assign rel = item.path | prepend: "docs/" %}
+        {% assign target = site.pages | where: "path", rel | first %}
+        {% if target.url == page.url %}
+          {% assign in_nav = true %}
+          {% assign crumb_group = group.title %}
+          {% assign crumb_label = item.label %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if page.path != "docs/index.md" %}
+    <nav class="docs-breadcrumbs" aria-label="Breadcrumbs">
+      <a href="{{ '/docs/' | relative_url }}">Docs</a>
+      <span aria-hidden="true">›</span>
+      {% if in_nav == true %}
+      <span>{{ crumb_group }}</span>
+      <span aria-hidden="true">›</span>
+      <a href="{{ page.url | relative_url }}">{{ crumb_label }}</a>
+      {% else %}
+      <span>{{ page.title }}</span>
+      {% endif %}
+    </nav>
+    {% endif %}
     <article class="content">
       {{ content }}
     </article>

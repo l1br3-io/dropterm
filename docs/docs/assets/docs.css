@@ -193,6 +193,28 @@ a:focus-visible, .nav-button:focus-visible, .theme-toggle:focus-visible { outlin
   color: var(--text-muted);
 }
 
+/* --- breadcrumbs (DS5) --- */
+.docs-breadcrumbs {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  max-width: 42rem;
+  margin: 0 auto 1.5rem;
+  font-size: 0.82rem;
+  color: var(--text-tertiary);
+}
+.docs-breadcrumbs a {
+  color: var(--text-muted);
+}
+.docs-breadcrumbs a:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.docs-breadcrumbs a:last-child {
+  color: var(--accent);
+}
+
 /* --- content --- */
 main { padding: 2.5rem 2rem 4rem; }
 .content {

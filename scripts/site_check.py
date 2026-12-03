@@ -1142,6 +1142,79 @@ def check_docs_pager(site: Site):
     return problems
 
 
+BREADCRUMB_BLOCK = re.compile(r'<nav class="docs-breadcrumbs"[^>]*>(.*?)</nav>', re.S)
+
+
+@check("docs-breadcrumbs")
+def check_docs_breadcrumbs(site: Site):
+    """The breadcrumbs above the article (DS5): Docs › group › page
+    for a page in the navigation, Docs › the page's own title for a
+    research record, none on the home; each crumb that is a page is a
+    link, and the navigation element is labelled."""
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    flat = []
+    for g in data["groups"]:
+        for p in g["pages"]:
+            flat.append((pretty_url("docs/" + p["path"]), p["label"], g["title"]))
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        crumbs = BREADCRUMB_BLOCK.search(raw)
+        stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
+        page_url = ("/" + stem + "/") if stem else "/"
+        if page_url == "/docs/":
+            if crumbs is not None:
+                problems.append(f"{rel}: breadcrumbs on the home")
+            continue
+        if crumbs is None:
+            problems.append(f"{rel}: no breadcrumbs")
+            continue
+        if 'aria-label="' not in crumbs.group(0).split(">")[0]:
+            problems.append(f"{rel}: the breadcrumb navigation is not labelled")
+        texts = [
+            t.strip() for t in re.findall(r">([^<>]+)<", crumbs.group(1)) if t.strip()
+        ]
+        anchors = re.findall(r'<a href="([^"]*)"[^>]*>(.*?)</a>', crumbs.group(1), re.S)
+        entry = next((e for e in flat if e[0] == page_url), None)
+        if entry is not None:
+            _url, label, group = entry
+            expected = ["Docs", "›", group, "›", label]
+            if texts != expected:
+                problems.append(f"{rel}: breadcrumb texts {texts} != {expected}")
+                continue
+            if len(anchors) != 2:
+                problems.append(
+                    f"{rel}: exactly the Docs and the page crumbs may be links"
+                )
+                continue
+            docs_target = site.internal_target(rel, anchors[0][0])
+            if docs_target != site.build / "docs" / "index.html":
+                problems.append(f"{rel}: the Docs crumb does not link the docs home")
+            self_target = site.internal_target(rel, anchors[1][0])
+            if self_target != site.build / rel:
+                problems.append(f"{rel}: the page crumb does not link this page")
+        else:
+            h1 = re.search(r"<h1[^>]*>(.*?)</h1>", raw, re.S)
+            if h1 is None:
+                problems.append(f"{rel}: the record's own title crumb has no h1")
+                continue
+            # The heading may carry inline markup (backticks become
+            # spans); the crumb is its plain text, as page.title is.
+            title = re.sub(r"<[^>]+>", "", h1.group(1))
+            expected = ["Docs", "›", " ".join(title.split())]
+            if texts != expected:
+                problems.append(f"{rel}: breadcrumb texts {texts} != {expected}")
+                continue
+            if len(anchors) != 1:
+                problems.append(f"{rel}: only the Docs crumb may be a link on a record")
+                continue
+            docs_target = site.internal_target(rel, anchors[0][0])
+            if docs_target != site.build / "docs" / "index.html":
+                problems.append(f"{rel}: the Docs crumb does not link the docs home")
+    return problems
+
+
 # ── The download page (DL3) ──
 #
 # The page renders what GitHub has actually published, so the checks
@@ -1491,6 +1564,21 @@ def fixture_pager(prev=None, nxt=None):
     return "".join(parts)
 
 
+def fixture_breadcrumbs(crumbs):
+    """The built breadcrumbs (DS5): Docs › group › label for a page in
+    the navigation (a group, label, self-href triple), Docs › the
+    record's own title for a research record (a string). The crumbs
+    that are pages link; the group and the title are plain text."""
+    sep = '<span aria-hidden="true">›</span>'
+    docs = '<a href="/dropterm/docs/">Docs</a>'
+    if isinstance(crumbs, tuple):
+        group, label, href = crumbs
+        body = f'{docs}{sep}<span>{group}</span>{sep}<a href="{href}">{label}</a>'
+    else:
+        body = f"{docs}{sep}<span>{crumbs}</span>"
+    return '<nav class="docs-breadcrumbs" aria-label="Breadcrumbs">' + body + "</nav>"
+
+
 def fixture_docs_page(
     title,
     with_script=True,
@@ -1501,6 +1589,7 @@ def fixture_docs_page(
     research=False,
     prev=None,
     nxt=None,
+    crumbs=None,
 ):
     """A built docs page in the shape DS2's chrome checks demand: the
     skip link first, the navbar with its five parts, the theme script
@@ -1537,6 +1626,8 @@ def fixture_docs_page(
     parts.append('<div class="docs-shell">')
     parts.append(fixture_sidebar(current=current, research=research))
     parts.append('<main id="main-content">')
+    if crumbs is not None:
+        parts.append(fixture_breadcrumbs(crumbs))
     parts.append("<h1>" + title + "</h1>" + body)
     parts.append("</main></div>")
     if with_edit_link:
@@ -1748,6 +1839,7 @@ def write_fixture(root: Path):
         fixture_docs_page(
             "t",
             current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
             prev=("/dropterm/docs/", "Introduction", "Group"),
             nxt=("/dropterm/docs/extra/", "Extra", "Group"),
             body='<a href="/dropterm/">home</a>'
@@ -1782,6 +1874,7 @@ def write_fixture(root: Path):
         fixture_docs_page(
             "extra",
             current="/dropterm/docs/extra/",
+            crumbs=("Group", "Extra", "/dropterm/docs/extra/"),
             prev=("/dropterm/docs/page/", "Page", "Group"),
             nxt=("/dropterm/docs/research/README/", "Decision log", "Notes"),
         ),
@@ -1795,13 +1888,14 @@ def write_fixture(root: Path):
         fixture_docs_page(
             "Decision log",
             current="/dropterm/docs/research/README/",
+            crumbs=("Notes", "Decision log", "/dropterm/docs/research/README/"),
             prev=("/dropterm/docs/extra/", "Extra", "Group"),
         ),
         encoding="utf-8",
     )
     (build / "docs/research/note").mkdir(parents=True)
     (build / "docs/research/note/index.html").write_text(
-        fixture_docs_page("note", research=True),
+        fixture_docs_page("note", research=True, crumbs="note"),
         encoding="utf-8",
     )
     (build / "docs/standalone").mkdir(parents=True)
@@ -2077,6 +2171,18 @@ MUTATIONS = {
         build / "docs" / "page" / "index.html"
     ).write_text(
         fixture_docs_page("t", current="/dropterm/docs/page/"),
+        encoding="utf-8",
+    ),
+    "docs-breadcrumbs": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page(
+            "t",
+            current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
+        )
+        .replace('<nav class="docs-breadcrumbs" aria-label="Breadcrumbs">', "")
+        .replace("</nav>", "", 1),
         encoding="utf-8",
     ),
     "no-inline-style-on-docs": lambda source, build: (
