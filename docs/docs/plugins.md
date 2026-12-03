@@ -2,10 +2,8 @@
 title: Plugins
 sidebar_label: Plugins
 hide_title: true
-redirect_from:
-  - /plugins/
+description: "The plugin contract: your own Lua 5.4 scripts under `plugins/`, the `dropterm.on`/`emit` event bus, hot reload, timeouts, and the full-trust model stated plainly."
 ---
-
 # Plugins
 
 A DropTerm plugin is a directory under the config dir's `plugins/`

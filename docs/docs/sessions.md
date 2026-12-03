@@ -2,10 +2,8 @@
 title: Session persistence
 sidebar_label: Session persistence
 hide_title: true
-redirect_from:
-  - /sessions/
+description: "What is saved, when, and how restore behaves."
 ---
-
 # Session persistence
 
 DropTerm saves your tab layout and reopens it on every launch - here is what is saved, when saves happen, and how each failure mode behaves.

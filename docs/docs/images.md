@@ -2,10 +2,8 @@
 title: Inline images
 sidebar_label: Inline images
 hide_title: true
-redirect_from:
-  - /images/
+description: "`imgcat` and OSC 1337: images render in the terminal and scroll away with the output."
 ---
-
 # Inline images
 
 `imgcat photo.png` renders the image in the terminal, inline — and `kitten icat photo.png` too, detected live. Both scroll away with the output like any text, reflow with the window, and clear with the screen. No shell integration, nothing installed into your rc files: the terminal decodes what the command prints.

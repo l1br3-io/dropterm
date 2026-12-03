@@ -2,10 +2,8 @@
 title: Command palette
 sidebar_label: Command palette
 hide_title: true
-redirect_from:
-  - /command-palette/
+description: "`Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away."
 ---
-
 # Command palette
 
 One search box over every app verb: press `Ctrl+Shift+P`, type a fragment, press Enter. The palette opens over the live terminal as an in-window panel - the terminal stays visible beneath the dim scrim, and typing goes to the palette, never to the shell under it.

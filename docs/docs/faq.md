@@ -2,10 +2,8 @@
 title: FAQ
 sidebar_label: FAQ
 hide_title: true
-redirect_from:
-  - /faq/
+description: "The recurring questions, answered directly."
 ---
-
 # FAQ
 
 The questions that recur, answered directly - each with the page that owns the full story. For upstream compositor bugs rather than usage questions, see [Known issues](known-issues.md).

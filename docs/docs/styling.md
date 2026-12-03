@@ -2,10 +2,8 @@
 title: Styling
 sidebar_label: Styling
 hide_title: true
-redirect_from:
-  - /styling/
+description: "The CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources."
 ---
-
 # Styling
 
 Plugins style DropTerm with CSS conventions: a selector-matched,

@@ -2,10 +2,8 @@
 title: Theming
 sidebar_label: Theming
 hide_title: true
-redirect_from:
-  - /theming/
+description: "The Application theme pin, the 12 built-in color schemes, and your own scheme files."
 ---
-
 # Theming
 
 How DropTerm picks its theme mode and color scheme - the Application theme dropdown and the two per-mode scheme picks.

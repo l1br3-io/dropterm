@@ -2,10 +2,8 @@
 title: Memory diagnostics
 sidebar_label: Memory diagnostics
 hide_title: true
-redirect_from:
-  - /memory-diagnostics/
+description: "The always-on RAM log: where it lives, how to read the curve, and the capture ladder."
 ---
-
 # Memory diagnostics
 
 DropTerm watches its own RAM. Every second, always on, in every

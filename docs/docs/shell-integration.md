@@ -2,10 +2,8 @@
 title: Shell integration
 sidebar_label: Shell integration
 hide_title: true
-redirect_from:
-  - /shell-integration/
+description: "DropTerm's own emitter scripts for bash, zsh, and fish, injected at spawn."
 ---
-
 # Shell integration
 
 The shell tells DropTerm what is happening — and DropTerm listens. With integration, every spawned `bash`, `zsh`, and `fish` — and PowerShell on Windows — reports three facts the terminal otherwise has to guess at: when a prompt is showing (and when a command is running), what a finished command's exit code was, and where the shell's working directory is. The result: the [rich input](rich-input.md) overlays show at every prompt — including the exotic, themed, and multiline ones the grid-read cannot decide — exit codes reach the command chip on every shell with no configuration, and the directory chip follows `cd` through the shell's own report.

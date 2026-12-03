@@ -2,10 +2,8 @@
 title: Architecture
 sidebar_label: Architecture
 hide_title: true
-redirect_from:
-  - /architecture/
+description: "The module map and the load-bearing seams."
 ---
-
 # Architecture
 
 How the DropTerm codebase is laid out: one package with two halves, one module inventory, a handful of load-bearing seams, and where the reasoning behind each lives. Since the GPUI cutover there is one terminal binary — the libcosmic frontend it replaced is deleted, with its reasoning preserved in the [research records](research/README.md) and the [portability plan](research/portability-plan.md) that carried the rewrite — and the 2026-11-15 collapse (cu-4) dissolved the crate split into one package, the panel applet leaving the tree with it.

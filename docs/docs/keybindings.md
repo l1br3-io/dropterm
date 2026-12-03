@@ -2,10 +2,8 @@
 title: Keybindings
 sidebar_label: Keybindings
 hide_title: true
-redirect_from:
-  - /keybindings/
+description: "Every default chord and how to rebind."
 ---
-
 # Keybindings
 
 Every app-level shortcut and its default chords, in the same groups Settings' editor uses; each row names the action's config id (the `custom_key_binds` vocabulary).

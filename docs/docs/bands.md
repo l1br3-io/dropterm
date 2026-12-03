@@ -2,10 +2,8 @@
 title: Bands and chips
 sidebar_label: Bands and chips
 hide_title: true
-redirect_from:
-  - /bands/
+description: "The chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, `dropterm.tab_chips`."
 ---
-
 # Bands and chips
 
 Bands are the slim strips at the top and bottom edges of the drop-down's column. They are panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, and the missed-activity mark. They are one Lua plugin embedded in the binary (`core-chips`); everything it does is on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, fill them, and act on them.

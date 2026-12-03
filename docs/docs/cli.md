@@ -2,10 +2,8 @@
 title: CLI reference
 sidebar_label: CLI reference
 hide_title: true
-redirect_from:
-  - /cli/
+description: "Every verb and flag, with full semantics — including the offline `plugin validate` and `plugin docs` verbs."
 ---
-
 # CLI reference
 
 One binary, one running instance: every action below rides DropTerm's single-instance D-Bus seam ([the D-Bus contract](dbus.md)) - a second launch tells the first instance what to do and exits. The plugin verbs at the bottom are the exception: they work offline, against the filesystem alone.
