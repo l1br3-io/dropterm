@@ -161,6 +161,16 @@
       transition: color .2s;
     }
     .cta-quiet:hover { color: var(--text); }
+    /* The hero's visual slot: one visual renders inside. The mock
+       keeps its own margin; a supplied screenshot carries its own. */
+    .hero-visual { text-align: center; }
+    .hero-screenshot {
+      max-width: 100%;
+      height: auto;
+      margin-top: var(--space-xl);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+    }
     .terminal {
       max-width: 42rem;
       margin: var(--space-xl) auto 0;

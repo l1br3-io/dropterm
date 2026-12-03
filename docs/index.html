@@ -18,9 +18,18 @@ og-type: website
     <h1>One keypress to your terminal.</h1>
     <p class="subtitle">DropTerm slides a full terminal over your work — tabs, profiles, rich input, and a Lua plugin system — on a Rust and GPUI core. Built for COSMIC, GNOME, X11, macOS, and Windows.</p>
     <div class="cta-row">
-      <a href="#get-started" class="cta">Install now &rarr;</a>
+      <a href="{{ '/download/' | relative_url }}" class="cta">Install now &rarr;</a>
       <a href="https://github.com/l1br3-io/dropterm" class="cta-quiet">View on GitHub</a>
     </div>
+    <!-- The hero's visual slot (landing LD1): the owner-supplied
+         screenshot (the contract docs-shell defines — the file plus
+         _data/screenshot.json) when both exist, the CSS-drawn mock
+         until then. Never both, never neither. -->
+    <div class="hero-visual">
+    {% assign shot = site.static_files | where: "name", "screenshot.webp" | first %}
+    {% if shot and site.data.screenshot %}
+    <img class="hero-screenshot" src="{{ shot.path | relative_url }}" alt="{{ site.data.screenshot.alt }}" width="{{ site.data.screenshot.width }}" height="{{ site.data.screenshot.height }}" fetchpriority="high">
+    {% else %}
     <div class="terminal" role="img" aria-label="A DropTerm session: a chips band showing the directory, git branch, last command, and clock, above a prompt running dropterm commands">
       <div class="terminal-header">
         <span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span>
@@ -36,6 +45,8 @@ og-type: website
 <span class="prompt">$</span> dropterm --is-visible
 <span class="out">true</span>
 <span class="prompt">$</span> systemctl <span class="ghost">status</span></code></pre></div>
+    </div>
+    {% endif %}
     </div>
   </div>
 </section>
