@@ -12152,6 +12152,9 @@ mod tests {
             autosuggestions_history_context: None,
             autosuggestions_delay_ms: None,
             images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
@@ -29922,6 +29925,9 @@ end)";
             autosuggestions_history_context: None,
             autosuggestions_delay_ms: None,
             images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
