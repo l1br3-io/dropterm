@@ -108,6 +108,37 @@ class ScanTests(unittest.TestCase):
             (root / "assets" / "icon.svg").write_text("<svg/>", encoding="utf-8")
             self.assertEqual(["/"], sorted(routes_of(site_inventory.scan_site(root))))
 
+    def test_a_directory_named_like_an_html_file_is_not_scanned_as_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_site(root, {"/docs/one/": content_page("a")})
+            # The redirects plugin writes an .html-suffixed stub as a
+            # directory holding an index.html.
+            build_site(root, {"/research/rec.html/": stub_page("/docs/research/rec/")})
+            routes = routes_of(site_inventory.scan_site(root))
+            self.assertEqual(["/docs/one/", "/research/rec.html/"], sorted(routes))
+            self.assertEqual(routes["/research/rec.html/"]["kind"], "redirect")
+
+    def test_leading_h1_id_is_captured_per_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            page = (
+                "<!doctype html><html><body>"
+                '<article><h1 id="the-title">The title</h1>'
+                '<h2 id="section">S</h2></article></body></html>'
+            )
+            build_site(root, {"/docs/one/": page})
+            entry = routes_of(site_inventory.scan_site(root))["/docs/one/"]
+            self.assertEqual(entry["h1"], "the-title")
+            self.assertEqual(entry["ids"], ["section", "the-title"])
+
+    def test_route_without_an_h1_records_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_site(root, {"/one/": stub_page("/docs/one/")})
+            entry = routes_of(site_inventory.scan_site(root))["/one/"]
+            self.assertIsNone(entry["h1"])
+
 
 class DiffTests(unittest.TestCase):
     def scan(self, routes):
@@ -201,6 +232,72 @@ class DiffTests(unittest.TestCase):
 
         candidate2 = self.scan({"/": content_page(), "/new/": stub_page("/")})
         self.assertEqual([], site_inventory.diff_inventories(baseline, candidate2))
+
+    def test_retired_shell_ids_are_exempt(self):
+        baseline = self.scan({"/docs/one/": content_page("main-content", "real")})
+        candidate = self.scan({"/docs/one/": content_page("real")})
+        self.assertEqual([], site_inventory.diff_inventories(baseline, candidate))
+
+    def test_a_leading_h1_id_gone_is_exempt(self):
+        # Docusaurus renders the content title without an id (its own
+        # site ships the same); the baseline h1 id may vanish.
+        baseline = self.scan({"/docs/one/": content_page("the-title", "kept")})
+        baseline["routes"]["/docs/one/"]["h1"] = "the-title"
+        candidate = self.scan({"/docs/one/": content_page("kept")})
+        self.assertEqual([], site_inventory.diff_inventories(baseline, candidate))
+
+    def test_only_the_h1_id_is_exempt_not_other_ids(self):
+        baseline = self.scan({"/docs/one/": content_page("the-title", "real")})
+        baseline["routes"]["/docs/one/"]["h1"] = "the-title"
+        candidate = self.scan({"/docs/one/": content_page()})
+        problems = site_inventory.diff_inventories(baseline, candidate)
+        self.assertEqual(1, len(problems))
+        self.assertIn("real", problems[0])
+
+    def test_an_html_suffixed_stub_may_reappear_as_a_directory(self):
+        baseline = self.scan({"/": content_page()})
+        baseline["routes"]["/research/rec.html"] = {
+            "kind": "redirect",
+            "target": "/docs/research/rec/",
+            "ids": [],
+            "h1": None,
+        }
+        candidate = self.scan(
+            {
+                "/": content_page(),
+                "/research/rec.html/": stub_page("/docs/research/rec/"),
+            }
+        )
+        self.assertEqual([], site_inventory.diff_inventories(baseline, candidate))
+
+    def test_slash_variant_stub_with_a_changed_target_is_flagged(self):
+        baseline = self.scan({"/": content_page()})
+        baseline["routes"]["/research/rec.html"] = {
+            "kind": "redirect",
+            "target": "/docs/research/rec/",
+            "ids": [],
+            "h1": None,
+        }
+        candidate = self.scan(
+            {
+                "/": content_page(),
+                "/research/rec.html/": stub_page("/docs/research/elsewhere/"),
+            }
+        )
+        problems = site_inventory.diff_inventories(baseline, candidate)
+        self.assertEqual(1, len(problems))
+
+    def test_the_not_found_page_is_not_a_new_content_route(self):
+        # Docusaurus emits 404.html; GitHub Pages serves it on both
+        # stacks. Jekyll's baseline never had one.
+        baseline = self.scan({"/": content_page()})
+        candidate = self.scan({"/": content_page()})
+        candidate["routes"]["/404.html"] = {
+            "kind": "content",
+            "ids": ["nf"],
+            "h1": None,
+        }
+        self.assertEqual([], site_inventory.diff_inventories(baseline, candidate))
 
 
 class CliTests(unittest.TestCase):

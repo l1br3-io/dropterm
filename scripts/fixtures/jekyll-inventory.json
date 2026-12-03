@@ -1,6 +1,7 @@
 {
  "routes": {
   "/": {
+   "h1": null,
    "ids": [
     "get-started",
     "theme-toggle"
@@ -8,56 +9,67 @@
    "kind": "content"
   },
   "/animation/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/animation/"
   },
   "/architecture/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/architecture/"
   },
   "/autosuggestions/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/autosuggestions/"
   },
   "/bands/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/bands/"
   },
   "/bell/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/bell/"
   },
   "/cli/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/cli/"
   },
   "/command-palette/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/command-palette/"
   },
   "/configuration/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/configuration/"
   },
   "/dbus/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/dbus/"
   },
   "/development/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/development/"
   },
   "/docs/": {
+   "h1": "dropterm",
    "ids": [
     "dropterm",
     "main-content",
@@ -67,6 +79,7 @@
    "kind": "content"
   },
   "/docs/animation/": {
+   "h1": "slide-animation",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -78,6 +91,7 @@
    "kind": "content"
   },
   "/docs/architecture/": {
+   "h1": "architecture",
    "ids": [
     "architecture",
     "how-it-connects",
@@ -94,6 +108,7 @@
    "kind": "content"
   },
   "/docs/autosuggestions/": {
+   "h1": "autosuggestions",
    "ids": [
     "aliases",
     "autosuggestions",
@@ -110,6 +125,7 @@
    "kind": "content"
   },
   "/docs/bands/": {
+   "h1": "bands-and-chips",
    "ids": [
     "acting-on-tabs-droptermtabs",
     "bands-and-chips",
@@ -131,6 +147,7 @@
    "kind": "content"
   },
   "/docs/bell/": {
+   "h1": "bell-notifications",
    "ids": [
     "bell-notifications",
     "finished-command-notifications",
@@ -141,6 +158,7 @@
    "kind": "content"
   },
   "/docs/cli/": {
+   "h1": "cli-reference",
    "ids": [
     "cli-reference",
     "main-content",
@@ -156,6 +174,7 @@
    "kind": "content"
   },
   "/docs/command-palette/": {
+   "h1": "command-palette",
    "ids": [
     "command-palette",
     "dismissal-and-the-chord",
@@ -169,6 +188,7 @@
    "kind": "content"
   },
   "/docs/configuration/": {
+   "h1": "configuration",
    "ids": [
     "appearance",
     "auto-complete",
@@ -195,6 +215,7 @@
    "kind": "content"
   },
   "/docs/dbus/": {
+   "h1": "the-d-bus-contract",
    "ids": [
     "iogithubl1br3_iodroptermv1---the-state-interface",
     "main-content",
@@ -211,6 +232,7 @@
    "kind": "content"
   },
   "/docs/development/": {
+   "h1": "development",
    "ids": [
     "architecture",
     "building-on-macos",
@@ -234,6 +256,7 @@
    "kind": "content"
   },
   "/docs/faq/": {
+   "h1": "faq",
    "ids": [
     "behavior",
     "faq",
@@ -247,6 +270,7 @@
    "kind": "content"
   },
   "/docs/howto/": {
+   "h1": "common-tasks",
    "ids": [
     "behavior-and-feedback",
     "common-tasks",
@@ -263,6 +287,7 @@
    "kind": "content"
   },
   "/docs/images/": {
+   "h1": "inline-images",
    "ids": [
     "driving-it",
     "inline-images",
@@ -279,6 +304,7 @@
    "kind": "content"
   },
   "/docs/keybindings/": {
+   "h1": "keybindings",
    "ids": [
     "customizing",
     "keybindings",
@@ -292,6 +318,7 @@
    "kind": "content"
   },
   "/docs/known-issues/": {
+   "h1": "known-issues",
    "ids": [
     "known-issues",
     "main-content",
@@ -301,6 +328,7 @@
    "kind": "content"
   },
   "/docs/memory-diagnostics/": {
+   "h1": "memory-diagnostics",
    "ids": [
     "main-content",
     "memory-diagnostics",
@@ -314,6 +342,7 @@
    "kind": "content"
   },
   "/docs/panel-containers/": {
+   "h1": "panel-containers",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -323,6 +352,7 @@
    "kind": "content"
   },
   "/docs/plugins/": {
+   "h1": "plugins",
    "ids": [
     "activation",
     "authoring-a-plugin-with-the-kit",
@@ -366,6 +396,7 @@
    "kind": "content"
   },
   "/docs/releases/": {
+   "h1": "release-notes",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -382,6 +413,7 @@
    "kind": "content"
   },
   "/docs/research/README/": {
+   "h1": "research--dropterms-decision-records",
    "ids": [
     "decision-log",
     "main-content",
@@ -393,6 +425,7 @@
    "kind": "content"
   },
   "/docs/research/agent-protocols-mcp-acp-skills/": {
+   "h1": "which-open-agent-standards-mcp-acp-agent-skills-and-the-claude-code-codex-and-cursor-plugin-formats-can-carry-dropterms-plugin-system-and-ai-capability-in-what-roles-and-at-what-cost",
    "ids": [
     "1-mcps-current-stable-revision-is-2026-07-28-and-the-2026-restructure-changed-the-shapes-an-integrator-builds-against",
     "10-the-agent-skills-spec-a-folder-with-a-skillmd-progressive-disclosure-and-a-namedescription-contract--instructions-for-an-agent-not-code-for-a-host",
@@ -421,6 +454,7 @@
    "kind": "content"
   },
   "/docs/research/ai-completion-providers/": {
+   "h1": "how-do-ai-terminals-architect-shell-completions-and-user-chosen-models-and-what-should-dropterms-ai-suggestion-design-copy",
    "ids": [
     "1-warps-current-autosuggest-is-history-based--its-docs-carry-no-ai-ghost-text-at-all",
     "2-warps-model-picker-an-auto-family-plus-five-provider-families-user-selection-persists-per-session-input",
@@ -444,6 +478,7 @@
    "kind": "content"
   },
   "/docs/research/ai-plugin-authoring/": {
+   "h1": "how-can-ai-coding-agents-author-dropterm-plugins--should-the-runtime-be-exposed-over-mcp-and-what-artifacts-should-the-repo-ship-for-them",
    "ids": [
     "1-what-an-agent-authors-is-a-fully-closed-fully-documented-contract--every-key-and-verb-has-one-page",
     "2-the-authoring-feedback-loop-is-one-log-line-and-the-live-app--and-the-log-is-the-one-channel-an-agent-cannot-easily-read",
@@ -465,6 +500,7 @@
    "kind": "content"
   },
   "/docs/research/ai-provider-transport-and-secrets/": {
+   "h1": "what-does-dropterms-pinned-build-need-to-carry-an-ai-capability-end-to-end-http-transport-with-streaming-provider-wire-shapes-key-storage-on-linux-and-cosmic-and-a-seam-through-which-plugins-can-use-the-hosts-ai",
    "ids": [
     "1-the-transport-trait-is-already-in-the-build-ungated-and-it-streams",
     "2-gpui-pre-reqwest-is-reqwest-01215-pinned-in-the-family-waiting-as-the-implementation",
@@ -487,6 +523,7 @@
    "kind": "content"
   },
   "/docs/research/authoring-references-distribution/": {
+   "h1": "how-do-peers-distribute-their-plugin-authoring-api-references-so-end-users-can-hand-them-to-an-ai-agent-and-agents-can-find-them--and-which-channels-exist-beyond-cloning-the-repository",
    "ids": [
     "1-fresh-primary-pins-on-the-machine-doc-channel-two-peers-ship-the-full-hosted-surface-the-surveyed-terminals-ship-none",
     "2-skill-distribution-is-a-solved-channel-a-directory-with-one-command-installs-across-20-agents-and-vendor-skill-repos-on-a-leaderboard",
@@ -506,6 +543,7 @@
    "kind": "content"
   },
   "/docs/research/bare-word-path-completion/": {
+   "h1": "research-should-dropterms-path-provider-complete-bare-argument-words-cd-src-no-",
    "ids": [
     "1-fish--the-ghost-draws-on-the-completion-engine-and-the-engines-default-is-files",
     "2-zsh--the-fallback-chain-ends-at-_files-cd-is-directories-only",
@@ -532,6 +570,7 @@
    "kind": "content"
   },
   "/docs/research/command-palette/": {
+   "h1": "how-should-dropterm-ship-a-command-palette--what-do-the-peers-do-and-what-shape-fits-the-gpuikit-frontend",
    "ids": [
     "1-wezterm--the-closest-peer-rust-gpui-era-terminal-palette-over-its-own-action-vocabulary",
     "10-what-the-kit-gpui-component-091-carried-copy-at-carriedgpui-component-already-provides",
@@ -559,6 +598,7 @@
    "kind": "content"
   },
   "/docs/research/completion-dir-file-order/": {
+   "h1": "research-should-dropterms-path-menu-group-files-above-directories-directories-above-files-or-keep-one-interleaved-list",
    "ids": [
     "1-bashreadline--one-lexical-list-no-grouping",
     "10-claude-code-cli--not-inspectable",
@@ -586,6 +626,7 @@
    "kind": "content"
   },
   "/docs/research/contribution-process/": {
+   "h1": "which-open-source-applications-contribution-process-should-dropterm-adopt-as-its-model",
    "ids": [
     "1-zed--maintainer-confirmed-features-a-published-will-not-merge-list-mandatory-tests-and-an-explicit-ai-policy-that-permits-assisted-work",
     "2-ghostty--vouch-gated-contributors-accepted-issue-first-a-separate-ai_policymd-and-an-agentsmd-for-agents",
@@ -607,6 +648,7 @@
    "kind": "content"
   },
   "/docs/research/cosmic-shortcut-store-writes/": {
+   "h1": "research-how-does-cosmic-write-and-execute-the-custom-shortcuts-store-what-would-depending-on-cosmic-settings-config-pull-in-and-does-the-installed-1110-match-the-master-behavior-the-first-pass-read",
    "ids": [
     "1-tldr--the-verdict",
     "2-the-store-on-disk--a-per-key-file-version-in-the-directory",
@@ -629,6 +671,7 @@
    "kind": "content"
   },
   "/docs/research/documentation-improvement/": {
+   "h1": "research-how-should-dropterms-documentation-improve-measured-against-how-comparable-projects-document-themselves",
    "ids": [
     "1-the-pop-os-cosmic-family-documents-almost-nothing--dropterms-readme-already-exceeds-the-family-convention",
     "2-community-cosmic-ext-apps-ship-screenshots-and-a-website-link-documentation-depth-is-readme-only",
@@ -661,6 +704,7 @@
    "kind": "content"
   },
   "/docs/research/global-toggle-hotkeys/": {
+   "h1": "research-how-do-drop-downterminal-peers-implement-the-global-summon-hotkey-and-what-is-the-portable-works-anywhere-pattern-for-dropterm",
    "ids": [
     "1-tldr--the-convergence-verdict",
     "10-the-xdg-globalshortcuts-portal--the-spec-and-who-implements-it",
@@ -686,6 +730,7 @@
    "kind": "content"
   },
   "/docs/research/gpui-spike/": {
+   "h1": "can-gpui-carry-dropterms-lifecycle--the-phase-2-spike-report",
    "ids": [
     "can-gpui-carry-dropterms-lifecycle--the-phase-2-spike-report",
     "findings-per-check",
@@ -702,6 +747,7 @@
    "kind": "content"
   },
   "/docs/research/images-panel-open-closes/": {
+   "h1": "research-should-the-images-panels-open-verb-close-the-panel-after-all",
    "ids": [
     "findings",
     "main-content",
@@ -717,6 +763,7 @@
    "kind": "content"
   },
   "/docs/research/in-surface-popups/": {
+   "h1": "should-settings-the-wizard-and-about-live-inside-the-terminal-instead-of-in-their-own-windows",
    "ids": [
     "alternatives-rejected",
     "left-open",
@@ -735,6 +782,7 @@
    "kind": "content"
   },
   "/docs/research/inner-popup-padding/": {
+   "h1": "what-padding-and-content-widths-do-the-inner-popups-carry",
    "ids": [
     "findings",
     "main-content",
@@ -749,6 +797,7 @@
    "kind": "content"
   },
   "/docs/research/key-delivery/": {
+   "h1": "where-does-bare-tab-die-on-the-dev-surface--the-key-delivery-module",
    "ids": [
     "a1--the-wayland_debug-capture-decisive-owner-run",
     "a2--the-old-surface-side-check-refining-owner-run",
@@ -776,6 +825,7 @@
    "kind": "content"
   },
   "/docs/research/kit-root-border/": {
+   "h1": "how-does-the-drawer-stay-edge-to-edge-under-the-kits-root-auto-border",
    "ids": [
     "how-does-the-drawer-stay-edge-to-edge-under-the-kits-root-auto-border",
     "main-content",
@@ -792,6 +842,7 @@
    "kind": "content"
   },
   "/docs/research/landing-hero-platform-copy-survey/": {
+   "h1": "how-do-peer-tools-phrase-the-cross-platform-claim-in-their-hero-subtitle",
    "ids": [
     "1-the-explicit-platform-line-under-the-hero-exists--and-it-reads-available-for-macos-linux-and-windows",
     "2-the-other-hero-variant-the-cross-platform-adjective-platforms-unnamed",
@@ -811,6 +862,7 @@
    "kind": "content"
   },
   "/docs/research/lua-declarative-ui-precedents/": {
+   "h1": "lua-declarative-ui-precedents-wezterm-awesome-zellij-kitty-neovim-rmlui-elixir-gpui",
    "ids": [
     "awesome-wms-wibox-the-original-lua-table-widget-tree--nesting-as-layout-widgetlayout-as-type-tags",
     "elixir-gpui-package-elixir-crab-the-same-snapshotevent-bridge-stated-as-a-contract",
@@ -831,6 +883,7 @@
    "kind": "content"
   },
   "/docs/research/macos-build-approach/": {
+   "h1": "is-the-macos-build-approach--target-cfg-dependency-tables-paired-honest-arms-and-a-refusal-stub--the-established-pattern",
    "ids": [
     "1-d1--target-conditional-dependency-tables-adopted-with-a-corrected-rationale",
     "2-d2--cfg-gates-with-paired-honest-arms-adopted-with-a-standing-obligation",
@@ -854,6 +907,7 @@
    "kind": "content"
   },
   "/docs/research/memory-tracking-tooling/": {
+   "h1": "which-tools-catch-dropterms-runaway-memory--heap-profilers-in-process-samplers-and-the-oom-forensics-around-them",
    "ids": [
     "1-the-three-external-heap-profilers-compared",
     "2-dhat-inside-the-test-binary--the-oom-proof-instrument",
@@ -877,6 +931,7 @@
    "kind": "content"
   },
   "/docs/research/mimicry-targets-survey/": {
+   "h1": "which-apps-should-dropterm-mimic-for-ai-friendly-plugin-authoring-and-ai-driven-runtime-control-and-what-specifically-should-it-take-from-each",
    "ids": [
     "1-delta-scan-what-the-three-prior-records-already-cover-and-what-this-survey-adds",
     "10-gnome-shell-extensions-enabledisable-lifecycle-site-controlled-versions-a-review-model-built-for-the-threat-dropterm-does-not-have--and-the-surveys-only-first-party-anti-ai-generation-policy",
@@ -905,6 +960,7 @@
    "kind": "content"
   },
   "/docs/research/paste-image-ux/": {
+   "h1": "research-how-should-a-pasted-clipboard-image-present--inline-pixels-a-text-pointer-or-a-per-tab-images-panel",
    "ids": [
     "1-no-surveyed-terminal-pastes-images--the-paste-action-is-text-only-in-all-ten",
     "2-the-one-precedent-that-ships-clipboard-images-warp-shows-compact-chips-never-pixels-in-scrollback",
@@ -927,6 +983,7 @@
    "kind": "content"
   },
   "/docs/research/performance-measurement/": {
+   "h1": "how-does-dropterm-measure-its-performance",
    "ids": [
     "1-what-peers-measure-kittys-three-axes-and-who-measures-them-how",
     "2-ghosttys-and-alacrittys-discipline-generate-then-bench-release-builds-hyperfine",
@@ -947,6 +1004,7 @@
    "kind": "content"
   },
   "/docs/research/plugin-authoring-and-creator-ux/": {
+   "h1": "how-do-extension-ecosystems-make-authoring-easy-for-non-experts--scaffolding-validation-the-dev-loop-distribution-ai-assisted-creation--and-what-would-a-dropterm-plugin-creator-need",
    "ids": [
     "1-vs-code-the-first-plugin-is-a-terminal-generator-plus-an-f5-debug-loop--the-scaffold-not-the-host-carries-the-front-end",
     "10-validation-the-hosts-that-take-authoring-seriously-ship-their-own-validator--and-the-two-schema-stories-differ",
@@ -976,6 +1034,7 @@
    "kind": "content"
   },
   "/docs/research/plugin-examples-precedents/": {
+   "h1": "what-starter-example-plugins-do-comparable-terminalextension-plugin-systems-ship-first-what-makes-them-copy-paste-feasible-and-which-810-fit-dropterms-lua-api",
    "ids": [
     "1-vs-code-the-samples-repos-charter-sentence-is-the-clearest-feasibility-spec-in-the-survey",
     "2-wezterm-no-examples-gallery--the-quick-start-config-plus-linted-docs-fragments-are-the-corpus",
@@ -998,6 +1057,7 @@
    "kind": "content"
   },
   "/docs/research/portability-plan/": {
+   "h1": "plan-how-does-dropterm-get-from-cosmic-only-to-tiered-cross-platform-and-in-what-order",
    "ids": [
     "app-identity-one-name-everywhere",
     "assumptions-the-plans-kill-risks",
@@ -1059,12 +1119,14 @@
    "kind": "content"
   },
   "/docs/research/porting-architecture/": {
+   "h1": null,
    "ids": [
     "zcode-visualization"
    ],
    "kind": "content"
   },
   "/docs/research/profile-scoped-plugins/": {
+   "h1": "can-a-profile-carry-its-own-plugin-setup",
    "ids": [
     "1-the-plugin-runtime-is-one-interpreter-one-thread-one-process--and-it-is-already-tab-aware",
     "2-there-is-no-plugin-enablement-switch-anywhere--the-feature-would-start-from-zero-not-from-a-global-key",
@@ -1086,6 +1148,7 @@
    "kind": "content"
   },
   "/docs/research/pty-test-gate/": {
+   "h1": "why-do-pane-booting-gpui-tests-trip-the-test-schedulers-thread-affinity-gate",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -1101,6 +1164,7 @@
    "kind": "content"
   },
   "/docs/research/ram-leak/": {
+   "h1": "what-ate-47-gb-in-twelve-seconds--the-ram-leak-incident",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -1118,6 +1182,7 @@
    "kind": "content"
   },
   "/docs/research/resource-audit/": {
+   "h1": "what-can-eat-the-machine--the-resource-audit-sweep",
    "ids": [
     "bounds-that-landed",
     "carried",
@@ -1135,6 +1200,7 @@
    "kind": "content"
   },
   "/docs/research/terminal-ai-surfaces/": {
+   "h1": "what-invoked-ai-surfaces-do-terminals-and-native-toolkit-peers-ship-how-do-they-capture-terminal-context-how-do-they-gate-consent-and-agentic-execution-and-which-of-those-surfaces-fit-dropterms-existing-seams",
    "ids": [
     "1-warp-agent-mode-is-a-real-terminal-driving-agent-with-a-four-level-autonomy-ladder-and-regex-command-permissions",
     "10-cross-cutting-context-capture-is-bounded-screen-text-ranged-scrollback-or-tool-results--never-raw-pty-streams",
@@ -1163,6 +1229,7 @@
    "kind": "content"
   },
   "/docs/research/terminal-images/": {
+   "h1": "research-how-modern-terminals-display-images-inline--and-what-should-dropterm-adopt",
    "ids": [
     "1-the-iterm2-inline-images-protocol-osc-1337-file",
     "2-the-kitty-graphics-protocol-apc-g",
@@ -1185,6 +1252,7 @@
    "kind": "content"
   },
   "/docs/research/terminal-plugin-systems/": {
+   "h1": "how-do-mainstream-terminals-implement-pluginextension-systems-and-what-extension-surface-areas-do-they-expose",
    "ids": [
     "cross-cutting-distribution-follows-the-plugins-runtime",
     "cross-cutting-sandboxing-exists-only-where-the-plugin-boundary-crosses-a-process-or-capability-edge",
@@ -1212,6 +1280,7 @@
    "kind": "content"
   },
   "/docs/research/vscode-extension-lifecycle-rea/": {
+   "h1": "vs-codes-extension-lifecycle-and-capability-catalog-read-from-the-shipped-11470-artifact-rea-grounded",
    "ids": [
     "1-boot-is-a-pushed-delta-never-a-scan",
     "10-progress-is-a-cancellable-handle-factory",
@@ -1239,6 +1308,7 @@
    "kind": "content"
   },
   "/docs/research/vscode-typed-slots-rea/": {
+   "h1": "vs-codes-extension-ui-architecture-read-from-the-shipped-11470-artifact-rea-grounded",
    "ids": [
     "1-the-seam-is-one-identifier-table-of-typed-proxies--the-slots",
     "2-the-status-bar-slot-typed-args-in-host-renders",
@@ -1258,6 +1328,7 @@
    "kind": "content"
   },
   "/docs/research/warp-completion-behavior/": {
+   "h1": "how-does-warps-completion-menu-actually-behave--show-rules-keys-ranking--now-that-its-client-is-open-source-and-what-should-dropterm-copy",
    "ids": [
     "1-the-premise-changed-the-client-is-open-source-and-no-binary-leg-exists-to-run",
     "2-the-engine-parse--locate--expand--dispatch--coalesce--filter-at-query",
@@ -1278,6 +1349,7 @@
    "kind": "content"
   },
   "/docs/research/warp-completion-depth/": {
+   "h1": "how-does-warps-completion-system-work-beyond-the-menu-keys--engine-internals-the-ghosts-content-source-the-history-store-matching-breadth-and-the-corpus-format--and-what-should-dropterm-copy-for-depth",
    "ids": [
     "1-the-engine-pipeline-in-depth-shipped-record-finding-2-expanded",
     "2-matching-breadth-the-default-strategy-is-fuzzy-the-fill-stays-case-sensitive",
@@ -1297,6 +1369,7 @@
    "kind": "content"
   },
   "/docs/research/warp-editor-behavior/": {
+   "h1": "how-does-warps-input-editor-actually-behave--the-prompt-key-surface-history-signals-paste-highlighting-live-prompt-gating-and-the-execution-path--and-what-should-dropterms-rich-input-module-copy",
    "ids": [
     "1-the-editor-key-surface-readline-chords-over-a-modern-text-editor",
     "2-history-one-model-over-three-sources-up-opens-a-menu",
@@ -1319,6 +1392,7 @@
    "kind": "content"
   },
   "/docs/rich-input/": {
+   "h1": "rich-input",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -1334,6 +1408,7 @@
    "kind": "content"
   },
   "/docs/script-commands/": {
+   "h1": "script-commands",
    "ids": [
     "binding-and-dispatch",
     "main-content",
@@ -1346,6 +1421,7 @@
    "kind": "content"
   },
   "/docs/sessions/": {
+   "h1": "session-persistence",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -1355,6 +1431,7 @@
    "kind": "content"
   },
   "/docs/settings/": {
+   "h1": "settings",
    "ids": [
     "input-ranges-and-limitations",
     "keybindings-page",
@@ -1377,6 +1454,7 @@
    "kind": "content"
   },
   "/docs/shell-integration/": {
+   "h1": "shell-integration",
    "ids": [
     "a-commands-exit-code-the-d-mark",
     "a-commands-progress-osc-94",
@@ -1397,6 +1475,7 @@
    "kind": "content"
   },
   "/docs/status-bar/": {
+   "h1": "status-bar",
    "ids": [
     "command-time",
     "main-content",
@@ -1411,6 +1490,7 @@
    "kind": "content"
   },
   "/docs/status-segments/": {
+   "h1": "script-status-segments",
    "ids": [
     "main-content",
     "nav-toggle",
@@ -1420,6 +1500,7 @@
    "kind": "content"
   },
   "/docs/styling/": {
+   "h1": "styling",
    "ids": [
     "declarations",
     "main-content",
@@ -1435,6 +1516,7 @@
    "kind": "content"
   },
   "/docs/tab-titles/": {
+   "h1": "script-tab-titles",
    "ids": [
     "decorating-tabs",
     "main-content",
@@ -1449,6 +1531,7 @@
    "kind": "content"
   },
   "/docs/testing/": {
+   "h1": "testing",
    "ids": [
     "appearance-and-themes",
     "autosuggestions-and-completions",
@@ -1492,6 +1575,7 @@
    "kind": "content"
   },
   "/docs/theming/": {
+   "h1": "theming",
    "ids": [
     "application-theme",
     "color-schemes",
@@ -1504,302 +1588,362 @@
    "kind": "content"
   },
   "/download/": {
+   "h1": null,
    "ids": [
     "theme-toggle"
    ],
    "kind": "content"
   },
   "/faq/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/faq/"
   },
   "/howto/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/howto/"
   },
   "/images/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/images/"
   },
   "/keybindings/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/keybindings/"
   },
   "/known-issues/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/known-issues/"
   },
   "/memory-diagnostics/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/memory-diagnostics/"
   },
   "/panel-containers/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/panel-containers/"
   },
   "/plugins/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/plugins/"
   },
   "/releases/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/releases/"
   },
   "/research/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/README/"
   },
   "/research/agent-protocols-mcp-acp-skills/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/agent-protocols-mcp-acp-skills/"
   },
   "/research/ai-completion-providers/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/ai-completion-providers/"
   },
   "/research/ai-provider-transport-and-secrets/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/ai-provider-transport-and-secrets/"
   },
   "/research/authoring-references-distribution/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/authoring-references-distribution/"
   },
   "/research/bare-word-path-completion/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/bare-word-path-completion/"
   },
   "/research/command-palette/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/command-palette/"
   },
   "/research/completion-dir-file-order/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/completion-dir-file-order/"
   },
   "/research/contribution-process/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/contribution-process/"
   },
   "/research/cosmic-shortcut-store-writes/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/cosmic-shortcut-store-writes/"
   },
   "/research/documentation-improvement/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/documentation-improvement/"
   },
   "/research/global-toggle-hotkeys/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/global-toggle-hotkeys/"
   },
   "/research/gpui-spike/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/gpui-spike/"
   },
   "/research/images-panel-open-closes/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/images-panel-open-closes/"
   },
   "/research/in-surface-popups/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/in-surface-popups/"
   },
   "/research/inner-popup-padding/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/inner-popup-padding/"
   },
   "/research/key-delivery/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/key-delivery/"
   },
   "/research/kit-root-border/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/kit-root-border/"
   },
   "/research/lua-declarative-ui-precedents/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/lua-declarative-ui-precedents/"
   },
   "/research/macos-build-approach/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/macos-build-approach/"
   },
   "/research/memory-tracking-tooling/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/memory-tracking-tooling/"
   },
   "/research/paste-image-ux/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/paste-image-ux/"
   },
   "/research/performance-measurement/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/performance-measurement/"
   },
   "/research/plugin-authoring-and-creator-ux/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/plugin-authoring-and-creator-ux/"
   },
   "/research/plugin-examples-precedents/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/plugin-examples-precedents/"
   },
   "/research/portability-plan/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/portability-plan/"
   },
   "/research/porting-architecture.html": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/porting-architecture/"
   },
   "/research/profile-scoped-plugins/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/profile-scoped-plugins/"
   },
   "/research/pty-test-gate/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/pty-test-gate/"
   },
   "/research/ram-leak/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/ram-leak/"
   },
   "/research/resource-audit/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/resource-audit/"
   },
   "/research/terminal-ai-surfaces/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/terminal-ai-surfaces/"
   },
   "/research/terminal-images/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/terminal-images/"
   },
   "/research/terminal-plugin-systems/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/terminal-plugin-systems/"
   },
   "/research/vscode-extension-lifecycle-rea/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/vscode-extension-lifecycle-rea/"
   },
   "/research/vscode-typed-slots-rea/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/vscode-typed-slots-rea/"
   },
   "/research/warp-completion-behavior/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/warp-completion-behavior/"
   },
   "/research/warp-completion-depth/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/warp-completion-depth/"
   },
   "/research/warp-editor-behavior/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/research/warp-editor-behavior/"
   },
   "/rich-input/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/rich-input/"
   },
   "/script-commands/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/script-commands/"
   },
   "/sessions/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/sessions/"
   },
   "/settings/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/settings/"
   },
   "/shell-integration/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/shell-integration/"
   },
   "/status-bar/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/status-bar/"
   },
   "/status-segments/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/status-segments/"
   },
   "/styling/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/styling/"
   },
   "/tab-titles/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/tab-titles/"
   },
   "/testing/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/testing/"
   },
   "/theming/": {
+   "h1": null,
    "ids": [],
    "kind": "redirect",
    "target": "/docs/theming/"
