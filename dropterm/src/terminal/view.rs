@@ -3409,7 +3409,7 @@ pub(crate) fn boot_pane(
         escape_args: true,
     };
     // The pane's profile, resolved from the request's recorded id
-    // against the config: fourteen option keys resolve through it, so
+    // against the config: fifteen option keys resolve through it, so
     // a plain tab and a dangling id take the global set alike.
     let profile = request
         .profile_id
