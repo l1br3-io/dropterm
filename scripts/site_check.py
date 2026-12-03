@@ -1035,6 +1035,37 @@ FOOTER_COLUMNS = (
 )
 
 
+@check("home-stage-icons")
+def check_home_stage_icons(site: Site):
+    """The How-it-works stages carry icons from the include (LD6):
+    each stage an aria-hidden svg and no emoji, the stage labels and
+    texts byte-identical to what the page carried before."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    section = re.search(r'<section class="how">(.*?)</section>', html, re.S)
+    if section is None:
+        return ["index.html: the How it works section is missing"]
+    body = section.group(1)
+    problems = []
+    stages = re.findall(r'<div class="stage">(.*?)</div>', body, re.S)
+    if len(stages) != 4:
+        problems.append(f"index.html: {len(stages)} stages rendered, expected 4")
+    for stage in stages:
+        icon = re.search(r'<span class="stage-icon"[^>]*>(.*?)</span>', stage, re.S)
+        inner = icon.group(1) if icon else ""
+        if "<svg" not in inner or 'aria-hidden="true"' not in inner:
+            problems.append("index.html: a stage carries no icon from the include")
+        if re.search(r"[\u2190-\u2bff\u2300-\u27bf\U0001f000-\U0001faff]", stage):
+            problems.append("index.html: a stage still carries an emoji")
+    for label in ("Summon", "Work", "Script", "Return"):
+        if not re.search(rf"<h3>{label}</h3>", body):
+            problems.append(
+                f"index.html: the {label} stage label is missing or changed"
+            )
+    return problems
+
+
 @check("home-cta-band")
 def check_home_cta_band(site: Site):
     """The Get started band is the closing call to action (LD4): the
@@ -2970,7 +3001,20 @@ def write_fixture(root: Path):
         f"<h2>{GRID_HEADING}</h2>"
         '<div class="grid-cards">' + home_cards + "</div></div></section>"
         '<section class="prose-section"><h2>prose</h2></section>'
-        '<section class="how"><h2>how</h2></section>'
+        '<section class="how"><h2>how</h2>'
+        '<div class="stage"><span class="stage-label">Step 1</span>'
+        '<span class="stage-icon" aria-hidden="true">'
+        '<svg class="icon" aria-hidden="true"></svg></span><h3>Summon</h3></div>'
+        '<div class="stage"><span class="stage-label">Step 2</span>'
+        '<span class="stage-icon" aria-hidden="true">'
+        '<svg class="icon" aria-hidden="true"></svg></span><h3>Work</h3></div>'
+        '<div class="stage"><span class="stage-label">Step 3</span>'
+        '<span class="stage-icon" aria-hidden="true">'
+        '<svg class="icon" aria-hidden="true"></svg></span><h3>Script</h3></div>'
+        '<div class="stage"><span class="stage-label">Step 4</span>'
+        '<span class="stage-icon" aria-hidden="true">'
+        '<svg class="icon" aria-hidden="true"></svg></span><h3>Return</h3></div>'
+        "</section>"
         '<section class="get-started"><div class="container">'
         "<h2>get started</h2>"
         f'<p class="subtitle">{CTA_LEAD}</p>'
@@ -3286,6 +3330,20 @@ MUTATIONS = {
     ).write_text(
         fixture_docs_home().replace(
             '<a class="docs-nav-link" href="/dropterm/download/">Download</a>', ""
+        ),
+        encoding="utf-8",
+    ),
+    "home-stage-icons": lambda source, build: (build / "index.html").write_text(
+        # One stage's icon swapped back to the emoji it was: the
+        # include-icons contract broken the way a reverted stage
+        # breaks it.
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace(
+            '<span class="stage-icon" aria-hidden="true">'
+            '<svg class="icon" aria-hidden="true"></svg></span><h3>Script</h3>',
+            '<span class="stage-icon" aria-hidden="true">⚙️</span><h3>Script</h3>',
+            1,
         ),
         encoding="utf-8",
     ),

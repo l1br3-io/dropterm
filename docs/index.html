@@ -146,10 +146,10 @@ og-type: website
       <p class="subtitle">One keypress, four moving parts — all local, no daemon you administer.</p>
     </div>
     <div class="pipeline">
-      <div class="stage"><span class="stage-label">Step 1</span><span class="stage-icon" aria-hidden="true">⌘</span><h3>Summon</h3><p>A global key drops the panel from the edge: a layer surface on Wayland, the Shell extension or a plain window where a desktop lacks layer-shell.</p></div>
-      <div class="stage"><span class="stage-label">Step 2</span><span class="stage-icon" aria-hidden="true">⌨️</span><h3>Work</h3><p>Tabs, rename, drag reorder, profiles that respawn a tab under <code>ssh web-prod</code> in place. Rich input, once enabled, ghosts the rest of your command from the tab's own history.</p></div>
-      <div class="stage"><span class="stage-label">Step 3</span><span class="stage-icon" aria-hidden="true">⚙️</span><h3>Script</h3><p>Everyday actions are CLI verbs over D-Bus — <code>new-tab</code>, <code>switch-profile-tab</code>, <code>rename-tab</code> — and Lua plugins hear the terminal's events as they happen.</p></div>
-      <div class="stage"><span class="stage-label">Step 4</span><span class="stage-icon" aria-hidden="true">↩️</span><h3>Return</h3><p>Focus loss hides the panel and hands focus back. Open tabs and their titles save across restarts; restore is automatic.</p></div>
+      <div class="stage"><span class="stage-label">Step 1</span><span class="stage-icon" aria-hidden="true">{% include icon.html name="arrow-down-to-line" %}</span><h3>Summon</h3><p>A global key drops the panel from the edge: a layer surface on Wayland, the Shell extension or a plain window where a desktop lacks layer-shell.</p></div>
+      <div class="stage"><span class="stage-label">Step 2</span><span class="stage-icon" aria-hidden="true">{% include icon.html name="keyboard" %}</span><h3>Work</h3><p>Tabs, rename, drag reorder, profiles that respawn a tab under <code>ssh web-prod</code> in place. Rich input, once enabled, ghosts the rest of your command from the tab's own history.</p></div>
+      <div class="stage"><span class="stage-label">Step 3</span><span class="stage-icon" aria-hidden="true">{% include icon.html name="code-xml" %}</span><h3>Script</h3><p>Everyday actions are CLI verbs over D-Bus — <code>new-tab</code>, <code>switch-profile-tab</code>, <code>rename-tab</code> — and Lua plugins hear the terminal's events as they happen.</p></div>
+      <div class="stage"><span class="stage-label">Step 4</span><span class="stage-icon" aria-hidden="true">{% include icon.html name="corner-down-left" %}</span><h3>Return</h3><p>Focus loss hides the panel and hands focus back. Open tabs and their titles save across restarts; restore is automatic.</p></div>
     </div>
     <a href="{{ '/docs/architecture/' | relative_url }}" class="docs-link">Learn more &rarr;</a>
   </div>
