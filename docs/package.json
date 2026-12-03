@@ -5,7 +5,7 @@
     "node": ">=20.0"
   },
   "scripts": {
-    "build": "docusaurus build",
+    "build": "docusaurus build --out-dir ../target/site/build",
     "start": "docusaurus start"
   },
   "dependencies": {

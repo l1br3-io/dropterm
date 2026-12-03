@@ -82,6 +82,21 @@ class DocsNavGateTests(unittest.TestCase):
         problems = self.gate(ONE_PAGE_NAV, {"index.md": MIN_PAGE, "howto.md": MIN_PAGE})
         self.assertTrue(any("page not in navigation: howto.md" in p for p in problems))
 
+    def test_mdx_page_absent_from_navigation(self):
+        # DD-10: the docs home becomes index.mdx; the gate must see
+        # .mdx pages exactly as it sees .md pages.
+        problems = self.gate(
+            ONE_PAGE_NAV, {"index.md": MIN_PAGE, "howto.mdx": MIN_PAGE}
+        )
+        self.assertTrue(any("page not in navigation: howto.mdx" in p for p in problems))
+
+    def test_mdx_page_in_navigation_passes(self):
+        problems = self.gate(
+            ONE_PAGE_NAV.replace('"index.md"', '"index.mdx"'),
+            {"index.mdx": MIN_PAGE},
+        )
+        self.assertEqual(problems, [])
+
     def test_duplicate_entry(self):
         nav = """{
   "groups": [

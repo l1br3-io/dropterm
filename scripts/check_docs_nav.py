@@ -31,8 +31,12 @@ CARD_KEYS = ("path", "icon", "blurb", "anchor")
 
 
 def pages_on_disk(docs_dir: Path) -> list[str]:
-    """Top-level markdown pages, relative to docs_dir, sorted."""
-    return sorted(p.name for p in docs_dir.glob("*.md"))
+    """Top-level markdown pages, relative to docs_dir, sorted.
+
+    .mdx counts as markdown: the docs home is one (DD-10 of
+    tasks/docs-docusaurus.md).
+    """
+    return sorted(p.name for p in docs_dir.iterdir() if p.suffix in (".md", ".mdx"))
 
 
 def anchors(text: str) -> set[str]:

@@ -23,7 +23,7 @@ A true layer-shell drop-down on a native per-platform stack — no web view, no 
 - Daily use: summoned by a user-bound global key (a COSMIC custom shortcut, or per-desktop equivalents), used in brief sessions over other work, dismissed the same way; the PTY never tears down on hide.
 - Desktops: COSMIC (flagship), other Wayland compositors, GNOME/X11 window mode with the optional Shell extension, macOS from source (settings under `~/Library/Application Support/dropterm/`).
 - Distribution: release tarballs (x86_64, aarch64) with SSH-signed checksums (from v0.6.0 on), a curl-piped installer that verifies before writing and installs to `~/.local`, `vendor.tar` for offline rebuilds. No Flatpak (compositor limitation, non-goal).
-- Evaluation: the docs site on GitHub Pages (landing at `docs/index.html`, `llms.txt` for agents), the research decision log (40+ records with rejected alternatives), the manual test checklist walked on real hardware, the always-on RAM log.
+- Evaluation: the docs site on GitHub Pages (landing at `docs/src/pages/index.js`, `llms.txt` for agents), the research decision log (40+ records with rejected alternatives), the manual test checklist walked on real hardware, the always-on RAM log.
 - Integration: D-Bus V1 (documented, stability-promised), CLI verbs, shell-integration scripts for bash/zsh/fish injected at spawn.
 
 ## Capabilities and Constraints
