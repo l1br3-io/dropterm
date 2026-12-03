@@ -1315,6 +1315,9 @@ fn build_profile(plugin_id: &str, raw: RawProfile) -> Result<DeclaredProfile, St
             autosuggestions_history_context: None,
             autosuggestions_delay_ms: None,
             images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
             plugins: None,
         },
     })
@@ -3042,6 +3045,9 @@ mod tests {
                     autosuggestions_history_context: None,
                     autosuggestions_delay_ms: None,
                     images_enabled: None,
+                    shell_integration: None,
+                    bell_notification_enabled: None,
+                    close_confirmation_enabled: None,
                 },
             }]
         );
@@ -3416,6 +3422,9 @@ mod tests {
             autosuggestions_history_context: None,
             autosuggestions_delay_ms: None,
             images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
