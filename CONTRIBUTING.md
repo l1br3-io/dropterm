@@ -2,6 +2,14 @@
 
 Thanks for taking an interest. Issues and pull requests are both welcome; this file covers the bar they are held to.
 
+## Contributor pages
+
+The three contributor pages are repository files, read here on GitHub; they are not published on the docs site.
+
+- [Development](docs/docs/development.md) - how to work on DropTerm itself: the dev launcher loop and running without a shortcut.
+- [Testing](docs/docs/testing.md) - how DropTerm is verified: headless unit tests, and the manual test checklist for everything that needs a real desktop.
+- [Architecture](docs/docs/architecture.md) - how the codebase is laid out: the module inventory and the load-bearing seams.
+
 ## Reporting a bug
 
 - Search [the issue tracker](https://github.com/l1br3-io/dropterm/issues) and [known issues](docs/docs/known-issues.md) first - what you found may already be documented with a workaround.
