@@ -2822,6 +2822,11 @@ impl Shell {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
+        // A profile edit arms the appearance pass (profile-live-apply
+        // L1): the profiles section compares before the swap lands the
+        // new one, because a profile's scheme, family, or opacity
+        // rides none of the global keys the stages below compare.
+        let profiles_changed = config.profiles_section() != self.config.profiles_section();
         // The summon key's live re-registration (macos-hotkey mh-3):
         // an edited `hotkey` unregisters the standing chord and
         // registers the new one before the echo's other stages run.
@@ -2879,6 +2884,18 @@ impl Shell {
                 "dropterm: font {:?} -> {:?} (the panes retune on the tick)",
                 self.rendered_font_family, config.font_name
             );
+            self.pending_font_family = Some(config.font_name.clone());
+        }
+        // The profile arm: the theme, opacity, and font stages alike,
+        // on the theme's own stage/apply split (the panes retune on
+        // the tick).
+        if profiles_changed {
+            println!(
+                "dropterm: profiles changed -> the appearance pass is armed \
+                 (the panes retune on the tick)"
+            );
+            self.pending_theme = Some(resolve_theme(&config, &self.user_schemes));
+            self.pending_opacity = Some(config.opacity);
             self.pending_font_family = Some(config.font_name.clone());
         }
         let new_inputs = SurfaceInputs::from_config(&config);
@@ -32994,6 +33011,115 @@ end)";
             font_size.as_deref(),
             Some("12"),
             "a text input's field is no dropdown's to write"
+        );
+    }
+
+    // --- the echo's profile arm (per-profile settings,
+    // profile-live-apply L1) ---
+
+    /// What the tick's three apply points have staged: whether the
+    /// theme pass is armed, and the opacity and font passes' staged
+    /// globals.
+    fn armed_appearance(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> (bool, Option<u8>, Option<String>) {
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.pending_theme.is_some(),
+                shell.pending_opacity,
+                shell.pending_font_family.clone(),
+            )
+        })
+    }
+
+    /// The tick's three apply points, in the tick's own order: drains
+    /// whatever an echo staged.
+    fn drain_the_appearance_pass(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, Shell::apply_pending_theme);
+            shell.update(cx, Shell::apply_pending_opacity);
+            shell.update(cx, Shell::apply_pending_font);
+        });
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the staging a real echo off a scratch store arms, read
+    /// off the shell and drained through the tick's own apply points.
+    #[gpui::test]
+    fn a_profile_edit_arms_the_appearance_pass(cx: &mut gpui::TestAppContext) {
+        // The echo's source: the store's `sh` profile gains a scheme,
+        // a size, a family, and an opacity, against a live config
+        // whose global keys the store leaves untouched (a store with
+        // no `config.ron` keeps the live settings).
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_profile_tab(cx, "profile-edit-arms");
+        let standing = store_with_profiles("profile-edit-arms-standing", vec![sh_profile()]);
+        let edited = store_with_profiles(
+            "profile-edit-arms-edited",
+            vec![Profile {
+                color_scheme: Some("Dracula".to_owned()),
+                font_size: Some(11),
+                font_name: Some("Dropterm Profile Face".to_owned()),
+                opacity: Some(40),
+                ..sh_profile()
+            }],
+        );
+        let global = cx.update(|cx| shell.read(cx).config.clone());
+        dropterm::core::system_mode::with_system_mode(true, || {
+            // The settling echo: the scaffold's placeholder theme
+            // identity gives way to the config's own, and the tick's
+            // apply points drain what it staged.
+            echo_the_store(&shell, &standing, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &edited, cx);
+        });
+        assert_eq!(
+            armed_appearance(&shell, cx),
+            (true, Some(global.opacity), Some(global.font_name.clone())),
+            "a profiles-only edit arms the theme, opacity, and font passes, \
+             the two value stages holding the untouched globals"
+        );
+    }
+
+    #[gpui::test]
+    fn an_unchanged_echo_arms_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        // A fleet under one profile, echoed a store carrying that
+        // profile unchanged: nothing arms.
+        let shell = shell_with_a_profile_tab(cx, "unchanged-echo-profile");
+        let store = store_with_profiles("unchanged-echo-profile-store", vec![sh_profile()]);
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &store, cx);
+        });
+        assert_eq!(
+            armed_appearance(&shell, cx),
+            (false, None, None),
+            "an echo that changes nothing arms nothing"
+        );
+
+        // A plain fleet, no profiles, echoed a store carrying none:
+        // as today, nothing arms.
+        let shell = shell_with_tabs(cx, "unchanged-echo-plain", 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.autosuggestions_completions_extended = false;
+            });
+        });
+        let store = store_with_profiles("unchanged-echo-plain-store", Vec::new());
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &store, cx);
+        });
+        assert_eq!(
+            armed_appearance(&shell, cx),
+            (false, None, None),
+            "a plain fleet behaves as today: an unchanged echo arms nothing"
         );
     }
 }
