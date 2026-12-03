@@ -1,4 +1,7 @@
 ---
+title: Command palette
+sidebar_label: Command palette
+hide_title: true
 redirect_from:
   - /command-palette/
 ---

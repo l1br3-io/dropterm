@@ -1,4 +1,7 @@
 ---
+title: Architecture
+sidebar_label: Architecture
+hide_title: true
 redirect_from:
   - /architecture/
 ---

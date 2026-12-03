@@ -1,4 +1,7 @@
 ---
+title: Known issues
+sidebar_label: Known issues
+hide_title: true
 redirect_from:
   - /known-issues/
 ---

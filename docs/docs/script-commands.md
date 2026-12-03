@@ -1,4 +1,7 @@
 ---
+title: Script commands
+sidebar_label: Script commands
+hide_title: true
 redirect_from:
   - /script-commands/
 ---

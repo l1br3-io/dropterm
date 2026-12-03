@@ -1,4 +1,7 @@
 ---
+title: Development
+sidebar_label: Development
+hide_title: true
 redirect_from:
   - /development/
 ---

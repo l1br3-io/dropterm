@@ -1,4 +1,7 @@
 ---
+title: Autosuggestions
+sidebar_label: Autosuggestions
+hide_title: true
 redirect_from:
   - /autosuggestions/
 ---

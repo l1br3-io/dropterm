@@ -1,4 +1,7 @@
 ---
+title: Session persistence
+sidebar_label: Session persistence
+hide_title: true
 redirect_from:
   - /sessions/
 ---

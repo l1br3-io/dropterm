@@ -1,4 +1,7 @@
 ---
+title: Plugins
+sidebar_label: Plugins
+hide_title: true
 redirect_from:
   - /plugins/
 ---

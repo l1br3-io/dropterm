@@ -1,4 +1,7 @@
 ---
+title: CLI reference
+sidebar_label: CLI reference
+hide_title: true
 redirect_from:
   - /cli/
 ---

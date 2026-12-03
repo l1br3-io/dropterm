@@ -1,4 +1,7 @@
 ---
+title: Inline images
+sidebar_label: Inline images
+hide_title: true
 redirect_from:
   - /images/
 ---

@@ -1,4 +1,7 @@
 ---
+title: Memory diagnostics
+sidebar_label: Memory diagnostics
+hide_title: true
 redirect_from:
   - /memory-diagnostics/
 ---

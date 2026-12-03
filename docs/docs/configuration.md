@@ -1,4 +1,7 @@
 ---
+title: Configuration
+sidebar_label: Configuration
+hide_title: true
 redirect_from:
   - /configuration/
 ---

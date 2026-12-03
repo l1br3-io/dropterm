@@ -1,4 +1,7 @@
 ---
+title: Theming
+sidebar_label: Theming
+hide_title: true
 redirect_from:
   - /theming/
 ---
