@@ -33,7 +33,10 @@ use dropterm::core::dbus_state::{Placement, SurfacePhase};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::lua_host::{PanelSeat, TabScopes};
-use dropterm::core::profile::{PluginScope, Profile, find, plugin_scope};
+use dropterm::core::profile::{
+    PluginScope, Profile, effective_bell_notification, effective_close_confirmation, find,
+    plugin_scope,
+};
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
@@ -3267,6 +3270,30 @@ impl Shell {
         crate::terminal::suggest::pane_options(&self.config, Some(table), self.profile_of_tab(id))
     }
 
+    /// The close-confirmation key the tab `id` closes under: its
+    /// profile's override, else the global, read at each close request
+    /// so a profile edit holds from the very next close. Both close
+    /// gates, the front door and the windowless remote arm, hand it to
+    /// the pure confirm gate; a plain tab and a dangling id are the
+    /// global.
+    fn close_confirmation_of_tab(&self, id: TabId) -> bool {
+        effective_close_confirmation(
+            self.profile_of_tab(id),
+            self.config.close_confirmation_enabled,
+        )
+    }
+
+    /// The bell-notification key the tab `id` rings under: its
+    /// profile's override, else the global, read at the bell so a
+    /// profile edit holds from the very next bell. A plain tab and a
+    /// dangling id are the global.
+    fn bell_notification_of_tab(&self, id: TabId) -> bool {
+        effective_bell_notification(
+            self.profile_of_tab(id),
+            self.config.bell_notification_enabled,
+        )
+    }
+
     /// One forwarded surface verb through the toggle funnel: the
     /// debounce first, then the state-matched decision — show from
     /// hidden (the two-surface show), reversal from mid-slide, hide
@@ -5121,7 +5148,7 @@ impl Shell {
             .panes
             .get(&id)
             .is_some_and(|pane| pane.read(cx).foreground_child_running());
-        if tab_bar::confirm_needed(self.config.close_confirmation_enabled, running) {
+        if tab_bar::confirm_needed(self.close_confirmation_of_tab(id), running) {
             self.pending_close = Some(id);
             self.close_confirm_focused = None;
             self.modal_focus.focus(window, cx);
@@ -6253,7 +6280,7 @@ impl Shell {
             .panes
             .get(&id)
             .is_some_and(|pane| pane.read(cx).foreground_child_running());
-        if tab_bar::confirm_needed(self.config.close_confirmation_enabled, running) {
+        if tab_bar::confirm_needed(self.close_confirmation_of_tab(id), running) {
             self.pending_close = Some(id);
             self.close_confirm_focused = None;
             println!(
@@ -6914,7 +6941,7 @@ impl Shell {
             if bell
                 && crate::notify::should_notify(
                     matches!(self.machine.state, SurfaceState::Hidden),
-                    self.config.bell_notification_enabled,
+                    self.bell_notification_of_tab(id),
                     self.tabs.bell_latched(id),
                 )
             {
@@ -33190,6 +33217,171 @@ end)";
             pass.contains("self.pane_options_for(*id, &table)"),
             "the pass hands each pane its own tab's profile:\n{pass}"
         );
+    }
+
+    // --- the behavior keys on the tab's own profile (per-profile
+    // settings, profile-behavior B3) ---
+
+    /// The wiring no paneless pin can run, read off the source the way
+    /// the echo-cadence pin reads the tick: both close gates and the
+    /// bell poll resolve the key through the tab's own resolver, never
+    /// the global off the config.
+    #[test]
+    fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
+        let source = include_str!("app_shell.rs");
+        let gates = [
+            "    fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {",
+            "    fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
+        ];
+        for gate in gates {
+            let body = source
+                .split(gate)
+                .nth(1)
+                .unwrap_or_else(|| panic!("the close gate stands: {gate}"))
+                .split("\n    }\n")
+                .next()
+                .expect("the gate's body");
+            assert!(
+                body.contains("confirm_needed(self.close_confirmation_of_tab(id), running)"),
+                "the gate hands the confirm gate the tab's own key:\n{body}"
+            );
+        }
+        let poll = source
+            .split("    fn poll_tab_attention(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the attention poll stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the poll's body");
+        assert!(
+            poll.contains("should_notify(") && poll.contains("self.bell_notification_of_tab(id)"),
+            "the bell poll hands the notify gate the tab's own key:\n{poll}"
+        );
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the keys the gates read, through the gates' own
+    /// resolvers; `running` and the hidden surface are handed to the
+    /// pure gates as a pane with a foreground child and a hidden
+    /// terminal would hand them.
+
+    #[gpui::test]
+    fn closing_a_tab_under_a_profile_with_the_override_off_does_not_ask(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The override off under a global on leaves a running child's
+        // close unasked; a plain tab and a dangling id ask per the
+        // global.
+        let shell = shell_with_a_profile_tab(cx, "close-override-off");
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![Profile {
+                    close_confirmation_enabled: Some(false),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                !tab_bar::confirm_needed(shell.close_confirmation_of_tab(under), true),
+                "a running child's close under the override-off profile does not ask"
+            );
+            assert!(
+                tab_bar::confirm_needed(shell.close_confirmation_of_tab(plain), true),
+                "a plain tab asks per the global"
+            );
+            assert!(
+                tab_bar::confirm_needed(shell.close_confirmation_of_tab(dangling), true),
+                "a dangling id asks per the global"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn closing_a_tab_under_a_profile_with_the_override_on_asks_under_a_global_off(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The override's other direction: on under a global off asks,
+        // and a plain tab follows the global off.
+        let shell = shell_with_a_profile_tab(cx, "close-override-on");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.close_confirmation_enabled = false;
+                shell.config.profiles = vec![Profile {
+                    close_confirmation_enabled: Some(true),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                tab_bar::confirm_needed(shell.close_confirmation_of_tab(under), true),
+                "a running child's close under the override-on profile asks"
+            );
+            assert!(
+                !tab_bar::confirm_needed(shell.close_confirmation_of_tab(plain), true),
+                "a plain tab follows the global off"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_bell_under_a_profile_with_the_override_off_does_not_notify(cx: &mut gpui::TestAppContext) {
+        // The override off under a global on leaves a hidden bell
+        // unnotified; a plain tab and a dangling id notify per the
+        // global.
+        let shell = shell_with_a_profile_tab(cx, "bell-override-off");
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![Profile {
+                    bell_notification_enabled: Some(false),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                !crate::notify::should_notify(true, shell.bell_notification_of_tab(under), false),
+                "a hidden bell under the override-off profile does not notify"
+            );
+            assert!(
+                crate::notify::should_notify(true, shell.bell_notification_of_tab(plain), false),
+                "a plain tab notifies per the global"
+            );
+            assert!(
+                crate::notify::should_notify(true, shell.bell_notification_of_tab(dangling), false),
+                "a dangling id notifies per the global"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_bell_under_a_profile_with_the_override_on_notifies_under_a_global_off(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The override's other direction: on under a global off
+        // notifies, and a plain tab follows the global off.
+        let shell = shell_with_a_profile_tab(cx, "bell-override-on");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.bell_notification_enabled = false;
+                shell.config.profiles = vec![Profile {
+                    bell_notification_enabled: Some(true),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                crate::notify::should_notify(true, shell.bell_notification_of_tab(under), false),
+                "a hidden bell under the override-on profile notifies"
+            );
+            assert!(
+                !crate::notify::should_notify(true, shell.bell_notification_of_tab(plain), false),
+                "a plain tab follows the global off"
+            );
+        });
     }
 
     // --- the pane-option picks: the editor (per-profile settings,
