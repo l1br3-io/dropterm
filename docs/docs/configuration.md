@@ -383,6 +383,8 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
 | `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | live |
 | `font_size` | unset | Font size in points for this profile's tabs. | live |
+| `font_name` | unset | Font family for this profile's tabs; unset follows the global `font_name`. | next spawn |
+| `opacity` | unset | Background opacity for this profile's tabs, on the global `opacity`'s scale; unset follows the global `opacity`. | next spawn |
 | `scrollback_lines` | unset | Scrollback capacity; capacity is fixed when the terminal is created. | next spawn |
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
