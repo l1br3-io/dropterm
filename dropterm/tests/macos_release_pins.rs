@@ -12,8 +12,10 @@
 use std::fs;
 use std::iter::once;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use sha2::{Digest, Sha256};
 
 /// A path at the workspace root (`dropterm/..`).
 fn repo_path(relative: &str) -> PathBuf {
@@ -149,14 +151,13 @@ fn write_stub(path: &Path, body: &str) {
     }
 }
 
-/// Runs `sh scripts/install.sh` the way it runs on the given platform,
-/// with no host tool deciding the outcome: a private `PATH` carries
-/// `uname` answering the baked-in OS and machine, `curl` failing every
-/// download with 22 (its HTTP-error exit, an asset that is not there),
-/// and `ldd` listing no library. The version is pinned, so no
-/// latest-release query is made; the prefix, the home, and the temp
-/// dir sit under a scratch directory that goes away with the run.
-fn run_installer(os: &str, machine: &str) -> Run {
+/// The `sh scripts/install.sh` command under a private `PATH`, set up
+/// on the given platform: `uname` answers the baked-in OS and machine,
+/// `ldd` lists no library, and `curl` is whatever `curl` says. The
+/// version is pinned, so no latest-release query is made; the prefix,
+/// the home, and the temp dir sit under the scratch directory, which
+/// comes back with the command and must outlive the run.
+fn installer(os: &str, machine: &str, curl: &str) -> (Command, Scratch) {
     let scratch = Scratch::new("install-sh");
     let stubs = scratch.join("bin");
     fs::create_dir_all(&stubs).expect("create the stub dir");
@@ -168,7 +169,7 @@ fn run_installer(os: &str, machine: &str) -> Run {
              -m) printf '%s\\n' \"$machine\" ;;\nesac\n"
         ),
     );
-    write_stub(&stubs.join("curl"), "#!/bin/sh\nexit 22\n");
+    write_stub(&stubs.join("curl"), curl);
     write_stub(&stubs.join("ldd"), "#!/bin/sh\n");
     fs::create_dir_all(scratch.join("tmp")).expect("create the scratch tmp dir");
 
@@ -178,20 +179,176 @@ fn run_installer(os: &str, machine: &str) -> Run {
             .chain(std::env::split_paths(&host_path).map(PathBuf::into_os_string)),
     )
     .expect("the stubbed PATH joins");
-    let output = Command::new("sh")
+    let mut command = Command::new("sh");
+    command
         .arg(repo_path("scripts/install.sh"))
         .env("PATH", path)
         .env("DROPTERM_VERSION", "9.9.9")
         .env("DROPTERM_PREFIX", scratch.join("prefix"))
         .env("HOME", scratch.join("home"))
-        .env("TMPDIR", scratch.join("tmp"))
-        .output()
-        .expect("run the installer");
+        .env("TMPDIR", scratch.join("tmp"));
+    (command, scratch)
+}
+
+/// How a finished installer run reads: its exit code and both streams.
+fn finished(output: Output) -> Run {
     Run {
         code: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
+}
+
+/// `curl` failing every download with 22, its HTTP-error exit: an
+/// asset that is not in the release.
+const FAILING_CURL: &str = "#!/bin/sh\nexit 22\n";
+
+/// Runs the installer on the given platform against a release that
+/// carries no asset for it, so it stops at its download.
+fn run_installer(os: &str, machine: &str) -> Run {
+    let (mut command, _scratch) = installer(os, machine, FAILING_CURL);
+    finished(command.output().expect("run the installer"))
+}
+
+/// `curl` serving a release's files instead of the network: they sit
+/// in `release/` beside the stub's own directory, and a download's
+/// URL names one by its last path segment.
+const SERVING_CURL: &str = r#"#!/bin/sh
+release="$(dirname "$0")/../release"
+dest=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) dest="$2"; shift ;;
+        --proto) shift ;;
+        -*) ;;
+        *) url="$1" ;;
+    esac
+    shift
+done
+cp "$release/$(basename "$url")" "$dest"
+"#;
+
+/// The `XDG_DATA_HOME` an installer run sees.
+#[derive(Clone, Copy, Debug)]
+enum XdgDataHome {
+    /// Absent.
+    Unset,
+    /// Set to the empty string.
+    Empty,
+    /// Set to a relative path.
+    Relative,
+    /// Set to an absolute directory under the run's scratch directory.
+    Absolute,
+}
+
+/// The lowercase hex of a digest, the form `sha256sums` carries.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Every regular file under `dir`, at any depth and sorted; none when
+/// `dir` is absent.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, &mut out);
+    out.sort();
+    out
+}
+
+/// A release the installer can install, laid out under `release/` in
+/// the scratch directory: a tarball whose `usr/` carries the binary,
+/// the completions file, and a desktop file a Darwin install must
+/// leave out; the checksums matching it; and the two signature files
+/// the `ssh-keygen` stub lets by. The archive is packed with the host
+/// `tar`, the tool the installer itself extracts with.
+fn fake_release(scratch: &Scratch) {
+    let tree = scratch.join("release-tree");
+    for dir in [
+        "usr/bin",
+        "usr/share/applications",
+        "usr/share/io.github.l1br3_io.dropterm",
+    ] {
+        fs::create_dir_all(tree.join(dir)).expect("create a fixture directory");
+    }
+    fs::write(
+        tree.join("usr/bin/dropterm"),
+        "#!/bin/sh\necho fake dropterm\n",
+    )
+    .expect("write the fixture's binary");
+    fs::write(
+        tree.join("usr/share/io.github.l1br3_io.dropterm/completions-extended.toml"),
+        "# the extended tier\n",
+    )
+    .expect("write the fixture's completions file");
+    fs::write(
+        tree.join("usr/share/applications/dropterm.desktop"),
+        "desktop\n",
+    )
+    .expect("write the fixture's desktop file");
+
+    let release = scratch.join("release");
+    fs::create_dir_all(&release).expect("create the fixture's release directory");
+    let archive = release.join("dropterm-9.9.9-aarch64-macos.tar.gz");
+    let status = Command::new("tar")
+        .arg("-C")
+        .arg(&tree)
+        .args(["-czf"])
+        .arg(&archive)
+        .args(["usr"])
+        .status()
+        .expect("run tar over the fixture");
+    assert!(status.success(), "tar could not pack the fixture");
+    let bytes = fs::read(&archive).expect("read the fixture's archive");
+    fs::write(
+        release.join("sha256sums"),
+        format!(
+            "{}  dropterm-9.9.9-aarch64-macos.tar.gz\n",
+            hex(&Sha256::digest(&bytes))
+        ),
+    )
+    .expect("write the fixture's checksums");
+    for name in ["sha256sums.sig", "allowed_signers"] {
+        fs::write(release.join(name), "stubbed\n").expect("write a fixture's signature file");
+    }
+}
+
+/// Runs the installer against `fake_release`'s release, so it gets
+/// past its download and installs: `curl` serves the release's files
+/// and `ssh-keygen` accepts the checksums' signature. The scratch
+/// directory comes back with the run, still standing, so a test reads
+/// what was installed before it goes away.
+fn install_release(os: &str, machine: &str, xdg: XdgDataHome) -> (Run, Scratch) {
+    let (mut command, scratch) = installer(os, machine, SERVING_CURL);
+    write_stub(&scratch.join("bin/ssh-keygen"), "#!/bin/sh\nexit 0\n");
+    fake_release(&scratch);
+    let command = &mut command;
+    let command = command.env("DROPTERM_NO_MODIFY_PATH", "1");
+    let command = match xdg {
+        XdgDataHome::Unset => command.env_remove("XDG_DATA_HOME"),
+        XdgDataHome::Empty => command.env("XDG_DATA_HOME", ""),
+        XdgDataHome::Relative => command.env("XDG_DATA_HOME", "relative-xdg"),
+        XdgDataHome::Absolute => command.env("XDG_DATA_HOME", scratch.join("xdg-data")),
+    };
+    let output = command.output().expect("run the installer");
+    (finished(output), scratch)
 }
 
 #[cfg_attr(
@@ -281,6 +438,72 @@ fn macos_release_script_parses() {
         .status()
         .expect("run sh -n over the installer");
     assert!(status.success(), "sh -n rejected the installer");
+}
+
+/// Green the day it was written: the Darwin arm installed the binary
+/// alone from its first commit. Its red proof ran against a Darwin arm
+/// that copied the whole `usr/` tree, a state that never reached a
+/// commit.
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script run under Unix stubs"
+)]
+#[test]
+fn macos_release_script_installs_only_the_binary_on_darwin() {
+    let (run, scratch) = install_release("Darwin", "arm64", XdgDataHome::Unset);
+    assert_eq!(
+        run.code,
+        Some(0),
+        "the install failed:\n{}{}",
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(
+        files_under(&scratch.join("prefix")),
+        vec![scratch.join("prefix/bin/dropterm")],
+        "the Darwin install put more than the binary under the prefix:\n{}",
+        run.stdout
+    );
+}
+
+/// Green the day it was written: the Darwin arm seated the file
+/// correctly from its first commit. Its red proof ran against the seat
+/// moved back under the prefix, a state that never reached a commit.
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script run under Unix stubs"
+)]
+#[test]
+fn macos_release_script_seats_completions_where_the_binary_reads() {
+    // The binary's lookup (core/terminal/suggest.rs, the mac
+    // data-local root): an absolute XDG_DATA_HOME wins, and anything
+    // else falls back to Application Support.
+    let support = PathBuf::from("home/Library/Application Support");
+    for (xdg, data_dir) in [
+        (XdgDataHome::Absolute, PathBuf::from("xdg-data")),
+        (XdgDataHome::Unset, support.clone()),
+        (XdgDataHome::Empty, support.clone()),
+        (XdgDataHome::Relative, support),
+    ] {
+        let (run, scratch) = install_release("Darwin", "arm64", xdg);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{xdg:?}: the install failed:\n{}{}",
+            run.stdout,
+            run.stderr
+        );
+        let seat = scratch
+            .0
+            .join(data_dir)
+            .join("io.github.l1br3_io.dropterm/completions-extended.toml");
+        assert!(
+            seat.is_file(),
+            "{xdg:?}: the completions file is not seated at {}:\n{}",
+            seat.display(),
+            run.stdout
+        );
+    }
 }
 
 // --- The release workflow ---------------------------------------------------
