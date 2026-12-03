@@ -71,6 +71,8 @@ fn a_profile_request_carries_the_wrap_the_identity_and_the_overrides() {
     let mut config = request_config();
     config.font_size = 14;
     config.scrollback_lines = 10_000;
+    config.font_name = "Global Mono".to_string();
+    config.opacity = 90;
     let env =
         std::collections::BTreeMap::from([("DROPTERM_PROFILE".to_string(), "top".to_string())]);
     config.profiles = vec![dropterm::core::profile::Profile {
@@ -107,6 +109,10 @@ fn a_profile_request_carries_the_wrap_the_identity_and_the_overrides() {
     assert_eq!(request.profile_id.as_deref(), Some("top"));
     assert_eq!(request.appearance.font_size, 11);
     assert_eq!(request.appearance.scrollback, 500);
+    // A profile that fixes neither the family nor the opacity bakes
+    // the global pair beside its own overrides.
+    assert_eq!(request.appearance.font_name, "Global Mono");
+    assert_eq!(request.appearance.opacity, 90);
 }
 
 #[test]
@@ -116,6 +122,8 @@ fn a_plain_shell_request_resolves_global_appearance_and_no_identity() {
     let mut config = request_config();
     config.font_size = 15;
     config.scrollback_lines = 4_000;
+    config.font_name = "Global Mono".to_string();
+    config.opacity = 90;
     config.profiles = vec![dropterm::core::profile::Profile {
         name: "top".to_string(),
         command: "htop".to_string(),
@@ -140,6 +148,60 @@ fn a_plain_shell_request_resolves_global_appearance_and_no_identity() {
     assert_eq!(request.spawned_as, "/bin/sh");
     assert_eq!(request.appearance.font_size, 15);
     assert_eq!(request.appearance.scrollback, 4_000);
+    assert_eq!(request.appearance.font_name, "Global Mono");
+    assert_eq!(request.appearance.opacity, 90);
+}
+
+#[test]
+fn for_command_bakes_a_profiles_font_and_opacity() {
+    // The spawn bake's source: a profile that fixes the family and
+    // the opacity hands `boot_pane` the effective pair beside the
+    // font size, each resolved through its own seam, so the pane
+    // renders with them from its first frame.
+    let mut config = request_config();
+    config.font_name = "Global Mono".to_string();
+    config.opacity = 90;
+    config.profiles = vec![dropterm::core::profile::Profile {
+        name: "ssh".to_string(),
+        command: "ssh web-prod".to_string(),
+        cwd: None,
+        color_scheme: None,
+        env: None,
+        font_size: None,
+        scrollback_lines: None,
+        input_mode: None,
+        plugins: None,
+        font_name: Some("Mono".to_string()),
+        opacity: Some(60),
+    }];
+    let request =
+        PaneRequest::for_command(&profile_command("ssh", "ssh web-prod"), None, &config, &[]);
+    assert_eq!(request.appearance.font_name, "Mono");
+    assert_eq!(request.appearance.opacity, 60);
+}
+
+#[test]
+fn for_command_without_a_profile_bakes_the_global_pair() {
+    // The plain arm bakes the global pair, exactly as a tab outside
+    // any profile renders.
+    let mut config = request_config();
+    config.font_name = "Global Mono".to_string();
+    config.opacity = 90;
+    let request = PaneRequest::for_command(
+        &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+        None,
+        &config,
+        &[],
+    );
+    assert_eq!(request.appearance.font_name, "Global Mono");
+    assert_eq!(request.appearance.opacity, 90);
+
+    // A recorded id the list no longer carries (deleted, or
+    // hand-edited away) resolves to no profile: the global pair
+    // again, the seam's `None` arm.
+    let request = PaneRequest::for_command(&profile_command("ghost", "htop"), None, &config, &[]);
+    assert_eq!(request.appearance.font_name, "Global Mono");
+    assert_eq!(request.appearance.opacity, 90);
 }
 
 #[test]
@@ -387,6 +449,8 @@ fn a_dispatched_tab_reaches_the_pane_under_the_kit_root(cx: &mut gpui::TestAppCo
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
@@ -584,6 +648,8 @@ fn prompt_then_cat(
             colors: boot_colors(config, &[]),
             font_size: config.font_size,
             scrollback: config.scrollback_lines,
+            font_name: config.font_name.clone(),
+            opacity: config.opacity,
         },
     }
 }
@@ -726,6 +792,8 @@ fn every_shell_key_reaches_the_shell_in_rich_mode(cx: &mut gpui::TestAppContext)
             colors: boot_colors(&config, &[]),
             font_size: config.font_size,
             scrollback: config.scrollback_lines,
+            font_name: config.font_name.clone(),
+            opacity: config.opacity,
         },
     };
     let (terminal, _pane, mut visual) = pane_under_kit_root(cx, &config, request);
@@ -1152,6 +1220,8 @@ fn ctrl_space_is_the_shells_nul_byte_in_native_mode(cx: &mut gpui::TestAppContex
             colors: boot_colors(&config, &[]),
             font_size: config.font_size,
             scrollback: config.scrollback_lines,
+            font_name: config.font_name.clone(),
+            opacity: config.opacity,
         },
     };
     let (terminal, _pane, mut visual) = pane_under_kit_root(cx, &config, request);
@@ -1814,6 +1884,8 @@ fn pane_over(
                     colors: boot_colors(config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, config, request, None, TabId(0), None)
@@ -2217,6 +2289,8 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
@@ -2504,6 +2578,8 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
@@ -2885,6 +2961,8 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
@@ -3163,6 +3241,8 @@ fn staged_pane_over(
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
@@ -3449,6 +3529,8 @@ fn the_grids_caret_is_the_only_one(cx: &mut gpui::TestAppContext) {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
@@ -3726,6 +3808,8 @@ fn boot_quiet_pane(cx: &mut gpui::TestAppContext) -> gpui::Entity<TerminalPane> 
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
                     scrollback: config.scrollback_lines,
+                    font_name: config.font_name.clone(),
+                    opacity: config.opacity,
                 },
             };
             boot_pane(cx, &config, request, None, TabId(0), None)
