@@ -219,6 +219,24 @@ fn a_rename_commits_through_core_and_sticks_against_answers() {
     assert!(!list.commit_rename(TabId(99), "x"));
 }
 
+/// A row's label lays a broken title on one line (owner ruling
+/// 2026-12-03): `rows()` composes the label through core's `one_line`,
+/// so a line break a rename or a script put in the title never reaches
+/// the strip as a second line. The record keeps what was written; the
+/// strip's test host builds its rows by hand and cannot show this.
+#[test]
+fn a_row_s_label_lays_a_broken_title_on_one_line() {
+    let mut list = TabList::default();
+    let first = list.spawn(false);
+    assert!(list.commit_rename(first, BROKEN_LABEL));
+    assert_eq!(
+        list.records()[0].title,
+        BROKEN_LABEL,
+        "the record keeps the break"
+    );
+    assert_eq!(list.rows()[0].label, "two lines");
+}
+
 #[test]
 fn move_to_reorders_through_core_keeping_the_active_tab() {
     let mut list = TabList::default();
@@ -871,18 +889,22 @@ fn a_rule_restyles_the_focused_tab_and_the_strip_root() {
         RowVm {
             id: TabId(1),
             label: "one".to_owned(),
+            name: "one".to_owned(),
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
         RowVm {
             id: TabId(2),
             label: "two".to_owned(),
+            name: "two".to_owned(),
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
     ];
     let palette = strip_palette();
@@ -935,18 +957,22 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
         RowVm {
             id: TabId(1),
             label: "one".to_owned(),
+            name: "one".to_owned(),
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
         RowVm {
             id: TabId(2),
             label: "two".to_owned(),
+            name: "two".to_owned(),
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
     ];
     let palette = strip_palette();
@@ -998,8 +1024,17 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
 struct SectionHost {
     tabs: usize,
     active: usize,
+    /// The prefix of every row's label, `{label} {k}`: a short one
+    /// lays at the width floor, a long one at the cap.
+    label: &'static str,
     docked: usize,
     decorations: Vec<(u32, TabDecoration)>,
+    /// The pinned tabs' ids.
+    pinned: Vec<u32>,
+    /// Each marked tab's id and its attention state.
+    marked: Vec<(u32, Attention)>,
+    /// Each filled tab's id and the content it wears (tab-rows spec).
+    content: Vec<(u32, RowContent)>,
     rename: Option<(TabId, gpui::Entity<gpui_component::input::InputState>)>,
     strip: gpui::Hsla,
     fg: gpui::Hsla,
@@ -1019,17 +1054,30 @@ impl gpui::Render for SectionHost {
         let rows = (0..self.tabs)
             .map(|k| {
                 let id = u32::try_from(k).expect("a test tab") + 1;
+                let pinned = self.pinned.contains(&id);
+                let attention = self
+                    .marked
+                    .iter()
+                    .find(|(marked, _)| *marked == id)
+                    .map_or(Attention::None, |(_, attention)| *attention);
+                let name = format!("{} {k}", self.label);
                 RowVm {
                     id: TabId(id),
-                    label: format!("tab {k}"),
+                    label: format!("{}{}", title_prefix(pinned, attention), name),
+                    name,
                     is_active: k == self.active,
-                    is_pinned: false,
-                    attention: Attention::None,
+                    is_pinned: pinned,
+                    attention,
                     decoration: self
                         .decorations
                         .iter()
                         .find(|(decorated, _)| *decorated == id)
                         .map(|(_, decoration)| decoration.clone()),
+                    content: self
+                        .content
+                        .iter()
+                        .find(|(filled, _)| *filled == id)
+                        .map(|(_, content)| content.clone()),
                 }
             })
             .collect();
@@ -1083,8 +1131,12 @@ fn mount_section(
         cx.new(|_| SectionHost {
             tabs,
             active,
+            label: "tab",
             docked,
             decorations,
+            pinned: Vec::new(),
+            marked: Vec::new(),
+            content: Vec::new(),
             rename: None,
             strip,
             fg,
@@ -1160,8 +1212,12 @@ fn open_strip(
         cx.new(|_| SectionHost {
             tabs: 2,
             active: 0,
+            label: "tab",
             docked: 0,
             decorations: Vec::new(),
+            pinned: Vec::new(),
+            marked: Vec::new(),
+            content: Vec::new(),
             rename: None,
             strip,
             fg,
@@ -1286,16 +1342,161 @@ fn inside_viewport(
         && bounds.origin.x + bounds.size.width <= viewport.origin.x + viewport.size.width
 }
 
-/// Many tabs never push the corner off the strip and never squeeze a
-/// row below the floor: the `+` and the gear lay inside the section at
-/// any tab count, every row keeps at least `MIN_BUTTON_WIDTH`, and the
-/// row area is the part that gives — its scroller has room to travel.
-#[gpui::test]
-fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
-    cx: &mut gpui::TestAppContext,
+/// A label wider than any row at any font: its row lays at
+/// `MAX_BUTTON_WIDTH`, so a squeeze always has room to show.
+const LONG_LABEL: &str = "user@host: a long shell title";
+
+/// Change the host between frames, then paint the settled frame: a
+/// change that moves the active row makes the strip ask for one more
+/// frame, so two paints stand between the change and a reading.
+fn reframe(
+    visual: &mut gpui::VisualTestContext,
+    host: &gpui::Entity<SectionHost>,
+    change: impl FnOnce(&mut SectionHost),
 ) {
+    visual.update(|_, cx| {
+        host.update(cx, |host, cx| {
+            change(host);
+            cx.notify();
+        });
+    });
+    draw(visual);
+    draw(visual);
+}
+
+/// The painted widths of rows `1..=tabs`, in strip order.
+fn row_widths(visual: &mut gpui::VisualTestContext, tabs: usize) -> Vec<gpui::Pixels> {
+    (1..=tabs)
+        .map(|tab| {
+            let selector = row(u32::try_from(tab).expect("a test tab"));
+            visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} lays"))
+                .size
+                .width
+        })
+        .collect()
+}
+
+/// A title a script or a rename can carry: a line break in the middle.
+/// No wrapping mode removes one, since the shaper splits on it, so
+/// only flattening the title keeps the row to a single line.
+const BROKEN_LABEL: &str = "two\nlines";
+
+/// A long title lays on one line (owner ruling 2026-12-03): its label
+/// is as tall as a short one's, at the host's own height and at the
+/// default band's. The heights are laid boxes read against each other,
+/// never a pixel count: a runner's font and scale factor are not this
+/// machine's.
+#[gpui::test]
+fn a_long_title_lays_on_one_line(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    let mut short = Vec::new();
+    let mut long = Vec::new();
+    for label in ["Terminal", LONG_LABEL] {
+        let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        for height in [80., 32.] {
+            visual.simulate_resize(gpui::size(gpui::px(800.), gpui::px(height)));
+            visual.run_until_parked();
+            draw(&mut visual);
+            draw(&mut visual);
+            let laid = visual
+                .debug_bounds("tab-label-1")
+                .unwrap_or_else(|| panic!("a {label:?} label lays at {height}px"))
+                .size
+                .height;
+            if label == LONG_LABEL {
+                long.push((height, laid));
+            } else {
+                short.push((height, laid));
+            }
+        }
+    }
+    assert_eq!(
+        long, short,
+        "a long title wraps: {long:?} against {short:?}"
+    );
+}
+
+/// A long title leaves the close glyph its place (owner ruling
+/// 2026-12-03): the truncating label shrinks inside the row, so the
+/// glyph still stands the row's padding in from its right edge. Both
+/// insets are that padding after the engine's rounding, so they are
+/// read against each other, a device pixel apart at most: a style
+/// constant compared with a laid box breaks at an odd scale factor.
+#[gpui::test]
+fn a_long_title_leaves_the_close_glyph_its_place(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    reframe(&mut visual, &host, |host| host.label = LONG_LABEL);
+    let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+    let label = visual.debug_bounds("tab-label-1").expect("the label lays");
+    let close = visual
+        .debug_bounds("tab-close-1")
+        .expect("the close glyph lays");
+    let label_right = label.origin.x + label.size.width;
+    assert!(
+        label_right <= close.origin.x && label_right <= row.origin.x + row.size.width,
+        "the label ends inside its row, ahead of the close glyph: {label:?} against {close:?} in {row:?}"
+    );
+    let glyph_inset = row.origin.x + row.size.width - (close.origin.x + close.size.width);
+    let label_inset = label.origin.x - row.origin.x;
+    assert!(
+        glyph_inset <= label_inset + gpui::px(1.) && label_inset <= glyph_inset + gpui::px(1.),
+        "the close glyph keeps its place at the row's right edge: {glyph_inset:?} in from the row's right, the label {label_inset:?} in from its left"
+    );
+}
+
+/// A badge keeps its width beside a long title (owner ruling
+/// 2026-12-03: the badge is among what must not change): the
+/// truncating label gives the room, so the badge lays as wide beside
+/// `LONG_LABEL`, where the row sits at its cap, as beside a short
+/// title. Two laid widths against each other.
+#[gpui::test]
+fn a_badge_keeps_its_width_beside_a_long_title(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut short = Vec::new();
+    let mut long = Vec::new();
+    for label in ["Terminal", LONG_LABEL] {
+        let decorations = vec![(
+            1,
+            TabDecoration {
+                badge: Some("remote".to_owned()),
+                class: None,
+                tip: None,
+            },
+        )];
+        let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, decorations, None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let width = visual
+            .debug_bounds("tab-badge-1")
+            .expect("the badge lays")
+            .size
+            .width;
+        if label == LONG_LABEL {
+            long.push(width);
+        } else {
+            short.push(width);
+        }
+    }
+    assert_eq!(
+        long, short,
+        "the badge narrows beside a long title: {long:?} against {short:?}"
+    );
+}
+
+/// Many tabs never push the corner off the strip and never squeeze a
+/// row: the `+` and the gear lay inside the section at any tab count,
+/// every row keeps the width its own title asks for (a title past the
+/// cap lays at `MAX_BUTTON_WIDTH`, however many rows stand beside it),
+/// and the row area is the part that gives, so its scroller has room
+/// to travel.
+#[gpui::test]
+fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    reframe(&mut visual, &host, |host| host.label = LONG_LABEL);
     let section = visual
         .debug_bounds("strip-section")
         .expect("the section lays");
@@ -1312,9 +1513,10 @@ fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
             .unwrap_or_else(|| panic!("{} lays", row(tab)))
             .size
             .width;
-        assert!(
-            width >= gpui::px(MIN_BUTTON_WIDTH),
-            "{} squeezes to {width:?}, under the floor {MIN_BUTTON_WIDTH}",
+        assert_eq!(
+            width,
+            gpui::px(MAX_BUTTON_WIDTH),
+            "{} squeezes to {width:?}, under the cap {MAX_BUTTON_WIDTH}",
             row(tab)
         );
     }
@@ -1323,6 +1525,80 @@ fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
         "the row area scrolls, {}px of travel",
         scroll.handle.max_offset().x
     );
+}
+
+/// A new tab never re-sizes the rows already in the strip. A fleet
+/// that fills the row area keeps every row's width when one more tab
+/// lands, default titles and long ones alike, and the row area is
+/// what gives: it scrolls.
+#[gpui::test]
+fn a_new_tab_leaves_every_row_at_its_width_and_scrolls(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    for (label, tabs) in [("Terminal", 5), (LONG_LABEL, 3)] {
+        let (host, mut visual, scroll) = mount_section(cx, tabs, 0, 0, Vec::new(), None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let before = row_widths(&mut visual, tabs);
+        reframe(&mut visual, &host, |host| host.tabs = tabs + 1);
+        assert_eq!(
+            row_widths(&mut visual, tabs),
+            before,
+            "{label:?}: a new tab re-sizes the rows already there"
+        );
+        assert!(
+            scroll.handle.max_offset().x > gpui::px(0.),
+            "{label:?}: the row area scrolls, {}px of travel",
+            scroll.handle.max_offset().x
+        );
+    }
+}
+
+/// A docked chip never re-sizes a row either: the chips of a view
+/// docked in the strip take their own room past the rows, so the row
+/// area scrolls further and every row keeps its width.
+#[gpui::test]
+fn a_docked_chip_leaves_every_row_at_its_width(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, scroll) = mount_section(cx, 4, 0, 0, Vec::new(), None);
+    reframe(&mut visual, &host, |host| host.label = LONG_LABEL);
+    let before = row_widths(&mut visual, 4);
+    let travel = scroll.handle.max_offset().x;
+    reframe(&mut visual, &host, |host| host.docked = 2);
+    assert_eq!(
+        row_widths(&mut visual, 4),
+        before,
+        "a docked chip re-sizes the rows"
+    );
+    assert!(
+        scroll.handle.max_offset().x > travel,
+        "the chips lay past the rows: {travel} of travel before, {} after",
+        scroll.handle.max_offset().x
+    );
+}
+
+/// A narrower window follows the same rule as a new tab: every row
+/// keeps its width, and the row area scrolls what no longer fits.
+#[gpui::test]
+fn a_narrower_window_leaves_every_row_at_its_width_and_scrolls(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    for (label, tabs, window) in [("Terminal", 5, 700.), (LONG_LABEL, 3, 660.)] {
+        let (host, mut visual, scroll) = mount_section(cx, tabs, 0, 0, Vec::new(), None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let before = row_widths(&mut visual, tabs);
+        visual.simulate_resize(gpui::size(gpui::px(window), gpui::px(80.)));
+        visual.run_until_parked();
+        draw(&mut visual);
+        draw(&mut visual);
+        assert_eq!(
+            row_widths(&mut visual, tabs),
+            before,
+            "{label:?}: a narrower window re-sizes the rows"
+        );
+        assert!(
+            scroll.handle.max_offset().x > gpui::px(0.),
+            "{label:?}: the row area scrolls at {window}px, {}px of travel",
+            scroll.handle.max_offset().x
+        );
+    }
 }
 
 /// A fleet that fits lays as it always did: every row whole inside
@@ -1698,14 +1974,17 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
         RowVm {
             id: TabId(1),
             label: "one".to_owned(),
+            name: "one".to_owned(),
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
         RowVm {
             id: TabId(2),
             label: "two".to_owned(),
+            name: "two".to_owned(),
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
@@ -1713,6 +1992,7 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
                 class: Some("remote".to_owned()),
                 ..full_decoration()
             }),
+            content: None,
         },
     ];
     let palette = strip_palette();
@@ -1779,6 +2059,142 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
     );
 }
 
+// --- a filled tab's class and fill (tab-rows spec; TR13, R10) ---
+
+/// A hand-built row for the resolve pins: unmarked, undecorated, and
+/// wearing `content` when given.
+fn classed_row(id: u32, is_active: bool, content: Option<RowContent>) -> RowVm {
+    RowVm {
+        id: TabId(id),
+        label: format!("tab {id}"),
+        name: format!("tab {id}"),
+        is_active,
+        is_pinned: false,
+        attention: Attention::None,
+        decoration: None,
+        content,
+    }
+}
+
+/// A content wearing the `remote` class and nothing else.
+fn remote_class() -> RowContent {
+    RowContent {
+        class: Some("remote".to_owned()),
+        wrap: false,
+        items: Vec::new(),
+    }
+}
+
+/// An engine holding one manifest rule.
+fn engine_with_rule(
+    selector: &str,
+    declarations: &serde_json::Value,
+) -> std::cell::RefCell<dropterm::core::style_engine::StyleSet> {
+    use dropterm::core::style_engine::{Rule, RuleOrigin, StyleSet};
+    let parsed = dropterm::core::style_engine::parse_declarations(declarations);
+    assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
+    let mut engine = StyleSet::default();
+    engine.replace_manifest(vec![Rule {
+        origin: RuleOrigin::Manifest {
+            plugin: "tabber".to_owned(),
+        },
+        selector: dropterm::core::style_engine::parse_selector(selector).expect("parses"),
+        declarations: parsed.declarations,
+    }]);
+    std::cell::RefCell::new(engine)
+}
+
+/// A `tab.<class>` rule's `background` resolves for the tab that wears
+/// the class through its content (tab-rows spec, TR13), active or not,
+/// and for no other tab.
+#[test]
+fn a_tab_class_background_resolves_for_the_tab_that_wears_it() {
+    let fill = crate::band::parse_hex("#331122");
+    let rows = vec![
+        classed_row(1, true, Some(remote_class())),
+        classed_row(2, false, Some(remote_class())),
+        classed_row(3, false, None),
+    ];
+    let engine = engine_with_rule(
+        "tab.remote",
+        &serde_json::json!({ "background": "#331122" }),
+    );
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
+    assert_eq!(
+        styles[0].background, fill,
+        "the active row's style carries the fill"
+    );
+    assert_eq!(
+        styles[1].background, fill,
+        "and the inactive row's carries it"
+    );
+    assert_eq!(
+        styles[2].background, None,
+        "and a row without the class carries none"
+    );
+}
+
+/// A filled tab's class reaches its style node as the badge's does
+/// (tab-rows spec, R10): a `tab.<class>` rule's color and weight reach
+/// the filled tab alone.
+#[test]
+fn a_filled_tab_s_class_reaches_its_style_node() {
+    let rows = vec![
+        classed_row(1, false, Some(remote_class())),
+        classed_row(2, false, None),
+    ];
+    let engine = engine_with_rule(
+        "tab.remote",
+        &serde_json::json!({ "color": "red", "font-weight": "bold" }),
+    );
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
+    assert_eq!(
+        styles[0].color,
+        Some(hsla(200, 40, 40)),
+        "the filled tab wears its class's rule"
+    );
+    assert_eq!(styles[0].weight, Some(gpui::FontWeight::BOLD));
+    assert_eq!(
+        styles[1].color, None,
+        "and the tab beside it keeps today's look"
+    );
+}
+
+/// The active tab keeps its highlight over a class fill (tab-rows
+/// spec, TR13): the fill shows on an inactive tab alone.
+#[test]
+fn an_active_tab_keeps_its_highlight_over_a_class_fill() {
+    let pill = hsla(245, 245, 245);
+    let fill = hsla(40, 200, 40);
+    let style = TabStyle {
+        color: None,
+        weight: None,
+        background: Some(fill),
+    };
+    assert_eq!(
+        row_fill(true, style, pill),
+        Some(pill),
+        "the active row keeps its highlight"
+    );
+    assert_eq!(
+        row_fill(false, style, pill),
+        Some(fill),
+        "an inactive row wears its class's fill"
+    );
+    assert_eq!(
+        row_fill(
+            false,
+            TabStyle {
+                background: None,
+                ..style
+            },
+            pill
+        ),
+        None,
+        "an inactive row without a fill paints none"
+    );
+}
+
 /// A decorated tab wears its badge inside its row, and no other tab
 /// wears one.
 #[gpui::test]
@@ -1834,5 +2250,243 @@ fn a_decorated_tab_s_tip_stands_on_hover(cx: &mut gpui::TestAppContext) {
     assert!(
         visual.debug_bounds("tab-tip-2").is_none(),
         "and only the decorated tab has one"
+    );
+}
+
+// --- a filled tab (tab-rows spec; TR1, TR5, TR6, TR10) ---
+
+/// A tab row's chip for the strip host, built the way the shell's own
+/// chips are: one plain run in the strip's foreground, under the tab's
+/// address.
+fn row_chip(tab: u32, fg: gpui::Hsla, id: &str, text: &str) -> crate::band::ChipVm {
+    crate::band::ChipVm {
+        key: crate::band::ChipKey {
+            seat: crate::band::ChipSeat::Tab(tab),
+            chip: id.to_owned(),
+        },
+        runs: vec![crate::band::StyledRun {
+            text: text.to_owned(),
+            color: fg,
+            background: None,
+            weight: None,
+            slant: None,
+            decoration: None,
+        }],
+        badge: None,
+        tip: None,
+        fill: gpui::Hsla { a: 0.1, ..fg },
+        text: fg,
+        outline: gpui::Hsla { a: 0.25, ..fg },
+        click: crate::band::ChipClick::Press,
+    }
+}
+
+/// A tab row's text row for the strip host: one plain run.
+fn row_text(fg: gpui::Hsla, text: &str) -> RowItem {
+    RowItem::Text(RowText {
+        runs: vec![crate::band::StyledRun {
+            text: text.to_owned(),
+            color: fg,
+            background: None,
+            weight: None,
+            slant: None,
+            decoration: None,
+        }],
+        color: None,
+        background: None,
+    })
+}
+
+/// The filled content the strip pins lay: a chip, then a text row.
+fn filled_items(fg: gpui::Hsla, tab: u32, text: &str) -> Vec<RowItem> {
+    vec![
+        RowItem::Chip(row_chip(tab, fg, "run", "▶")),
+        row_text(fg, text),
+    ]
+}
+
+/// A replaced tab lays its marks, then its rows, then the close glyph,
+/// and lays no label and no badge: the rows replace the app's own
+/// title (TR5, R9). A tab beside it is the app's own.
+#[gpui::test]
+fn a_replaced_tab_lays_its_marks_then_its_rows_then_the_close_glyph(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.pinned = vec![1];
+        host.marked = vec![(1, Attention::Bell)];
+        host.content = vec![(
+            1,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: filled_items(fg, 1, "the name"),
+            },
+        )];
+    });
+    let marks = visual.debug_bounds("tab-marks-1").expect("the marks lay");
+    let chip = visual
+        .debug_bounds("tab-chip-1-run")
+        .expect("the chip lays");
+    let text = visual
+        .debug_bounds("tab-text-1-0")
+        .expect("the text row lays");
+    let close = visual
+        .debug_bounds("tab-close-1")
+        .expect("the close glyph lays");
+    assert!(
+        marks.origin.x + marks.size.width <= chip.origin.x
+            && chip.origin.x + chip.size.width <= text.origin.x
+            && text.origin.x + text.size.width <= close.origin.x,
+        "the marks, then the rows, then the close glyph, left to right: {marks:?} {chip:?} {text:?} {close:?}"
+    );
+    assert!(
+        !paints(&mut visual, "tab-label-1"),
+        "a replaced tab lays no label"
+    );
+    assert!(!paints(&mut visual, "tab-badge-1"), "and wears no badge");
+    assert!(
+        paints(&mut visual, "tab-label-2"),
+        "a tab beside it is the app's own"
+    );
+}
+
+/// A filled tab keeps the width band (TR10, R13): it lies within
+/// [`MIN_BUTTON_WIDTH`]..=[`MAX_BUTTON_WIDTH`] by what it holds, short
+/// or long, and its neighbours keep their widths when its content
+/// changes.
+#[gpui::test]
+fn a_replaced_tab_keeps_the_width_band_and_never_squeezes(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 3, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    let before = row_widths(&mut visual, 3);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            2,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: vec![RowItem::Chip(row_chip(2, fg, "run", "▶"))],
+            },
+        )];
+    });
+    let short = row_widths(&mut visual, 3);
+    assert!(
+        paints(&mut visual, "tab-chip-2-run"),
+        "the filled tab lays its chip"
+    );
+    assert!(
+        gpui::px(MIN_BUTTON_WIDTH) <= short[1] && short[1] <= gpui::px(MAX_BUTTON_WIDTH),
+        "a short content lies inside the band: {:?}",
+        short[1]
+    );
+    assert_eq!(
+        (&short[0], &short[2]),
+        (&before[0], &before[2]),
+        "its neighbours keep their widths"
+    );
+    let long: Vec<RowItem> = std::iter::once(row_text(fg, LONG_LABEL))
+        .chain((0..8).map(|k| RowItem::Chip(row_chip(2, fg, &format!("chip-{k}"), "▶"))))
+        .collect();
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            2,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: long,
+            },
+        )];
+    });
+    let full = row_widths(&mut visual, 3);
+    assert!(
+        paints(&mut visual, "tab-chip-2-chip-7"),
+        "every row of the content lays"
+    );
+    assert_eq!(
+        full[1],
+        gpui::px(MAX_BUTTON_WIDTH),
+        "a full row sits at the cap, which clips what does not fit"
+    );
+    assert_eq!(
+        (&full[0], &full[2]),
+        (&before[0], &before[2]),
+        "and still no neighbour moves"
+    );
+}
+
+/// A replaced tab's hover tip is its name (TR6): the tab lays no title
+/// of its own, so the name stands over the row once the pointer rests
+/// there.
+#[gpui::test]
+fn a_replaced_tab_s_hover_tip_is_its_name(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            1,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: filled_items(fg, 1, "⇄"),
+            },
+        )];
+    });
+    assert!(
+        visual.debug_bounds("tab-tip-1").is_none(),
+        "no tip before the hover"
+    );
+    let at = center(&mut visual, "tab-row-1");
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    draw(&mut visual);
+    assert!(
+        visual.debug_bounds("tab-tip-1").is_some(),
+        "the tab's name stands as the hover tip"
+    );
+    assert!(
+        visual.debug_bounds("tab-tip-2").is_none(),
+        "and only the replaced tab has one"
+    );
+}
+
+/// The rename box takes a replaced tab's row and hands it back (R8):
+/// while the rename is open the row claims the full max width and lays
+/// neither its chip nor its text row; closed, the chip lays again.
+#[gpui::test]
+fn the_rename_box_takes_a_replaced_tab_and_hands_it_back(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), Some(1));
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            1,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: filled_items(fg, 1, "the name"),
+            },
+        )];
+    });
+    let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+    assert_eq!(
+        row.size.width,
+        gpui::px(MAX_BUTTON_WIDTH),
+        "the renamed row claims the full max width"
+    );
+    assert!(
+        !paints(&mut visual, "tab-chip-1-run") && !paints(&mut visual, "tab-text-1-0"),
+        "the rename box takes the content's place"
+    );
+    reframe(&mut visual, &host, |host| host.rename = None);
+    assert!(
+        paints(&mut visual, "tab-chip-1-run") && paints(&mut visual, "tab-text-1-0"),
+        "and hands the row back once it closes"
     );
 }

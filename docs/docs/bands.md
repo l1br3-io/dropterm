@@ -5,7 +5,7 @@ redirect_from:
 
 # Bands and chips
 
-Bands are the slim strips at the top and bottom edges of the drop-down's column. They are panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, and the missed-activity mark. They are one Lua plugin embedded in the binary (`core-chips`); everything it does is on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, and act on them.
+Bands are the slim strips at the top and bottom edges of the drop-down's column. They are panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, and the missed-activity mark. They are one Lua plugin embedded in the binary (`core-chips`); everything it does is on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, fill them, and act on them.
 
 The [plugins page](plugins.md) covers the runtime these scripts run on: the host, hot reload, timeouts, and the trust model. Every log line this page quotes follows the log's `dropterm: plugins: ` prefix. The Lua examples assume `local dropterm = require('dropterm')` at the top of the script ([the runtime](plugins.md#the-runtime)).
 
@@ -51,7 +51,7 @@ Any other word costs one line and takes no seat: `panel_view 'x' rejected: the c
 
 One id holds one seat across the four. Registering it again on another surface moves it, logged (`panel_view 'x' replaced (one live seat, moved from 'right-rail' to 'chips')`), and the new registration is the last of its band's views.
 
-A band lays only while a view is seated in it, and then it keeps its height whether or not that view paints this round: the terminal never gains or loses rows because a chip came or went. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal. A taller band wraps its chips onto further rows.
+A band lays only while a view is seated in it. It stands as tall as its chips need: chips that do not fit one row wrap onto the next, up to half the column, and past the cap the longest chip on the row elides, then chips drop from the end. The height you drag a band to is its minimum. The band stays there when its view paints nothing, and shrinks back to it when its chips fit fewer rows. The terminal loses a row whenever the chips spill onto a new one, as they may when a command starts running or you scroll back, and gains it back when they fit again; to hold the room, drag the band a row taller. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal.
 
 ## Chips
 
@@ -219,7 +219,7 @@ end)
 
 The label is always the tab's own title. A `text` key in an entry, or any other key, costs one line and that tab keeps its prior decoration. A tab the answer leaves out, or gives an empty entry, wears nothing. One source decorates the whole strip, and no interaction rides it.
 
-A tab reads `Terminal N` until a provider names it, and a manual rename always wins. The provider is `dropterm.tab_title` ([script tab titles](tab-titles.md)); this is the whole recipe for the titles the old `Shell` mode gave:
+A tab reads `Terminal N` until a provider names it, and a manual rename always wins on a tab the app draws itself. On a tab that [a `dropterm.tab_rows` source fills](#filling-a-tab-droptermtab_rows) the source is told the new name and is trusted to show it. The provider is `dropterm.tab_title` ([script tab titles](tab-titles.md)); this is the whole recipe for the titles the old `Shell` mode gave:
 
 ```lua
 -- A plugin that names tabs the way the old `Shell` mode did
@@ -227,6 +227,71 @@ dropterm.tab_title(function(tab)
   return (tab.title ~= '' and tab.title) or nil
 end)
 ```
+
+## Filling a tab: `dropterm.tab_rows`
+
+`dropterm.tab_rows(handler)` registers the tab rows source, a third seat beside the two above: one seat, and a replacement is logged. The source decides what each tab shows inside the tab the app draws. The handler receives the tab list as an array, each row `{ id, title, name, cwd, profile }`: `title` is the tab's raw OSC 0/2 report, `name` is the title the strip shows on the tab (a manual rename first, without the pin and attention marks), and `cwd` and `profile` stand only when the tab has them. It returns, per tab id, a table of three keys:
+
+| Key | Holds |
+|---|---|
+| `class` | a string: the tab's style class; a `tab.<class>` rule reaches that tab alone |
+| `wrap` | a boolean, false when absent: the tab's text wraps onto the lines the row has room for |
+| `rows` | an array: the tab's content, replacing the app's own title and badge |
+
+A tab the answer leaves out, or whose entry is `nil` or empty, is the app's own tab as it stands, its `dropterm.tab_chips` decoration included. An entry with no `rows`, or an empty `rows`, is the app's own tab with `class` and `wrap` applied.
+
+The rows are what a panel view's are ([panel views](plugins.md#panel-views)): a text row (`text` or `spans`, exactly one, with `class` and `style`), or a chip (`chip`, an id that is non-empty and unique inside the tab; `text` or `spans`; `badge`, `tip`, `class`, `copy`, `action`). A `field` row is refused: no text input goes inside a tab.
+
+```lua
+-- A tab's rows: two chips and the tab's name; a long name wraps
+dropterm.tab_rows(function(tabs)
+  local out = {}
+  for _, tab in ipairs(tabs) do
+    local host = tab.title:match('^ssh ([%w%._%-]+)')
+    if host then
+      out[tab.id] = { class = 'remote', rows = {
+        { chip = 'host', text = '⇄', tip = 'Copy the host', copy = host },
+        { chip = 'dup',  text = '⧉', tip = 'Open a copy of this tab' },
+        { text = tab.name },
+      } }
+    elseif #tab.name > 24 then
+      out[tab.id] = { wrap = true }
+    end
+  end
+  return out
+end)
+
+-- A chip with neither `copy` nor `action` reports its press to this
+-- plugin alone, naming its tab. Read `surface` first: on this surface
+-- `slot` is the tab's id, a number.
+dropterm.on('slot-event', function(p)
+  if p.surface == 'tab' and p.kind == 'chip:press' and p.element_id == 'dup' then
+    dropterm.tabs.duplicate(p.slot)
+  end
+end)
+```
+
+The app keeps the tab itself, on every tab: the close button and its gated close, the pin and attention marks (drawn ahead of the content on a filled tab), the right-click menu, drag to reorder, click to select, and double-click to rename. A press on text inside a tab is a press on the tab: it selects, and it may start a drag. Only a chip takes its own click, and a tab chip's click is one of a band chip's three: `copy` writes the clipboard and flashes `✓` for 800 ms; `action` runs its one host word (`scroll_to_bottom`) on the chip's own tab, active or not; a chip with either sends nothing to Lua. Any other chip reports its press to the plugin holding the seat alone, under `slot-event`'s four keys:
+
+```lua
+{ surface = 'tab', slot = <the tab's id>, element_id = <the chip id>, kind = 'chip:press' }
+```
+
+Here `slot` is a number, the tab's id, where it is a string on every other surface: a handler reads `surface` before it indexes `slot`. No tab is set for that dispatch, so `send_text` in the handler keeps its [standing drop](plugins.md#commands-and-send_text). A chip may carry its own `tip`.
+
+Refusals cost one line each and the tab keeps its prior answer. A malformed entry, an entry with another key, a `wrap` that is not a boolean, a `field` row, a chip with both `text` and `spans`, or an entry that is not a table, logs `the tab rows source's entry for tab {id} was refused: {verdict}`. A handler that raises logs one line and lands nothing, and so does an answer that is not a table. A `nil` answer returns every tab to the app's own.
+
+Three facts belong to a filled tab:
+
+- **The name on hover.** A filled tab may carry no title text, so its hover tip is the tab's `name`.
+- **The rename.** The source receives `name`, so a rename is the plugin's to show; the promise that a manual rename always wins has this one caveat ([the rename](tab-titles.md#the-rename-still-wins)). While the rename box is open the app swaps it into the row in place of the content, and hands the row back after.
+- **The width and the wrap.** The row stays 128 to 200 px by what it holds, never a plugin's width: text rows are the part that gives, a chip keeps its width, and what does not fit at the cap is clipped. `wrap = true` lays the text onto the lines the row has room for, the last ending in `...`. Two lines need the strip dragged to about 52 px or taller; its default is 32 px, and until then a wrapping tab shows one line.
+
+Styling: `tab.<class>` may set `color` and `weight` as for any tab, and `background` besides. The fill shows on an inactive tab, and the active tab keeps its highlight ([the addressable tree](styling.md#the-addressable-tree)). Inside the content, a text row's `class` and `style` and a chip's `class` resolve as a view's do.
+
+The life of an answer: nothing is saved in the session, and a fresh launch asks every tab once when the source appears. The source is asked again, over the whole list, when a tab's facts change (its report, its folder, its profile, or its name) and never per tick; a raise or a trip past the soft bound (100 ms) keeps every prior answer, one log line. A reload that registers the seat again is no arrival: nothing is cleared and nothing is asked. A reload that ends with no source returns every tab to the app's own.
+
+One fact about older binaries: a plugin that calls `dropterm.tab_rows` at its top level is skipped whole, with one line, on a DropTerm without the name, so its other registrations in that script never run. Keep the call where an older binary losing it costs nothing else.
 
 ## Retired: `dropterm.status_segment`
 

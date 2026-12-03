@@ -35,8 +35,8 @@ use crate::panels::strip_shows_chrome;
 use dropterm::core::config::Edge;
 use dropterm::core::tabs::{
     Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, close_tab,
-    commit_rename, insert_new_tab, move_target, next_default_title, reorder_tabs, resolve_title,
-    shell_title_from_report, sweep_targets, title_prefix,
+    commit_rename, insert_new_tab, move_target, next_default_title, one_line, reorder_tabs,
+    resolve_title, shell_title_from_report, sweep_targets, title_prefix,
 };
 
 // The inline rename's Escape (bound in the strip's key context; the
@@ -133,12 +133,15 @@ pub(crate) fn strip_pair(
 
 /// One rendered tab row: the pure presentation mapping of one tab
 /// record (the headless-testable half of the bar).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct RowVm {
     pub(crate) id: TabId,
     /// The row's whole label: core's title prefix (pin, then
     /// attention marker) composed ahead of the resolved title.
     pub(crate) label: String,
+    /// The tab's name (tab-rows spec): the title without its marks. A
+    /// replaced tab's hover tip, since it lays no title of its own.
+    pub(crate) name: String,
     pub(crate) is_active: bool,
     pub(crate) is_pinned: bool,
     pub(crate) attention: Attention,
@@ -146,6 +149,47 @@ pub(crate) struct RowVm {
     /// the class, and the tip the decoration source answered for this
     /// tab.
     pub(crate) decoration: Option<TabDecoration>,
+    /// The tab rows source's answer for this tab, laid (tab-rows
+    /// spec). `None` on a tab the source did not answer; with no
+    /// rows, the app's own tab wears the class and the wrap choice
+    /// alone.
+    pub(crate) content: Option<RowContent>,
+}
+
+/// What a tab rows source answered for one tab, laid (tab-rows spec):
+/// the class, the wrap choice, and the rows that replace the app's
+/// own title and badge.
+#[derive(Debug, Clone)]
+pub(crate) struct RowContent {
+    pub(crate) class: Option<String>,
+    pub(crate) wrap: bool,
+    pub(crate) items: Vec<RowItem>,
+}
+
+impl RowContent {
+    /// Whether the rows replace the app's own title and badge: a tab
+    /// with no rows is the app's own, wearing its class and wrap
+    /// choice alone.
+    pub(crate) fn replaces(&self) -> bool {
+        !self.items.is_empty()
+    }
+}
+
+/// One item of a filled tab's content (tab-rows spec): a text row, or
+/// a chip as the band paints it.
+#[derive(Debug, Clone)]
+pub(crate) enum RowItem {
+    Text(RowText),
+    Chip(crate::band::ChipVm),
+}
+
+/// A filled tab's text row (tab-rows spec), laid as a view's is: the
+/// spans' runs, and the `row` node's resolved color and background.
+#[derive(Debug, Clone)]
+pub(crate) struct RowText {
+    pub(crate) runs: Vec<crate::band::StyledRun>,
+    pub(crate) color: Option<gpui::Hsla>,
+    pub(crate) background: Option<gpui::Hsla>,
 }
 
 /// One tab's plain state — the GPUI-side record the shell's tab list
@@ -154,7 +198,7 @@ pub(crate) struct RowVm {
 /// this frontend's pane owns the engine, so the record keeps only the
 /// presentation state, with every transition resolved through core's
 /// own calls.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TabRecord {
     pub(crate) id: TabId,
     /// The resolved display title (core's `resolve_title` output,
@@ -174,6 +218,11 @@ pub(crate) struct TabRecord {
     /// and a tip, never a label. The session saves none of it; the
     /// source answers again at the next launch.
     pub(crate) decoration: Option<TabDecoration>,
+    /// The tab rows source's answer for this tab (tab-rows spec),
+    /// landed by the shell's drain: the style class, the wrap choice,
+    /// and the rows that replace the title and the badge. The session
+    /// saves none of it; the source answers again at the next launch.
+    pub(crate) content: Option<dropterm::core::tabs::TabContent>,
     /// The tab's working directory (the engine's `/proc` cwd read,
     /// the same input the libcosmic retitle path caches) — the cwd
     /// title modes' input.
@@ -217,7 +266,7 @@ pub(crate) struct TabRecord {
 /// clearing through core's `Attention` transition, titles through
 /// `resolve_title`. The bar renders from it; nothing here duplicates
 /// the model.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct TabList {
     tabs: Vec<TabRecord>,
     active: usize,
@@ -239,6 +288,7 @@ impl TabList {
             shell_title: None,
             script_title: None,
             decoration: None,
+            content: None,
             cwd: None,
             title_override: None,
             pinned: false,
@@ -409,6 +459,59 @@ impl TabList {
         true
     }
 
+    /// Lands one tab's content, the tab rows drain's write path
+    /// (tab-rows spec): the field takes the answer (`None` is the
+    /// app's own tab and clears it), and the display title never
+    /// moves, since what a tab shows inside the row is the source's
+    /// while the record's title stays the name the app asks with and
+    /// shows on hover. Returns whether the content moved; an unknown
+    /// id lands nothing.
+    pub(crate) fn note_content(
+        &mut self,
+        id: TabId,
+        content: Option<dropterm::core::tabs::TabContent>,
+    ) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return false;
+        };
+        if tab.content == content {
+            return false;
+        }
+        tab.content = content;
+        true
+    }
+
+    /// Returns every tab to the app's own (tab-rows spec, R11): the
+    /// tab rows seat's report of no source clears each record's
+    /// content. Returns whether any moved.
+    pub(crate) fn clear_content(&mut self) -> bool {
+        let mut moved = false;
+        for tab in &mut self.tabs {
+            moved |= tab.content.take().is_some();
+        }
+        moved
+    }
+
+    /// The tab rows source's ask material: one row per tab in strip
+    /// order, [`Self::ask_rows`]' facts plus the tab's `name`, the
+    /// title the strip shows (a user rename first, without the pin and
+    /// attention marks).
+    pub(crate) fn rows_asks(&self) -> Vec<dropterm::core::tabs::TabRowsAsk> {
+        self.tabs
+            .iter()
+            .map(|tab| dropterm::core::tabs::TabRowsAsk {
+                tab: tab.id.0,
+                title: tab.shell_title.clone().unwrap_or_default(),
+                name: tab.title.clone(),
+                cwd: tab
+                    .cwd
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+                profile: tab.profile.clone(),
+            })
+            .collect()
+    }
+
     /// The ask material: one row per tab in strip order (the raw
     /// report, the folder, and the profile name), what the title
     /// provider's ctx and the decoration source's tab list are made
@@ -429,7 +532,9 @@ impl TabList {
     }
 
     /// The bar's view model: one row per tab, active flagged, labels
-    /// composed through core's `title_prefix`.
+    /// composed through core's `title_prefix` and `one_line`: the
+    /// marks ahead of a title that lays on one line whatever it
+    /// carries.
     pub(crate) fn rows(&self) -> Vec<RowVm> {
         let active = self.active;
         self.tabs
@@ -437,11 +542,19 @@ impl TabList {
             .enumerate()
             .map(|(index, tab)| RowVm {
                 id: tab.id,
-                label: format!("{}{}", title_prefix(tab.pinned, tab.attention), tab.title),
+                label: format!(
+                    "{}{}",
+                    title_prefix(tab.pinned, tab.attention),
+                    one_line(&tab.title)
+                ),
+                name: one_line(&tab.title),
                 is_active: index == active,
                 is_pinned: tab.pinned,
                 attention: tab.attention,
                 decoration: tab.decoration.clone(),
+                // The shell lays the content per frame; it needs the
+                // engine and the palette.
+                content: None,
             })
             .collect()
     }
@@ -557,6 +670,7 @@ impl TabList {
             shell_title: None,
             script_title: None,
             decoration: None,
+            content: None,
             cwd,
             last_running_comm: None,
             pasted_images: Vec::new(),
@@ -633,6 +747,7 @@ impl TabList {
             shell_title: None,
             script_title: None,
             decoration: None,
+            content: None,
             cwd,
             title_override,
             pinned,
@@ -933,14 +1048,15 @@ const GLYPH_SIZE: f32 = 24.0;
 const GLYPH_FONT_SIZE: f32 = 24.0;
 /// Title text size in logical pixels.
 const TITLE_FONT_SIZE: f32 = 14.0;
-/// Narrowest a tab button gets, and the width the strip stops
-/// squeezing at: past it the row area scrolls instead, so a row never
-/// shrinks into an unreadable sliver. The row's chrome alone — the two
-/// paddings, the gap, the close glyph — takes 50 px; the rest holds
+/// A tab button's width band. A row never squeezes: it lays at the
+/// width its own title asks for, inside this band, whatever stands
+/// beside it, and the row area scrolls what does not fit. The floor
+/// keeps a short title tellable: the row's chrome alone (the two
+/// paddings, the gap, the close glyph) takes 50 px, and the rest holds
 /// the default title, `Terminal 30`, whole at 14 px in the UI sans
-/// (77 px in Noto Sans), so two-digit tabs stay tellable apart at the
-/// floor. An empty title lays at the same floor. Widest no matter how
-/// long the title (longer titles ellipsize at the button edge).
+/// (77 px in Noto Sans). An empty title lays at the same floor. Widest
+/// no matter how long the title: past the cap the title lays on one
+/// line, cut with an ellipsis (owner ruling 2026-12-03).
 const MIN_BUTTON_WIDTH: f32 = 128.0;
 const MAX_BUTTON_WIDTH: f32 = 200.0;
 /// The hairline's alpha — the strip foreground at low strength,
@@ -1016,17 +1132,27 @@ fn resolve_strip_styles(
     let tab_styles = rows
         .iter()
         .map(|row| {
-            // The active row's class and the decoration's class
-            // (panel-bands decision 13) both ride the node, so a
-            // `tab.<class>` rule reaches that row alone.
-            let mut classes: Vec<&str> = Vec::with_capacity(2);
+            // The active row's class, the decoration's (panel-bands
+            // decision 13), and the content's (tab-rows spec, R10) all
+            // ride the node, so a `tab.<class>` rule reaches that row
+            // alone. A replaced tab wears no badge and none of the
+            // badge hook's class (R9).
+            let mut classes: Vec<&str> = Vec::with_capacity(3);
             if row.is_active {
                 classes.push("active");
             }
+            if !row.content.as_ref().is_some_and(RowContent::replaces)
+                && let Some(class) = row
+                    .decoration
+                    .as_ref()
+                    .and_then(|decoration| decoration.class.as_deref())
+            {
+                classes.push(class);
+            }
             if let Some(class) = row
-                .decoration
+                .content
                 .as_ref()
-                .and_then(|decoration| decoration.class.as_deref())
+                .and_then(|content| content.class.as_deref())
             {
                 classes.push(class);
             }
@@ -1042,6 +1168,7 @@ fn resolve_strip_styles(
                     dropterm::core::style_engine::FontWeight::Bold => gpui::FontWeight::BOLD,
                     dropterm::core::style_engine::FontWeight::Normal => gpui::FontWeight::NORMAL,
                 }),
+                background: resolved.background.as_ref().and_then(resolve_color),
             }
         })
         .collect();
@@ -1054,6 +1181,34 @@ fn resolve_strip_styles(
 struct TabStyle {
     color: Option<gpui::Hsla>,
     weight: Option<gpui::FontWeight>,
+    background: Option<gpui::Hsla>,
+}
+
+/// The lines a wrapping tab has room for (TR12): the row's height over
+/// a title line's, never under one.
+fn lines_that_fit(row_height: f32, line_height: f32) -> usize {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a line count off a floor that is at least one"
+    )]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "the same floor, clamped at one, is positive by construction"
+    )]
+    {
+        (row_height / line_height).floor().max(1.) as usize
+    }
+}
+
+/// What fills a tab row's background (tab-rows spec, TR13): the active
+/// row keeps its highlight over a class fill, an inactive row wears
+/// the fill its class resolved, and any other row paints none.
+fn row_fill(is_active: bool, style: TabStyle, active_pill: gpui::Hsla) -> Option<gpui::Hsla> {
+    if is_active {
+        Some(active_pill)
+    } else {
+        style.background
+    }
 }
 
 /// The rows the strip last brought into view: the active row, and the
@@ -1126,10 +1281,11 @@ impl StripScroll {
 /// scrolls once they outgrow it, then the `+` and gear pinned at the
 /// right corner. The frame owns the height, the hairline, and the
 /// side (`band.rs`); the rows, the `+`, and the gear lay from two tabs
-/// on. A row squeezes no narrower than [`MIN_BUTTON_WIDTH`]: past it
-/// the row area scrolls — a wheel, a trackpad, or the reveal that
-/// brings the active row into view — and the corner never leaves the
-/// strip. Built per frame by the shell from the tab list's view
+/// on. A row never squeezes: each lays at the width its own title asks
+/// for, inside [`MIN_BUTTON_WIDTH`]..=[`MAX_BUTTON_WIDTH`], and once the
+/// rows outgrow the row area it scrolls (a wheel, a trackpad, or the
+/// reveal that brings the active row into view) while the corner never
+/// leaves the strip. Built per frame by the shell from the tab list's view
 /// model; every behavior is a callback into the shell, and the scroll
 /// state is the shell's [`StripScroll`].
 #[derive(IntoElement)]
@@ -1175,6 +1331,32 @@ pub(crate) struct TabBarView {
     /// The strip's palette (the band's own shape): the scheme words
     /// the rules' colors resolve through.
     palette: crate::band::ScriptPalette,
+    /// What a tab row's chip paints with (tab-rows spec).
+    chips: ChipPaint,
+    /// The row's height in pixels, the lane the band leaves its rows
+    /// (tab-rows spec, TR12): a wrapping tab lays the lines that fit.
+    /// `None` when the host names none: one line.
+    row_height: Option<f32>,
+}
+
+/// What a tab row's chip paints with (tab-rows spec): the band's font
+/// it is measured in, the chip flashing its `✓`, and where a press
+/// goes.
+#[derive(Clone)]
+struct ChipPaint {
+    font: gpui::Font,
+    copied: Option<crate::band::ChipKey>,
+    on_press: std::rc::Rc<crate::band::ChipPressFn>,
+}
+
+impl Default for ChipPaint {
+    fn default() -> Self {
+        Self {
+            font: gpui::Font::default(),
+            copied: None,
+            on_press: std::rc::Rc::new(|_, _, _, _| {}),
+        }
+    }
 }
 
 impl TabBarView {
@@ -1210,7 +1392,33 @@ impl TabBarView {
                 fg,
                 strip,
             ),
+            chips: ChipPaint::default(),
+            row_height: None,
         }
+    }
+
+    /// What a tab row's chip paints with (tab-rows spec): the band's
+    /// font, the chip flashing its `✓`, and where a press goes.
+    pub(crate) fn chip_press(
+        mut self,
+        font: gpui::Font,
+        copied: Option<crate::band::ChipKey>,
+        on_press: std::rc::Rc<crate::band::ChipPressFn>,
+    ) -> Self {
+        self.chips = ChipPaint {
+            font,
+            copied,
+            on_press,
+        };
+        self
+    }
+
+    /// The row's height in pixels (tab-rows spec, TR12): the lane the
+    /// band leaves its rows, from which a wrapping tab takes the lines
+    /// it has room for.
+    pub(crate) fn row_height(mut self, row_height: f32) -> Self {
+        self.row_height = Some(row_height);
+        self
     }
 
     /// The shell's style engine and the strip's palette (SE3): the
@@ -1365,6 +1573,7 @@ impl TabBarView {
         &self,
         fg: gpui::Hsla,
         tab_styles: Vec<TabStyle>,
+        wrap_lines: usize,
     ) -> impl Iterator<Item = impl gpui::IntoElement> + '_ {
         let count = self.rows.len();
         self.rows.iter().enumerate().map(move |(index, row)| {
@@ -1384,6 +1593,8 @@ impl TabBarView {
                     .as_ref()
                     .filter(|(tab, _)| *tab == row.id)
                     .map(|(_, state)| state),
+                &self.chips,
+                wrap_lines,
             )
         })
     }
@@ -1498,6 +1709,8 @@ impl TabBarView {
         on_move: MoveFn,
         on_menu_pick: &MenuPickFn,
         rename: Option<&gpui::Entity<gpui_component::input::InputState>>,
+        chips: &ChipPaint,
+        wrap_lines: usize,
     ) -> impl gpui::IntoElement {
         let active_pill = gpui::Hsla { a: 0.18, ..fg };
         // Today's look stands where the rules leave unset (SE3): the
@@ -1510,23 +1723,43 @@ impl TabBarView {
         });
         let id = row.id;
         let row_number = id.0;
+        // A replaced tab's rows stand in for the app's own title and
+        // badge (tab-rows spec); a tab that only wraps or wears a
+        // class is the app's own still.
+        let replaced = row.content.as_ref().is_some_and(RowContent::replaces);
+        let wrap = row.content.as_ref().is_some_and(|content| content.wrap);
         let on_close_middle = std::rc::Rc::clone(&on_close);
-        let row_label = row.label.clone();
+        // The drag's floating chip shows the tab's name, a replaced
+        // tab's without its marks.
+        let row_label = if replaced {
+            row.name.clone()
+        } else {
+            row.label.clone()
+        };
         // The strip's decoration (panel-bands decision 13): the badge
         // after the label, the hover tip on the row. The label is the
-        // record's title, never the source's.
-        let badge = row
-            .decoration
-            .as_ref()
-            .and_then(|decoration| decoration.badge.as_deref())
+        // record's title, never the source's. A replaced tab wears no
+        // badge and no badge tip (tab-rows spec, R9): its hover tip is
+        // its name, since it lays no title (TR6).
+        let badge = (!replaced)
+            .then(|| {
+                row.decoration
+                    .as_ref()
+                    .and_then(|decoration| decoration.badge.as_deref())
+            })
+            .flatten()
             .map(crate::band::badge_tag);
-        let tip: Option<std::rc::Rc<str>> = row
-            .decoration
-            .as_ref()
-            .and_then(|decoration| decoration.tip.clone())
-            .map(Into::into);
-        // The pill: the plain row keeps its composed label while the
-        // renamed row hosts the Kit input in the same slot.
+        let tip: Option<std::rc::Rc<str>> = if replaced {
+            Some(row.name.as_str().into())
+        } else {
+            row.decoration
+                .as_ref()
+                .and_then(|decoration| decoration.tip.clone())
+                .map(Into::into)
+        };
+        // The pill: the renamed row hosts the Kit input in the label's
+        // slot, a replaced tab lays its content there, and the plain
+        // row keeps its composed label.
         let label_slot = if let Some(state) = rename {
             gpui::div()
                 .flex_1()
@@ -1534,12 +1767,32 @@ impl TabBarView {
                 .overflow_hidden()
                 .child(gpui_component::input::Input::new(state).appearance(false))
                 .into_any_element()
+        } else if let Some(content) = row.content.as_ref().filter(|_| replaced) {
+            Self::content_slot(content, row, fg, chips, wrap_lines)
         } else {
+            // One line, cut with an ellipsis (owner ruling 2026-12-03):
+            // gpui's default wraps a label wider than its slot, and a
+            // row has room for one line in the default strip, so the
+            // row would clip every line past the first. `min_w_0`
+            // states outright the minimum the engine otherwise infers
+            // from `truncate`'s clip, so the shrink does not hang on
+            // that rule. A tab asked to wrap (TR12) lays the lines the
+            // row has room for instead, the last ending in the
+            // ellipsis.
             let mut label = gpui::div()
                 .flex_shrink(1.)
-                .overflow_hidden()
+                .min_w_0()
+                .debug_selector(move || format!("tab-label-{row_number}"))
                 .child(row.label.clone())
                 .text_color(text);
+            if wrap {
+                label = label
+                    .whitespace_normal()
+                    .text_ellipsis()
+                    .line_clamp(wrap_lines);
+            } else {
+                label = label.truncate();
+            }
             if let Some(weight) = style.weight {
                 label = label.font_weight(weight);
             }
@@ -1558,6 +1811,12 @@ impl TabBarView {
             .id(gpui::ElementId::Name(format!("tab-{}", id.0).into()))
             .debug_selector(move || format!("tab-row-{row_number}"))
             .h_full()
+            // A row never shrinks. The flex row's default would re-size
+            // every row together whenever the row area is narrower than
+            // the rows at their own widths, down to the floor below;
+            // `flex_none` leaves each row at the width its title asks
+            // for, so the scroller takes what does not fit.
+            .flex_none()
             // The renamed row claims the full max width: its slot's
             // Kit input has no intrinsic width of its own (size_full
             // against a content-sized parent collapses), so a
@@ -1576,7 +1835,10 @@ impl TabBarView {
             .flex()
             .items_center()
             .gap(gpui::px(6.0))
-            .when(row.is_active, |button| button.bg(active_pill))
+            .when_some(
+                row_fill(row.is_active, style, active_pill),
+                gpui::Styled::bg,
+            )
             .text_color(text)
             .overflow_hidden()
             .child(label_slot)
@@ -1591,6 +1853,7 @@ impl TabBarView {
             .child(
                 gpui::div()
                     .size(gpui::px(GLYPH_SIZE))
+                    .debug_selector(move || format!("tab-close-{row_number}"))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -1693,6 +1956,113 @@ impl TabBarView {
             })
     }
 
+    /// A replaced tab's content (tab-rows spec, R9, R13): the marks
+    /// ahead as one text span, then the rows. Text rows are the part
+    /// that gives, a chip keeps its width, and the row's cap clips
+    /// what does not fit.
+    fn content_slot(
+        content: &RowContent,
+        row: &RowVm,
+        fg: gpui::Hsla,
+        chips: &ChipPaint,
+        wrap_lines: usize,
+    ) -> gpui::AnyElement {
+        let row_number = row.id.0;
+        let mut slot = gpui::div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(gpui::px(6.0));
+        let marks = title_prefix(row.is_pinned, row.attention);
+        if !marks.is_empty() {
+            slot = slot.child(
+                gpui::div()
+                    .debug_selector(move || format!("tab-marks-{row_number}"))
+                    .flex_none()
+                    .child(marks),
+            );
+        }
+        let mut text_index = 0;
+        for item in &content.items {
+            slot = slot.child(match item {
+                RowItem::Text(text) => {
+                    let element =
+                        Self::text_row(text, row_number, text_index, content.wrap, wrap_lines);
+                    text_index += 1;
+                    element.into_any_element()
+                }
+                RowItem::Chip(chip) => crate::band::TabChip::new(
+                    row_number,
+                    chip.clone(),
+                    chips.copied.as_ref() == Some(&chip.key),
+                    chips.font.clone(),
+                    fg,
+                    std::rc::Rc::clone(&chips.on_press),
+                )
+                .into_any_element(),
+            });
+        }
+        slot.into_any_element()
+    }
+
+    /// A filled tab's text row, the `index`-th of the tab's text rows:
+    /// one line cut with an ellipsis, or, on a wrapping tab, the lines
+    /// the row has room for.
+    fn text_row(
+        text: &RowText,
+        row_number: u32,
+        index: usize,
+        wrap: bool,
+        wrap_lines: usize,
+    ) -> gpui::Div {
+        let mut row = gpui::div()
+            .flex_shrink(1.)
+            .min_w_0()
+            .debug_selector(move || format!("tab-text-{row_number}-{index}"));
+        row = if wrap {
+            row.whitespace_normal()
+                .text_ellipsis()
+                .line_clamp(wrap_lines)
+        } else {
+            row.truncate()
+        };
+        if let Some(color) = text.color {
+            row = row.text_color(color);
+        }
+        if let Some(background) = text.background {
+            row = row.bg(background);
+        }
+        row.children(text.runs.iter().cloned().map(Self::run_span))
+    }
+
+    /// One styled run as the band's composer laid it, painted as a
+    /// view's row paints one.
+    fn run_span(run: crate::band::StyledRun) -> gpui::Div {
+        use dropterm::core::style_engine::{FontSlant, FontWeight, TextDecoration};
+        let mut child = gpui::div().child(run.text).text_color(run.color);
+        if let Some(background) = run.background {
+            child = child.bg(background);
+        }
+        if let Some(weight) = run.weight {
+            child = child.font_weight(match weight {
+                FontWeight::Bold => gpui::FontWeight::BOLD,
+                FontWeight::Normal => gpui::FontWeight::NORMAL,
+            });
+        }
+        if run.slant == Some(FontSlant::Italic) {
+            child = child.italic();
+        }
+        match run.decoration {
+            Some(TextDecoration::Underline) => child = child.underline(),
+            Some(TextDecoration::LineThrough) => child = child.line_through(),
+            Some(TextDecoration::None) => child = child.text_decoration_none(),
+            None => {}
+        }
+        child
+    }
+
     /// One corner affordance, the `+`: a square glyph target at the
     /// strip's right corner, with no id, no hover, and no tip.
     fn glyph_button(glyph: &'static str, fg: gpui::Hsla, on_press: CornerFn) -> gpui::Div {
@@ -1772,6 +2142,17 @@ impl gpui::RenderOnce for TabBarView {
             resolve_strip_styles(&self.engine.borrow(), &self.palette, &self.rows);
         let strip = strip_background.unwrap_or(self.strip);
         let chrome = strip_shows_chrome(count);
+        // The lines a wrapping tab has room for (TR12): a title line's
+        // height as the text element takes it, the row's style over
+        // the row's own font size, against the lane's height the shell
+        // handed over.
+        let line_height = window
+            .text_style()
+            .line_height
+            .to_pixels(gpui::px(TITLE_FONT_SIZE).into(), window.rem_size());
+        let wrap_lines = self
+            .row_height
+            .map_or(1, |height| lines_that_fit(height, f32::from(line_height)));
         // The reveal, before the rows move into the scroller: the
         // renamed row while a rename stands, else the active one, each
         // on its change (`StripScroll::reveal`). An ask the scroller
@@ -1804,8 +2185,9 @@ impl gpui::RenderOnce for TabBarView {
             .overflow_hidden();
         // The row area's scroller: the tab rows, then the docked views'
         // chips (panel-bands decision 14: one slot, after the last tab
-        // row). A row stops shrinking at `MIN_BUTTON_WIDTH` and the
-        // scroller takes the rest. The axis lock hands a trackpad's
+        // row). A row never shrinks, whatever stands beside it (another
+        // row, a chip, a narrower window), and the scroller takes the
+        // rest. The axis lock hands a trackpad's
         // gesture to the scroller's own listener by its dominant axis;
         // a plain wheel has no horizontal axis, so the Kit's mask below
         // turns its vertical lines into the scroll.
@@ -1821,7 +2203,7 @@ impl gpui::RenderOnce for TabBarView {
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll.handle);
         if chrome {
-            scroller = scroller.children(self.row_elements(fg, tab_styles));
+            scroller = scroller.children(self.row_elements(fg, tab_styles, wrap_lines));
         }
         bar.child(
             gpui::div()

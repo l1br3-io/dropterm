@@ -6,7 +6,7 @@
 //! kinds, profile keys, band keys and edge words, panel keys and
 //! summon words, menu-row keys and when words, the permission slug,
 //! the activation tokens, the style-rule keys, the seven terminal
-//! event names and the two other bus events, the sixteen runtime
+//! event names and the two other bus events, the seventeen runtime
 //! module names and their nested calls, the container words, and the
 //! id grammar. Every artifact of the plugin-authoring initiative pins
 //! to this table — the JSON schema, the validator verbs, the
@@ -770,6 +770,15 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "tab_rows",
+        group: VocabGroup::ModuleName,
+        pin: VocabPin::Pinned {
+            source: "module.set line in lua_host.rs",
+        },
+        grammar: None,
+        note: None,
+    },
+    VocabRow {
         name: "command",
         group: VocabGroup::ModuleName,
         pin: VocabPin::Pinned {
@@ -1211,7 +1220,7 @@ mod tests {
     }
 
     /// The counts the chunk's inventory states: ten manifest keys,
-    /// six setting kinds, seven terminal events, sixteen module
+    /// six setting kinds, seven terminal events, seventeen module
     /// names. A row added or dropped in these groups fails here
     /// before any consumer pin can.
     #[test]
@@ -1233,7 +1242,7 @@ mod tests {
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
         assert_eq!(count(VocabGroup::TerminalEvent), 7, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
-        assert_eq!(count(VocabGroup::ModuleName), 16, "module names");
+        assert_eq!(count(VocabGroup::ModuleName), 17, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 19, "nested calls");
         assert_eq!(count(VocabGroup::ContainerWord), 3, "container words");
         assert_eq!(count(VocabGroup::IdGrammar), 2, "id grammar rows");

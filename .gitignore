@@ -13,6 +13,7 @@ docs/_data/release.json
 .tasks
 .zcode-site/
 .zcode-site.json
+.impeccable/
 /SPEC*.md
 /tasks/
 # The standalone test seat build output (SI-3)

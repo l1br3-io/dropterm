@@ -14,6 +14,7 @@
 //! its machine phase for the drainer's served-state mirror.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -32,7 +33,11 @@ use dropterm::core::config::InputMode;
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
-use dropterm::core::lua_host::PanelSeat;
+use dropterm::core::lua_host::{PanelSeat, TabScopes};
+use dropterm::core::profile::{
+    PluginScope, Profile, effective_bell_notification, effective_close_confirmation,
+    effective_font_name, effective_opacity, find, plugin_scope,
+};
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
@@ -52,7 +57,7 @@ use gpui_component::menu::ContextMenuExt as _;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use notify::Watcher as _;
 
-use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
+use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipSeat, ChipVm};
 use crate::cli;
 // The shell's executor and action list, cfg-picked per backend
 // (macos-surface ms-2's seam): the layer-shell translation on
@@ -831,9 +836,12 @@ pub(crate) struct Shell {
     /// every spawn, theme resolution, and picker surface through the
     /// merged registry.
     pub(crate) user_schemes: Vec<dropterm::core::theme_files::UserScheme>,
-    /// A scheme edit awaiting the tick's apply point (the Kit's
-    /// tokens and the pane's colors re-apply before the next frame).
-    pending_theme: Option<ResolvedTheme>,
+    /// A scheme, profile, or OS-mode edit awaiting the tick's apply
+    /// point: the config-level fact that the appearance changed, not
+    /// one resolved value, because each pane resolves through its own
+    /// tab's profile inside the pass. The Kit's tokens and every
+    /// pane's colors re-apply before the next frame.
+    pending_theme: bool,
     /// The opacity the panes last rendered (the live-opacity fix):
     /// the config echo's change detector — the alpha is baked into
     /// each pane's skin at spawn, so a live flip is a fleet pass,
@@ -1033,6 +1041,11 @@ pub(crate) struct Shell {
     /// `sync_tab_titles` asks through it and the tick's drain lands
     /// replies through it.
     tab_chips: dropterm::core::tabs::TabTitleAsks,
+    /// The tab rows ask state (tab-rows spec): the two seats' shape
+    /// over its own row, which carries the tab's name too, so a rename
+    /// re-asks this seat alone. `sync_tab_titles` asks through it and
+    /// the tick's drain lands replies through it.
+    tab_rows: dropterm::core::tabs::TabTitleAsks<dropterm::core::tabs::TabRowsAsk>,
     /// The tab mirror (panel-bands decision 16): the fleet's ids in
     /// strip order as they last crossed to the host, the diff the
     /// push reads. The `dropterm.tabs` verbs are judged against it.
@@ -1041,6 +1054,12 @@ pub(crate) struct Shell {
     /// in row order as they last crossed to the host, the diff the
     /// push reads, `tabs_mirror`'s shape.
     panels_mirror: Vec<String>,
+    /// The scope map (profile-plugin-scope): each scoped tab's allowed
+    /// plugin ids as they last crossed to the host, the diff
+    /// [`Shell::sync_tab_scopes`] reads. Empty by construction, which
+    /// is the host's own initial map, so an unscoped fleet never
+    /// pushes.
+    tab_scopes_pushed: TabScopes,
     /// The live script-command set (script-commands spec): the
     /// declared + runtime merge, one seat per slug (plugin-manifest
     /// advertising) — the keybind editor's rows and the palette's
@@ -1238,7 +1257,7 @@ fn plugin_surfaces() -> (PanelContainer, PanelContainer, PanelRail) {
 /// chip wears the resolved text color on its one run; a spans chip
 /// keeps each span's own style, the row's way.
 fn chip_vm(
-    view: &str,
+    seat: ChipSeat,
     chip: &dropterm::core::slots::PanelChip,
     engine: &dropterm::core::style_engine::StyleSet,
     palette: &crate::band::ScriptPalette,
@@ -1285,7 +1304,7 @@ fn chip_vm(
     let fill = paint(style.background.as_ref()).unwrap_or(gpui::Hsla { a: 0.1, ..fg });
     ChipVm {
         key: ChipKey {
-            view: view.to_owned(),
+            seat,
             chip: chip.chip.clone(),
         },
         runs,
@@ -1304,17 +1323,64 @@ fn chip_vm(
     }
 }
 
+/// A filled tab's text row, laid as a view's is (tab-rows spec): the
+/// spans' runs, and the `row` node's resolved color and background.
+fn tab_text(
+    row: &dropterm::core::slots::PanelRow,
+    engine: &dropterm::core::style_engine::StyleSet,
+    palette: &crate::band::ScriptPalette,
+) -> tab_bar::RowText {
+    use dropterm::core::slots::SlotColor;
+    let paint = |value: Option<&SlotColor>| match value {
+        Some(SlotColor::Token(token)) => palette.color(token),
+        Some(SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
+        None => None,
+    };
+    let classes: Vec<&str> = row
+        .class
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let id = row.id.map(|id| id.to_string());
+    let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+        element: "row",
+        classes: &classes,
+        id: id.as_deref(),
+        inline: &row.style,
+    });
+    tab_bar::RowText {
+        runs: crate::band::paint_script_segment(
+            &dropterm::core::status::script_runs(
+                &dropterm::core::slots::SlotContent::Styled {
+                    spans: row.spans.clone(),
+                },
+                engine,
+            ),
+            palette,
+        ),
+        color: paint(style.color.as_ref()),
+        background: paint(style.background.as_ref()),
+    }
+}
+
 /// The manifest-declared commands as advertising rows, in dir order —
 /// the scan's registry speaking, no interpreter (plugin-manifest).
+/// Each row names the plugin whose manifest declares it.
 fn declared_command_rows_of(
     manifests: &[dropterm::core::plugins_manifest::ScannedPlugin],
 ) -> Vec<dropterm::core::keybinds::CommandRow> {
     manifests
         .iter()
-        .flat_map(|plugin| plugin.commands.iter())
-        .map(|command| dropterm::core::keybinds::CommandRow {
-            name: command.id.clone(),
-            description: command.description.clone(),
+        .flat_map(|plugin| {
+            plugin
+                .commands
+                .iter()
+                .map(move |command| dropterm::core::keybinds::CommandRow {
+                    name: command.id.clone(),
+                    description: command.description.clone(),
+                    plugin: Some(plugin.id.clone()),
+                })
         })
         .collect()
 }
@@ -1511,7 +1577,7 @@ impl Shell {
             pane_signals,
             theme,
             user_schemes,
-            pending_theme: None,
+            pending_theme: false,
             rendered_opacity,
             pending_opacity: None,
             rendered_font_family,
@@ -1617,8 +1683,10 @@ impl Shell {
             command_timer_logged: (false, None, None),
             tab_titles,
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
+            tab_rows: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
             panels_mirror: Vec::new(),
+            tab_scopes_pushed: TabScopes::new(),
             script_commands,
             hostname: hostname(),
             exit_at: exit_after.map(|after| boot + after),
@@ -2004,9 +2072,10 @@ impl Shell {
                     "dropterm: tray about -> the card at +{}ms",
                     self.boot.elapsed().as_millis()
                 );
-                // The tray is SNI — Linux's; on mac the receiver
-                // drains empty and this arm never runs.
-                #[cfg(target_os = "linux")]
+                // The tray is SNI on Linux and the notification area
+                // on Windows; on mac the receiver drains empty and
+                // this arm never runs.
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 actions.push(Action::OpenAbout);
             }
         }
@@ -2052,12 +2121,17 @@ impl Shell {
         self.write_settings(&dropterm::core::settings::PlannedWrite::GnomeExtensionAsked(true));
     }
 
-    /// The two followers of a swapped-in config (the served
-    /// placement's `Edge`/`HAlign` on the bus, and the context menu's
-    /// rows): one call after `apply_config_reload` lands the config.
+    /// The followers of a swapped-in config (the served placement's
+    /// `Edge`/`HAlign` on the bus, the context menu's rows, and the
+    /// scope map a profile edit may have changed): one call after
+    /// `apply_config_reload` lands the config.
     fn after_config_swap(&mut self) {
         self.publish_placement();
         self.note_menu_rows();
+        // A profile edit holds from the next dispatch: the swap is
+        // the moment the live profiles change, so the map crosses
+        // here instead of waiting for the tick.
+        self.sync_tab_scopes();
     }
 
     /// Publishes the config's placement for the served-state mirror,
@@ -2399,6 +2473,31 @@ impl Shell {
         }
     }
 
+    /// The startup mark (plugin-manifest spec): the first painted
+    /// frame's pump is the anchor — boot-to-frame milliseconds, the
+    /// 50 ms window's measure, sent once and in every session
+    /// (panel-bands decision 11 ended the plugins-dir gate on the
+    /// bus; the bus always stands). The mark is the host's first
+    /// work item, so `on_startup_finished` plugins load past this
+    /// point in either direction of the ruled branch. Whatever the
+    /// mark's loads must already find in the host crosses before this
+    /// call: the scope map's push in [`Self::pump`], the settings push
+    /// inside.
+    fn send_startup_mark(&mut self) {
+        if self.lua_bus.is_some() && !self.startup_marked {
+            self.startup_marked = true;
+            // The settings push rides the mark's guard (plugin-manifest
+            // PM4): the values cross first, so the mark's own loads —
+            // an `on_startup` handler's first dispatch included —
+            // resolve against them.
+            self.push_plugin_settings();
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::StartupMark {
+                    elapsed_ms: u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX),
+                });
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         self.tick_mem_watch(cx);
@@ -2423,25 +2522,11 @@ impl Shell {
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.dispatch(cx, startup, &mut actions, &mut tab_verbs);
         }
-        // The startup mark (plugin-manifest spec): the first painted
-        // frame's pump is the anchor — boot-to-frame milliseconds, the
-        // 50 ms window's measure, sent once and in every session
-        // (panel-bands decision 11 ended the plugins-dir gate on the
-        // bus; the bus always stands). The mark is the host's first
-        // work item, so `on_startup_finished` plugins load past this
-        // point in either direction of the ruled branch.
-        if self.lua_bus.is_some() && !self.startup_marked {
-            self.startup_marked = true;
-            // The settings push rides the mark's guard (plugin-manifest
-            // PM4): the values cross first, so the mark's own loads —
-            // an `on_startup` handler's first dispatch included —
-            // resolve against them.
-            self.push_plugin_settings();
-            self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::StartupMark {
-                    elapsed_ms: u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX),
-                });
-        }
+        // The scope map's push, ahead of the mark (the host's first
+        // per-tab dispatches) and so of the drain: a restored session's
+        // scoped tabs are scoped before the first event. Change-gated.
+        self.sync_tab_scopes();
+        self.send_startup_mark();
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             while let Ok(action) = self.verbs.try_recv() {
@@ -2864,6 +2949,9 @@ impl Shell {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
+        // The profiles compare reads the pre-swap config (see
+        // `stage_profile_appearance`, profile-live-apply L1).
+        let profiles_changed = config.profiles_section() != self.config.profiles_section();
         // The summon key's live re-registration (macos-hotkey mh-3):
         // an edited `hotkey` unregisters the standing chord and
         // registers the new one before the echo's other stages run.
@@ -2875,32 +2963,9 @@ impl Shell {
             self.reregister_hotkey(&spec);
         }
         // The login entry follows the setting on the same echo
-        // (windows-hotkey task 7): a change applies at once over the
-        // binary's own path and logs the outcome; the seed makes a
-        // boot write nothing.
+        // (windows-hotkey task 7).
         #[cfg(target_os = "windows")]
-        if self.start_at_login_applied != config.start_at_login {
-            let outcome = std::env::current_exe()
-                .map_err(|err| {
-                    format!("the login entry skipped, the binary's path unreadable: {err}")
-                })
-                .and_then(|exe| {
-                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
-                });
-            match outcome {
-                Ok(()) => {
-                    println!(
-                        "dropterm: login entry {}",
-                        if config.start_at_login { "on" } else { "off" }
-                    );
-                    // The seed moves only on success: a failed write
-                    // leaves the echo's answer standing, so the next
-                    // change's echo retries (windows-hotkey review).
-                    self.start_at_login_applied = config.start_at_login;
-                }
-                Err(reason) => eprintln!("dropterm: {reason}"),
-            }
-        }
+        self.apply_login_entry_change(&config);
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -2950,6 +3015,7 @@ impl Shell {
             );
             self.pending_font_family = Some(config.font_name.clone());
         }
+        self.stage_profile_appearance(profiles_changed, &config);
         let new_inputs = SurfaceInputs::from_config(&config);
         let old_geometry = self.inputs.geometry;
         let old_zone = ExclusiveZone::from_panel_respect(self.inputs.respect_panel);
@@ -3026,6 +3092,53 @@ impl Shell {
         self.execute_into(intents, actions);
     }
 
+    /// The login entry follows the setting on the same echo
+    /// (windows-hotkey task 7): a change applies at once over the
+    /// binary's own path and logs the outcome; the seed makes a
+    /// boot write nothing.
+    #[cfg(target_os = "windows")]
+    fn apply_login_entry_change(&mut self, config: &DropTermConfig) {
+        if self.start_at_login_applied != config.start_at_login {
+            let outcome = std::env::current_exe()
+                .map_err(|err| {
+                    format!("the login entry skipped, the binary's path unreadable: {err}")
+                })
+                .and_then(|exe| {
+                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
+                });
+            match outcome {
+                Ok(()) => {
+                    println!(
+                        "dropterm: login entry {}",
+                        if config.start_at_login { "on" } else { "off" }
+                    );
+                    // The seed moves only on success: a failed write
+                    // leaves the echo's answer standing, so the next
+                    // change's echo retries (windows-hotkey review).
+                    self.start_at_login_applied = config.start_at_login;
+                }
+                Err(reason) => eprintln!("dropterm: {reason}"),
+            }
+        }
+    }
+
+    /// The profile arm of a config echo: the theme, opacity, and
+    /// font stages alike, on the theme's own stage/apply split (the
+    /// panes retune on the tick). `changed` is the caller's pre-swap
+    /// answer — the profiles section compares before the swap lands
+    /// the new config, so the arm must be handed that verdict.
+    fn stage_profile_appearance(&mut self, changed: bool, config: &DropTermConfig) {
+        if changed {
+            println!(
+                "dropterm: profiles changed -> the appearance pass is armed \
+                 (the panes retune on the tick)"
+            );
+            self.pending_theme = true;
+            self.pending_opacity = Some(config.opacity);
+            self.pending_font_family = Some(config.font_name.clone());
+        }
+    }
+
     /// Stage a re-theme when the config's theme identity changed —
     /// the one funnel a config echo and a system-mode flip share
     /// (theme-defaults td-2; the tick's apply point consumes the
@@ -3042,47 +3155,100 @@ impl Shell {
                 if resolved.dark { "dark" } else { "light" }
             );
             self.theme = identity;
-            self.pending_theme = Some(resolved);
+            self.pending_theme = true;
         }
     }
 
+    /// The colors the theme pass hands the tab `id`'s pane: the spawn
+    /// chain verbatim ([`view::PaneRequest::for_command`]), so a tab
+    /// recolors into what a respawn would give it. A plain tab and a
+    /// dangling id resolve the global, as at spawn.
+    fn colors_of_tab(&self, id: TabId, is_dark: bool) -> alacritty_terminal::term::color::Colors {
+        dropterm::core::theme_glue::effective_colors(
+            &self.config,
+            self.profile_of_tab(id),
+            is_dark,
+            &self.user_schemes,
+        )
+    }
+
+    /// The colors the theme pass re-skins the tab `id`'s pane with,
+    /// given the palette it holds now: `None` when the pane already
+    /// renders its own resolution, so an armed pass (a neighbor's
+    /// scheme edit, an OS flip) never re-skins an unchanged pane.
+    fn retheme_for(
+        &self,
+        id: TabId,
+        is_dark: bool,
+        holding: &alacritty_terminal::term::color::Colors,
+    ) -> Option<alacritty_terminal::term::color::Colors> {
+        let colors = self.colors_of_tab(id, is_dark);
+        (theme_colors(holding) != theme_colors(&colors)).then_some(colors)
+    }
+
     /// The tick's theme apply point (gpui-theme Task 2): the Kit's
-    /// tokens and the pane's colors from one resolution, applied here
-    /// where the App context lives — before the frame the tick's own
-    /// notify asks for, so a scheme edit lands without a restart.
+    /// tokens resolve once from the global, and every pane's colors
+    /// through its own tab's profile, applied here where the App
+    /// context lives, before the frame the tick's own notify asks for,
+    /// so a scheme or profile edit lands without a restart.
     fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {
-        let Some(theme) = self.pending_theme.take() else {
+        if !self.pending_theme {
             return;
-        };
-        apply_resolved_theme(cx, &theme);
-        // Every pane re-themes on the same resolution (gpui-tabs: the
-        // panes are a fleet now).
-        for pane in self.panes.values() {
-            pane.update(cx, |pane, cx| pane.retheme(&theme.colors, cx));
         }
+        self.pending_theme = false;
+        let theme = resolve_theme(&self.config, &self.user_schemes);
+        apply_resolved_theme(cx, &theme);
+        // Every pane re-themes on its own tab's resolution (gpui-tabs:
+        // the panes are a fleet now).
+        for (id, pane) in &self.panes {
+            let Some(colors) = self.retheme_for(*id, theme.dark, pane.read(cx).colors()) else {
+                continue;
+            };
+            pane.update(cx, |pane, cx| pane.retheme(&colors, cx));
+        }
+    }
+
+    /// The opacity the fleet pass hands the tab `id`'s pane: the
+    /// profile's override, else the global, so a profile's pane keeps
+    /// its own opacity while a global edit reaches the panes following
+    /// the global. A plain tab and a dangling id resolve the global.
+    fn opacity_of_tab(&self, id: TabId) -> u8 {
+        effective_opacity(self.profile_of_tab(id), self.config.opacity)
+    }
+
+    /// The `font_name` the fleet pass hands the tab `id`'s pane: the
+    /// stored name, the profile's override else the global, resolved
+    /// against the held fonts at the pass. A plain tab and a dangling
+    /// id resolve the global.
+    fn font_name_of_tab(&self, id: TabId) -> &str {
+        effective_font_name(self.profile_of_tab(id), &self.config.font_name)
     }
 
     /// The tick's opacity apply point (the live-opacity fix): every
     /// pane's skin retunes before the next frame, so a drawer slider
     /// or a hand edit lands on the running terminal without a
-    /// restart. Idempotent for panes that already carry the value (a
-    /// tab spawned between the echo and this pass read the rewritten
-    /// config at its own boot).
+    /// restart. Each pane takes its own tab's resolution through
+    /// [`Self::opacity_of_tab`]. Idempotent for panes that already
+    /// carry the value (a tab spawned between the echo and this pass
+    /// read the rewritten config at its own boot).
     fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {
-        let Some(opacity) = self.pending_opacity.take() else {
+        let Some(global) = self.pending_opacity.take() else {
             return;
         };
-        for pane in self.panes.values() {
+        for (id, pane) in &self.panes {
+            let opacity = self.opacity_of_tab(*id);
             pane.update(cx, |pane, cx| pane.set_opacity(opacity, cx));
         }
-        self.rendered_opacity = opacity;
+        self.rendered_opacity = global;
     }
 
-    /// The tick's font apply point (the live-font fix): the staged
-    /// `font_name` resolves against the held fonts once, then every
-    /// pane's skin and engine and the band's font retune before the
-    /// next frame — a drawer picker pick or a hand edit lands on the
-    /// running terminal without a restart. Idempotent for panes that
+    /// The tick's font apply point (the live-font fix): every pane's
+    /// skin and engine and the band's font retune before the next
+    /// frame, so a drawer picker pick or a hand edit lands on the
+    /// running terminal without a restart. Each pane takes its own
+    /// tab's configured name through [`Self::font_name_of_tab`], and
+    /// each distinct name resolves against the held fonts once; the
+    /// band keeps the global's family. Idempotent for panes that
     /// already carry the resolution (a tab spawned between the echo
     /// and this pass read the rewritten config at its own boot; the
     /// engine's change gate skips the re-measure).
@@ -3090,15 +3256,34 @@ impl Shell {
         let Some(configured) = self.pending_font_family.take() else {
             return;
         };
-        let wanted = configured.trim();
-        let family = crate::terminal::host::resolve_family(
-            cx.text_system(),
-            (!wanted.is_empty()).then_some(wanted),
-        );
-        for pane in self.panes.values() {
-            pane.update(cx, |pane, cx| pane.set_font_family(&family, cx));
+        // The pass retunes panes inside the loop, so the resolution
+        // holds the text system by its handle rather than the
+        // context's borrow.
+        let text_system = cx.text_system().clone();
+        let resolve = |name: &str| {
+            let wanted = name.trim();
+            crate::terminal::host::resolve_family(
+                &text_system,
+                (!wanted.is_empty()).then_some(wanted),
+            )
+        };
+        let global = resolve(&configured);
+        // The panes group by their configured name so a family the
+        // fleet shares resolves once, never once per pane.
+        let mut wearers: BTreeMap<&str, Vec<&Entity<TerminalPane>>> = BTreeMap::new();
+        for (id, pane) in &self.panes {
+            wearers
+                .entry(self.font_name_of_tab(*id))
+                .or_default()
+                .push(pane);
         }
-        self.band_font.family = family.into();
+        for (name, panes) in &wearers {
+            let family = resolve(name);
+            for pane in panes {
+                pane.update(cx, |pane, cx| pane.set_font_family(&family, cx));
+            }
+        }
+        self.band_font.family = global.into();
         self.rendered_font_family = configured;
     }
 
@@ -3199,20 +3384,65 @@ impl Shell {
 
     /// The tick's completions apply point (gpui-parity Task 1): a
     /// landed background load stores the shared table and pushes it
-    /// to every pane through the live options pass — the loading row
-    /// the menu carried clears, and the specs tier answers from the
-    /// next typed prefix.
+    /// to every pane through the live options pass, each pane through
+    /// its own tab's profile — the loading row the menu carried
+    /// clears, and the specs tier answers from the next typed prefix.
     fn drain_completions(&mut self, cx: &mut Context<Self>) {
         if let Some(table) = self.specs.drain() {
             println!(
                 "dropterm: completions table loaded ({} command(s)) -> every pane",
                 table.len()
             );
-            for pane in self.panes.values() {
-                let options = crate::terminal::suggest::pane_options(&self.config, Some(&table));
+            for (id, pane) in &self.panes {
+                let options = self.pane_options_for(*id, &table);
                 pane.update(cx, |pane, cx| pane.apply_options(options, cx));
             }
         }
+    }
+
+    /// The profile the tab `id` runs under, resolved from the live
+    /// config at the call: `None` for a plain tab and for a recorded
+    /// id the list no longer carries (deleted, or hand-edited away)
+    /// alike, so both take the global set. Nothing is baked at spawn,
+    /// so a profile edit holds from the next options pass.
+    fn profile_of_tab(&self, id: TabId) -> Option<&Profile> {
+        find(&self.config.profiles, self.tabs.profile_id_of(id)?)
+    }
+
+    /// The options the completion pass hands the tab `id`'s pane: the
+    /// live config and the landed table through the tab's own profile
+    /// ([`Self::profile_of_tab`]), so a profile edit lands on that
+    /// profile's panes and leaves every other pane on the global.
+    fn pane_options_for(
+        &self,
+        id: TabId,
+        table: &SpecsTable,
+    ) -> dropterm::core::terminal::TerminalOptions {
+        crate::terminal::suggest::pane_options(&self.config, Some(table), self.profile_of_tab(id))
+    }
+
+    /// The close-confirmation key the tab `id` closes under: its
+    /// profile's override, else the global, read at each close request
+    /// so a profile edit holds from the very next close. Both close
+    /// gates, the front door and the windowless remote arm, hand it to
+    /// the pure confirm gate; a plain tab and a dangling id are the
+    /// global.
+    fn close_confirmation_of_tab(&self, id: TabId) -> bool {
+        effective_close_confirmation(
+            self.profile_of_tab(id),
+            self.config.close_confirmation_enabled,
+        )
+    }
+
+    /// The bell-notification key the tab `id` rings under: its
+    /// profile's override, else the global, read at the bell so a
+    /// profile edit holds from the very next bell. A plain tab and a
+    /// dangling id are the global.
+    fn bell_notification_of_tab(&self, id: TabId) -> bool {
+        effective_bell_notification(
+            self.profile_of_tab(id),
+            self.config.bell_notification_enabled,
+        )
     }
 
     /// One forwarded surface verb through the toggle funnel: the
@@ -3594,17 +3824,18 @@ fn register_window_close_hook(window: &mut Window, cx: &mut App, shell: &Entity<
 /// no verb: it is the card's open action (about-popup spec, R1), queued
 /// by the drain with a show in front of it, never a phantom verb.
 fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
-    // The tray's activations: the backend is Linux's, the pins too
-    // (windows-build, W8).
-    #[cfg(any(target_os = "linux", test))]
+    // The tray's activations: the backends are Linux's and Windows's,
+    // the pins beside them (windows-build, W8; windows-desktop;
+    // windows-tray, P1).
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
     match action {
         crate::tray::TrayAction::Toggle => Some(cli::Action::Toggle),
         crate::tray::TrayAction::Quit => Some(cli::Action::Quit),
         crate::tray::TrayAction::About => None,
     }
-    // No tray backend stands off Linux: no activation reaches the
+    // No tray backend stands off the two: no activation reaches the
     // drain, and the enum carries no variant there.
-    #[cfg(not(any(target_os = "linux", test)))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", test)))]
     {
         let _ = action;
         None
@@ -4053,6 +4284,17 @@ fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
             shell.update(cx, |shell, _| shell.executor.retire(handle));
             println!(
                 "dropterm: surface destroyed at +{}ms",
+                shell.read(cx).boot.elapsed().as_millis()
+            );
+        }
+        Action::OpenAbout => {
+            // The tray's About, the Linux arm's twin (windows-tray):
+            // `Action` is a different enum on each side of the target
+            // split, so the arm is written twice against the one card.
+            // The show half rode the drain; this arm only opens.
+            shell.update(cx, Shell::open_about);
+            println!(
+                "dropterm: about opened at +{}ms",
                 shell.read(cx).boot.elapsed().as_millis()
             );
         }
@@ -4589,10 +4831,15 @@ impl Shell {
         // label is the description (the manifest requires one); the
         // chord hint resolves through the same effective-binding the
         // keybind rows use, a bound `script/<name>` showing its chord.
+        // The active tab's scope decides which rows stand
+        // (profile-plugin-scope): the catalog composes at the open, so
+        // the filter reads the scope then and costs nothing before.
+        let scope = self.tab_scope(self.tabs.active_id());
         let mut extra = dropterm::core::palette::band_rows(self.bands.ids(), custom_binds);
         extra.extend(
             self.script_commands
                 .iter()
+                .filter(|row| scope.allows(row.plugin.as_deref()))
                 .map(|row| dropterm::core::palette::Command {
                     id: row.id(),
                     label: if row.description.is_empty() {
@@ -5052,7 +5299,7 @@ impl Shell {
             .panes
             .get(&id)
             .is_some_and(|pane| pane.read(cx).foreground_child_running());
-        if tab_bar::confirm_needed(self.config.close_confirmation_enabled, running) {
+        if tab_bar::confirm_needed(self.close_confirmation_of_tab(id), running) {
             self.pending_close = Some(id);
             self.close_confirm_focused = None;
             self.modal_focus.focus(window, cx);
@@ -5338,17 +5585,19 @@ impl Shell {
 
     /// The menu one open shows (context-menu-rows): the live scan and
     /// the live list composed fresh at the open, over the site the pane
-    /// read off the click — and, second, the listed addresses nothing
-    /// declares.
+    /// read off the click and the scope of the tab it opened on, and,
+    /// second, the listed addresses nothing declares.
     fn menu_entries(
         &self,
         site: &dropterm::core::context_menu::MenuSite,
+        scope: Option<&PluginScope>,
     ) -> (Vec<dropterm::core::context_menu::MenuEntry>, Vec<String>) {
         dropterm::core::context_menu::compose_menu(
             &self.config.profiles,
             &self.plugin_manifests,
             self.config.context_menu_rows.as_deref(),
             site,
+            scope,
         )
     }
 
@@ -5370,10 +5619,19 @@ impl Shell {
     /// that reveal one, the rescan and the config echo. Nothing missing
     /// is silent.
     fn note_menu_rows(&self) {
-        let (_, undeclared) = self.menu_entries(&dropterm::core::context_menu::MenuSite::default());
+        let undeclared = self.undeclared_menu_rows();
         if !undeclared.is_empty() {
             println!("dropterm: plugins: menu rows configured but not declared: {undeclared:?}");
         }
+    }
+
+    /// The addresses `context_menu_rows` lists that no plugin declares,
+    /// the list [`Self::note_menu_rows`] logs. Composed with no scope:
+    /// the log reports the list as written, whatever the active tab's
+    /// profile admits.
+    fn undeclared_menu_rows(&self) -> Vec<String> {
+        self.menu_entries(&dropterm::core::context_menu::MenuSite::default(), None)
+            .1
     }
 
     /// One terminal context-menu pick (gpui-chrome, py-5 the profile
@@ -5537,6 +5795,91 @@ impl Shell {
                 .retain(|(at, _)| *at != dropterm::core::settings::ProfileField::Scheme);
             cx.notify();
         }
+    }
+
+    /// A font-family pick buffers into the draft through the one pure
+    /// rule, read against the list the dropdown was built from (the
+    /// drawer's scan, held here so a click never resolves against a
+    /// list it did not show). A stale row writes nothing.
+    pub(crate) fn profile_draft_font_name(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(pick) =
+            dropterm::core::settings::profile_font_write(row, &self.settings.font_families)
+            && let Some(draft) = self.settings.profile_draft.as_mut()
+        {
+            draft.font_name = pick.field_value();
+            cx.notify();
+        }
+    }
+
+    /// A confirmed row of one of the form's "Input and suggestions"
+    /// dropdowns (per-profile settings, profile-pane-options O5). The
+    /// row resolves through the field's own fixed row list — a
+    /// boolean's "Use the global setting / On / Off", the mode's "Use
+    /// the global setting / Rich / Native" — and writes the draft's
+    /// field; every dropdown of the section shares this one handler,
+    /// keyed by its field. A stale row, a field without a dropdown, or
+    /// no draft open writes nothing and opens none.
+    pub(crate) fn profile_draft_pick(
+        &mut self,
+        field: dropterm::core::settings::ProfileField,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(draft) = self.settings.profile_draft.as_mut() {
+            match field {
+                dropterm::core::settings::ProfileField::InputMode => {
+                    if let Some(pick) = dropterm::core::settings::profile_mode_write(row) {
+                        draft.input_mode = pick.field_value();
+                        cx.notify();
+                    }
+                }
+                field => {
+                    if let Some(pick) = dropterm::core::settings::profile_boolean_write(row)
+                        && draft.set_boolean_pick(field, pick.field_value())
+                    {
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The opacity override's pick (the follow-global toggle with the
+    /// slider beside it): off writes `None`, on writes the slider's
+    /// figure, and the model retires the field's stale error. With no
+    /// draft open, nothing moves.
+    pub(crate) fn profile_draft_opacity(&mut self, on: bool, value: u8, cx: &mut Context<Self>) {
+        if let Some(draft) = self.settings.profile_draft.as_mut() {
+            draft.set_opacity_override(on, value);
+            cx.notify();
+        }
+    }
+
+    /// One press on the profile form's plugin pick list
+    /// (profile-plugin-scope): the draft's list moves through the one
+    /// pure rule, read against the live scan. With no draft open,
+    /// nothing moves.
+    pub(crate) fn profile_draft_plugin_toggle(
+        &mut self,
+        id: &str,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let scanned: Vec<&str> = self
+            .plugin_manifests
+            .iter()
+            .map(|plugin| plugin.id.as_str())
+            .collect();
+        let Some(draft) = self.settings.profile_draft.as_mut() else {
+            return;
+        };
+        draft.plugins = dropterm::core::settings::plugin_pick_toggle(
+            &scanned,
+            draft.plugins.as_deref(),
+            id,
+            checked,
+        );
+        cx.notify();
     }
 
     pub(crate) fn profile_draft_env_add(&mut self, cx: &mut Context<Self>) {
@@ -6088,7 +6431,7 @@ impl Shell {
             .panes
             .get(&id)
             .is_some_and(|pane| pane.read(cx).foreground_child_running());
-        if tab_bar::confirm_needed(self.config.close_confirmation_enabled, running) {
+        if tab_bar::confirm_needed(self.close_confirmation_of_tab(id), running) {
             self.pending_close = Some(id);
             self.close_confirm_focused = None;
             println!(
@@ -6637,9 +6980,11 @@ impl Shell {
     /// ask material, every tab's row (its latched report, folder, and
     /// profile name), and asks through the Lua host for each provider
     /// with tabs due: the title provider's for the due rows, the
-    /// strip's decoration source's for the whole list (panel-bands
-    /// decision 13). Change-gated, never a per-tick ask, and nobody
-    /// is asked with no provider known (tab-titles spec).
+    /// strip's decoration source's and the tab rows source's for the
+    /// whole list (panel-bands decision 13; tab-rows spec). The tab
+    /// rows row carries the tab's name too, so a rename is a change
+    /// for that seat alone. Change-gated, never a per-tick ask, and
+    /// nobody is asked with no provider known (tab-titles spec).
     fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
         for id in ids {
@@ -6654,11 +6999,17 @@ impl Shell {
         }
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
+        let tab_rows = self.tab_rows.ask_due(&self.tabs.rows_asks());
         // The decoration source receives the whole list whenever its
         // gate fires, so the due rows are the gate's word alone.
         if let Some((token, _)) = self.tab_chips.ask_due(&rows) {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: rows });
+        }
+        // The tab rows source receives the whole list on the same word.
+        if let Some((token, tabs)) = tab_rows {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::QueryTabRows { token, tabs });
         }
         if let Some((token, tabs)) = titles {
             self.lua_host
@@ -6749,7 +7100,7 @@ impl Shell {
             if bell
                 && crate::notify::should_notify(
                     matches!(self.machine.state, SurfaceState::Hidden),
-                    self.config.bell_notification_enabled,
+                    self.bell_notification_of_tab(id),
                     self.tabs.bell_latched(id),
                 )
             {
@@ -6814,6 +7165,25 @@ impl Shell {
         );
     }
 
+    /// A tab chip's `scroll_to_bottom` (tab-rows spec, R6; TR15): the
+    /// chip's own pane jumps, active or not, through the pane's own
+    /// funnel. The engine's scroll is a touch and clears the
+    /// missed-activity mark; the jump is not a look at the tab, so a
+    /// mark that stood is set again.
+    fn scroll_tab_to_bottom(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let terminal = pane.read(cx).terminal.clone();
+        let marked = terminal.lock().expect("engine lock").missed_activity();
+        pane.update(cx, |pane, cx| {
+            pane.perform_term_action(crate::terminal::input::TermAction::ScrollToBottom, cx);
+        });
+        if marked {
+            terminal.lock().expect("engine lock").note_missed_activity();
+        }
+    }
+
     /// The bands the column lays (panel-bands): the set's bands that
     /// stand, each at its resolved edge. A band stands on content:
     /// the strip band by its own rule, any tab or one docked view
@@ -6861,7 +7231,9 @@ impl Shell {
     /// its seated views in registration order; the strip band is the
     /// band's frame around the tab section. A band's fit width is its
     /// own laid width as its last frame recorded it; until a frame
-    /// lands the window's bounds stand in.
+    /// lands the window's bounds stand in. A band grows to wrap its
+    /// chips up to half the column, the cap its handle's drag clamps
+    /// to (the owner's ruling of 2026-12-03).
     fn standing_bands(
         &mut self,
         pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
@@ -6891,6 +7263,7 @@ impl Shell {
         let window_width = self
             .last_bounds
             .map_or(0.0, |bounds| f32::from(bounds.size.width));
+        let cap_px = crate::panels::BandContainer::cap(self.column_px());
         let shell = cx.entity();
         // The engine is borrowed off its own handle, so the closure
         // below can still reach the shell's other fields.
@@ -6911,7 +7284,14 @@ impl Shell {
                         Self::band_menu_pick(&shell_for_menu, id, pick, cx);
                     };
                 if id == dropterm::core::plugins_manifest::SHELL_BAND_ID {
-                    let section = self.strip_section(strip, fg, &engine, &palette, cx);
+                    let section = self.strip_section(
+                        strip,
+                        fg,
+                        &engine,
+                        &palette,
+                        crate::band::lane_height(height_px),
+                        cx,
+                    );
                     let frame = crate::band::BandFrame::new(
                         &id,
                         edge,
@@ -6936,16 +7316,7 @@ impl Shell {
                 } else {
                     (self.band_chips(&id, &engine, &palette, fg), 0)
                 };
-                let laid = self
-                    .band_widths
-                    .entry(id.clone())
-                    .or_insert_with(|| Rc::new(Cell::new(0.0)))
-                    .clone();
-                let width = if laid.get() > 0.0 {
-                    laid.get()
-                } else {
-                    window_width
-                };
+                let (laid, width) = self.band_fit_width(&id, window_width);
                 let copied = self.copied_among(&chips);
                 let shell_for_press = shell.clone();
                 let band = BandView::new(
@@ -6961,6 +7332,7 @@ impl Shell {
                 )
                 .copied(copied)
                 .drops_first(drops_first)
+                .grows_to(cap_px)
                 .on_resize(on_resize)
                 .on_menu_pick(on_menu_pick)
                 .on_press(move |key, click, _window, cx| {
@@ -6971,16 +7343,36 @@ impl Shell {
             .collect()
     }
 
+    /// A band's fit width is its own laid width as its last frame
+    /// recorded it; until a frame lands the window's bounds stand in.
+    /// Returns the laid cell too, the frame keeps teaching it.
+    fn band_fit_width(&mut self, id: &str, window_width: f32) -> (Rc<Cell<f32>>, f32) {
+        let laid = self
+            .band_widths
+            .entry(id.to_owned())
+            .or_insert_with(|| Rc::new(Cell::new(0.0)))
+            .clone();
+        let width = if laid.get() > 0.0 {
+            laid.get()
+        } else {
+            window_width
+        };
+        (laid, width)
+    }
+
     /// The strip band's section (panel-bands decision 12): the tab
     /// strip, with the chips of the views docked in the band in its
     /// slot after the last tab row. The band's frame around it is the
-    /// caller's: the section owns its rows alone.
+    /// caller's: the section owns its rows alone, and `row_height` is
+    /// the lane the frame leaves them (tab-rows spec: a wrapping tab
+    /// takes the lines that fit from it).
     fn strip_section(
         &self,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
         engine: &dropterm::core::style_engine::StyleSet,
         palette: &crate::band::ScriptPalette,
+        row_height: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let chips = self.band_chips(
@@ -6990,10 +7382,7 @@ impl Shell {
             fg,
         );
         let copied = self.copied_among(&chips);
-        let shell_for_press = cx.entity();
-        let on_press: Rc<crate::band::ChipPressFn> = Rc::new(move |key, click, _window, cx| {
-            shell_for_press.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
-        });
+        let on_press = Self::chip_press_route(cx.entity());
         let docked: Vec<gpui::AnyElement> = chips
             .into_iter()
             .map(|chip| {
@@ -7008,7 +7397,7 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
-        self.tab_strip(cx, strip, fg)
+        self.tab_strip(cx, strip, fg, row_height)
             .docked(docked)
             .into_any_element()
     }
@@ -7022,7 +7411,7 @@ impl Shell {
     fn native_chips(&self, attention: gpui::Hsla, fg: gpui::Hsla) -> Vec<ChipVm> {
         let chip = |id: &str, text: String, color: gpui::Hsla, tip, click| ChipVm {
             key: ChipKey {
-                view: SHELL_CHIPS.to_owned(),
+                seat: ChipSeat::View(SHELL_CHIPS.to_owned()),
                 chip: id.to_owned(),
             },
             runs: vec![crate::band::StyledRun {
@@ -7083,7 +7472,13 @@ impl Shell {
                     .into_iter()
                     .find(|section| section.id == view.id)?;
                 Some(section.rows.into_iter().filter_map(|item| match item {
-                    LaidItem::Chip(chip) => Some(chip_vm(&view.id, &chip, engine, palette, fg)),
+                    LaidItem::Chip(chip) => Some(chip_vm(
+                        ChipSeat::View(view.id.clone()),
+                        &chip,
+                        engine,
+                        palette,
+                        fg,
+                    )),
                     _ => None,
                 }))
             })
@@ -7091,21 +7486,43 @@ impl Shell {
             .collect()
     }
 
-    /// A chip's click in a band (panel-bands decision 7): `copy`
-    /// writes the clipboard, `action` runs its host verb, and a chip
-    /// with neither reaches its view's owning plugin alone. The first
-    /// two send nothing to Lua.
+    /// Where every chip's click goes, a band's or a tab row's
+    /// (panel-bands decision 7; tab-rows spec): the shell's one press
+    /// fork.
+    fn chip_press_route(shell: Entity<Self>) -> Rc<crate::band::ChipPressFn> {
+        Rc::new(move |key, click, _window, cx| {
+            shell.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
+        })
+    }
+
+    /// A chip's click (panel-bands decision 7; tab-rows spec, R6). In
+    /// a band, `copy` writes the clipboard, `action` runs its host verb
+    /// on the active pane, and a chip with neither reaches its view's
+    /// owning plugin alone. Inside a tab, `action` runs on the chip's
+    /// own tab, active or not, and a press reaches the plugin holding
+    /// the tab rows seat. The first two send nothing to Lua.
     fn band_chip_pressed(&mut self, key: &ChipKey, click: &ChipClick, cx: &mut Context<Self>) {
-        match click {
-            ChipClick::Copy(payload) => self.chip_copy(key, payload, cx),
-            ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom) => {
+        match (&key.seat, click) {
+            (ChipSeat::View(view), ChipClick::Press) => {
+                self.lua_host.panel_chip(view, &key.chip);
+            }
+            (ChipSeat::Tab(tab), ChipClick::Press) => {
+                self.lua_host.tab_chip(*tab, &key.chip);
+            }
+            (_, ChipClick::Copy(payload)) => self.chip_copy(key, payload, cx),
+            (
+                ChipSeat::Tab(tab),
+                ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom),
+            ) => {
+                self.scroll_tab_to_bottom(TabId(*tab), cx);
+            }
+            (_, ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom)) => {
                 self.scroll_active_to_bottom(cx);
             }
-            ChipClick::Press => self.lua_host.panel_chip(&key.view, &key.chip),
             // The progress chip's click forks on the standing item
             // (panel-bands decision 8): the cancel intent while the
             // item is cancellable, and the copy otherwise.
-            ChipClick::Progress => {
+            (_, ChipClick::Progress) => {
                 let Some(item) = self.script_progress.clone() else {
                     return;
                 };
@@ -7116,7 +7533,7 @@ impl Shell {
                 }
             }
             // A verdict reports; a click on it does nothing.
-            ChipClick::Inert => {}
+            (_, ChipClick::Inert) => {}
         }
     }
 
@@ -7125,7 +7542,7 @@ impl Shell {
     fn chip_copy(&mut self, key: &ChipKey, payload: &str, cx: &mut Context<Self>) {
         println!(
             "dropterm: band chip copy {}.{} ({} bytes) at +{}ms",
-            key.view,
+            key.seat.label(),
             key.chip,
             payload.len(),
             self.boot.elapsed().as_millis()
@@ -7144,17 +7561,20 @@ impl Shell {
         if !height.is_finite() {
             return;
         }
-        // The column is the window's height; with no window bounds
-        // yet, the clamp has no cap.
-        let column_px = self
-            .last_bounds
-            .map_or(u32::MAX, |bounds| px_height(f32::from(bounds.size.height)));
+        let column_px = self.column_px();
         let Some(band) = self.bands.get_mut(id) else {
             return;
         };
         band.resize(px_height(height), column_px);
         self.bands_changed(BANDS_WRITE_DEBOUNCE);
         cx.notify();
+    }
+
+    /// The column's height in px, as the window's bounds last gave it:
+    /// `u32::MAX` until a frame lands, so a clamp has no cap.
+    fn column_px(&self) -> u32 {
+        self.last_bounds
+            .map_or(u32::MAX, |bounds| px_height(f32::from(bounds.size.height)))
     }
 
     /// A press on a row of a band's menu (panel-bands ruling 30), at
@@ -7917,6 +8337,74 @@ impl Shell {
         }
     }
 
+    /// The plugin scope of the tab `id`, resolved from the live config
+    /// at the call: the per-tab lookup every shell-side filter reads.
+    /// `None` (no active tab) is every plugin. Nothing is baked at
+    /// spawn, so a profile edit holds from the next dispatch.
+    fn tab_scope(&self, id: Option<TabId>) -> PluginScope {
+        let profile = id.and_then(|id| self.tabs.profile_id_of(id));
+        plugin_scope(&self.config.profiles, profile)
+    }
+
+    /// The scope map over the live tabs, the shape
+    /// [`dropterm::core::lua_host::HostCommand::SetTabScopes`]
+    /// carries: a tab stands in it only under [`PluginScope::Only`],
+    /// since an absent tab runs every plugin.
+    fn tab_scopes(&self) -> TabScopes {
+        self.tabs
+            .records()
+            .iter()
+            .filter_map(|tab| match self.tab_scope(Some(tab.id)) {
+                PluginScope::Only(plugins) => Some((tab.id.0, plugins)),
+                PluginScope::Every => None,
+            })
+            .collect()
+    }
+
+    /// The scope map's push, [`Self::push_tabs_mirror`]'s shape: the
+    /// whole map crosses to the host whenever it differs from the
+    /// last one sent. The gate opens on the host's own initial state
+    /// (an empty map), so an unscoped fleet never pushes and never
+    /// spawns the host over it.
+    ///
+    /// A tab whose scope moved loses what the now-refused plugins
+    /// left on it: its decoration clears and a provider-set title
+    /// withdraws, under its rename. The shell cannot tell which
+    /// plugin holds a seat, so every changed tab clears and both ask
+    /// gates re-ask the whole list once, refilling the tabs an
+    /// allowed plugin still names. Tabs whose scope stood are not
+    /// touched, and a map change no live tab felt (a scoped tab
+    /// closed) re-asks nobody.
+    fn sync_tab_scopes(&mut self) {
+        let scopes = self.tab_scopes();
+        if scopes == self.tab_scopes_pushed {
+            return;
+        }
+        let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
+        let mut changed = false;
+        for id in ids {
+            let before = self
+                .tab_scopes_pushed
+                .get(&id.0)
+                .map_or(PluginScope::Every, |plugins| {
+                    PluginScope::Only(plugins.clone())
+                });
+            if before == self.tab_scope(Some(id)) {
+                continue;
+            }
+            changed = true;
+            self.tabs.note_decoration(id, None);
+            self.tabs.note_script_title(id, None);
+        }
+        if changed {
+            self.tab_titles.invalidate();
+            self.tab_chips.invalidate();
+        }
+        self.tab_scopes_pushed = scopes.clone();
+        self.lua_host
+            .send(dropterm::core::lua_host::HostCommand::SetTabScopes { scopes });
+    }
+
     /// The Panel mirror's push (panel-verbs spec): the standing
     /// Panels' ids in row order cross to the host whenever they
     /// change, one passive command on the tick's apply point,
@@ -8161,11 +8649,26 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
+                dropterm::core::lua_host::HostEvent::TabRowsProvider { present } => {
+                    self.tab_rows.note_provider(present);
+                    // A load that ends with no source returns every
+                    // tab to the app's own (tab-rows spec, R11). The
+                    // badge seat above keeps its decorations painted
+                    // when its source leaves; this seat clears.
+                    if !present && self.tabs.clear_content() {
+                        cx.notify();
+                    }
+                }
                 dropterm::core::lua_host::HostEvent::TabChips {
                     token,
                     stale,
                     values,
                 } => self.land_tab_chips(token, stale, values, cx),
+                dropterm::core::lua_host::HostEvent::TabRows {
+                    token,
+                    stale,
+                    values,
+                } => self.land_tab_rows(token, stale, values, cx),
                 dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
                     self.tab_titles.note_provider(present);
                     self.close_dialog(cx);
@@ -8258,6 +8761,26 @@ impl Shell {
             for value in values {
                 self.tabs
                     .note_decoration(TabId(value.tab), value.decoration);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The tab rows reply's landing step (tab-rows spec), the
+    /// decoration's own shape: a matched reply writes each tab's
+    /// content (`None` is the app's own tab and clears it), a tab the
+    /// source malformed is absent and keeps its prior, and a stale or
+    /// superseded reply drops whole.
+    fn land_tab_rows(
+        &mut self,
+        token: u64,
+        stale: bool,
+        values: Vec<dropterm::core::tabs::TabRowValue>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(values) = self.tab_rows.apply_reply(token, stale, values) {
+            for value in values {
+                self.tabs.note_content(TabId(value.tab), value.content);
             }
             cx.notify();
         }
@@ -8493,6 +9016,7 @@ impl Shell {
         cx: &mut Context<Self>,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
+        row_height: f32,
     ) -> tab_bar::TabBarView {
         let shell = cx.entity();
         // The strip's palette beside the band's (SE3): same scheme,
@@ -8503,8 +9027,13 @@ impl Shell {
             .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
         let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let scroll = std::rc::Rc::clone(&self.strip_scroll);
-        let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg, scroll)
+        let rows = self.laid_rows(&palette, fg);
+        let copied = self.chip_copied.as_ref().map(|(key, _)| key.clone());
+        let on_press = Self::chip_press_route(shell.clone());
+        let bar = tab_bar::TabBarView::new(rows, strip, fg, scroll)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
+            .row_height(row_height)
+            .chip_press(self.band_font.clone(), copied, on_press)
             .on_select({
                 let shell = shell.clone();
                 move |id, _window, cx: &mut App| {
@@ -8593,6 +9122,61 @@ impl Shell {
                 |bar, (tab, state)| bar.renaming(tab, state),
             );
         bar
+    }
+
+    /// The strip's rows, each wearing the content the tab rows source
+    /// answered for its tab (tab-rows spec).
+    fn laid_rows(
+        &self,
+        palette: &crate::band::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> Vec<tab_bar::RowVm> {
+        let engine = self.style_engine.borrow();
+        let mut rows = self.tabs.rows();
+        for (row, record) in rows.iter_mut().zip(self.tabs.records()) {
+            row.content = record
+                .content
+                .as_ref()
+                .map(|content| Self::lay_tab_content(record.id.0, content, &engine, palette, fg));
+        }
+        rows
+    }
+
+    /// One tab's content as the strip lays it (tab-rows spec, R4,
+    /// R10): each chip through the band's chip painter under the tab's
+    /// address, each text row as a view's is laid, and the class and
+    /// the wrap choice as the source gave them.
+    fn lay_tab_content(
+        tab: u32,
+        content: &dropterm::core::tabs::TabContent,
+        engine: &dropterm::core::style_engine::StyleSet,
+        palette: &crate::band::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> tab_bar::RowContent {
+        use dropterm::core::slots::PanelItem;
+        tab_bar::RowContent {
+            class: content.class.clone(),
+            wrap: content.wrap,
+            items: content
+                .rows
+                .iter()
+                .flatten()
+                .filter_map(|item| match item {
+                    PanelItem::Chip(chip) => Some(tab_bar::RowItem::Chip(chip_vm(
+                        ChipSeat::Tab(tab),
+                        chip,
+                        engine,
+                        palette,
+                        fg,
+                    ))),
+                    PanelItem::Row(row) => {
+                        Some(tab_bar::RowItem::Text(tab_text(row, engine, palette)))
+                    }
+                    // The parse refuses a field row inside a tab (TR9).
+                    PanelItem::Field(_) => None,
+                })
+                .collect(),
+        }
     }
 
     /// The hide button the strip is handed (close-button spec, R1 to
@@ -8792,7 +9376,10 @@ impl Shell {
                     .map(|pane| pane.read(cx).menu_site(window.mouse_position()))
                     .unwrap_or_default();
                 let (entries, more) = menu_shell.read_with(cx, |shell, _| {
-                    let (entries, _) = shell.menu_entries(&site);
+                    // The pane shown is the active tab's, so the menu
+                    // opens under that tab's scope.
+                    let scope = shell.tab_scope(shell.tabs.active_id());
+                    let (entries, _) = shell.menu_entries(&site, Some(&scope));
                     (entries, shell.more_state())
                 });
                 crate::context_menu::build_menu(
@@ -11893,6 +12480,25 @@ mod tests {
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
+            font_name: None,
+            opacity: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: None,
+            images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
@@ -12966,6 +13572,67 @@ mod tests {
                 .iter()
                 .all(|action| matches!(action, Action::OpenAbout)),
             "a showing terminal gains the card alone"
+        );
+    }
+
+    /// The tray's funnel is alive in the cfg a user gets (windows-tray,
+    /// P3): both of the drain's gates name Windows. Only a source pin can
+    /// hold it — `cargo test` sets `test`, and the gate admits `test`, so
+    /// no behavioral test sees a release build's `None`.
+    #[test]
+    fn the_tray_funnels_two_gates_name_windows() {
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\nmod tests {")
+            .next()
+            .expect("the production half");
+        let gate = production
+            .split("fn tray_verb(")
+            .nth(1)
+            .and_then(|rest| rest.split("match action {").next())
+            .expect("the map and its match");
+        assert!(
+            gate.contains(r#"target_os = "windows""#),
+            "tray_verb's gate names Windows: a release build maps no verb otherwise"
+        );
+        let gate = production
+            .split("actions.push(Action::OpenAbout);")
+            .next()
+            .and_then(|before| before.rsplit('#').next())
+            .expect("the push and its attribute");
+        assert!(
+            gate.contains(r#"target_os = "windows""#),
+            "the About push's gate names Windows: a release build opens no card otherwise"
+        );
+    }
+
+    /// The tray's About reaches the card on Windows (windows-tray, the
+    /// owner's ruling of 2026-12-03): `Action` is the `PopUp` list's
+    /// there, so that list names `OpenAbout` and its apply has the
+    /// arm. Pinned as text, because that apply compiles only on mac
+    /// and Windows and no Linux test can dispatch through it.
+    #[test]
+    fn the_trays_about_reaches_the_card_through_the_popup_executor() {
+        let vocabulary = include_str!("executor/popup.rs")
+            .split("pub(crate) enum Action {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("the PopUp vocabulary");
+        assert!(
+            vocabulary.contains("OpenAbout,"),
+            "the PopUp vocabulary names OpenAbout: no card can be queued on Windows otherwise"
+        );
+        let apply = include_str!("app_shell.rs")
+            .split("\nmod tests {")
+            .next()
+            .expect("the production half")
+            .split("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\nfn apply_action(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the PopUp apply");
+        assert!(
+            apply.contains("Action::OpenAbout =>"),
+            "the PopUp apply opens the card: a queued OpenAbout would be a dead letter otherwise"
         );
     }
 
@@ -16070,19 +16737,37 @@ mod tests {
             copy: None,
             action: None,
         };
-        let failed = chip_vm("v", &chip(Some("attention")), &engine, &palette, fg);
+        let failed = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(Some("attention")),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             failed.runs[0].color,
             tab_bar::hsla(200, 40, 40),
             "the builtin rule's token resolves to the scheme's bright-or-plain red"
         );
-        let remote = chip_vm("v", &chip(Some("remote")), &engine, &palette, fg);
+        let remote = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(Some("remote")),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             remote.runs[0].color,
             tab_bar::hsla(40, 200, 40),
             "the plugin's rule reaches its own chip"
         );
-        let plain = chip_vm("v", &chip(None), &engine, &palette, fg);
+        let plain = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(None),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             plain.runs[0].color, fg,
             "a chip with no class keeps the look"
@@ -17243,6 +17928,26 @@ deploy:line('deploy started')";
                     scheme: None,
                     font_size: String::new(),
                     scrollback: String::new(),
+                    plugins: None,
+                    font_name: None,
+                    opacity: None,
+                    input_mode: None,
+                    input_ghost: None,
+                    input_menu: None,
+                    input_auto_popup: None,
+                    input_descriptions: None,
+                    input_badges: None,
+                    input_icons: None,
+                    input_argument_hint: None,
+                    input_compact_rows: None,
+                    autosuggestions_paths_enabled: None,
+                    autosuggestions_commands_enabled: None,
+                    autosuggestions_history_context: None,
+                    autosuggestions_delay_ms: String::new(),
+                    images_enabled: None,
+                    shell_integration: None,
+                    bell_notification_enabled: None,
+                    close_confirmation_enabled: None,
                     env_rows: Vec::new(),
                     errors: Vec::new(),
                 });
@@ -17316,6 +18021,26 @@ deploy:line('deploy started')";
                     scheme: None,
                     font_size: String::new(),
                     scrollback: String::new(),
+                    plugins: None,
+                    font_name: None,
+                    opacity: None,
+                    input_mode: None,
+                    input_ghost: None,
+                    input_menu: None,
+                    input_auto_popup: None,
+                    input_descriptions: None,
+                    input_badges: None,
+                    input_icons: None,
+                    input_argument_hint: None,
+                    input_compact_rows: None,
+                    autosuggestions_paths_enabled: None,
+                    autosuggestions_commands_enabled: None,
+                    autosuggestions_history_context: None,
+                    autosuggestions_delay_ms: String::new(),
+                    images_enabled: None,
+                    shell_integration: None,
+                    bell_notification_enabled: None,
+                    close_confirmation_enabled: None,
                     env_rows: Vec::new(),
                     errors: Vec::new(),
                 });
@@ -18757,12 +19482,12 @@ deploy:line('deploy started')";
                     .read(cx)
                     .chip_copied
                     .as_ref()
-                    .map(|(key, _)| (key.view.clone(), key.chip.clone()))
+                    .map(|(key, _)| (key.seat.clone(), key.chip.clone()))
             })
         };
         assert_eq!(
             flashing(cx),
-            Some(("chips".to_owned(), "cwd".to_owned())),
+            Some((ChipSeat::View("chips".to_owned()), "cwd".to_owned())),
             "the chip flashes"
         );
         // The flashing chip still lays, its `✓` measured in the fit.
@@ -18819,9 +19544,9 @@ deploy:line('deploy started')";
 
     /// With the column narrower than the window, the shape the side
     /// rail gives, the band fits against its own laid width: the chips
-    /// past what it holds drop, the last one ends inside the band, and
-    /// a click lands on the chip under the pointer (the spec's success
-    /// criterion 12).
+    /// past what one row holds wrap onto a further row inside the
+    /// band, the first ends inside the band, and a click lands on the
+    /// chip under the pointer (the spec's success criterion 12).
     #[gpui::test]
     fn a_narrow_column_fits_the_band_to_its_own_width_and_a_click_lands_on_the_chip_under_the_pointer(
         cx: &mut gpui::TestAppContext,
@@ -18835,10 +19560,12 @@ deploy:line('deploy started')";
             px(150.0),
             "the band is its column's width, not the window's"
         );
+        let bravo = visual
+            .debug_bounds("band-chip-chips-bravo")
+            .expect("the chips past one row wrap onto a further one");
         assert!(
-            visual.debug_bounds("band-chip-chips-bravo").is_none()
-                && visual.debug_bounds("band-chip-chips-charlie").is_none(),
-            "the chips past what the column holds dropped"
+            bravo.origin.y >= px(28.0) && bravo.origin.y < band.origin.y + band.size.height,
+            "on a further row, inside the band: {bravo:?} in {band:?}"
         );
         let alpha = visual
             .debug_bounds("band-chip-chips-alpha")
@@ -19095,6 +19822,806 @@ deploy:line('deploy started')";
                 .lines()
                 .all(|line| line.trim().is_empty() || line.trim_start().starts_with("//")),
             "right after the session save's pump, comments alone between: {between:?}"
+        );
+    }
+
+    // --- a profile scopes its plugins: the scope map (profile-plugin-scope P2) ---
+
+    use dropterm::core::profile::Profile;
+
+    /// `["git"]` as a plugin set.
+    fn git_only() -> std::collections::BTreeSet<String> {
+        ["git".to_owned()].into_iter().collect()
+    }
+
+    /// A profile running `command` that lets only `plugins` reach its
+    /// tabs; none listed, every plugin.
+    fn plugin_profile(name: &str, command: &str, plugins: &[&str]) -> Profile {
+        Profile {
+            name: name.to_owned(),
+            command: command.to_owned(),
+            plugins: (!plugins.is_empty())
+                .then(|| plugins.iter().map(|id| (*id).to_owned()).collect()),
+            ..sh_profile()
+        }
+    }
+
+    /// A paneless Shell over two profiles, `ssh` letting only `git`
+    /// reach its tabs and `top` every plugin, with three tabs: the
+    /// first under `ssh`, the second plain, the third under `top`.
+    fn shell_with_a_scoped_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new(tag);
+        std::fs::create_dir_all(dir.0.join("plugins")).expect("the plugins dir");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![
+                    plugin_profile("ssh", "ssh web-prod", &["git"]),
+                    plugin_profile("top", "htop", &[]),
+                ];
+                for profile in [Some("ssh"), None, Some("top")] {
+                    let id = shell.tabs.spawn(false);
+                    shell
+                        .tabs
+                        .note_spawn_facts(id, profile.map(str::to_owned), false);
+                }
+            });
+        });
+        shell
+    }
+
+    /// A scratch store whose `profiles.ron` carries `profiles`, the
+    /// store an echo reads.
+    fn store_with_profiles(tag: &str, profiles: Vec<Profile>) -> ScratchDir {
+        let store = ScratchDir::new(tag);
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::PROFILES_FILE),
+            &dropterm::core::config::ProfilesSection {
+                profiles,
+                default_profile: None,
+            },
+        )
+        .expect("the fixture writes the profiles section");
+        store
+    }
+
+    /// One config echo off `store`, the tick's own call.
+    fn echo_the_store(shell: &Entity<Shell>, store: &ScratchDir, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+    }
+
+    /// The map the shell last pushed to the host.
+    fn pushed_scopes(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> TabScopes {
+        cx.update(|cx| shell.read(cx).tab_scopes_pushed.clone())
+    }
+
+    /// Whether anything has crossed to the host so far: `send` spawns
+    /// a dormant host, so a host still dormant received nothing.
+    fn host_still_dormant(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> bool {
+        !cx.update(|cx| shell.read(cx).lua_host.spawned())
+    }
+
+    /// The scope map holds a tab only under a scoped profile: the
+    /// `ssh` tab stands with its plugin alone, and the plain tab and
+    /// the `top` tab (every plugin) stay out of it.
+    #[gpui::test]
+    fn the_scope_map_holds_only_scoped_tabs(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-map");
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let [ssh, plain, top] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+            assert_eq!(shell.tab_scope(Some(ssh)), PluginScope::Only(git_only()));
+            assert_eq!(shell.tab_scope(Some(plain)), PluginScope::Every);
+            assert_eq!(shell.tab_scope(Some(top)), PluginScope::Every);
+            assert_eq!(
+                shell.tab_scopes(),
+                TabScopes::from([(ssh.0, git_only())]),
+                "the scoped tab alone stands in the map"
+            );
+        });
+    }
+
+    /// The push sends the map when it changes and nothing when it
+    /// does not: an unscoped fleet never spawns the host, a scoped
+    /// tab's map crosses whole, a tab leaving its scope (closed, or
+    /// respawned under another profile) empties what crosses next,
+    /// and a fleet already standing as the last map sent sends
+    /// nothing.
+    #[gpui::test]
+    fn sync_tab_scopes_sends_only_on_change(cx: &mut gpui::TestAppContext) {
+        let unscoped = shell_with_tabs(cx, "scope-push-unscoped", 2);
+        cx.update(|cx| unscoped.update(cx, |shell, _| shell.sync_tab_scopes()));
+        assert!(
+            host_still_dormant(&unscoped, cx),
+            "an unscoped fleet pushes nothing: the host stays dormant"
+        );
+
+        let shell = shell_with_a_scoped_tab(cx, "scope-push");
+        let ssh = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                shell.tabs.records()[0].id
+            })
+        });
+        assert!(
+            !host_still_dormant(&shell, cx),
+            "the change crossed: the push is the host's first work item"
+        );
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(ssh.0, git_only())]),
+            "the whole map crossed"
+        );
+
+        // A respawn under the unscoped profile: the tab leaves the map.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .tabs
+                    .note_spawn_facts(ssh, Some("top".to_owned()), false);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert!(
+            pushed_scopes(&shell, cx).is_empty(),
+            "a tab respawned under an unscoped profile left the map that crossed"
+        );
+
+        // A scoped tab closed: the map empties, and the push follows.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .tabs
+                    .note_spawn_facts(ssh, Some("ssh".to_owned()), false);
+                shell.sync_tab_scopes();
+                shell.tabs.close(ssh);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert!(
+            pushed_scopes(&shell, cx).is_empty(),
+            "the closed tab left the map that crossed"
+        );
+
+        let unchanged = shell_with_a_scoped_tab(cx, "scope-push-unchanged");
+        cx.update(|cx| {
+            unchanged.update(cx, |shell, _| {
+                shell.tab_scopes_pushed = shell.tab_scopes();
+                shell.sync_tab_scopes();
+            });
+        });
+        assert!(
+            host_still_dormant(&unchanged, cx),
+            "no change, no send: the host stays dormant"
+        );
+    }
+
+    /// A profile edit's echo pushes the new map at once: the tab ran
+    /// every plugin, the edit scopes its profile, and the swap's own
+    /// follower sends the map with the tab in it, no tick required.
+    #[gpui::test]
+    fn a_profile_edit_echo_pushes_the_new_map(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-echo");
+        let ssh = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles[0].plugins = None;
+                shell.sync_tab_scopes();
+                shell.tabs.records()[0].id
+            })
+        });
+        assert!(
+            host_still_dormant(&shell, cx),
+            "before the edit the profile lets every plugin: nothing crosses"
+        );
+        let store = store_with_profiles(
+            "scope-echo-store",
+            vec![
+                plugin_profile("ssh", "ssh web-prod", &["git"]),
+                plugin_profile("top", "htop", &[]),
+            ],
+        );
+        echo_the_store(&shell, &store, cx);
+        keep_scratch(store);
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(ssh.0, git_only())]),
+            "the echo pushed the edited profile's map"
+        );
+        assert!(!host_still_dormant(&shell, cx), "and it crossed");
+    }
+
+    /// A deleted profile returns its tabs to every plugin without a
+    /// respawn: the tab's id dangles after the echo, its scope is
+    /// `Every`, and the push that crosses drops it from the map.
+    #[gpui::test]
+    fn a_deleted_profile_returns_its_tabs_to_every_plugin(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-deleted");
+        let ssh = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                shell.tabs.records()[0].id
+            })
+        });
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(ssh.0, git_only())])
+        );
+        // The Profiles page's delete: the list without `ssh`.
+        let store = store_with_profiles(
+            "scope-deleted-store",
+            vec![plugin_profile("top", "htop", &[])],
+        );
+        echo_the_store(&shell, &store, cx);
+        keep_scratch(store);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).tab_scope(Some(ssh))),
+            PluginScope::Every,
+            "a dangling profile id is every plugin"
+        );
+        assert!(
+            pushed_scopes(&shell, cx).is_empty(),
+            "the push that crossed dropped the tab from the map"
+        );
+    }
+
+    /// The scope push rides the tick ahead of the startup mark and of
+    /// the host drain: the mark's loads are the host's first per-tab
+    /// dispatches, so a restored session's scoped tabs must already
+    /// stand in the map when it fires. The mark leaves `pump` through
+    /// `send_startup_mark`, so the pin reads the order of the calls.
+    #[test]
+    fn the_boot_push_precedes_the_startup_mark() {
+        let source = include_str!("app_shell.rs");
+        let pump = source
+            .split("    fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {")
+            .nth(1)
+            .expect("pump stands")
+            .split("\n    }\n")
+            .next()
+            .expect("pump's body");
+        let push = pump
+            .find("self.sync_tab_scopes();")
+            .expect("the tick's scope push");
+        let mark = pump
+            .find("self.send_startup_mark();")
+            .expect("the startup mark's send");
+        let drain = pump
+            .find("self.drain_lua_host(cx);")
+            .expect("the host drain");
+        assert!(push < mark, "the push precedes the mark");
+        assert!(mark < drain, "the mark precedes the drain");
+        let send = source
+            .split("    fn send_startup_mark(&mut self) {")
+            .nth(1)
+            .expect("the mark's send stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the send's body");
+        assert!(
+            send.contains("HostCommand::StartupMark"),
+            "the call the push precedes is the mark's own send"
+        );
+    }
+
+    // --- a profile scopes its plugins: the scope change (profile-plugin-scope P3) ---
+
+    /// The decoration the pins land: one badge, nothing else.
+    fn badge_two() -> dropterm::core::tabs::TabDecoration {
+        dropterm::core::tabs::TabDecoration {
+            badge: Some("2".to_owned()),
+            class: None,
+            tip: None,
+        }
+    }
+
+    /// One tab's decoration, script title, and display title: what a
+    /// change left on it.
+    fn landed(
+        shell: &Entity<Shell>,
+        id: TabId,
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        Option<dropterm::core::tabs::TabDecoration>,
+        Option<String>,
+        String,
+    ) {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .map(|tab| {
+                    (
+                        tab.decoration.clone(),
+                        tab.script_title.clone(),
+                        tab.title.clone(),
+                    )
+                })
+                .expect("the tab stands")
+        })
+    }
+
+    /// A landed answer on every tab, the drains' own writes: a shell
+    /// report, a decoration, and a script title. Both providers stand
+    /// and their arrival asks are spent, so the gates rest.
+    fn land_answers(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let ids: Vec<TabId> = shell.tabs.records().iter().map(|tab| tab.id).collect();
+                for id in ids {
+                    shell.tabs.sync_title(id, Some("vim".to_owned()), None);
+                    shell.tabs.note_decoration(id, Some(badge_two()));
+                    shell
+                        .tabs
+                        .note_script_title(id, Some("git: main".to_owned()));
+                }
+                shell.tab_titles.note_provider(true);
+                shell.tab_chips.note_provider(true);
+                let rows = shell.tabs.ask_rows();
+                let _ = shell.tab_titles.ask_due(&rows).expect("the arrival ask");
+                let _ = shell.tab_chips.ask_due(&rows).expect("the arrival ask");
+            });
+        });
+    }
+
+    /// How many tabs each gate asks next, titles then chips: `(0, 0)`
+    /// when both rest.
+    fn next_ask_sizes(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> (usize, usize) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let rows = shell.tabs.ask_rows();
+                let size = |ask: Option<(u64, Vec<_>)>| ask.map_or(0, |(_, tabs)| tabs.len());
+                (
+                    size(shell.tab_titles.ask_due(&rows)),
+                    size(shell.tab_chips.ask_due(&rows)),
+                )
+            })
+        })
+    }
+
+    /// A scope change clears exactly the changed tabs and arms one
+    /// re-ask: the tab whose profile's list moved loses its decoration
+    /// and its script title, the tabs whose scope stood keep theirs,
+    /// and both gates ask the whole list once, then rest.
+    #[gpui::test]
+    fn a_scope_change_clears_the_changed_tabs_and_arms_one_reask(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-change");
+        let [ssh, plain, top] = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                std::array::from_fn(|index| shell.tabs.records()[index].id)
+            })
+        });
+        land_answers(&shell, cx);
+        assert_eq!(next_ask_sizes(&shell, cx), (0, 0), "the gates rest");
+
+        // The edit: `ssh` lets one more plugin in.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles[0].plugins =
+                    Some(vec!["git".to_owned(), "core-chips".to_owned()]);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert_eq!(
+            landed(&shell, ssh, cx),
+            (None, None, "Terminal 1".to_owned()),
+            "the changed tab is cleared back to the default"
+        );
+        let kept = (
+            Some(badge_two()),
+            Some("git: main".to_owned()),
+            "git: main".to_owned(),
+        );
+        assert_eq!(
+            landed(&shell, plain, cx),
+            kept,
+            "a plain tab is not touched"
+        );
+        assert_eq!(
+            landed(&shell, top, cx),
+            kept,
+            "an unscoped profile's tab is not touched"
+        );
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(
+                ssh.0,
+                ["core-chips".to_owned(), "git".to_owned()]
+                    .into_iter()
+                    .collect(),
+            )]),
+            "the widened list crossed"
+        );
+        assert_eq!(
+            next_ask_sizes(&shell, cx),
+            (3, 3),
+            "both gates ask the whole list"
+        );
+        assert_eq!(
+            next_ask_sizes(&shell, cx),
+            (0, 0),
+            "and rest after the one re-ask"
+        );
+    }
+
+    /// A withdrawn provider title keeps a rename and otherwise shows
+    /// the default. The strip's title ladder has no report arm
+    /// (panel-bands ruling 33), so below a withdrawn script answer
+    /// stands `Terminal N`, whatever the shell reported.
+    #[gpui::test]
+    fn a_withdrawn_provider_title_falls_back_to_the_report_and_keeps_a_rename(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-withdraw");
+        let (renamed, named) = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                let ids: Vec<TabId> = shell.tabs.records().iter().map(|tab| tab.id).collect();
+                (ids[0], ids[2])
+            })
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                // Two tabs under the scoped profile, each carrying a
+                // shell report and a plugin's title; the first is the
+                // user's rename on top.
+                shell
+                    .tabs
+                    .note_spawn_facts(named, Some("ssh".to_owned()), false);
+                shell.sync_tab_scopes();
+                for id in [renamed, named] {
+                    shell.tabs.sync_title(id, Some("vim".to_owned()), None);
+                    shell
+                        .tabs
+                        .note_script_title(id, Some("git: main".to_owned()));
+                }
+                shell.tabs.commit_rename(renamed, "prod");
+                // The edit: `ssh` trades `git` for another plugin.
+                shell.config.profiles[0].plugins = Some(vec!["core-chips".to_owned()]);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert_eq!(
+            landed(&shell, renamed, cx),
+            (None, None, "prod".to_owned()),
+            "the rename stays over the withdrawn answer"
+        );
+        assert_eq!(
+            landed(&shell, named, cx),
+            (None, None, "Terminal 3".to_owned()),
+            "with no rename the default shows, not the report"
+        );
+    }
+
+    // --- a profile scopes its plugins: the palette and the menu (profile-plugin-scope P4) ---
+
+    /// One script command, registered by `plugin` (`None`: ownerless).
+    fn command_row(
+        name: &str,
+        description: &str,
+        plugin: Option<&str>,
+    ) -> dropterm::core::keybinds::CommandRow {
+        dropterm::core::keybinds::CommandRow {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            plugin: plugin.map(str::to_owned),
+        }
+    }
+
+    /// The script-command rows the palette would open over, by id.
+    fn script_rows(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<String> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .palette_catalog()
+                .iter()
+                .filter(|row| row.section == dropterm::core::palette::Section::ScriptCommands)
+                .map(|row| row.id.clone())
+                .collect()
+        })
+    }
+
+    /// The palette lists only the plugins the active tab's scope
+    /// admits: under a scoped tab the refused plugin's command and an
+    /// ownerless one are absent, and under a tab running every plugin
+    /// all three list.
+    #[gpui::test]
+    fn the_palette_under_a_scoped_tab_lists_only_its_plugins_commands(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-palette");
+        let [_ssh, plain, _top] = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.script_commands = vec![
+                    command_row("greet", "Say hello", Some("git")),
+                    command_row("build", "Build it", Some("core-chips")),
+                    command_row("loose", "No owner", None),
+                ];
+                let ids @ [ssh, _, _] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+                shell.tabs.select(ssh);
+                ids
+            })
+        });
+        assert_eq!(
+            script_rows(&shell, cx),
+            ["script/greet"],
+            "the scoped tab's palette lists its plugin's command alone"
+        );
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.select(plain)));
+        assert_eq!(
+            script_rows(&shell, cx),
+            ["script/greet", "script/build", "script/loose"],
+            "a tab running every plugin lists all three, the ownerless one included"
+        );
+    }
+
+    /// `note_menu_rows` composes with no scope, so the undeclared-row
+    /// log stays whole: under a scoped active tab the list it prints
+    /// still carries a listed address nothing declares.
+    #[gpui::test]
+    fn note_menu_rows_still_logs_undeclared_rows(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-menu-log");
+        let logged = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let ssh = shell.tabs.records()[0].id;
+                shell.tabs.select(ssh);
+                shell.config.context_menu_rows = Some(vec!["ghost/row".to_owned()]);
+                shell.note_menu_rows();
+                (shell.tab_scope(Some(ssh)), shell.undeclared_menu_rows())
+            })
+        });
+        assert_eq!(
+            logged.0,
+            PluginScope::Only(git_only()),
+            "the active tab is the scoped one"
+        );
+        assert_eq!(logged.1, ["ghost/row"], "the list the log prints is whole");
+    }
+
+    // --- a profile scopes its plugins: the editor (profile-plugin-scope P6) ---
+
+    /// A paneless Shell over two installed plugins, `git` and
+    /// `core-chips`, each a bare script that declares nothing.
+    fn shell_over_two_plugins(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new(tag);
+        for id in ["git", "core-chips"] {
+            let plugin = dir.0.join("plugins").join(id);
+            std::fs::create_dir_all(&plugin).expect("the plugin dir");
+            std::fs::write(plugin.join("plugin.lua"), "-- a plugin").expect("the plugin script");
+        }
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        shell
+    }
+
+    /// The open draft's plugin list, `None` when no draft stands.
+    fn draft_plugins(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<Vec<String>> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.plugins.clone())
+        })
+    }
+
+    /// One press on the pick list moves the draft's list through the
+    /// one pure rule, read against the live scan: unchecking `git`
+    /// from the unset list writes the other installed plugin, and
+    /// checking it again returns to the unset list. With no draft
+    /// open, nothing moves and none opens.
+    #[gpui::test]
+    fn the_plugin_toggle_flips_the_draft_pick(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "pick-toggle");
+        assert_eq!(draft_plugins(&shell, cx), None, "no draft stands");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.profile_draft_plugin_toggle("git", false, cx);
+            });
+        });
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            Some(vec!["core-chips".to_owned()]),
+            "an uncheck from the unset list writes the rest of the scan"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.profile_draft_plugin_toggle("git", true, cx);
+            });
+        });
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            None,
+            "checking it again returns to every plugin"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = None;
+                shell.profile_draft_plugin_toggle("git", false, cx);
+            });
+        });
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            None,
+            "with no draft open, none opens"
+        );
+    }
+
+    // --- a profile's font and opacity: the editor (per-profile
+    // settings, profile-appearance F4) ---
+
+    /// The open draft's font-family pick, `None` when unset or no
+    /// draft stands.
+    fn draft_font_name(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<String> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.font_name.clone())
+        })
+    }
+
+    /// The open draft's opacity override, `None` when unset or no
+    /// draft stands.
+    fn draft_opacity(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<u8> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.opacity)
+        })
+    }
+
+    fn no_draft_open(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> bool {
+        cx.update(|cx| shell.read(cx).settings.profile_draft.is_none())
+    }
+
+    /// One pick on the font-family dropdown moves the draft's family
+    /// through the one pure rule, read against the list the dropdown
+    /// was built from: a family row writes its name, the leading row
+    /// the unset field, a stale row nothing. With no draft open,
+    /// nothing moves and none opens.
+    #[gpui::test]
+    fn the_font_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "font-pick");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                // The list the dropdown showed: the drawer's scan,
+                // held by the shell.
+                shell.settings.font_families =
+                    vec!["Mono".to_string(), "Noto Sans Mono".to_string()];
+            });
+        });
+        assert_eq!(draft_font_name(&shell, cx), None, "no draft stands");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(1, cx));
+        });
+        assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(1, cx));
+        });
+        assert_eq!(
+            draft_font_name(&shell, cx),
+            Some("Mono".to_string()),
+            "a family row writes its name"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(3, cx));
+        });
+        assert_eq!(
+            draft_font_name(&shell, cx),
+            Some("Mono".to_string()),
+            "a stale row writes nothing"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(0, cx));
+        });
+        assert_eq!(
+            draft_font_name(&shell, cx),
+            None,
+            "the leading row writes the unset field"
+        );
+    }
+
+    /// The opacity control's two halves write the one draft field: the
+    /// slider's figure with the toggle on, `None` with it off, and the
+    /// pick retires the field's stale error. With no draft open,
+    /// nothing moves and none opens.
+    #[gpui::test]
+    fn the_opacity_toggle_and_slider_write_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "opacity-pick");
+        assert_eq!(draft_opacity(&shell, cx), None, "no draft stands");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_opacity(true, 80, cx));
+        });
+        assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft {
+                    errors: vec![(
+                        dropterm::core::settings::ProfileField::Opacity,
+                        dropterm::core::settings::ProfileFieldError::OpacityOutOfRange,
+                    )],
+                    ..dropterm::core::settings::ProfileDraft::add()
+                });
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_opacity(true, 80, cx));
+        });
+        assert_eq!(
+            draft_opacity(&shell, cx),
+            Some(80),
+            "the toggle on writes the slider's figure"
+        );
+        let errors = cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .expect("the open draft")
+                .errors
+                .clone()
+        });
+        assert!(errors.is_empty(), "not empty: {errors:?}");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_opacity(false, 80, cx));
+        });
+        assert_eq!(
+            draft_opacity(&shell, cx),
+            None,
+            "the toggle off writes the unset field"
+        );
+    }
+
+    /// The profile form renders the pick list and a press reaches the
+    /// handler: with the draft unset every installed plugin's box is
+    /// checked, and pressing `git`'s unchecks it in the draft.
+    #[gpui::test]
+    fn a_plugin_checkbox_press_flips_the_draft_pick_through_the_form(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_over_two_plugins(cx, "pick-press");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+                cx.notify();
+            });
+        });
+        let mut settings =
+            settings_rig_over(&shell, cx, dropterm::core::settings::SettingsPage::Profiles);
+        click_selector(&mut settings, "profile-plugin-git");
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            Some(vec!["core-chips".to_owned()]),
+            "the press reached the draft through the form"
         );
     }
 
@@ -19366,41 +20893,61 @@ deploy:line('deploy started')";
         );
         assert!(!state.exists(), "a drag's moves wait for the debounce");
     }
+    /// The chips band wraps by itself (the owner's ruling of
+    /// 2026-12-03, which retires the band's fixed height): at one
+    /// row's height a narrow column seats the last chip on a further
+    /// row instead of dropping it, and the band grows no further than
+    /// half the column, the drag's own cap: past it the chip drops as
+    /// it did. Each probe window closes before the next opens, since
+    /// two painting one shell's bands fight over one recorder cell.
     #[gpui::test]
-    fn a_taller_band_wraps_its_chips_onto_a_second_row(cx: &mut gpui::TestAppContext) {
+    fn the_chips_band_wraps_by_itself_up_to_half_the_column(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let shell = shell_over_a_chipped_band(cx, WIDE_PRESS_CHIPS);
-        let mut one_row = draw_band_probe(&shell, Some(150.0), cx);
+        let mut grown = draw_band_probe(&shell, Some(150.0), cx);
+        let band = grown.debug_bounds("band-chips").expect("the band painted");
+        assert!(
+            band.size.height > px(28.0),
+            "no drag, and the band grew past one row: {band:?}"
+        );
+        let bravo = grown
+            .debug_bounds("band-chip-chips-bravo")
+            .expect("a further row seats the last chip");
+        assert!(bravo.origin.y >= px(28.0), "on a further row: {bravo:?}");
+        grown.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+
+        // Half the column is the cap: a column 84 px tall lays one row,
+        // and one 112 px tall two.
+        column_height(&shell, cx, 84.);
+        let mut capped = draw_band_probe(&shell, Some(150.0), cx);
+        let band = capped.debug_bounds("band-chips").expect("the band painted");
         assert_eq!(
-            one_row
-                .debug_bounds("band-chips")
-                .expect("band")
-                .size
-                .height,
-            px(28.0)
+            band.size.height,
+            px(28.0),
+            "half of 84 px lays one row: {band:?}"
         );
         assert!(
-            one_row.debug_bounds("band-chip-chips-bravo").is_none(),
-            "at one row the narrow column drops the last chip"
+            capped.debug_bounds("band-chip-chips-bravo").is_none(),
+            "past the cap the last chip drops"
         );
-        cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell
-                    .bands
-                    .get_mut("chips")
-                    .expect("the band")
-                    .resize(56, 800);
-            });
-        });
+        capped.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        column_height(&shell, cx, 112.);
         let mut visual = draw_band_probe(&shell, Some(150.0), cx);
         assert_eq!(
-            visual.debug_bounds("band-chips").expect("band").size.height,
-            px(56.0)
+            visual
+                .debug_bounds("band-chips")
+                .expect("the band painted")
+                .size
+                .height,
+            px(56.0),
+            "half of 112 px lays two rows"
         );
-        let state = visual
-            .debug_bounds("band-chip-chips-bravo")
-            .expect("the second row seats it");
-        assert!(state.origin.y >= px(28.0), "on the second row: {state:?}");
+        assert!(
+            visual.debug_bounds("band-chip-chips-bravo").is_some(),
+            "the second row seats it under the cap"
+        );
     }
 
     #[gpui::test]
@@ -20799,6 +22346,7 @@ deploy:line('deploy started')";
                     vec![dropterm::core::keybinds::CommandRow {
                         name: "greet".to_owned(),
                         description: "Say hello".to_owned(),
+                        plugin: Some("greeter".to_owned()),
                     }],
                     cx,
                 );
@@ -21201,7 +22749,7 @@ deploy:line('deploy started')";
     /// the chip `progress`.
     fn progress_chip_key() -> ChipKey {
         ChipKey {
-            view: SHELL_CHIPS.to_owned(),
+            seat: ChipSeat::View(SHELL_CHIPS.to_owned()),
             chip: "progress".to_owned(),
         }
     }
@@ -21334,10 +22882,13 @@ deploy:line('deploy started')";
     /// The shell's own progress chip leads the chips band, and gives
     /// its seat first when the band overflows (panel-bands decision
     /// 8): a column with room for the plugin chips and none for it
-    /// beside them keeps the plugin chips and drops it. The widths
-    /// are read off a wide frame, and that window closes before the
-    /// narrow one opens: two probe windows painting one shell's bands
-    /// would fight over one recorder cell and never settle.
+    /// beside them keeps the plugin chips and drops it. A band
+    /// overflows only at its cap, so the column is one too short for
+    /// a second row: left to grow, the band would wrap the chip
+    /// instead. The widths are read off a wide frame, and that window
+    /// closes before the narrow one opens: two probe windows painting
+    /// one shell's bands would fight over one recorder cell and never
+    /// settle.
     #[gpui::test]
     fn the_progress_chip_leads_the_chips_band_and_drops_first(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -21345,6 +22896,7 @@ deploy:line('deploy started')";
             cx,
             "    { chip = 'a', text = 'a' },\n    { chip = 'b', text = 'b' },",
         );
+        column_height(&shell, cx, 56.);
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 shell.script_progress = Some(dropterm::core::status::ProgressItem {
@@ -21866,6 +23418,606 @@ deploy:line('deploy started')";
         }
     }
 
+    // --- the tab rows round trip (tab-rows spec; R2, R3, R7, R11) ---
+
+    use dropterm::core::slots::{PanelChip, PanelItem, PanelRow, Span};
+
+    /// One tab's content as the record holds it (tab-rows spec): what
+    /// the tab rows source answered, `None` for the app's own tab.
+    fn tab_content(
+        cx: &gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        id: TabId,
+    ) -> Option<dropterm::core::tabs::TabContent> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .and_then(|tab| tab.content.clone())
+        })
+    }
+
+    /// The fixture's filled content: a chip, then the tab's name.
+    fn filled_content(name: &str) -> dropterm::core::tabs::TabContent {
+        dropterm::core::tabs::TabContent {
+            class: None,
+            wrap: false,
+            rows: Some(vec![
+                PanelItem::Chip(PanelChip {
+                    chip: "host".to_owned(),
+                    text: Some("⇄".to_owned()),
+                    spans: None,
+                    badge: None,
+                    tip: None,
+                    class: None,
+                    copy: None,
+                    action: None,
+                }),
+                PanelItem::Row(PanelRow {
+                    spans: vec![Span {
+                        text: name.to_owned(),
+                        class: None,
+                        id: None,
+                        style: Vec::new(),
+                    }],
+                    id: None,
+                    class: None,
+                    style: Vec::new(),
+                }),
+            ]),
+        }
+    }
+
+    /// How many asks each seat of the tab rows fixture has had, as its
+    /// handler wrote them to the `asks` channel.
+    fn tab_rows_asks(shell: &Shell, seat: &str) -> usize {
+        output_lines(shell, "rows", "asks")
+            .unwrap_or_default()
+            .iter()
+            .filter(|line| line.as_str() == seat)
+            .count()
+    }
+
+    /// A Shell over one tab rows source on a real host (tab-rows
+    /// spec). The source fills a tab whose report starts `ssh ` (a
+    /// chip and its name), asks `wrap` for a tab whose name is long,
+    /// and leaves every other tab the app's own. It also takes the
+    /// badge seat, and each seat's handler writes one line to the
+    /// `asks` channel per ask; every load writes one to `loads`. Three
+    /// tabs stand when it returns, in order: the plain one (no
+    /// report), `ssh web-prod`, and one named by hand with more than
+    /// twenty-four letters.
+    fn shell_over_a_tab_rows_source(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 3]) {
+        let dir = ScratchDir::new("tabrows");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.output('loads'):line('loaded')\n\
+             d.tab_rows(function(tabs)\n\
+               d.output('asks'):line('rows')\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { rows = { { chip = 'host', text = '⇄' }, { text = tab.name } } }\n\
+                 elseif #tab.name > 24 then\n\
+                   out[tab.id] = { wrap = true }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)\n\
+             d.tab_chips(function()\n\
+               d.output('asks'):line('chips')\n\
+               return {}\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let plain = shell.tabs.spawn(false);
+                let remote = shell.tabs.spawn(false);
+                let lengthy = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(remote, Some("ssh web-prod".to_owned()), None)
+                );
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(lengthy, "a name with more than twenty-four letters in it")
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [plain, remote, lengthy]
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, tabs[1]).is_some(),
+            "the source's arrival asks every tab and its answers land",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// The tab rows round trip (tab-rows spec): the pump's startup
+    /// mark wakes the host, its load delivers the source, the arrival
+    /// asks every tab, and the answer lands on the tabs it names
+    /// alone: the `ssh` tab is filled with its chip and its name, the
+    /// long-named tab takes its wrap choice, and the plain tab is the
+    /// app's own.
+    #[gpui::test]
+    fn the_tab_rows_round_trip_fills_the_named_tab_and_leaves_the_other(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [plain, remote, lengthy]) = shell_over_a_tab_rows_source(cx);
+        assert_eq!(
+            tab_content(cx, &shell, remote),
+            Some(filled_content("Terminal 2")),
+            "the named tab's record holds its content, the name it was asked with"
+        );
+        assert_eq!(
+            tab_content(cx, &shell, lengthy),
+            Some(dropterm::core::tabs::TabContent {
+                class: None,
+                wrap: true,
+                rows: None,
+            }),
+            "the long-named tab takes its wrap choice and replaces nothing"
+        );
+        assert_eq!(
+            tab_content(cx, &shell, plain),
+            None,
+            "a tab the answer leaves out holds none"
+        );
+    }
+
+    /// A reload that registers the seat again is no arrival (R11):
+    /// nothing is cleared and nothing is asked. A reload that ends with
+    /// no source returns every tab to the app's own.
+    #[gpui::test]
+    fn a_reload_into_no_tab_rows_source_returns_every_tab_to_the_app_s_own(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, dir, [_plain, remote, lengthy]) = shell_over_a_tab_rows_source(cx);
+        let script = dir.0.join("plugins").join("rows").join("plugin.lua");
+        let loads = |shell: &Shell| output_lines(shell, "rows", "loads").map(|lines| lines.len());
+        // The same script again: the generation is rebuilt and the
+        // seat registered afresh, and the standing content stays.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| loads(shell.read(cx)).is_some_and(|count| count >= 2)),
+            "the reload loads the script again",
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (1, 1),
+                "a re-registered seat is no arrival: nobody is asked again"
+            );
+        });
+        assert_eq!(
+            tab_content(cx, &shell, remote),
+            Some(filled_content("Terminal 2")),
+            "the standing content stays across the reload"
+        );
+        assert!(
+            tab_content(cx, &shell, lengthy).is_some(),
+            "and so does the wrap choice"
+        );
+        // The edit drops the registration whole: a reload into a
+        // script with no source clears every tab.
+        std::fs::write(
+            script,
+            "local d = require('dropterm')\nd.output('loads'):line('no source')",
+        )
+        .expect("the sourceless script writes");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || {
+                tab_content(cx, &shell, remote).is_none()
+                    && tab_content(cx, &shell, lengthy).is_none()
+            },
+            "a reload into no tab rows source returns every tab to the app's own",
+        );
+    }
+
+    /// A rename re-asks the tab rows source alone (R7): the tab's name
+    /// is ask material for that seat, and the badge seat, which never
+    /// sees the name, is not asked again.
+    #[gpui::test]
+    fn a_rename_re_asks_the_tab_rows_source_alone(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (1, 1),
+                "each seat is asked once on its arrival"
+            );
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(shell.tabs.commit_rename(remote, "work"));
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, remote) == Some(filled_content("work")),
+            "the rename re-asks the source, and the new name lands in its answer",
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (2, 1),
+                "one more tab rows ask, and no new badge ask"
+            );
+        });
+    }
+
+    /// A filled tab paints through the shell (tab-rows spec): the
+    /// record's content lays inside its row, its chip through the
+    /// band's own chip painter, and the row lays no label.
+    #[gpui::test]
+    fn a_filled_tab_paints_through_the_shell(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, _remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let chip = visual
+            .debug_bounds("tab-chip-1-host")
+            .expect("the filled tab lays its chip");
+        let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+        assert!(
+            row.origin.x <= chip.origin.x
+                && chip.origin.x + chip.size.width <= row.origin.x + row.size.width,
+            "the chip lays inside its row: {chip:?} in {row:?}"
+        );
+        assert!(
+            visual.debug_bounds("tab-text-1-0").is_some(),
+            "and its text row lays"
+        );
+        assert!(
+            visual.debug_bounds("tab-label-1").is_none(),
+            "and the row lays no label"
+        );
+        assert!(
+            visual.debug_bounds("tab-label-0").is_some(),
+            "while a tab the source left out keeps its own"
+        );
+    }
+
+    /// The close glyph still closes a replaced tab (TR5): the row's
+    /// frame is the app's, whatever the tab shows inside it.
+    #[gpui::test]
+    fn the_close_glyph_still_closes_a_replaced_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, _remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("tab-chip-1-host").is_some(),
+            "the tab is replaced: its chip lays"
+        );
+        click_selector(&mut visual, "tab-close-1");
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).tabs.records().len(), 2, "one tab fewer");
+        });
+    }
+
+    /// A tab asked to wrap lays the lines the row has room for (TR12,
+    /// R12): one line in the default strip, and two once the strip is
+    /// dragged tall enough. Each height is read against a short label's
+    /// line, never a pixel count.
+    #[gpui::test]
+    fn a_wrapped_title_lays_the_lines_the_row_has_room_for(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("tabrows-wrap");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.tab_rows(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if #tab.name > 24 then out[tab.id] = { wrap = true } end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let wrapping = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let wrapping = shell.tabs.spawn(false);
+                let _plain = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(wrapping, "a name with more than twenty-four letters in it")
+                );
+                Shell::sync_tab_titles(shell, cx);
+                wrapping
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, wrapping).is_some(),
+            "the source's wrap choice lands",
+        );
+        for (band, lines) in [(32., 1.), (60., 2.)] {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| shell.band_resized(SHELL_BAND_ID, band, cx));
+            });
+            let mut visual = draw_band_probe(&shell, None, cx);
+            let short = visual
+                .debug_bounds("tab-label-1")
+                .expect("the short tab's label lays")
+                .size
+                .height;
+            let long = visual
+                .debug_bounds("tab-label-0")
+                .expect("the wrapping tab's label lays")
+                .size
+                .height;
+            assert_eq!(
+                long,
+                short * lines,
+                "a {band}px strip gives the wrapping tab {lines} line(s): {long:?} against one of {short:?}"
+            );
+        }
+    }
+
+    // --- a tab chip's click (tab-rows spec; R5, R6, TR15) ---
+
+    /// A Shell over one tab rows source whose filled tab wears three
+    /// buttons (tab-rows spec): `run`, which reports its press to the
+    /// plugin; `copy`; and `jump`, the one host word. The filled tab is
+    /// the first tab (`ssh act`); the second is the plain, active one.
+    /// The plugin echoes every `slot-event` it sees into `saw`.
+    fn shell_over_tab_chip_actions(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 2]) {
+        let dir = ScratchDir::new("tabrows-chips");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('slot-event', function(p)\n\
+               d.output('saw'):line(p.surface .. ' ' .. p.element_id .. ' ' .. tostring(p.slot))\n\
+             end)\n\
+             d.tab_rows(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { rows = {\n\
+                     { chip = 'run', text = '▶' },\n\
+                     { chip = 'copy', text = '⧉', copy = 'copied from a tab' },\n\
+                     { chip = 'jump', text = '↓', action = 'scroll_to_bottom' },\n\
+                   } }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let filled = shell.tabs.spawn(false);
+                let plain = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(filled, Some("ssh act".to_owned()), None)
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [filled, plain]
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, tabs[0]).is_some(),
+            "the source's answer lands on the filled tab",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// A press on a tab chip selects no tab and reaches the plugin
+    /// (tab-rows spec, R5, R6): the chip stops the row's own press, and
+    /// the click lands as `chip:press` naming the tab.
+    #[gpui::test]
+    fn a_press_on_a_tab_chip_selects_no_tab_and_reaches_the_plugin(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_filled, plain]) = shell_over_tab_chip_actions(cx);
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tabs.active_id(),
+                Some(plain),
+                "the plain tab is the active one"
+            );
+        });
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-run");
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tabs.active_id(),
+                Some(plain),
+                "the press selects no tab"
+            );
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| output_lines(shell.read(cx), "rows", "saw").is_some()),
+            "the plugin's handler saw the press",
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                output_lines(shell.read(cx), "rows", "saw"),
+                Some(vec!["tab run 0".to_owned()]),
+                "the event names the tab surface and the tab's id"
+            );
+        });
+    }
+
+    /// A `copy` chip in a tab copies its value and flashes (tab-rows
+    /// spec, R6): the clipboard holds the value, the flash names the
+    /// tab's chip, and nothing reached Lua.
+    #[gpui::test]
+    fn a_copy_chip_in_a_tab_copies_and_flashes(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, tabs) = shell_over_tab_chip_actions(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-copy");
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text()),
+            Some("copied from a tab".to_owned()),
+            "the chip wrote its value"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell
+                    .chip_copied
+                    .as_ref()
+                    .map(|(key, _)| (key.seat.clone(), key.chip.clone())),
+                Some((ChipSeat::Tab(tabs[0].0), "copy".to_owned())),
+                "the tab's chip flashes"
+            );
+            assert_eq!(
+                output_lines(shell, "rows", "saw"),
+                None,
+                "nothing reached Lua"
+            );
+        });
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("tab-chip-0-copy").is_some(),
+            "the flashing chip still lays"
+        );
+    }
+
+    /// A tab chip's `action` scrolls its own tab to the bottom, active
+    /// or not, and keeps a background tab's missed-activity mark
+    /// (tab-rows spec, R6; TR15): the jump is not a look at the tab.
+    #[gpui::test]
+    fn a_tab_chip_s_action_scrolls_its_own_tab_to_bottom_and_keeps_its_mark(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, tabs @ [_filled, _plain]) = shell_over_tab_chip_actions(cx);
+        // Two live panes, one per tab. The panes are real I/O, a PTY
+        // and the engine's threads, so the boot owes gpui's
+        // `allow_parking`.
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+        let engines: Vec<Arc<Mutex<dropterm::core::terminal::Terminal>>> = tabs
+            .iter()
+            .map(|tab| {
+                let (engine, pane) = cx.update(|cx| {
+                    let request = view::PaneRequest::for_command(
+                        &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+                        None,
+                        &config,
+                        &[],
+                    );
+                    view::boot_pane(cx, &config, request, None, *tab, None).expect("the pane boots")
+                });
+                cx.update(|cx| {
+                    shell.update(cx, |shell, _| {
+                        shell.panes.insert(*tab, pane);
+                    });
+                });
+                engine
+            })
+            .collect();
+        let engine = |tab: usize| engines[tab].clone();
+        // Both shells print more lines than a pane shows, then both
+        // viewports scroll to the top of what they printed.
+        for pane in &engines {
+            pane.lock()
+                .expect("engine lock")
+                .input_no_scroll(b"printf 'line %s\\n' $(seq 1 120)\n".to_vec());
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engines
+            .iter()
+            .any(|pane| pane.lock().expect("engine lock").scrollbar().is_none())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for pane in &engines {
+            assert!(
+                pane.lock().expect("engine lock").scrollbar().is_some(),
+                "the shell printed its lines"
+            );
+            pane.lock()
+                .expect("engine lock")
+                .scroll(dropterm::core::terminal::TerminalScroll::Top);
+        }
+        let scrolled: Vec<u16> = engines
+            .iter()
+            .map(|pane| pane.lock().expect("engine lock").scrolled_back_lines())
+            .collect();
+        assert!(
+            scrolled.iter().all(|lines| *lines > 0),
+            "both viewports stand scrolled back: {scrolled:?}"
+        );
+        engine(0)
+            .lock()
+            .expect("engine lock")
+            .note_missed_activity();
+
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-jump");
+
+        assert_eq!(
+            engine(0).lock().expect("engine lock").scrolled_back_lines(),
+            0,
+            "the chip's own tab, not the active one, is at the bottom"
+        );
+        assert_eq!(
+            engine(1).lock().expect("engine lock").scrolled_back_lines(),
+            scrolled[1],
+            "the active tab's viewport is where it was"
+        );
+        assert!(
+            engine(0).lock().expect("engine lock").missed_activity(),
+            "and the background tab keeps its mark"
+        );
+    }
+
     // --- the tab verbs through the shell (panel-bands decision 16) ---
 
     /// A Shell over one plugin whose `go` handler runs `body`, with
@@ -22206,6 +24358,7 @@ deploy:line('deploy started')";
             vec![dropterm::core::keybinds::CommandRow {
                 name: "ping".to_owned(),
                 description: "Ping the pane".to_owned(),
+                plugin: Some("cmd".to_owned()),
             }],
             "the load's registry landed through a drain that also walked the SendText drop"
         );
@@ -22513,6 +24666,7 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
                     vec![dropterm::core::keybinds::CommandRow {
                         name: "go".to_owned(),
                         description: "Go places".to_owned(),
+                        plugin: Some("lazy".to_owned()),
                     }],
                     "the declared row renders from launch"
                 );
@@ -22716,10 +24870,12 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
                 dropterm::core::keybinds::CommandRow {
                     name: "go".to_owned(),
                     description: "manifest one".to_owned(),
+                    plugin: Some("declared".to_owned()),
                 },
                 dropterm::core::keybinds::CommandRow {
                     name: "other".to_owned(),
                     description: "runtime only".to_owned(),
+                    plugin: Some("declared".to_owned()),
                 },
             ],
             "declared rows lead, runtime-only seats follow, the both-seat slug reads the manifest"
@@ -22754,6 +24910,69 @@ d.on('focus-lost', function(p) print('EH focus-lost tab=' .. tostring(p.tab)) en
             });
         });
     }
+
+    /// Each declared row names the plugin whose manifest declares it
+    /// (plugin-audience): the dir id, the scope vocabulary.
+    #[test]
+    fn declared_command_rows_carry_their_plugin() {
+        let dir = ScratchDir::new("declared-owner");
+        let plugins = dir.0.join("plugins");
+        write_manifest(
+            &plugins,
+            "toolkit",
+            r#"{ "commands": [
+                  { "id": "deploy", "description": "Ship the build" },
+                  { "id": "rollback", "description": "Undo the last deploy" } ] }"#,
+        );
+        let scan = dropterm::core::plugins_manifest::scan(&plugins);
+        let rows = declared_command_rows_of(&scan.plugins);
+        assert_eq!(
+            rows,
+            vec![
+                dropterm::core::keybinds::CommandRow {
+                    name: "deploy".to_owned(),
+                    description: "Ship the build".to_owned(),
+                    plugin: Some("toolkit".to_owned()),
+                },
+                dropterm::core::keybinds::CommandRow {
+                    name: "rollback".to_owned(),
+                    description: "Undo the last deploy".to_owned(),
+                    plugin: Some("toolkit".to_owned()),
+                },
+            ],
+            "every declared row carries its declaring plugin's id"
+        );
+    }
+
+    /// The owner field leaves the merge unchanged (plugin-audience):
+    /// one seat per slug, and the seat carries the manifest's row
+    /// whole, its `plugin` included, so a runtime registration by
+    /// another plugin does not re-own the slug.
+    #[test]
+    fn the_merge_keeps_the_manifest_row_and_its_plugin() {
+        let row =
+            |name: &str, description: &str, plugin: &str| dropterm::core::keybinds::CommandRow {
+                name: name.to_owned(),
+                description: description.to_owned(),
+                plugin: Some(plugin.to_owned()),
+            };
+        let merged = merge_script_command_rows(
+            &[row("go", "manifest one", "declared")],
+            vec![
+                row("go", "runtime one", "rival"),
+                row("other", "runtime only", "rival"),
+            ],
+        );
+        assert_eq!(
+            merged,
+            vec![
+                row("go", "manifest one", "declared"),
+                row("other", "runtime only", "rival"),
+            ],
+            "one seat per slug; the manifest's row, its plugin included, wins the both-seat slug"
+        );
+    }
+
     #[gpui::test]
     fn a_settings_push_reaches_the_next_dispatch_ctx(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -25302,7 +27521,7 @@ end)";
         // from.
         cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
         let compose = |cx: &mut gpui::TestAppContext, site: &MenuSite| {
-            cx.update(|cx| shell.read(cx).menu_entries(site))
+            cx.update(|cx| shell.read(cx).menu_entries(site, None))
         };
         // Unset: every row whose `when` holds, around the host rows.
         let (menu, undeclared) = compose(cx, &MenuSite::default());
@@ -28658,6 +30877,25 @@ end)";
             font_size: None,
             scrollback_lines: None,
             input_mode: None,
+            plugins: None,
+            font_name: None,
+            opacity: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: None,
+            images_enabled: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
@@ -31729,6 +33967,1126 @@ end)";
         assert!(
             cx.update(|cx| shell.read(cx).bands_due.is_some()),
             "and the entry is due to write"
+        );
+    }
+
+    // --- the pane's own profile on the options pass (per-profile
+    // settings, profile-pane-options O3) ---
+
+    /// A paneless Shell over one profile, `sh`, with three tabs: the
+    /// first under it, the second plain, the third under `ghost`, a
+    /// name the live config no longer carries (deleted, or
+    /// hand-edited away).
+    fn shell_with_a_profile_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        let shell = shell_with_tabs(cx, tag, 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![sh_profile()];
+                // The extended completions tier stays off: the echo's
+                // reload reads the machine's installed table when it
+                // is on, and its first parse runs to seconds — the pin
+                // is the options pass, not the tier.
+                shell.config.autosuggestions_completions_extended = false;
+                let ids: [TabId; 3] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+                shell
+                    .tabs
+                    .note_spawn_facts(ids[0], Some("sh".to_owned()), false);
+                shell
+                    .tabs
+                    .note_spawn_facts(ids[2], Some("ghost".to_owned()), false);
+            });
+        });
+        shell
+    }
+
+    /// A `shell_with_a_profile_tab` fleet's ids, strip order: the tab
+    /// under `sh`, the plain tab, the tab under the dangling `ghost`.
+    fn profile_tab_ids(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> [TabId; 3] {
+        cx.update(|cx| std::array::from_fn(|index| shell.read(cx).tabs.records()[index].id))
+    }
+
+    /// The echo's landed table: the tick's completion call, repeated
+    /// until the reload the echo armed has landed and the pass has
+    /// taken it. Bounded, because the load rides a real thread.
+    fn landed_table(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> SpecsTable {
+        for _ in 0..2000 {
+            cx.update(|cx| shell.update(cx, Shell::drain_completions));
+            if let Some(table) = cx.update(|cx| shell.read(cx).specs.table.clone()) {
+                return table;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the echo's reload never landed: ten seconds of the tick's call");
+    }
+
+    #[gpui::test]
+    fn profile_of_tab_answers_none_for_a_plain_tab_and_a_dangling_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_with_a_profile_tab(cx, "profile-of-tab");
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell
+                    .profile_of_tab(under)
+                    .map(|profile| profile.name.as_str()),
+                Some("sh"),
+                "a tab under a live profile answers the profile"
+            );
+            assert!(
+                shell.profile_of_tab(plain).is_none(),
+                "a plain tab answers no profile"
+            );
+            assert!(
+                shell.profile_of_tab(dangling).is_none(),
+                "a recorded id the list no longer carries answers no profile"
+            );
+        });
+    }
+
+    /// No pane boots here: a live PTY's reader thread cannot run in
+    /// the suite (docs/docs/research/pty-test-gate.md). The pin is
+    /// the options the pass hands each pane, through the pass's own
+    /// call, once a real echo of a profile edit has landed.
+    #[gpui::test]
+    fn after_an_echo_a_profiles_pane_carries_its_overrides_and_a_plain_pane_the_global(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The echo's source: the store's `sh` profile turns the ghost
+        // and the images off and sets a delay, each against a live
+        // config holding the global defaults.
+        let shell = shell_with_a_profile_tab(cx, "pane-options-echo");
+        let store = store_with_profiles(
+            "pane-options-echo-store",
+            vec![Profile {
+                input_ghost: Some(false),
+                images_enabled: Some(false),
+                autosuggestions_delay_ms: Some(300),
+                ..sh_profile()
+            }],
+        );
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        let standing: SpecsTable = Arc::from(vec![]);
+        let before = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.pane_options_for(under, &standing),
+                shell.pane_options_for(plain, &standing),
+            )
+        });
+        assert_eq!(
+            before.0, before.1,
+            "before the echo both tabs stand on the global set"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).specs.table.is_none()),
+            "the fixture holds no landed table before the echo"
+        );
+
+        echo_the_store(&shell, &store, cx);
+
+        let table = landed_table(&shell, cx);
+        let (under_options, plain_options, global) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.pane_options_for(under, &table),
+                shell.pane_options_for(plain, &table),
+                crate::terminal::suggest::pane_options(&shell.config, Some(&table), None),
+            )
+        });
+        assert!(
+            !under_options.autosuggestions_enabled,
+            "the profile's pane carries its ghost override: {:?}",
+            under_options.autosuggestions_enabled
+        );
+        assert!(
+            !under_options.images_enabled,
+            "the profile's pane carries its images override"
+        );
+        assert_eq!(
+            under_options.autosuggestions_delay_ms, 300,
+            "the profile's pane carries its delay override"
+        );
+        assert_eq!(
+            plain_options, global,
+            "the plain pane keeps the global set: what a profile-less pass hands"
+        );
+    }
+
+    /// The echo's cadence, read off the source the way the boot-order
+    /// pin reads the tick: an echo arms the completions reload, the
+    /// tick's completion call drains it into the options pass, and
+    /// the pass hands every pane its own tab's profile. A profile
+    /// write only persists (`write_profile`), so this chain is what
+    /// carries a profile edit to a live pane.
+    #[test]
+    fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
+        let source = include_str!("app_shell.rs");
+        let reload = source
+            .split(
+                "    fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {",
+            )
+            .nth(1)
+            .expect("the echo's reload stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the reload's body");
+        assert!(
+            reload.contains("self.specs.arm_reload(&config);"),
+            "the echo arms the completions reload:\n{reload}"
+        );
+        let tick = source
+            .split("let pumped = shell.update(cx, Shell::pump);")
+            .nth(1)
+            .expect("the tick pumps the shell")
+            .split("shell.update(cx, Shell::pump_session_save);")
+            .next()
+            .expect("the tick saves the session after the drain");
+        assert!(
+            tick.contains("shell.update(cx, Shell::drain_completions);"),
+            "the tick drains the landed table into the options pass:\n{tick}"
+        );
+        let pass = source
+            .split("    fn drain_completions(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the completion pass stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the pass's body");
+        assert!(
+            pass.contains("self.pane_options_for(*id, &table)"),
+            "the pass hands each pane its own tab's profile:\n{pass}"
+        );
+    }
+
+    // --- the behavior keys on the tab's own profile (per-profile
+    // settings, profile-behavior B3) ---
+
+    /// The wiring no paneless pin can run, read off the source the way
+    /// the echo-cadence pin reads the tick: both close gates and the
+    /// bell poll resolve the key through the tab's own resolver, never
+    /// the global off the config.
+    #[test]
+    fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
+        let source = include_str!("app_shell.rs");
+        let gates = [
+            "    fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {",
+            "    fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
+        ];
+        for gate in gates {
+            let body = source
+                .split(gate)
+                .nth(1)
+                .unwrap_or_else(|| panic!("the close gate stands: {gate}"))
+                .split("\n    }\n")
+                .next()
+                .expect("the gate's body");
+            assert!(
+                body.contains("confirm_needed(self.close_confirmation_of_tab(id), running)"),
+                "the gate hands the confirm gate the tab's own key:\n{body}"
+            );
+        }
+        let poll = source
+            .split("    fn poll_tab_attention(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the attention poll stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the poll's body");
+        assert!(
+            poll.contains("should_notify(") && poll.contains("self.bell_notification_of_tab(id)"),
+            "the bell poll hands the notify gate the tab's own key:\n{poll}"
+        );
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the keys the gates read, through the gates' own
+    /// resolvers; `running` and the hidden surface are handed to the
+    /// pure gates as a pane with a foreground child and a hidden
+    /// terminal would hand them.
+
+    #[gpui::test]
+    fn closing_a_tab_under_a_profile_with_the_override_off_does_not_ask(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The override off under a global on leaves a running child's
+        // close unasked; a plain tab and a dangling id ask per the
+        // global.
+        let shell = shell_with_a_profile_tab(cx, "close-override-off");
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![Profile {
+                    close_confirmation_enabled: Some(false),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                !tab_bar::confirm_needed(shell.close_confirmation_of_tab(under), true),
+                "a running child's close under the override-off profile does not ask"
+            );
+            assert!(
+                tab_bar::confirm_needed(shell.close_confirmation_of_tab(plain), true),
+                "a plain tab asks per the global"
+            );
+            assert!(
+                tab_bar::confirm_needed(shell.close_confirmation_of_tab(dangling), true),
+                "a dangling id asks per the global"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn closing_a_tab_under_a_profile_with_the_override_on_asks_under_a_global_off(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The override's other direction: on under a global off asks,
+        // and a plain tab follows the global off.
+        let shell = shell_with_a_profile_tab(cx, "close-override-on");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.close_confirmation_enabled = false;
+                shell.config.profiles = vec![Profile {
+                    close_confirmation_enabled: Some(true),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                tab_bar::confirm_needed(shell.close_confirmation_of_tab(under), true),
+                "a running child's close under the override-on profile asks"
+            );
+            assert!(
+                !tab_bar::confirm_needed(shell.close_confirmation_of_tab(plain), true),
+                "a plain tab follows the global off"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_bell_under_a_profile_with_the_override_off_does_not_notify(cx: &mut gpui::TestAppContext) {
+        // The override off under a global on leaves a hidden bell
+        // unnotified; a plain tab and a dangling id notify per the
+        // global.
+        let shell = shell_with_a_profile_tab(cx, "bell-override-off");
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![Profile {
+                    bell_notification_enabled: Some(false),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                !crate::notify::should_notify(true, shell.bell_notification_of_tab(under), false),
+                "a hidden bell under the override-off profile does not notify"
+            );
+            assert!(
+                crate::notify::should_notify(true, shell.bell_notification_of_tab(plain), false),
+                "a plain tab notifies per the global"
+            );
+            assert!(
+                crate::notify::should_notify(true, shell.bell_notification_of_tab(dangling), false),
+                "a dangling id notifies per the global"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_bell_under_a_profile_with_the_override_on_notifies_under_a_global_off(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The override's other direction: on under a global off
+        // notifies, and a plain tab follows the global off.
+        let shell = shell_with_a_profile_tab(cx, "bell-override-on");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.bell_notification_enabled = false;
+                shell.config.profiles = vec![Profile {
+                    bell_notification_enabled: Some(true),
+                    ..sh_profile()
+                }];
+            });
+            let shell = shell.read(cx);
+            assert!(
+                crate::notify::should_notify(true, shell.bell_notification_of_tab(under), false),
+                "a hidden bell under the override-on profile notifies"
+            );
+            assert!(
+                !crate::notify::should_notify(true, shell.bell_notification_of_tab(plain), false),
+                "a plain tab follows the global off"
+            );
+        });
+    }
+
+    // --- the pane-option picks: the editor (per-profile settings,
+    // profile-pane-options O5) ---
+
+    use dropterm::core::settings::ProfileField;
+
+    /// The open draft's boolean pick for `field`, `None` when unset or
+    /// no draft stands.
+    fn draft_boolean_pick(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        field: ProfileField,
+    ) -> Option<bool> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.boolean_pick(field))
+        })
+    }
+
+    /// The open draft's mode pick, `None` when unset or no draft
+    /// stands.
+    fn draft_input_mode(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> Option<dropterm::core::config::InputMode> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.input_mode)
+        })
+    }
+
+    /// One confirmed dropdown row for `field`, the way the form's
+    /// select hands it to the shell.
+    fn confirm_pick(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        field: ProfileField,
+        row: usize,
+    ) {
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.profile_draft_pick(field, row, cx)));
+    }
+
+    /// One confirmed row of a boolean dropdown, through the one
+    /// handler every dropdown of the section shares: "On" and "Off"
+    /// write their explicit value under the row's own field alone,
+    /// "Use the global setting" the unset field, a stale row nothing.
+    /// With no draft open, nothing moves and none opens.
+    #[gpui::test]
+    fn a_boolean_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "boolean-pick");
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 1);
+        assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 1);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
+            Some(true),
+            "the on row writes an explicit true"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 2);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
+            Some(false),
+            "the off row writes an explicit false"
+        );
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputMenu),
+            None,
+            "a pick under one field leaves the others alone"
+        );
+
+        confirm_pick(&shell, cx, ProfileField::ImagesEnabled, 3);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::ImagesEnabled),
+            None,
+            "a stale row writes nothing"
+        );
+
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 0);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
+            None,
+            "the global row writes the unset field"
+        );
+    }
+
+    /// The behavior dropdowns share the handler (profile-behavior B4):
+    /// a confirmed row under each of the three fields writes that
+    /// field alone, on the same rows as every boolean dropdown.
+    #[gpui::test]
+    fn a_behavior_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "behavior-pick");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+        for field in [
+            ProfileField::ShellIntegration,
+            ProfileField::BellNotificationEnabled,
+            ProfileField::CloseConfirmationEnabled,
+        ] {
+            confirm_pick(&shell, cx, field, 1);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                Some(true),
+                "the on row under {field:?}"
+            );
+            confirm_pick(&shell, cx, field, 2);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                Some(false),
+                "the off row under {field:?}"
+            );
+            confirm_pick(&shell, cx, field, 3);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                Some(false),
+                "a stale row under {field:?} writes nothing"
+            );
+            confirm_pick(&shell, cx, field, 0);
+            assert_eq!(
+                draft_boolean_pick(&shell, cx, field),
+                None,
+                "the global row under {field:?}"
+            );
+        }
+    }
+
+    /// The mode dropdown shares the handler: "Rich" and "Native" write
+    /// their mode, the global row the unset field, a stale row nothing
+    /// — and a row under a field that has no dropdown moves nothing.
+    #[gpui::test]
+    fn the_mode_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::config::InputMode;
+        let shell = shell_over_two_plugins(cx, "mode-pick");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+
+        confirm_pick(&shell, cx, ProfileField::InputMode, 1);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            Some(InputMode::Rich),
+            "the rich row writes the mode"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputMode, 2);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            Some(InputMode::Native),
+            "the native row writes the mode"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputMode, 3);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            Some(InputMode::Native),
+            "a stale row writes nothing"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputMode, 0);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            None,
+            "the global row writes the unset field"
+        );
+
+        // A field with no dropdown in the section: its row moves
+        // nothing — the font size keeps its text.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                if let Some(draft) = shell.settings.profile_draft.as_mut() {
+                    draft.font_size = "12".to_string();
+                }
+            });
+        });
+        confirm_pick(&shell, cx, ProfileField::FontSize, 1);
+        let font_size = cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .map(|draft| draft.font_size.clone())
+        });
+        assert_eq!(
+            font_size.as_deref(),
+            Some("12"),
+            "a text input's field is no dropdown's to write"
+        );
+    }
+
+    // --- the echo's profile arm (per-profile settings,
+    // profile-live-apply L1) ---
+
+    /// What the tick's three apply points have staged: whether the
+    /// theme pass is armed, and the opacity and font passes' staged
+    /// globals.
+    fn armed_appearance(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> (bool, Option<u8>, Option<String>) {
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.pending_theme,
+                shell.pending_opacity,
+                shell.pending_font_family.clone(),
+            )
+        })
+    }
+
+    /// The tick's three apply points, in the tick's own order: drains
+    /// whatever an echo staged.
+    fn drain_the_appearance_pass(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, Shell::apply_pending_theme);
+            shell.update(cx, Shell::apply_pending_opacity);
+            shell.update(cx, Shell::apply_pending_font);
+        });
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the staging a real echo off a scratch store arms, read
+    /// off the shell and drained through the tick's own apply points.
+    #[gpui::test]
+    fn a_profile_edit_arms_the_appearance_pass(cx: &mut gpui::TestAppContext) {
+        // The echo's source: the store's `sh` profile gains a scheme,
+        // a size, a family, and an opacity, against a live config
+        // whose global keys the store leaves untouched (a store with
+        // no `config.ron` keeps the live settings).
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_profile_tab(cx, "profile-edit-arms");
+        let standing = store_with_profiles("profile-edit-arms-standing", vec![sh_profile()]);
+        let edited = store_with_profiles(
+            "profile-edit-arms-edited",
+            vec![Profile {
+                color_scheme: Some("Dracula".to_owned()),
+                font_size: Some(11),
+                font_name: Some("Dropterm Profile Face".to_owned()),
+                opacity: Some(40),
+                ..sh_profile()
+            }],
+        );
+        let global = cx.update(|cx| shell.read(cx).config.clone());
+        dropterm::core::system_mode::with_system_mode(true, || {
+            // The settling echo: the scaffold's placeholder theme
+            // identity gives way to the config's own, and the tick's
+            // apply points drain what it staged.
+            echo_the_store(&shell, &standing, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &edited, cx);
+        });
+        assert_eq!(
+            armed_appearance(&shell, cx),
+            (true, Some(global.opacity), Some(global.font_name.clone())),
+            "a profiles-only edit arms the theme, opacity, and font passes, \
+             the two value stages holding the untouched globals"
+        );
+    }
+
+    #[gpui::test]
+    fn an_unchanged_echo_arms_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        // A fleet under one profile, echoed a store carrying that
+        // profile unchanged: nothing arms.
+        let shell = shell_with_a_profile_tab(cx, "unchanged-echo-profile");
+        let store = store_with_profiles("unchanged-echo-profile-store", vec![sh_profile()]);
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &store, cx);
+        });
+        assert_eq!(
+            armed_appearance(&shell, cx),
+            (false, None, None),
+            "an echo that changes nothing arms nothing"
+        );
+
+        // A plain fleet, no profiles, echoed a store carrying none:
+        // as today, nothing arms.
+        let shell = shell_with_tabs(cx, "unchanged-echo-plain", 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.autosuggestions_completions_extended = false;
+            });
+        });
+        let store = store_with_profiles("unchanged-echo-plain-store", Vec::new());
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &store, cx);
+        });
+        assert_eq!(
+            armed_appearance(&shell, cx),
+            (false, None, None),
+            "a plain fleet behaves as today: an unchanged echo arms nothing"
+        );
+    }
+
+    // --- the theme pass on each pane's own profile (per-profile
+    // settings, profile-live-apply L2) ---
+
+    use alacritty_terminal::term::color::Colors;
+
+    /// A `shell_with_a_profile_tab` fleet whose live `sh` profile
+    /// pins Dracula.
+    fn shell_with_a_schemed_profile_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        let shell = shell_with_a_profile_tab(cx, tag);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![Profile {
+                    color_scheme: Some("Dracula".to_owned()),
+                    ..sh_profile()
+                }];
+            });
+        });
+        shell
+    }
+
+    /// The registry's palette for a built-in scheme name: the pins'
+    /// oracle, independent of the chain under test.
+    fn registry_scheme(name: &str) -> Colors {
+        dropterm::core::theme_source::by_name(name).expect("the registry holds the scheme")
+    }
+
+    /// What the theme pass hands the tab `id`'s pane holding
+    /// `holding`, as the comparable palette: `None` when the pane is
+    /// skipped.
+    fn theme_pass_hands(
+        shell: &Shell,
+        id: TabId,
+        is_dark: bool,
+        holding: &Colors,
+    ) -> Option<ThemeColors> {
+        shell
+            .retheme_for(id, is_dark, holding)
+            .map(|colors| theme_colors(&colors))
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the colors the theme pass hands each pane, read
+    /// through the pass's own per-tab call after a real echo off a
+    /// scratch store, never pixels.
+    #[gpui::test]
+    fn a_profile_schemed_pane_rethemes_with_its_own_scheme_on_the_echo(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The echo's source: the store's `sh` profile picks Dracula,
+        // against the default global pair.
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_profile_tab(cx, "profile-scheme-echo");
+        let store = store_with_profiles(
+            "profile-scheme-echo-store",
+            vec![Profile {
+                color_scheme: Some("Dracula".to_owned()),
+                ..sh_profile()
+            }],
+        );
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        let before = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.colors_of_tab(under, true),
+                shell.colors_of_tab(plain, true),
+            )
+        });
+        assert_eq!(
+            theme_colors(&before.0),
+            theme_colors(&before.1),
+            "before the echo both tabs stand on the global scheme"
+        );
+
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            assert!(
+                cx.update(|cx| shell.read(cx).pending_theme),
+                "the profile edit arms the theme pass"
+            );
+            cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
+        });
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(!shell.pending_theme, "the pass consumes its staging");
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(under, true)),
+                theme_colors(&registry_scheme("Dracula")),
+                "the profile's pane receives its own scheme's colors"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(plain, true)),
+                theme_colors(&registry_scheme("GitHub Dark")),
+                "a plain pane receives the global's"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(dangling, true)),
+                theme_colors(&registry_scheme("GitHub Dark")),
+                "a dangling id receives the global's"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_global_scheme_edit_reaches_a_profile_schemed_pane_as_its_own_scheme(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The bug this module closes: the live config holds the `sh`
+        // profile on Dracula, and the store carries it unchanged while
+        // editing the global dark scheme to Nord. The pass used to
+        // hand every pane the global's palette, so the profile's pane
+        // lost its scheme on the echo.
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_schemed_profile_tab(cx, "global-scheme-echo");
+        let store = store_with_profiles(
+            "global-scheme-echo-store",
+            vec![Profile {
+                color_scheme: Some("Dracula".to_owned()),
+                ..sh_profile()
+            }],
+        );
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+            &DropTermConfig {
+                color_scheme_dark: "Nord".to_owned(),
+                // The extended completions tier stays off: the echo's
+                // reload reads the machine's installed table when it
+                // is on.
+                autosuggestions_completions_extended: false,
+                ..DropTermConfig::default()
+            },
+        )
+        .expect("the editor saves the scheme");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            assert!(
+                cx.update(|cx| shell.read(cx).pending_theme),
+                "the global scheme edit arms the theme pass"
+            );
+            cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
+        });
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell.config.color_scheme_dark, "Nord",
+                "the echo landed the global edit"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(plain, true)),
+                theme_colors(&registry_scheme("Nord")),
+                "a plain pane receives the global edit"
+            );
+            assert_eq!(
+                theme_colors(&shell.colors_of_tab(under, true)),
+                theme_colors(&registry_scheme("Dracula")),
+                "the profile's pane receives its own scheme, not the global edit"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_pane_already_rendering_its_resolution_is_skipped(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_schemed_profile_tab(cx, "retheme-skip");
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        let (dracula, dark, light) = (
+            registry_scheme("Dracula"),
+            registry_scheme("GitHub Dark"),
+            registry_scheme("GitHub Light"),
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                theme_pass_hands(shell, under, true, &dracula),
+                None,
+                "a profile's pane already in its own scheme is skipped"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, under, true, &dark),
+                Some(theme_colors(&dracula)),
+                "the same pane still in the global scheme is re-skinned into its own"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, true, &dark),
+                None,
+                "a plain pane already in the global scheme is skipped"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, true, &dracula),
+                Some(theme_colors(&dark)),
+                "a plain pane in another scheme is re-skinned into the global"
+            );
+            // The OS dark/light flip rides the same pass under the
+            // other mode. A profile's scheme is mode-independent, so
+            // its pane is skipped again; a plain pane still in the
+            // dark global is re-skinned into the light one.
+            assert_eq!(
+                theme_pass_hands(shell, under, false, &dracula),
+                None,
+                "an OS flip skips a profile's pane already in its mode-independent scheme"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, false, &dark),
+                Some(theme_colors(&light)),
+                "an OS flip re-skins a plain pane into the other mode's global"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_plain_fleet_is_unchanged(cx: &mut gpui::TestAppContext) {
+        // No profiles: every pane receives the global, the applied
+        // Kit theme's own palette, and a pane already there is
+        // skipped.
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "plain-fleet-theme", 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.autosuggestions_completions_extended = false;
+            });
+        });
+        let store = store_with_profiles("plain-fleet-theme-store", Vec::new());
+
+        dropterm::core::system_mode::with_system_mode(true, || {
+            echo_the_store(&shell, &store, cx);
+            drain_the_appearance_pass(&shell, cx);
+            echo_the_store(&shell, &store, cx);
+            cx.update(|cx| {
+                let shell = shell.read(cx);
+                assert!(!shell.pending_theme, "an unchanged echo arms nothing");
+                let applied = resolve_theme(&shell.config, &shell.user_schemes);
+                assert!(applied.dark, "the pins hold the dark seam");
+                for tab in shell.tabs.records() {
+                    assert_eq!(
+                        theme_colors(&shell.colors_of_tab(tab.id, applied.dark)),
+                        theme_colors(&applied.colors),
+                        "every pane receives the global, the applied theme's own palette"
+                    );
+                    assert_eq!(
+                        theme_pass_hands(shell, tab.id, applied.dark, &applied.colors),
+                        None,
+                        "a pane already in the global is skipped"
+                    );
+                }
+            });
+        });
+    }
+
+    /// The loop no paneless pin can run, read off the source the way
+    /// the echo-cadence pin reads the tick: the Kit's tokens still
+    /// apply once from the global, and each pane's colors come through
+    /// the pass's own per-tab call, never the global's palette.
+    #[test]
+    fn the_theme_pass_hands_each_pane_its_own_tab_s_colors() {
+        let source = include_str!("app_shell.rs");
+        let pass = source
+            .split("    fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the theme apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            pass.contains("apply_resolved_theme(cx, &theme);"),
+            "the Kit's tokens apply once from the global:\n{pass}"
+        );
+        assert!(
+            pass.contains("self.retheme_for(*id, theme.dark, pane.read(cx).colors())"),
+            "each pane's colors resolve through its own tab:\n{pass}"
+        );
+        assert!(
+            !pass.contains("pane.retheme(&theme.colors"),
+            "no pane receives the global's palette:\n{pass}"
+        );
+    }
+
+    // --- the opacity and font passes on each pane's own profile
+    // (per-profile settings, profile-live-apply L3) ---
+
+    /// The opacity and the family the passes hand the tab `id`'s pane,
+    /// through the passes' own per-tab calls.
+    fn appearance_pair(shell: &Shell, id: TabId) -> (u8, String) {
+        (
+            shell.opacity_of_tab(id),
+            shell.font_name_of_tab(id).to_owned(),
+        )
+    }
+
+    /// The tick's opacity and font apply points, in the tick's own
+    /// order.
+    fn drain_the_fleet_retune(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, Shell::apply_pending_opacity);
+            shell.update(cx, Shell::apply_pending_font);
+        });
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the opacity and the family each pass hands a pane,
+    /// read through the pass's own per-tab call after a real echo off
+    /// a scratch store, never the retuned skin.
+    #[gpui::test]
+    fn a_profiles_pane_retunes_to_its_own_opacity_and_family(cx: &mut gpui::TestAppContext) {
+        // The echo's source: the store's `sh` profile fixes its own
+        // opacity and family, against the default globals.
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_profile_tab(cx, "retune-profile");
+        let store = store_with_profiles(
+            "retune-profile-store",
+            vec![Profile {
+                font_name: Some("Dropterm Profile Face".to_owned()),
+                opacity: Some(40),
+                ..sh_profile()
+            }],
+        );
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        let global = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let global = appearance_pair(shell, plain);
+            assert_eq!(
+                appearance_pair(shell, under),
+                global,
+                "before the echo both tabs stand on the global pair"
+            );
+            global
+        });
+
+        echo_the_store(&shell, &store, cx);
+        drain_the_fleet_retune(&shell, cx);
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                appearance_pair(shell, under),
+                (40, "Dropterm Profile Face".to_owned()),
+                "the profile's pane retunes to its own opacity and family"
+            );
+            assert_eq!(
+                appearance_pair(shell, plain),
+                global,
+                "a plain pane retunes to the global pair"
+            );
+            assert_eq!(
+                appearance_pair(shell, dangling),
+                global,
+                "a dangling id retunes to the global pair"
+            );
+            assert_eq!(
+                (shell.rendered_opacity, shell.rendered_font_family.as_str()),
+                (global.0, global.1.as_str()),
+                "the stage-compare baselines hold the global pair, never a profile's"
+            );
+            assert_eq!(
+                shell.band_font.family.as_ref(),
+                crate::terminal::host::resolve_family(
+                    cx.text_system(),
+                    Some(dropterm::core::config::DEFAULT_FONT)
+                ),
+                "the band keeps the global's family, though a profile wears another"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_plain_pane_retunes_to_the_global_pair(cx: &mut gpui::TestAppContext) {
+        // No profile anywhere: a hand edit of the global `opacity` and
+        // `font_name` reaches every pane as the global pair.
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "retune-plain", 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.autosuggestions_completions_extended = false;
+            });
+        });
+        let store = ScratchDir::new("retune-plain-store");
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+            &DropTermConfig {
+                font_name: "Dropterm Edited Face".to_owned(),
+                opacity: 55,
+                autosuggestions_completions_extended: false,
+                ..DropTermConfig::default()
+            },
+        )
+        .expect("the hand edit saves the pair");
+
+        echo_the_store(&shell, &store, cx);
+        drain_the_fleet_retune(&shell, cx);
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let edited = (55, "Dropterm Edited Face".to_owned());
+            for tab in shell.tabs.records() {
+                assert_eq!(
+                    appearance_pair(shell, tab.id),
+                    edited,
+                    "every pane retunes to the edited global pair"
+                );
+            }
+            assert_eq!(
+                (shell.rendered_opacity, shell.rendered_font_family.as_str()),
+                (edited.0, edited.1.as_str()),
+                "the baselines follow the global edit"
+            );
+        });
+    }
+
+    /// The loops no paneless pin can run, read off the source the way
+    /// the echo-cadence pin reads the tick: each pane takes its value
+    /// through the pass's own per-tab call, each distinct family
+    /// resolves once, and the band keeps the global's.
+    #[test]
+    fn the_opacity_and_font_passes_hand_each_pane_its_own_tab_s_pair() {
+        let source = include_str!("app_shell.rs");
+        let opacity = source
+            .split("    fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the opacity apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            opacity.contains("let opacity = self.opacity_of_tab(*id);")
+                && opacity.contains("pane.set_opacity(opacity, cx)"),
+            "each pane's opacity resolves through its own tab:\n{opacity}"
+        );
+        let font = source
+            .split("    fn apply_pending_font(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the font apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            font.contains(".entry(self.font_name_of_tab(*id))"),
+            "the panes group by their own tab's configured name:\n{font}"
+        );
+        assert!(
+            font.contains("let family = resolve(name);"),
+            "each distinct name resolves once, per group:\n{font}"
+        );
+        assert!(
+            font.contains("let global = resolve(&configured);")
+                && font.contains("self.band_font.family = global.into();"),
+            "the band keeps the global's family:\n{font}"
         );
     }
 }
