@@ -5327,6 +5327,33 @@ impl Shell {
         }
     }
 
+    /// One press on the profile form's plugin pick list
+    /// (profile-plugin-scope): the draft's list moves through the one
+    /// pure rule, read against the live scan. With no draft open,
+    /// nothing moves.
+    pub(crate) fn profile_draft_plugin_toggle(
+        &mut self,
+        id: &str,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let scanned: Vec<&str> = self
+            .plugin_manifests
+            .iter()
+            .map(|plugin| plugin.id.as_str())
+            .collect();
+        let Some(draft) = self.settings.profile_draft.as_mut() else {
+            return;
+        };
+        draft.plugins = dropterm::core::settings::plugin_pick_toggle(
+            &scanned,
+            draft.plugins.as_deref(),
+            id,
+            checked,
+        );
+        cx.notify();
+    }
+
     pub(crate) fn profile_draft_env_add(&mut self, cx: &mut Context<Self>) {
         if let Some(draft) = self.settings.profile_draft.as_mut() {
             draft
@@ -19330,6 +19357,106 @@ deploy:line('deploy started')";
             "the active tab is the scoped one"
         );
         assert_eq!(logged.1, ["ghost/row"], "the list the log prints is whole");
+    }
+
+    // --- a profile scopes its plugins: the editor (profile-plugin-scope P6) ---
+
+    /// A paneless Shell over two installed plugins, `git` and
+    /// `core-chips`, each a bare script that declares nothing.
+    fn shell_over_two_plugins(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new(tag);
+        for id in ["git", "core-chips"] {
+            let plugin = dir.0.join("plugins").join(id);
+            std::fs::create_dir_all(&plugin).expect("the plugin dir");
+            std::fs::write(plugin.join("plugin.lua"), "-- a plugin").expect("the plugin script");
+        }
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        shell
+    }
+
+    /// The open draft's plugin list, `None` when no draft stands.
+    fn draft_plugins(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<Vec<String>> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.plugins.clone())
+        })
+    }
+
+    /// One press on the pick list moves the draft's list through the
+    /// one pure rule, read against the live scan: unchecking `git`
+    /// from the unset list writes the other installed plugin, and
+    /// checking it again returns to the unset list. With no draft
+    /// open, nothing moves and none opens.
+    #[gpui::test]
+    fn the_plugin_toggle_flips_the_draft_pick(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "pick-toggle");
+        assert_eq!(draft_plugins(&shell, cx), None, "no draft stands");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.profile_draft_plugin_toggle("git", false, cx);
+            });
+        });
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            Some(vec!["core-chips".to_owned()]),
+            "an uncheck from the unset list writes the rest of the scan"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.profile_draft_plugin_toggle("git", true, cx);
+            });
+        });
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            None,
+            "checking it again returns to every plugin"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = None;
+                shell.profile_draft_plugin_toggle("git", false, cx);
+            });
+        });
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            None,
+            "with no draft open, none opens"
+        );
+    }
+
+    /// The profile form renders the pick list and a press reaches the
+    /// handler: with the draft unset every installed plugin's box is
+    /// checked, and pressing `git`'s unchecks it in the draft.
+    #[gpui::test]
+    fn a_plugin_checkbox_press_flips_the_draft_pick_through_the_form(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_over_two_plugins(cx, "pick-press");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+                cx.notify();
+            });
+        });
+        let mut settings =
+            settings_rig_over(&shell, cx, dropterm::core::settings::SettingsPage::Profiles);
+        click_selector(&mut settings, "profile-plugin-git");
+        assert_eq!(
+            draft_plugins(&shell, cx),
+            Some(vec!["core-chips".to_owned()]),
+            "the press reached the draft through the form"
+        );
     }
 
     // --- a band hides, moves, resizes, and remembers (panel-bands, PB8) ---
