@@ -2483,6 +2483,7 @@ impl Shell {
     /// mark's loads must already find in the host crosses before this
     /// call: the scope map's push in [`Self::pump`], the settings push
     /// inside.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn send_startup_mark(&mut self) {
         if self.lua_bus.is_some() && !self.startup_marked {
             self.startup_marked = true;
@@ -2949,8 +2950,10 @@ impl Shell {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
-        // The profiles compare reads the pre-swap config (see
-        // `stage_profile_appearance`, profile-live-apply L1).
+        // A profile edit arms the appearance pass (profile-live-apply
+        // L1): the profiles section compares before the swap lands the
+        // new one, because a profile's scheme, family, or opacity
+        // rides none of the global keys the stages below compare.
         let profiles_changed = config.profiles_section() != self.config.profiles_section();
         // The summon key's live re-registration (macos-hotkey mh-3):
         // an edited `hotkey` unregisters the standing chord and
@@ -2985,37 +2988,7 @@ impl Shell {
         // worn scheme's GitHub-pair fallback re-themes through the
         // colors arm of the identity).
         self.user_schemes = dropterm::core::theme_files::load_dir(&dir.join("themes"));
-        // gpui-theme Task 2: a scheme edit re-themes — resolved here,
-        // applied at the tick's apply point before the next frame.
-        // theme-defaults td-2: the funnel is shared with the
-        // system-mode flip (a config echo and an OS flip stage the
-        // same way).
-        self.stage_theme_if_changed(&config);
-        // The live-opacity fix: an opacity edit stages the fleet
-        // retune — the alpha is baked into each pane's skin at
-        // spawn, so the live flip is the tick's apply point (the
-        // theme's own stage/apply split).
-        if config.opacity != self.rendered_opacity {
-            println!(
-                "dropterm: opacity {} -> {} (the panes retune on the tick)",
-                self.rendered_opacity, config.opacity
-            );
-            self.pending_opacity = Some(config.opacity);
-        }
-        // The live-font fix: a font edit stages the fleet retune —
-        // the family is resolved into each pane's skin and its
-        // engine's host at spawn, so the live flip is the tick's
-        // apply point (the theme's own stage/apply split). The raw
-        // stored values compare; resolution against the held fonts
-        // happens once at the apply.
-        if config.font_name != self.rendered_font_family {
-            println!(
-                "dropterm: font {:?} -> {:?} (the panes retune on the tick)",
-                self.rendered_font_family, config.font_name
-            );
-            self.pending_font_family = Some(config.font_name.clone());
-        }
-        self.stage_profile_appearance(profiles_changed, &config);
+        self.stage_appearance_edits(&config, profiles_changed);
         let new_inputs = SurfaceInputs::from_config(&config);
         let old_geometry = self.inputs.geometry;
         let old_zone = ExclusiveZone::from_panel_respect(self.inputs.respect_panel);
@@ -3092,6 +3065,42 @@ impl Shell {
         self.execute_into(intents, actions);
     }
 
+    /// The appearance stages of the config echo — a scheme edit's
+    /// re-theme (gpui-theme Task 2, the `stage_theme_if_changed`
+    /// funnel shared with the system-mode flip), then the live
+    /// opacity, font, and profile passes: each compares the fresh
+    /// snapshot against what the panes render and stages the fleet
+    /// retune on the tick's apply point (the theme's own stage/apply
+    /// split — the alpha, family, and scheme are baked into each
+    /// pane's skin at spawn). The raw stored values compare;
+    /// resolution against the held fonts happens once at the apply.
+    fn stage_appearance_edits(&mut self, config: &DropTermConfig, profiles_changed: bool) {
+        self.stage_theme_if_changed(config);
+        if config.opacity != self.rendered_opacity {
+            println!(
+                "dropterm: opacity {} -> {} (the panes retune on the tick)",
+                self.rendered_opacity, config.opacity
+            );
+            self.pending_opacity = Some(config.opacity);
+        }
+        if config.font_name != self.rendered_font_family {
+            println!(
+                "dropterm: font {:?} -> {:?} (the panes retune on the tick)",
+                self.rendered_font_family, config.font_name
+            );
+            self.pending_font_family = Some(config.font_name.clone());
+        }
+        if profiles_changed {
+            println!(
+                "dropterm: profiles changed -> the appearance pass is armed \
+                 (the panes retune on the tick)"
+            );
+            self.pending_theme = true;
+            self.pending_opacity = Some(config.opacity);
+            self.pending_font_family = Some(config.font_name.clone());
+        }
+    }
+
     /// The login entry follows the setting on the same echo
     /// (windows-hotkey task 7): a change applies at once over the
     /// binary's own path and logs the outcome; the seed makes a
@@ -3119,23 +3128,6 @@ impl Shell {
                 }
                 Err(reason) => eprintln!("dropterm: {reason}"),
             }
-        }
-    }
-
-    /// The profile arm of a config echo: the theme, opacity, and
-    /// font stages alike, on the theme's own stage/apply split (the
-    /// panes retune on the tick). `changed` is the caller's pre-swap
-    /// answer — the profiles section compares before the swap lands
-    /// the new config, so the arm must be handed that verdict.
-    fn stage_profile_appearance(&mut self, changed: bool, config: &DropTermConfig) {
-        if changed {
-            println!(
-                "dropterm: profiles changed -> the appearance pass is armed \
-                 (the panes retune on the tick)"
-            );
-            self.pending_theme = true;
-            self.pending_opacity = Some(config.opacity);
-            self.pending_font_family = Some(config.font_name.clone());
         }
     }
 
@@ -7272,17 +7264,8 @@ impl Shell {
         standing
             .into_iter()
             .map(|(id, edge, height_px)| {
-                // The band's controls, the same for every band: the
-                // handle's drag and the menu's picks.
-                let shell_for_resize = shell.clone();
-                let on_resize = move |id: &str, height: f32, _window: &mut Window, cx: &mut App| {
-                    shell_for_resize.update(cx, |shell, cx| shell.band_resized(id, height, cx));
-                };
-                let shell_for_menu = shell.clone();
-                let on_menu_pick =
-                    move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
-                        Self::band_menu_pick(&shell_for_menu, id, pick, cx);
-                    };
+                let on_resize = Self::band_on_resize(&shell);
+                let on_menu_pick = Self::band_on_menu_pick(&shell);
                 if id == dropterm::core::plugins_manifest::SHELL_BAND_ID {
                     let section = self.strip_section(
                         strip,
@@ -7341,6 +7324,24 @@ impl Shell {
                 (id, band.into_any_element())
             })
             .collect()
+    }
+
+    /// A band's handle drag, aimed back at the shell entity.
+    fn band_on_resize(shell: &Entity<Self>) -> impl Fn(&str, f32, &mut Window, &mut App) + 'static {
+        let shell = shell.clone();
+        move |id: &str, height: f32, _window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| shell.band_resized(id, height, cx));
+        }
+    }
+
+    /// A band's menu pick, aimed back at the shell entity.
+    fn band_on_menu_pick(
+        shell: &Entity<Self>,
+    ) -> impl Fn(&str, BandMenuPick, &mut Window, &mut App) + 'static {
+        let shell = shell.clone();
+        move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
+            Self::band_menu_pick(&shell, id, pick, cx);
+        }
     }
 
     /// A band's fit width is its own laid width as its last frame
@@ -22010,10 +22011,24 @@ deploy:line('deploy started')";
             2,
             "and the menu's picks:\n{bands}"
         );
+        let drag = production
+            .split("fn band_on_resize(")
+            .nth(1)
+            .expect("the drag stands")
+            .split("\n    }\n")
+            .next()
+            .expect("band_on_resize's body");
+        let picks = production
+            .split("fn band_on_menu_pick(")
+            .nth(1)
+            .expect("the picks stand")
+            .split("\n    }\n")
+            .next()
+            .expect("band_on_menu_pick's body");
         assert!(
-            bands.contains("shell.band_resized(id, height, cx)")
-                && bands.contains("Self::band_menu_pick(&shell_for_menu, id, pick, cx)"),
-            "and each callback lands in the shell's own door:\n{bands}"
+            drag.contains("shell.band_resized(id, height, cx)")
+                && picks.contains("Self::band_menu_pick(&shell, id, pick, cx)"),
+            "and each callback lands in the shell's own door:\n{drag}\n{picks}"
         );
     }
 
