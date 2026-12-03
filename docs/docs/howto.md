@@ -10,7 +10,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 
 ## First run
 
-- **Install it and bring it down once** - take the release tarball or build from source ([README: Installing](https://github.com/l1br3-io/dropterm#installing)), then bind `dropterm` to a COSMIC custom shortcut (`F12` is a safe pick) and press it - the walk, including why it must be a COSMIC shortcut, is [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). No shortcut configured yet? Launch the binary from a terminal - one instance runs, and every further launch toggles the overlay ([development](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#running-locally-without-a-shortcut)).
+- **Install it and bring it down once** - [Getting started](getting-started.md) installs it and binds the key, including why the bind must be a COSMIC shortcut (`F12` is a safe pick). No shortcut configured yet? Launch the binary from a terminal - one instance runs, and every further launch toggles the overlay ([development](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#running-locally-without-a-shortcut)).
 - **On Windows, let it start at sign-in** - the setup wizard's **Start with Windows** page asks once with the switch on: confirming writes the login entry that runs `dropterm.exe --hidden`, so `` Ctrl+` `` summons after a reboot; the **Start with Windows** switch in Settings' Drop-down card edits it live ([keybindings](keybindings.md#the-summon-key)).
 
 ## Shape and placement

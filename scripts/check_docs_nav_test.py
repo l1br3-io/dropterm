@@ -299,6 +299,7 @@ class DocsNavGateTests(unittest.TestCase):
 
 GOLDEN_LABELS = [
     "Introduction",
+    "Getting started",
     "Common tasks",
     "Command palette",
     "Settings window",
@@ -330,6 +331,11 @@ GOLDEN_LABELS = [
 ]
 
 GOLDEN_CARDS = [
+    {
+        "path": "getting-started.md",
+        "icon": "arrow-down-to-line",
+        "blurb": "One command, one key: install DropTerm and press it.",
+    },
     {
         "path": "howto.md",
         "icon": "tasks",

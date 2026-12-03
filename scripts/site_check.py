@@ -1952,8 +1952,8 @@ TOC_BLOCK = re.compile(r"theme-doc-toc-mobile")
 DOCS_HOME_H1 = "DropTerm"
 DOCS_HOME_INTRO = "Bind dropterm to a key."
 DOCS_HOME_POINTER = (
-    "The install walk, the shortcut setup, credits, and the roadmap "
-    "live in the README and ROADMAP on GitHub."
+    "Getting started installs the terminal, binds the key, and "
+    "presses it; the credits and the roadmap live on GitHub"
 )
 DOCS_HOME_RETIRED_HEADINGS = (
     "Start here",
@@ -2999,10 +2999,10 @@ def fixture_docs_home():
         )
     parts.append("</div>")
     parts.append(
-        "<p>The install walk, the shortcut setup, credits, and the "
-        'roadmap live in the <a href="https://site.test/blob/main/README">'
-        'README</a> and <a href="https://site.test/blob/main/ROADMAP">'
-        "ROADMAP</a> on GitHub.</p>"
+        '<p><a href="https://site.test/docs/getting-started/">Getting '
+        "started</a> installs the terminal, binds the key, and presses "
+        "it; the credits and the roadmap live on "
+        '<a href="https://site.test/blob/main/ROADMAP">GitHub</a>.</p>'
         "</div></article></main>"
         '<a class="edit-this-page_x" '
         'href="https://github.com/l1br3-io/dropterm/edit/main/docs/docs/index.md">'
@@ -4016,10 +4016,10 @@ MUTATIONS = {
         .replace(
             # The per-group page list DS-2 removes, restored: the one
             # new shape the seam must never render again.
-            "<p>The install walk",
+            '<p><a href="https://site.test/docs/getting-started/">',
             '<section class="docs-home-group"><h2>Group</h2><ul>'
             '<li><a href="/dropterm/docs/page/">Page</a></li></ul></section>'
-            "<p>The install walk",
+            '<p><a href="https://site.test/docs/getting-started/">',
         )
         .replace('<a class="docs-home-card"', '<a class="docs-home-card-x"'),
         encoding="utf-8",
