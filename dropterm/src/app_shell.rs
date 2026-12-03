@@ -7546,6 +7546,12 @@ impl Shell {
             (_, ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom)) => {
                 self.scroll_active_to_bottom(cx);
             }
+            // The images panel's word (py-6 revival): the panel opens
+            // over the active tab, wherever the chip sits — the door
+            // the band menu row and the chord ride.
+            (_, ChipClick::Action(dropterm::core::slots::ChipAction::OpenImagesPanel)) => {
+                self.open_images_panel(cx);
+            }
             // The progress chip's click forks on the standing item
             // (panel-bands decision 8): the cancel intent while the
             // item is cancellable, and the copy otherwise.
@@ -19735,7 +19741,7 @@ deploy:line('deploy started')";
         let shell = shell_over_the_boot_host(absent_plugins_dir(), cx);
         wake_the_host(&shell, cx, 0);
         assert!(
-            drain_until(cx, &shell, |shell| shell.panel_views.len() == 7),
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 8),
             "the core views report"
         );
         cx.update(|cx| {
@@ -19813,7 +19819,7 @@ deploy:line('deploy started')";
             "the mark is the host's first work item"
         );
         assert!(
-            drain_until(cx, &shell, |shell| shell.panel_views.len() == 7),
+            drain_until(cx, &shell, |shell| shell.panel_views.len() == 8),
             "the core views report"
         );
         cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
@@ -23031,6 +23037,42 @@ deploy:line('deploy started')";
     /// closes before the narrow one opens: two probe windows painting
     /// one shell's bands would fight over one recorder cell and never
     /// settle.
+    /// The pasted chip's click (py-6 revival): the closed action
+    /// set's second word is the images panel's door, the one the
+    /// band menu row and the chord ride. The chip is a view chip —
+    /// the core chips' own seat here — and the panel opens over the
+    /// active tab, wherever the chip sits.
+    #[gpui::test]
+    fn a_chip_s_open_images_panel_action_opens_the_panel(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("images-chip-click");
+        let plugins = dir.0.join("plugins");
+        std::fs::create_dir_all(&plugins).expect("the plugins dir");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        let key = ChipKey {
+            seat: ChipSeat::View("core-chips".to_owned()),
+            chip: "pasted".to_owned(),
+        };
+        assert!(
+            !cx.update(|cx| shell.read(cx).images_panel.is_open()),
+            "the panel starts closed"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.band_chip_pressed(
+                    &key,
+                    &ChipClick::Action(dropterm::core::slots::ChipAction::OpenImagesPanel),
+                    cx,
+                );
+            });
+        });
+        assert!(
+            cx.update(|cx| shell.read(cx).images_panel.is_open()),
+            "the click is the panel's door"
+        );
+    }
+
     #[gpui::test]
     fn the_progress_chip_leads_the_chips_band_and_drops_first(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
