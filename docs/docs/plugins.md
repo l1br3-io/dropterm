@@ -71,6 +71,17 @@ place ([timeouts and reloads](#timeouts-and-reloads)), and none of
 this is a sandbox - [the trust model](#the-trust-model-stated-plainly)
 holds for every row.
 
+A profile scopes the per-tab rows. Its `plugins` list names the
+plugins whose tab-facing output reaches that profile's tabs: tab titles
+and chips, terminal events, script commands, and context-menu rows
+([profiles](configuration.md#profiles)). Unset, the profile runs every
+plugin. The list is read at every dispatch, so an edit holds from the
+next one, with no respawn. Whatever the list says, the app-wide
+surfaces stay shared: panels, rail sections, bands, styles, dialogs,
+output channels, and plugin settings. The keybind editor lists every
+command; a chord bound to one the active tab's profile leaves out does
+nothing.
+
 ## Authoring a plugin with the kit
 
 Writing one from scratch - or handing the writing to an agent - starts
