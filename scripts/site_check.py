@@ -710,6 +710,123 @@ def check_home_section_order(site: Site):
     return problems
 
 
+# The hardening assertions (SS7): what every laid-out page must carry,
+# and the one way a control may depend on a script.
+IS_REDIRECT_STUB = re.compile(r'http-equiv\s*=\s*["\']refresh["\']', re.I)
+NAV_BLOCK = re.compile(r"<nav\b[^>]*>(.*?)</nav>", re.S)
+
+
+def chromeless_urls(site: Site):
+    """The built URLs whose source declares layout: none — pages with
+    no chrome by design (the research records' standalone
+    visualization) — which carry no theme script, toggle, or edit
+    link, and are nobody's business but their own."""
+    out = set()
+    for path in sorted(site.source.rglob("*")):
+        if path.suffix not in (".md", ".html") or not path.is_file():
+            continue
+        if "_site/" in path.relative_to(site.source).parts:
+            continue
+        m = FRONT_MATTER.match(path.read_text(encoding="utf-8", errors="replace"))
+        if m and re.search(r"^layout:\s*[\"']?none\s*$", m.group(1), re.M):
+            out.add(pretty_url(path.relative_to(site.source).as_posix()))
+    return out
+
+
+def decorated_pages(site: Site):
+    """Every built page the layouts serve: all HTML pages except the
+    redirect stubs, which carry no chrome at all, and the layout: none
+    pages, which declare it."""
+    chromeless = chromeless_urls(site)
+    for rel, page in site.pages():
+        raw = (site.build / rel).read_text(encoding="utf-8", errors="replace")
+        if IS_REDIRECT_STUB.search(raw):
+            continue
+        page_url = "/" + rel[: -len("index.html")].rstrip("/") + "/"
+        if page_url in chromeless:
+            continue
+        yield rel, raw, page
+
+
+@check("theme-script-in-head")
+def check_theme_script_in_head(site: Site):
+    """The theme script sits inside <head> on the home page and on
+    every docs page — before the first paint, or a light visitor sees
+    a dark frame."""
+    problems = []
+    for rel, raw, _page in decorated_pages(site):
+        marker = raw.find("dropterm-theme")
+        head_end = raw.find("</head>")
+        if marker < 0 or head_end < 0 or marker > head_end:
+            problems.append(f"{rel}: the theme script is not in <head>")
+    return problems
+
+
+@check("toggle-present")
+def check_toggle_present(site: Site):
+    """The toggle button is present on the home page and on every docs
+    page."""
+    problems = []
+    for rel, raw, _page in decorated_pages(site):
+        if 'id="theme-toggle"' not in raw:
+            problems.append(f"{rel}: the theme toggle is missing")
+    return problems
+
+
+@check("toggle-hidden-without-js")
+def check_toggle_hidden_without_js(site: Site):
+    """The toggle's stylesheet rule hides it until <html> carries js:
+    display: none for .theme-toggle, a .js .theme-toggle rule that
+    reveals it."""
+    css = site_css_text(site)
+    if css is None:
+        return [f"{SITE_CSS}: the build carries no stylesheet"]
+    problems = []
+    if not re.search(r"\.theme-toggle\s*\{[^}]*display:\s*none", css):
+        problems.append(
+            f"{SITE_CSS}: .theme-toggle is not display:none — a no-JS visitor would see a dead control"
+        )
+    if not re.search(r"\.js\s+\.theme-toggle\s*\{[^}]*display:", css):
+        problems.append(f"{SITE_CSS}: no .js .theme-toggle rule reveals the toggle")
+    return problems
+
+
+@check("edit-link-present")
+def check_edit_link_present(site: Site):
+    """Every docs page carries the Improve-this-page link (the home
+    page uses the marketing layout and has none, as today)."""
+    problems = []
+    for rel, raw, _page in decorated_pages(site):
+        if rel == "index.html":
+            continue
+        if 'class="edit-link"' not in raw:
+            problems.append(f"{rel}: the edit link is missing")
+    return problems
+
+
+@check("works-without-js")
+def check_works_without_js(site: Site):
+    """In every nav and sidebar, each link is a plain href anchor and
+    the only script-dependent control is the toggle — with scripts
+    off, reading and every link still work."""
+    problems = []
+    for rel, raw, _page in decorated_pages(site):
+        for nav in NAV_BLOCK.finditer(raw):
+            block = nav.group(1)
+            for anchor in re.finditer(r"<a\b([^>]*)>", block):
+                href = re.search(r'href\s*=\s*["\']?([^"\'\s>]*)', anchor.group(1))
+                if not href or not href.group(1):
+                    problems.append(f"{rel}: a nav link has no href")
+                elif href.group(1).lower().startswith("javascript:"):
+                    problems.append(f"{rel}: a nav link depends on a script")
+            for button in re.finditer(r"<button\b([^>]*)>", block):
+                if 'id="theme-toggle"' not in button.group(1):
+                    problems.append(
+                        f"{rel}: a control in the nav other than the toggle depends on a script"
+                    )
+    return problems
+
+
 # ── Fixtures ──
 #
 # Each check is written against a state that fails it: MUTATIONS maps
@@ -718,10 +835,40 @@ def check_home_section_order(site: Site):
 # check without an entry here fails the self-test loudly.
 
 
+def fixture_docs_page(
+    title,
+    with_script=True,
+    with_toggle=True,
+    with_edit_link=True,
+    body="",
+):
+    """A built docs page in the shape SS7's hardening checks demand:
+    the theme script in <head>, the toggle in the body, the
+    Improve-this-page link — every one optional, so the mutations can
+    strip one thing at a time."""
+    parts = ["<!doctype html><html><head><title>" + title + "</title>"]
+    if with_script:
+        parts.append('<script>var t="dropterm-theme";</script>')
+    parts.append("</head><body>")
+    if with_toggle:
+        parts.append(
+            '<button type="button" id="theme-toggle" '
+            'aria-label="Switch to light theme"></button>'
+        )
+    parts.append("<h1>" + title + "</h1>" + body)
+    if with_edit_link:
+        parts.append(
+            '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
+            "Improve this page on GitHub</a></p>"
+        )
+    parts.append("</body></html>")
+    return "".join(parts)
+
+
 def write_fixture(root: Path):
     """A minimal but faithful site: a config with the baseurl, one docs
-    page declaring a redirect, its stub, and a root page linking it —
-    once site-absolute, once relative — plus the image that link uses."""
+    page declaring a redirect, its stub, a root page in the full home
+    shape, plus the image the links use."""
     source = root / "source"
     build = root / "build"
     (source / "docs").mkdir(parents=True)
@@ -740,13 +887,23 @@ def write_fixture(root: Path):
         "<!doctype html><html><body>extra</body></html>\n",
         encoding="utf-8",
     )
+    # The chromeless shape: layout: none — a page with no theme
+    # script, toggle, or edit link by design (the research records'
+    # standalone visualization).
+    (source / "docs/standalone.html").write_text(
+        "---\nlayout: none\n---\n\n"
+        "<!doctype html><html><body>standalone</body></html>\n",
+        encoding="utf-8",
+    )
     (build / "assets").mkdir(parents=True)
     (build / "assets/pic.png").write_bytes(b"png")
     (build / "docs/page").mkdir(parents=True)
     (build / "docs/page/index.html").write_text(
-        "<!doctype html><html><head><title>t</title></head><body>"
-        '<h1>Page</h1><a href="/dropterm/">home</a>'
-        '<img src="/dropterm/assets/pic.png" alt="p"></body></html>',
+        fixture_docs_page(
+            "t",
+            body='<a href="/dropterm/">home</a>'
+            '<img src="/dropterm/assets/pic.png" alt="p">',
+        ),
         encoding="utf-8",
     )
     (build / "old").mkdir(parents=True)
@@ -760,8 +917,11 @@ def write_fixture(root: Path):
     )
     (build / "docs/extra").mkdir(parents=True)
     (build / "docs/extra/index.html").write_text(
-        "<!doctype html><html><head><title>extra</title></head>"
-        "<body>extra</body></html>",
+        fixture_docs_page("extra"), encoding="utf-8"
+    )
+    (build / "docs/standalone").mkdir(parents=True)
+    (build / "docs/standalone/index.html").write_text(
+        "<!doctype html><html><body>standalone — no chrome by design</body></html>",
         encoding="utf-8",
     )
     (build / "extra.html").write_text(
@@ -846,6 +1006,14 @@ def write_fixture(root: Path):
         "  --accent: #2f6b3a;\n"
         "  --accent-contrast: #ffffff;\n"
         "  --accent-underline: #2f6b3a59;\n"
+        "}\n"
+        # The toggle rules (SS5): hidden until html carries js — the
+        # state toggle-hidden-without-js demands.
+        ".theme-toggle {\n"
+        "  display: none;\n"
+        "}\n"
+        ".js .theme-toggle {\n"
+        "  display: inline-flex;\n"
         "}\n",
         encoding="utf-8",
     )
@@ -972,6 +1140,34 @@ MUTATIONS = {
         "</main>"
         "<footer><p>footer</p></footer>"
         "</body></html>",
+        encoding="utf-8",
+    ),
+    "theme-script-in-head": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(fixture_docs_page("t", with_script=False), encoding="utf-8"),
+    "toggle-present": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(fixture_docs_page("t", with_toggle=False), encoding="utf-8"),
+    "edit-link-present": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(fixture_docs_page("t", with_edit_link=False), encoding="utf-8"),
+    "works-without-js": lambda source, build: (build / "index.html").write_text(
+        "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
+        '<meta name="description" content="' + HOME_DESCRIPTION + '">'
+        '<script>var t="dropterm-theme";</script>'
+        "</head><body>"
+        '<nav class="site-nav"><a>no href here</a>'
+        '<button type="button" id="theme-toggle" aria-label="Switch to light theme"></button>'
+        "</nav>"
+        '<main><section class="hero"><h1>hero</h1></section></main>'
+        "<footer><p>footer</p></footer>"
+        "</body></html>",
+        encoding="utf-8",
+    ),
+    "toggle-hidden-without-js": lambda source, build: (
+        build / "docs" / "assets" / "site.css"
+    ).write_text(
+        ":root {\n  --bg: #0a0a0b;\n}\n",
         encoding="utf-8",
     ),
 }
