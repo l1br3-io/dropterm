@@ -702,6 +702,7 @@ pub fn vocabulary_reference() -> String {
 mod tests {
     use super::*;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
@@ -884,6 +885,9 @@ mod tests {
     }
 
     /// An unreadable script is a fault in the same house shape.
+    /// Unix-only: the fixture strips the read bit through the file's
+    /// mode bits and pins the errno text, both POSIX premises.
+    #[cfg(unix)]
     #[test]
     fn plugins_check_an_unreadable_script_is_a_fault() {
         let root = fixture_root("unreadable");

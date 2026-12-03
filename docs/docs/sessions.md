@@ -5,13 +5,13 @@ redirect_from:
 
 # Session persistence
 
-DropTerm saves your tab layout and reopens it on every launch - here is exactly what is saved, when saves happen, and how each failure mode behaves.
+DropTerm saves your tab layout and reopens it on every launch - here is what is saved, when saves happen, and how each failure mode behaves.
 
-DropTerm reopens your tab layout on every launch: one fresh shell per saved tab, spawned in its saved working directory, with its title, and the tab that was focused when the session was saved is focused again. Toggle it with `session_persistence_enabled` (default `true`, the Tabs page of the [Settings](settings.md)): `false` stops saves *and* skips restore at launch - the app starts with a single fresh tab, and the existing `session.ron` is left untouched on disk, so re-enabling picks the session back up.
+DropTerm reopens your tab layout on every launch: one fresh shell per saved tab, spawned in its saved working directory, with its title, and the tab focused when the session was saved is focused again. A WSL tab restores the same way, in its saved Linux folder: the folder rides the spawn's `--cd`, inside the same distribution the tab names. Toggle it with `session_persistence_enabled` (default `true`, the Tabs page of the [Settings](settings.md)): `false` stops saves *and* skips restore at launch - the app starts with a single fresh tab, and the existing `session.ron` is left untouched on disk, so re-enabling picks the session back up.
 
 What is saved - deliberately the same scope Guake and Yakuake settle on:
 
-- The tab list in tab-bar order: per-tab `title`, a user rename (`title_override`) if any, the `shell` recorded when the tab was spawned, the tab's `cwd` at save time, the `profile` id a tab launched under (if any), and whether the tab is pinned (`pinned`)
+- The tab list in tab-bar order: per-tab `title`, a user rename (`title_override`) if any, the `shell` recorded when the tab was spawned, the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, today's degrade), the `profile` id a tab launched under (if any), and whether the tab is pinned (`pinned`)
 - The focused tab
 - A schema `version`
 
@@ -19,9 +19,9 @@ That is all - nine schema fields (`version`, `active`, `tabs`, and per tab `titl
 
 Profile tabs are the explicit opt-in that makes a command tab persistent where a raw `--cmd` tab deliberately is not: the session saves the id beside the cwd, and restore re-resolves it against the *current* config, so a profile edited between save and relaunch launches the edited command. A saved id the list no longer carries falls back to a plain shell in the re-validated saved cwd - it never chains through `default_profile`.
 
-A pinned tab restores pinned (the per-tab context menu's Pin/Unpin row): after the restart it refuses user closes and stays put exactly as before, in its saved order. The `pinned` field rides the same additive rule as `profile` - a session file written before pins existed loads with every tab unpinned, and the schema version is unchanged.
+A pinned tab restores pinned (the per-tab context menu's Pin/Unpin row): after the restart it refuses user closes and stays put as before, in its saved order. The `pinned` field rides the same additive rule as `profile` - a session file written before pins existed loads with every tab unpinned, and the schema version is unchanged.
 
-Saving happens on every layout change (open, close, reorder, rename, tab switch, or a shell's `cd`), debounced to one write within half a second; continuous changes coalesce into one write per interval. Each write is atomic - serialize to a temp file next to the target, fsync, rename over the old file - so a crash mid-write leaves the previous session intact. The trade-off for debouncing: a hard kill can lose the last ~500 ms of layout changes.
+Saving happens on every layout change (open, close, reorder, rename, tab switch, or a shell's `cd`), debounced so continuous changes coalesce into one write within half a second. Each write is atomic - serialize to a temp file next to the target, fsync, rename over the old file - so a crash mid-write leaves the previous session intact. The trade-off for debouncing: a hard kill can lose the last ~500 ms of layout changes.
 
 The state lives in its own file, fully separate from the config (the directory is created on first save):
 

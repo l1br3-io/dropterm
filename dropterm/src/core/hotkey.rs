@@ -59,6 +59,7 @@ pub enum Key {
     Insert,
     Delete,
     Backspace,
+    Backquote,
 }
 
 /// A parsed summon chord: the flags and the key, one deterministic
@@ -179,6 +180,7 @@ fn named_key(name: &str) -> Option<Key> {
         "insert" => Some(Key::Insert),
         "delete" => Some(Key::Delete),
         "backspace" => Some(Key::Backspace),
+        "backquote" | "grave" | "`" => Some(Key::Backquote),
         _ => None,
     }
 }
@@ -274,6 +276,7 @@ impl fmt::Display for Key {
             Self::Insert => write!(f, "Insert"),
             Self::Delete => write!(f, "Delete"),
             Self::Backspace => write!(f, "Backspace"),
+            Self::Backquote => write!(f, "`"),
         }
     }
 }
@@ -385,6 +388,27 @@ mod tests {
     }
 
     #[test]
+    fn backquote_parses_from_each_alias() {
+        assert_eq!(
+            parse_hotkey("Ctrl+Backquote").expect("backquote").key,
+            Key::Backquote
+        );
+        assert_eq!(
+            parse_hotkey("Ctrl+grave").expect("grave").key,
+            Key::Backquote
+        );
+        assert_eq!(
+            parse_hotkey("Ctrl+`").expect("the backtick itself").key,
+            Key::Backquote
+        );
+    }
+
+    #[test]
+    fn backquote_displays_as_the_backtick() {
+        assert_eq!(Key::Backquote.to_string(), "`");
+    }
+
+    #[test]
     fn whitespace_around_segments_never_changes_the_chord() {
         assert_eq!(
             parse_hotkey("  Alt + Space  ").expect("padded"),
@@ -457,7 +481,13 @@ mod tests {
 
     #[test]
     fn every_parsed_chord_round_trips_through_display() {
-        for spec in ["Alt+Space", "Ctrl+Shift+T", "Super+F3", "Cmd+Alt+Return"] {
+        for spec in [
+            "Alt+Space",
+            "Ctrl+Shift+T",
+            "Super+F3",
+            "Cmd+Alt+Return",
+            "Ctrl+`",
+        ] {
             let hotkey = parse_hotkey(spec).expect("the spec parses");
             assert_eq!(parse_hotkey(&hotkey.to_string()), Ok(hotkey));
         }

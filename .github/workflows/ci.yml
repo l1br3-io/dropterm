@@ -182,6 +182,14 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # The registration probe (windows-hotkey Checkpoint A): the
+      # crate's manager comes up in a plain Windows process and the
+      # two hand-run probes register through RegisterHotKey (the Ok)
+      # and release cleanly — the agent-observable half of the
+      # summon key, run nowhere else.
+      - name: Probe (x86_64)
+        run: cargo test --locked hotkey::probe -- --ignored
+
       - name: Upload dropterm.exe
         uses: actions/upload-artifact@v4
         with:

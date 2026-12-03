@@ -998,6 +998,9 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
 struct SectionHost {
     tabs: usize,
     active: usize,
+    /// The prefix of every row's label, `{label} {k}`: a short one
+    /// lays at the width floor, a long one at the cap.
+    label: &'static str,
     docked: usize,
     decorations: Vec<(u32, TabDecoration)>,
     rename: Option<(TabId, gpui::Entity<gpui_component::input::InputState>)>,
@@ -1021,7 +1024,7 @@ impl gpui::Render for SectionHost {
                 let id = u32::try_from(k).expect("a test tab") + 1;
                 RowVm {
                     id: TabId(id),
-                    label: format!("tab {k}"),
+                    label: format!("{} {k}", self.label),
                     is_active: k == self.active,
                     is_pinned: false,
                     attention: Attention::None,
@@ -1083,6 +1086,7 @@ fn mount_section(
         cx.new(|_| SectionHost {
             tabs,
             active,
+            label: "tab",
             docked,
             decorations,
             rename: None,
@@ -1160,6 +1164,7 @@ fn open_strip(
         cx.new(|_| SectionHost {
             tabs: 2,
             active: 0,
+            label: "tab",
             docked: 0,
             decorations: Vec::new(),
             rename: None,
@@ -1286,16 +1291,53 @@ fn inside_viewport(
         && bounds.origin.x + bounds.size.width <= viewport.origin.x + viewport.size.width
 }
 
-/// Many tabs never push the corner off the strip and never squeeze a
-/// row below the floor: the `+` and the gear lay inside the section at
-/// any tab count, every row keeps at least `MIN_BUTTON_WIDTH`, and the
-/// row area is the part that gives — its scroller has room to travel.
-#[gpui::test]
-fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
-    cx: &mut gpui::TestAppContext,
+/// A label wider than any row at any font: its row lays at
+/// `MAX_BUTTON_WIDTH`, so a squeeze always has room to show.
+const LONG_LABEL: &str = "user@host: a long shell title";
+
+/// Change the host between frames, then paint the settled frame: a
+/// change that moves the active row makes the strip ask for one more
+/// frame, so two paints stand between the change and a reading.
+fn reframe(
+    visual: &mut gpui::VisualTestContext,
+    host: &gpui::Entity<SectionHost>,
+    change: impl FnOnce(&mut SectionHost),
 ) {
+    visual.update(|_, cx| {
+        host.update(cx, |host, cx| {
+            change(host);
+            cx.notify();
+        });
+    });
+    draw(visual);
+    draw(visual);
+}
+
+/// The painted widths of rows `1..=tabs`, in strip order.
+fn row_widths(visual: &mut gpui::VisualTestContext, tabs: usize) -> Vec<gpui::Pixels> {
+    (1..=tabs)
+        .map(|tab| {
+            let selector = row(u32::try_from(tab).expect("a test tab"));
+            visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} lays"))
+                .size
+                .width
+        })
+        .collect()
+}
+
+/// Many tabs never push the corner off the strip and never squeeze a
+/// row: the `+` and the gear lay inside the section at any tab count,
+/// every row keeps the width its own title asks for (a title past the
+/// cap lays at `MAX_BUTTON_WIDTH`, however many rows stand beside it),
+/// and the row area is the part that gives, so its scroller has room
+/// to travel.
+#[gpui::test]
+fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
-    let (_, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    let (host, mut visual, scroll) = mount_section(cx, 30, 0, 0, Vec::new(), None);
+    reframe(&mut visual, &host, |host| host.label = LONG_LABEL);
     let section = visual
         .debug_bounds("strip-section")
         .expect("the section lays");
@@ -1312,9 +1354,10 @@ fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
             .unwrap_or_else(|| panic!("{} lays", row(tab)))
             .size
             .width;
-        assert!(
-            width >= gpui::px(MIN_BUTTON_WIDTH),
-            "{} squeezes to {width:?}, under the floor {MIN_BUTTON_WIDTH}",
+        assert_eq!(
+            width,
+            gpui::px(MAX_BUTTON_WIDTH),
+            "{} squeezes to {width:?}, under the cap {MAX_BUTTON_WIDTH}",
             row(tab)
         );
     }
@@ -1323,6 +1366,80 @@ fn many_tabs_keep_the_corner_inside_and_never_squeeze_a_row_below_the_floor(
         "the row area scrolls, {}px of travel",
         scroll.handle.max_offset().x
     );
+}
+
+/// A new tab never re-sizes the rows already in the strip. A fleet
+/// that fills the row area keeps every row's width when one more tab
+/// lands, default titles and long ones alike, and the row area is
+/// what gives: it scrolls.
+#[gpui::test]
+fn a_new_tab_leaves_every_row_at_its_width_and_scrolls(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    for (label, tabs) in [("Terminal", 5), (LONG_LABEL, 3)] {
+        let (host, mut visual, scroll) = mount_section(cx, tabs, 0, 0, Vec::new(), None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let before = row_widths(&mut visual, tabs);
+        reframe(&mut visual, &host, |host| host.tabs = tabs + 1);
+        assert_eq!(
+            row_widths(&mut visual, tabs),
+            before,
+            "{label:?}: a new tab re-sizes the rows already there"
+        );
+        assert!(
+            scroll.handle.max_offset().x > gpui::px(0.),
+            "{label:?}: the row area scrolls, {}px of travel",
+            scroll.handle.max_offset().x
+        );
+    }
+}
+
+/// A docked chip never re-sizes a row either: the chips of a view
+/// docked in the strip take their own room past the rows, so the row
+/// area scrolls further and every row keeps its width.
+#[gpui::test]
+fn a_docked_chip_leaves_every_row_at_its_width(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, scroll) = mount_section(cx, 4, 0, 0, Vec::new(), None);
+    reframe(&mut visual, &host, |host| host.label = LONG_LABEL);
+    let before = row_widths(&mut visual, 4);
+    let travel = scroll.handle.max_offset().x;
+    reframe(&mut visual, &host, |host| host.docked = 2);
+    assert_eq!(
+        row_widths(&mut visual, 4),
+        before,
+        "a docked chip re-sizes the rows"
+    );
+    assert!(
+        scroll.handle.max_offset().x > travel,
+        "the chips lay past the rows: {travel} of travel before, {} after",
+        scroll.handle.max_offset().x
+    );
+}
+
+/// A narrower window follows the same rule as a new tab: every row
+/// keeps its width, and the row area scrolls what no longer fits.
+#[gpui::test]
+fn a_narrower_window_leaves_every_row_at_its_width_and_scrolls(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    for (label, tabs, window) in [("Terminal", 5, 700.), (LONG_LABEL, 3, 660.)] {
+        let (host, mut visual, scroll) = mount_section(cx, tabs, 0, 0, Vec::new(), None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let before = row_widths(&mut visual, tabs);
+        visual.simulate_resize(gpui::size(gpui::px(window), gpui::px(80.)));
+        visual.run_until_parked();
+        draw(&mut visual);
+        draw(&mut visual);
+        assert_eq!(
+            row_widths(&mut visual, tabs),
+            before,
+            "{label:?}: a narrower window re-sizes the rows"
+        );
+        assert!(
+            scroll.handle.max_offset().x > gpui::px(0.),
+            "{label:?}: the row area scrolls at {window}px, {}px of travel",
+            scroll.handle.max_offset().x
+        );
+    }
 }
 
 /// A fleet that fits lays as it always did: every row whole inside

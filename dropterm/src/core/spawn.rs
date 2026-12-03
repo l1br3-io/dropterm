@@ -11,11 +11,12 @@
 //! front over this one.)
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::core::config::{DropTermConfig, NewTabCwd, program_is_runnable};
 use crate::core::profile;
 use crate::core::tabs;
+use crate::core::wsl;
 
 /// What a new tab runs: the user's shell — config-resolved or per-tab
 /// recorded — paired with the config's shell arguments, an explicit
@@ -177,25 +178,60 @@ pub struct SpawnParts {
 /// once, spawn a shell tab, never an error surface, never a spawn
 /// that fails into a silent no-op.
 pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnParts {
-    let plain = || SpawnParts {
-        program: config.resolved_shell(),
-        trailing: config.args.clone(),
-        profile_id: None,
-        env: HashMap::new(),
+    let plain = || {
+        let resolved = config.resolved_shell();
+        // The split rule (windows-wsl, task 4): a resolved WSL value
+        // spawns the loader word, the `-d` pair at the head of the
+        // trailing before the config's args — a degradation lands on
+        // working words, never the whole value exec'd as one
+        // program.
+        match crate::core::wsl::split(&resolved) {
+            Some((program, distro)) => {
+                let mut trailing = distro
+                    .map(|name| vec!["-d".to_owned(), name])
+                    .unwrap_or_default();
+                trailing.extend(config.args.iter().cloned());
+                SpawnParts {
+                    program,
+                    trailing,
+                    profile_id: None,
+                    env: HashMap::new(),
+                }
+            }
+            None => SpawnParts {
+                program: resolved,
+                trailing: config.args.clone(),
+                profile_id: None,
+                env: HashMap::new(),
+            },
+        }
     };
     match command {
-        // The recorded-shell leg: `resolved_shell`'s own chain
-        // filters configured and env values, so this guard covers a
-        // shell recorded on a tab — session-restored — that the
-        // system no longer carries.
-        SpawnCommand::Shell(shell) if program_is_runnable(shell) => SpawnParts {
-            program: shell.clone(),
-            ..plain()
+        // A WSL value kept whole (windows-wsl, task 4): the loader
+        // word is the program, the `-d` pair at the head of the
+        // trailing before the config's args.
+        SpawnCommand::Shell(shell) => match wsl::split(shell) {
+            Some((program, distro)) if program_is_runnable(&program) => {
+                let mut trailing = distro
+                    .map(|name| vec!["-d".to_owned(), name])
+                    .unwrap_or_default();
+                trailing.extend(config.args.iter().cloned());
+                SpawnParts {
+                    program,
+                    trailing,
+                    profile_id: None,
+                    env: HashMap::new(),
+                }
+            }
+            _ if program_is_runnable(shell) => SpawnParts {
+                program: shell.clone(),
+                ..plain()
+            },
+            _ => {
+                log::warn!("shell {shell:?} cannot run; spawning the configured shell instead");
+                plain()
+            }
         },
-        SpawnCommand::Shell(shell) => {
-            log::warn!("shell {shell:?} cannot run; spawning the configured shell instead");
-            plain()
-        }
         SpawnCommand::CommandLine(line) => match profile::command_line_parts(line) {
             Some((program, trailing)) if program_is_runnable(&program) => SpawnParts {
                 program,
@@ -235,15 +271,30 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
             // same shell — the terminal the command leaves behind is an
             // interactive prompt in the profile's own colors and env,
             // with the command's output still on screen. The line rides
-            // as one `-c` argument verbatim (no re-quoting), and an
+            // as one argument verbatim (no re-quoting), and an
             // unrunnable program surfaces as the shell's own "command
             // not found" above that prompt — visible, honest, identity
             // kept. The wrap also makes one-shot commands long-lived,
             // so their tabs never flash-die (the exit path keeps
             // today's close-on-exit for everything).
             let shell = config.resolved_shell();
+            // The wrap follows the resolved shell's file name
+            // (windows-powershell, P43): PowerShell and cmd keep their
+            // tabs alive by their own flags, the command riding as one
+            // argument; every other shell keeps the POSIX
+            // command-then-exec line.
+            let trailing = match Path::new(shell.as_str())
+                .file_name()
+                .and_then(|n| n.to_str())
+            {
+                Some("pwsh" | "pwsh.exe" | "powershell" | "powershell.exe") => {
+                    vec!["-NoExit".to_owned(), "-Command".to_owned(), command.clone()]
+                }
+                Some("cmd" | "cmd.exe") => vec!["/K".to_owned(), command.clone()],
+                _ => vec!["-c".to_owned(), format!("{command}; exec {shell}")],
+            };
             SpawnParts {
-                trailing: vec!["-c".to_owned(), format!("{command}; exec {shell}")],
+                trailing,
                 program: shell,
                 profile_id: Some(name.clone()),
                 env: preset_env(env.as_ref()),
@@ -293,10 +344,24 @@ pub fn spawn_path(profile_env: &HashMap<String, String>) -> Option<String> {
 /// (`ssh web` is an ssh tab), so the path provider's allowlist gates
 /// on the command's program, never the wrapper.
 pub fn spawned_as_program(command: &SpawnCommand, config: &DropTermConfig) -> String {
-    let plain = || config.resolved_shell();
+    // The plain answer names the same program word a plain
+    // `spawn_parts` programs: a resolved WSL value is spawned as its
+    // loader word (windows-wsl, task 4).
+    let plain = || {
+        let resolved = config.resolved_shell();
+        crate::core::wsl::split(&resolved)
+            .map(|(program, _)| program)
+            .unwrap_or(resolved)
+    };
     match command {
-        SpawnCommand::Shell(shell) if program_is_runnable(shell) => shell.clone(),
-        SpawnCommand::Shell(_) => plain(),
+        // A WSL value kept whole: the tab is spawned as the loader
+        // word (windows-wsl) — the allowlist's own answer, `wsl.exe`
+        // on no list.
+        SpawnCommand::Shell(shell) => match wsl::split(shell) {
+            Some((program, _)) if program_is_runnable(&program) => program,
+            _ if program_is_runnable(shell) => shell.clone(),
+            _ => plain(),
+        },
         SpawnCommand::CommandLine(line) => match profile::command_line_parts(line) {
             Some((program, ..)) if program_is_runnable(&program) => program,
             _ => plain(),
@@ -588,6 +653,89 @@ mod tests {
     }
 
     #[test]
+    fn spawn_parts_wraps_a_profile_command_per_shell() {
+        // The wrap follows the resolved shell's file name
+        // (windows-powershell, P43): PowerShell keeps its tab alive by
+        // its own `-NoExit -Command`, cmd by `/K`, the command riding
+        // as one argument; every other shell keeps the POSIX
+        // command-then-exec line.
+        let pwsh_shell = runnable_shell_fixture("pwsh.exe");
+        let pwsh_config = DropTermConfig {
+            shell: Some(pwsh_shell.to_string_lossy().into_owned()),
+            ..test_config(&[], None)
+        };
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "top".to_string(),
+                    command: "htop".to_string(),
+                    cwd: None,
+                    env: None,
+                },
+                &pwsh_config,
+            )
+            .trailing,
+            vec![
+                "-NoExit".to_string(),
+                "-Command".to_string(),
+                "htop".to_string(),
+            ],
+        );
+        let cmd_shell = runnable_shell_fixture("cmd.exe");
+        let cmd_config = DropTermConfig {
+            shell: Some(cmd_shell.to_string_lossy().into_owned()),
+            ..test_config(&[], None)
+        };
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "top".to_string(),
+                    command: "htop".to_string(),
+                    cwd: None,
+                    env: None,
+                },
+                &cmd_config,
+            )
+            .trailing,
+            vec!["/K".to_string(), "htop".to_string()],
+        );
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "top".to_string(),
+                    command: "htop".to_string(),
+                    cwd: None,
+                    env: None,
+                },
+                &test_config(&[], None),
+            )
+            .trailing,
+            vec!["-c".to_string(), "htop; exec /bin/sh".to_string()],
+        );
+        let _ = std::fs::remove_dir_all(pwsh_shell.parent().expect("fixture dir"));
+        let _ = std::fs::remove_dir_all(cmd_shell.parent().expect("fixture dir"));
+    }
+
+    /// A runnable fixture whose file name carries the wrap (`pwsh.exe`,
+    /// `cmd.exe`): an executable file at a temp path, so the resolved
+    /// shell reaches `spawn_parts` on every system — runnability is
+    /// the path's own on unix and the `.exe` extension's on Windows.
+    fn runnable_shell_fixture(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dropterm-spawn-wrap-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let path = dir.join(name);
+        std::fs::write(&path, b"").expect("fixture file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("fixture mode");
+        }
+        path
+    }
+
+    #[test]
     fn spawn_parts_wraps_an_unrunnable_profile_program_with_its_identity_kept() {
         // A program that cannot exec — a typo, an uninstall — is no
         // longer a degrade-to-plain-shell case: the shell reports it
@@ -700,6 +848,139 @@ mod tests {
                 &config,
             ),
             plain_parts()
+        );
+    }
+
+    // --- a configured WSL value (windows-wsl, task 4) ---
+
+    /// One fixture for the WSL form's pins: a scratch `wsl.exe`
+    /// carrying the execute bit on Unix, its path checked directly
+    /// (never a `PATH` search). Returns the loader's path and the
+    /// value spelling `trailing` after it.
+    fn wsl_value(trailing: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("dropterm-wsl-loader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the fixture's scratch dir");
+        let loader = dir.join("wsl.exe");
+        std::fs::write(&loader, b"#!/bin/sh\n").expect("write the fixture loader");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755))
+                .expect("the loader carries the execute bit");
+        }
+        let value = if trailing.is_empty() {
+            loader.display().to_string()
+        } else {
+            format!("{} {trailing}", loader.display())
+        };
+        (loader, value)
+    }
+
+    #[test]
+    fn spawn_parts_splits_a_wsl_value_keeping_the_pair_at_the_head() {
+        // A kept WSL value spawns the loader word, the `-d` pair at
+        // the head of the trailing before the config's args.
+        let (loader, value) = wsl_value("-d Ubuntu");
+        let mut config = test_config(&[], None);
+        config.shell = Some(value.clone());
+        config.args = vec!["--login".to_string()];
+        assert_eq!(
+            spawn_parts(&SpawnCommand::Shell(value), &config),
+            SpawnParts {
+                program: loader.display().to_string(),
+                trailing: vec![
+                    "-d".to_string(),
+                    "Ubuntu".to_string(),
+                    "--login".to_string(),
+                ],
+                profile_id: None,
+                env: HashMap::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn spawn_parts_keeps_a_bare_wsl_value_whole() {
+        // The loader alone names the default distribution: the
+        // config's args ride unchanged.
+        let (loader, value) = wsl_value("");
+        let mut config = test_config(&[], None);
+        config.shell = Some(value.clone());
+        config.args = vec!["--login".to_string()];
+        assert_eq!(
+            spawn_parts(&SpawnCommand::Shell(value), &config),
+            SpawnParts {
+                program: loader.display().to_string(),
+                trailing: vec!["--login".to_string()],
+                profile_id: None,
+                env: HashMap::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn spawn_parts_degrades_a_wsl_value_this_system_does_not_carry() {
+        // The loader missing: the value falls to the chain, the
+        // warn's plain shell — never a half-parsed spawn.
+        let config = test_config(&[], None);
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Shell("/dropterm-not-a-real-loader/wsl.exe -d Ubuntu".to_string()),
+                &config,
+            ),
+            plain_parts()
+        );
+    }
+
+    #[test]
+    fn spawn_parts_degrades_a_wsl_value_the_grammar_refuses() {
+        // `--user root`: the grammar refuses, and the degradation
+        // lands on the config's own resolved spawn — the split rule's
+        // words, never the whole value exec'd as one program.
+        let (loader, value) = wsl_value("-d Ubuntu");
+        let mut config = test_config(&[], None);
+        config.shell = Some(value);
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Shell("wsl.exe --user root".to_string()),
+                &config
+            ),
+            SpawnParts {
+                program: loader.display().to_string(),
+                trailing: vec!["-d".to_string(), "Ubuntu".to_string()],
+                profile_id: None,
+                env: HashMap::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn spawned_as_program_answers_the_loader_word_for_a_kept_wsl_value() {
+        // The spawn truth of a kept WSL value is the loader word —
+        // the same word `spawn_parts` programs, the allowlist's own
+        // answer naming no list.
+        let (loader, value) = wsl_value("-d Ubuntu");
+        let mut config = test_config(&[], None);
+        config.shell = Some(value.clone());
+        assert_eq!(
+            spawned_as_program(&SpawnCommand::Shell(value), &config),
+            loader.display().to_string()
+        );
+        // The bare form answers the loader word too.
+        let (_dir, bare) = wsl_value("");
+        assert_eq!(
+            spawned_as_program(&SpawnCommand::Shell(bare), &config),
+            loader.display().to_string()
+        );
+        // The grammar's refusal: the config's resolved spawn truth,
+        // the same words a degradation spawns.
+        assert_eq!(
+            spawned_as_program(
+                &SpawnCommand::Shell("wsl.exe --user root".to_string()),
+                &config
+            ),
+            loader.display().to_string()
         );
     }
 

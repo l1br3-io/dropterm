@@ -124,7 +124,7 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
         // The summon hotkey's field (macos-hotkey mh-4, mac only):
         // the parser-validated text row in the Dropdown section.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
@@ -591,7 +591,7 @@ impl SettingsWindow {
             // The summon hotkey's draft (macos-hotkey mh-4): the
             // generic submit/blur machinery handles it — submit_write
             // runs the parser's gate, the blur revert is the refusal.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey,
         ] {
             // From the shell's ledger, which holds the config's value
@@ -809,6 +809,10 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> ShellControl {
+        // The list is read when shown (windows-wsl, P64): the
+        // window's construction is one open — off Windows the read
+        // answers at once.
+        dropterm::core::wsl::refresh_list();
         let shell_rows = shell_dropdown_options();
         let shell_options: Vec<SharedString> = shell_rows
             .iter()
@@ -865,15 +869,21 @@ impl SettingsWindow {
         let shell = self.shell.clone();
         let label = key.label();
         let description = drawer_description(key);
-        // The two toggles window mode pins (owner ruling, 2026-11-29):
-        // the switch reads its forced state, is disabled, and its
+        // The toggles the running verdict pins (owner ruling,
+        // 2026-11-29; windows-surface task 11, P53): window mode pins
+        // the two — the slide reads off, the panel on; the Windows
+        // drop-down pins the panel alone, the slide's switch free.
+        // The switch reads its forced state, is disabled, and its
         // description carries the why.
-        let pinned = if self.shell.read(cx).is_window_mode() {
-            pinned_toggle(key)
+        let shell_read = self.shell.read(cx);
+        let (pinned, pin_note) = if shell_read.is_window_mode() {
+            (pinned_toggle(key), pinned_note(key))
+        } else if shell_read.is_windows_drop_down() {
+            (windows_pinned_toggle(key), windows_pinned_note(key))
         } else {
-            None
+            (None, None)
         };
-        let description = match (pinned, pinned_note(key)) {
+        let description = match (pinned, pin_note) {
             (Some(_), Some(note)) => format!("{description} {note}"),
             _ => description,
         };
@@ -932,7 +942,7 @@ impl SettingsWindow {
                 // the input — the chord's own display when registered,
                 // the refusal's reason when not. Invalid drafts need
                 // no line: the blur revert is their refusal.
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if key == ConfigKey::Hotkey {
                     let state_text = match &self.shell.read(cx).hotkey_state {
                         dropterm::core::hotkey::RegistrationState::Registered(spec) => {
@@ -1854,22 +1864,30 @@ impl SettingsWindow {
             .gap_4()
             .min_w_0()
             .child(
-                side_panel_card(cx, "settings-rail-switch").child(self.control_row(
-                    ConfigKey::PanelRailEnabled,
-                    config,
-                    window,
-                    cx,
-                )),
+                // The row's inset: `control_row`'s card carries no
+                // padding of its own, and the group pages' rows take
+                // px_4 py_3 inside their card, so the words and the
+                // switch clear the border. `rail_sections`' rows take
+                // theirs at each row, which is why the card stays bare
+                // here too.
+                side_panel_card(cx, "settings-rail-switch").child(
+                    gpui::div().px_4().py_3().child(self.control_row(
+                        ConfigKey::PanelRailEnabled,
+                        config,
+                        window,
+                        cx,
+                    )),
+                ),
             )
             .child(rail_sections(&self.shell, PanelSeat::RightRail, &rows, cx))
-            .child(
-                side_panel_card(cx, "settings-left-rail-switch").child(self.control_row(
+            .child(side_panel_card(cx, "settings-left-rail-switch").child(
+                gpui::div().px_4().py_3().child(self.control_row(
                     ConfigKey::LeftRailEnabled,
                     config,
                     window,
                     cx,
                 )),
-            )
+            ))
             .child(rail_sections(
                 &self.shell,
                 PanelSeat::LeftRail,
@@ -2140,7 +2158,7 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
         // The summon hotkey's field (macos-hotkey mh-4, mac only).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
     };
@@ -2184,6 +2202,19 @@ fn pinned_toggle(key: ConfigKey) -> Option<bool> {
     }
 }
 
+/// The drop-down's one pin (windows-surface task 11, P53): the
+/// taskbar is always kept clear — `respect_panel` reads on, and the
+/// slide's switch stays free (the app draws the slide itself). The
+/// setting is not read on Windows — the usable area is the work
+/// area and the `PopUp` executor translates a `Rezone` to nothing —
+/// so the pin is the switch's honesty.
+fn windows_pinned_toggle(key: ConfigKey) -> Option<bool> {
+    match key {
+        ConfigKey::RespectPanel => Some(true),
+        _ => None,
+    }
+}
+
 /// The pinned toggles' one-line why, shown beside the forced state in
 /// window mode. `None` for a key the mode does not pin.
 fn pinned_note(key: ConfigKey) -> Option<&'static str> {
@@ -2193,6 +2224,18 @@ fn pinned_note(key: ConfigKey) -> Option<&'static str> {
         }
         ConfigKey::RespectPanel => Some(
             "Not supported in window mode: on GNOME the panel is always respected, and on X11 the desktop places the window.",
+        ),
+        _ => None,
+    }
+}
+
+/// The drop-down pin's own note (windows-surface task 11, P53's
+/// sentence): the taskbar is always kept clear, whatever the file
+/// says. `None` for a key the verdict does not pin.
+fn windows_pinned_note(key: ConfigKey) -> Option<&'static str> {
+    match key {
+        ConfigKey::RespectPanel => Some(
+            "The taskbar is always kept clear: on Windows the drawer places inside the work area, the panel never covered.",
         ),
         _ => None,
     }
@@ -2267,6 +2310,18 @@ fn small_button(
         .small()
         .secondary()
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
+}
+
+/// A verb standing on its own row under a column group: the wrapper
+/// opts out of the column's cross-axis stretch (`self_start`), so the
+/// button hugs its label the way the rows' chips do. The hook names
+/// the verb for the test platform, because the Kit's Button puts no
+/// selector of its own on the frame.
+fn standalone_button(selector: &'static str, button: Button) -> gpui::Div {
+    h_flex()
+        .self_start()
+        .debug_selector(move || selector.to_string())
+        .child(button)
 }
 
 /// `small_button` in the primary style — a page's one standard verb.
@@ -3423,10 +3478,9 @@ impl SettingsWindow {
             );
         }
         if summon.environment == dropterm::core::global_shortcut::Environment::Cosmic {
-            group = group.child(small_button(
+            group = group.child(standalone_button(
                 "summon-open-keyboard",
-                "Open keyboard settings",
-                |_, _| {
+                small_button("summon-open-keyboard", "Open keyboard settings", |_, _| {
                     // The COSMIC deep link: the keyboard page the walk
                     // describes. A detached spawn — the settings app
                     // outlives DropTerm as a matter of course, and a
@@ -3437,7 +3491,7 @@ impl SettingsWindow {
                     {
                         eprintln!("dropterm: cosmic-settings spawn failed: {err}");
                     }
-                },
+                }),
             ));
         }
         if summon.marker {
@@ -3454,21 +3508,20 @@ impl SettingsWindow {
         // Global group's chord through the snapshot this popup already
         // reads.
         let shell = self.shell.clone();
-        group = group.child(
-            gpui::div()
-                .debug_selector(|| "summon-open-onboarding".to_string())
-                .child(small_button(
-                    "summon-open-onboarding",
-                    "Set up the summon key…",
-                    move |_, cx| {
-                        crate::onboarding::open_onboarding(
-                            cx,
-                            &shell,
-                            crate::onboarding::Origin::SummonKey,
-                        );
-                    },
-                )),
-        );
+        group = group.child(standalone_button(
+            "summon-open-onboarding",
+            small_button(
+                "summon-open-onboarding",
+                "Set up the summon key…",
+                move |_, cx| {
+                    crate::onboarding::open_onboarding(
+                        cx,
+                        &shell,
+                        crate::onboarding::Origin::SummonKey,
+                    );
+                },
+            ),
+        ));
         group.into_any_element()
     }
 
@@ -3480,29 +3533,32 @@ impl SettingsWindow {
     #[cfg(target_os = "linux")]
     fn summon_revert_button(&self) -> gpui::AnyElement {
         let shell = self.shell.clone();
-        small_button(
+        standalone_button(
             "summon-remove-marker",
-            "Remove the key DropTerm set",
-            move |_, cx| {
-                let Some(stem) = dropterm::core::global_shortcut::own_exe_stem() else {
-                    return;
-                };
-                let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-                    return;
-                };
-                let path = dropterm::core::global_shortcut::custom_shortcuts_path(&home);
-                match dropterm::core::global_shortcut::write_custom(&path, |custom| {
-                    dropterm::core::global_shortcut::revert_plan(custom, &stem)
-                }) {
-                    dropterm::core::global_shortcut::WriteOutcome::Written(_) => {
-                        let snapshot = crate::app_shell::load_summon_snapshot();
-                        shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+            small_button(
+                "summon-remove-marker",
+                "Remove the key DropTerm set",
+                move |_, cx| {
+                    let Some(stem) = dropterm::core::global_shortcut::own_exe_stem() else {
+                        return;
+                    };
+                    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+                        return;
+                    };
+                    let path = dropterm::core::global_shortcut::custom_shortcuts_path(&home);
+                    match dropterm::core::global_shortcut::write_custom(&path, |custom| {
+                        dropterm::core::global_shortcut::revert_plan(custom, &stem)
+                    }) {
+                        dropterm::core::global_shortcut::WriteOutcome::Written(_) => {
+                            let snapshot = crate::app_shell::load_summon_snapshot();
+                            shell.update(cx, |shell, _| shell.settings.summon = snapshot);
+                        }
+                        outcome => {
+                            eprintln!("dropterm: summon revert refused or failed: {outcome:?}");
+                        }
                     }
-                    outcome => {
-                        eprintln!("dropterm: summon revert refused or failed: {outcome:?}");
-                    }
-                }
-            },
+                },
+            ),
         )
         .into_any_element()
     }
@@ -4342,6 +4398,23 @@ mod tests {
         assert!(pinned_note(ConfigKey::SlideAnimationEnabled).is_some());
         assert!(pinned_note(ConfigKey::RespectPanel).is_some());
         assert_eq!(pinned_note(ConfigKey::HideOnFocusLoss), None);
+    }
+
+    /// The drop-down's one pin (windows-surface task 11, P53): the
+    /// taskbar is always kept clear — `respect_panel` reads on with
+    /// its own note, and no other toggle is pinned or noted; the
+    /// slide's switch stays free, the app draws it itself.
+    #[test]
+    fn the_windows_verdict_pins_the_panel_alone() {
+        assert_eq!(
+            windows_pinned_toggle(ConfigKey::SlideAnimationEnabled),
+            None
+        );
+        assert_eq!(windows_pinned_toggle(ConfigKey::RespectPanel), Some(true));
+        assert_eq!(windows_pinned_toggle(ConfigKey::HideOnFocusLoss), None);
+        assert!(windows_pinned_note(ConfigKey::RespectPanel).is_some());
+        assert_eq!(windows_pinned_note(ConfigKey::SlideAnimationEnabled), None);
+        assert_eq!(windows_pinned_note(ConfigKey::HideOnFocusLoss), None);
     }
 
     /// The gate a switch reads (rail-settings spec). `toggle_state`

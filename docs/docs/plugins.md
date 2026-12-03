@@ -7,7 +7,8 @@ redirect_from:
 
 A DropTerm plugin is a directory under the config dir's `plugins/`
 (`~/.config/io.github.l1br3_io.dropterm/plugins/` on an installed
-build; the dev identity uses its own dir) carrying one Lua script and
+build; on Windows, `%APPDATA%\io.github.l1br3_io.dropterm\plugins\`;
+the dev identity uses its own dir) carrying one Lua script and
 one optional manifest:
 
 ```
@@ -29,7 +30,7 @@ The layout is the format. A loose `.lua` file dropped directly in
 `plugins/` is skipped with one log line - plugins are directories now.
 A non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
 way. Deeper nesting is ignored. A directory with a script but no
-manifest still loads, exactly as scripts always did - it just
+manifest still loads as scripts always did - it just
 advertises nothing, and the log names the manifest it could have
 declared.
 
@@ -312,7 +313,7 @@ Read what asks before you answer.
 ## The manifest
 
 `plugin.json` declares what the host can say about the plugin without
-ever running its script:
+running its script:
 
 ```json
 {

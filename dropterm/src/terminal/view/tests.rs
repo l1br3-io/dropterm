@@ -98,6 +98,63 @@ fn for_command_under_an_unintegrated_profile_builds_no_emitter_argv() {
     assert_eq!(request.profile_id.as_deref(), Some("ssh"));
 }
 
+// --- the folder goes to --cd, the PTY gets none (windows-wsl, P61) ---
+
+/// One fixture for the WSL request pin: a scratch `wsl.exe` carrying
+/// the execute bit on Unix, its path checked directly (never a
+/// `PATH` search). Returns the value spelling the pair.
+fn wsl_request_value() -> String {
+    let dir = std::env::temp_dir().join(format!("dropterm-wsl-request-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the fixture's scratch dir");
+    let loader = dir.join("wsl.exe");
+    std::fs::write(&loader, b"#!/bin/sh\n").expect("write the fixture loader");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755))
+            .expect("the loader carries the execute bit");
+    }
+    format!("{} -d Ubuntu", loader.display())
+}
+
+#[test]
+fn a_wsl_spawn_hands_the_folder_to_cd_and_the_pty_none() {
+    // P61: the tab's Linux folder rides the line's `--cd`, and the
+    // PTY gets no working directory — a Linux path there is invalid.
+    // The kill switch is on: the pin rides the WSL arm's first row,
+    // the bare line — no seat work, no read, no fs touch.
+    let config = request_config();
+    let request = PaneRequest::for_command(
+        &dropterm::core::spawn::SpawnCommand::Shell(wsl_request_value()),
+        Some(std::path::PathBuf::from("/tmp")),
+        &config,
+        &[],
+    );
+    assert_eq!(request.program, "wsl.exe");
+    assert_eq!(request.cwd, None, "the folder rides the line, not the PTY");
+    let at = request
+        .args
+        .iter()
+        .position(|word| word == "--cd")
+        .expect("the folder rides --cd");
+    assert_eq!(request.args.get(at + 1).map(String::as_str), Some("/tmp"));
+}
+
+#[test]
+fn a_bash_spawn_keeps_its_folder() {
+    // The plain arm untouched: the folder is the PTY's own, as
+    // today.
+    let config = request_config();
+    let request = PaneRequest::for_command(
+        &dropterm::core::spawn::SpawnCommand::Shell("/bin/bash".to_string()),
+        Some(std::path::PathBuf::from("/tmp")),
+        &config,
+        &[],
+    );
+    assert_eq!(request.cwd, Some(std::path::PathBuf::from("/tmp")));
+}
+
 fn profile_command(name: &str, command: &str) -> dropterm::core::spawn::SpawnCommand {
     dropterm::core::spawn::SpawnCommand::Profile {
         name: name.to_string(),
@@ -557,6 +614,7 @@ fn a_dispatched_tab_reaches_the_pane_under_the_kit_root(cx: &mut gpui::TestAppCo
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -755,6 +813,7 @@ fn prompt_then_cat(
         cwd: None,
         env: std::collections::HashMap::default(),
         spawned_as: "sh".to_string(),
+        spawn_wsl: None,
         profile_id: None,
         appearance: PaneAppearance {
             colors: boot_colors(config, &[]),
@@ -900,6 +959,7 @@ fn every_shell_key_reaches_the_shell_in_rich_mode(cx: &mut gpui::TestAppContext)
         env: std::collections::HashMap::default(),
         spawned_as: "sh".to_string(),
         profile_id: None,
+        spawn_wsl: None,
         appearance: PaneAppearance {
             colors: boot_colors(&config, &[]),
             font_size: config.font_size,
@@ -1328,6 +1388,7 @@ fn ctrl_space_is_the_shells_nul_byte_in_native_mode(cx: &mut gpui::TestAppContex
         env: std::collections::HashMap::default(),
         spawned_as: "sh".to_string(),
         profile_id: None,
+        spawn_wsl: None,
         appearance: PaneAppearance {
             colors: boot_colors(&config, &[]),
             font_size: config.font_size,
@@ -1992,6 +2053,7 @@ fn pane_over(
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(config, &[]),
                     font_size: config.font_size,
@@ -2397,6 +2459,7 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
                 ]),
                 spawned_as: "bash".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -2708,6 +2771,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
                 ]),
                 spawned_as: "bash".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3091,6 +3155,7 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3371,6 +3436,7 @@ fn staged_pane_over(
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3659,6 +3725,7 @@ fn the_grids_caret_is_the_only_one(cx: &mut gpui::TestAppContext) {
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,
@@ -3692,10 +3759,8 @@ fn the_grids_caret_is_the_only_one(cx: &mut gpui::TestAppContext) {
     });
 
     let font_px = f32::from(config.font_size) * 4. / 3.;
-    let (cell_w, cell_h) = {
-        let size = terminal.lock().expect("engine lock").size();
-        (size.cell_width, size.cell_height)
-    };
+    let size = terminal.lock().expect("engine lock").size();
+    let (cell_w, cell_h) = (size.cell_width, size.cell_height);
     // Quads ride scaled pixels; the pane's own metrics ride logical —
     // one scale factor reconciles them, and every match is exact to
     // well under a cell.
@@ -3938,6 +4003,7 @@ fn boot_quiet_pane(cx: &mut gpui::TestAppContext) -> gpui::Entity<TerminalPane> 
                 env: std::collections::HashMap::default(),
                 spawned_as: "sh".to_string(),
                 profile_id: None,
+                spawn_wsl: None,
                 appearance: PaneAppearance {
                     colors: boot_colors(&config, &[]),
                     font_size: config.font_size,

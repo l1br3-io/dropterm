@@ -223,6 +223,14 @@ pub struct TerminalOptions {
     pub input_icons: bool,
     pub input_argument_hint: bool,
     pub input_compact_rows: bool,
+    /// The WSL tab's seed facts (windows-wsl, P62): the distribution
+    /// its `-d` pair named and the inner shell the reads answered.
+    /// Spawn truth, never rewritten by `set_config` (a respawn is a
+    /// fresh terminal): the history seed's thread starts at
+    /// construction when autosuggestions are on, and the ring takes
+    /// its answer at the first update that finds the thread finished
+    /// — nothing waits on a cold distribution.
+    pub spawn_wsl: Option<crate::core::wsl::WslTab>,
 }
 
 impl Default for TerminalOptions {
@@ -259,6 +267,7 @@ impl Default for TerminalOptions {
             input_compact_rows: false,
             autosuggestions_menu_fuzzy: true,
             spawn_env_names: Arc::from(Vec::new()),
+            spawn_wsl: None,
         }
     }
 }
@@ -439,6 +448,18 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
         let _ = (master, shell_pid);
         false
     }
+}
+
+/// Whether the shell's own marks say a command is running
+/// (windows-powershell, P39): the prompt zone, `InCommand` alone —
+/// the zone the marks set is the only "is a command running"
+/// Windows has, so the arm reads it and never a process. A shell
+/// that never reported is `Unfed` and never running (P12). Exists
+/// for Linux test builds too: the pure pin runs here; the Windows
+/// arm of [`Terminal::foreground_child_running`] reads it there.
+#[cfg(any(target_os = "windows", test))]
+fn zone_is_running(zone: PromptZone) -> bool {
+    zone == PromptZone::InCommand
 }
 
 /// The foreground process group's name — the per-OS comm read
@@ -937,6 +958,12 @@ pub struct Terminal {
     /// truth fixed for the terminal's life; the path provider's
     /// allowlist gate reads it at every observation build.
     spawned_program: String,
+    /// The WSL history seed's thread (windows-wsl, P62): started at
+    /// construction when autosuggestions are on and the spawn names a
+    /// distribution, drained by [`Terminal::update`] at the first
+    /// update that finds it finished — nothing waits on a cold
+    /// distribution.
+    wsl_history_seed: Option<std::thread::JoinHandle<Vec<String>>>,
     /// The spawn-time HOME (path-suggest spec) — the `~` root, read
     /// from spawn-resolved truth at every listing refresh.
     spawn_home: Option<String>,
@@ -1735,19 +1762,37 @@ fn run_under_deadline(mut command: std::process::Command, deadline: Duration) ->
 }
 
 /// The history seed's one-time read (history-seed spec): the shell's
-/// own persistent history file under the spawn-time HOME — the
-/// per-shell default location, read once at spawn and never written,
-/// any IO failure degrading to an empty seed (silence, never a
-/// guess). The allowlist is implicit in the file mapping: a program
-/// with no standard history file seeds nothing.
+/// own persistent history file under its base — the Linux files under
+/// the spawn-time HOME, the `PSReadLine` files under %APPDATA% on
+/// Windows and read nowhere else (windows-powershell, P42) — read
+/// once at spawn and never written, any IO failure degrading to an
+/// empty seed (silence, never a guess). The allowlist is implicit in
+/// the file mapping: a program with no standard history file seeds
+/// nothing.
 fn shell_history_seed(program: &str, home: Option<&str>) -> Vec<String> {
     let Some(file) = suggest::shell_history_file(program) else {
         return Vec::new();
     };
-    let Some(home) = home else {
+    // The base follows the file: a `Microsoft/`-headed path is
+    // PSReadLine's, joined to %APPDATA% (`dirs::config_dir()`) on
+    // Windows alone; every other mapped file joins the spawn-time
+    // HOME as today.
+    let base = if file
+        .to_str()
+        .is_some_and(|path| path.starts_with("Microsoft/"))
+    {
+        if cfg!(windows) {
+            dirs::config_dir()
+        } else {
+            None
+        }
+    } else {
+        home.map(PathBuf::from)
+    };
+    let Some(base) = base else {
         return Vec::new();
     };
-    fs::read_to_string(Path::new(home).join(file))
+    fs::read_to_string(base.join(file))
         .map(|contents| suggest::parse_shell_history(program, &contents))
         .unwrap_or_default()
 }
@@ -1991,6 +2036,19 @@ impl Terminal {
             suggest_last_before_cursor: String::new(),
             suggest_last_anchor: None,
             spawned_program: options.spawned_program.clone(),
+            wsl_history_seed: options
+                .spawn_wsl
+                .as_ref()
+                .filter(|_| options.autosuggestions_enabled)
+                // A bare inner shell's seed stays silent at the read —
+                // the thread is never started for one (the review's
+                // fix): no wasted read.
+                .filter(|tab| tab.inner != crate::core::wsl::InnerShell::Other)
+                .map(|tab| {
+                    let distro = tab.distro.clone();
+                    let inner = tab.inner;
+                    std::thread::spawn(move || crate::core::wsl::wsl_history_read(&distro, inner))
+                }),
             spawn_home: options.spawn_home.clone(),
             command_catalog: command_catalog_from_path(options.spawn_path.as_deref()),
             path_cache: PathListingCache::default(),
@@ -2350,7 +2408,18 @@ impl Terminal {
                 .map(PathBuf::from)
         }
 
-        #[cfg(not(unix))]
+        // The folder on Windows is the report, in Windows form
+        // (windows-powershell, P40): the shell's own OSC 7 through
+        // [`ReportedCwd::windows_form`]. Nothing reported is `None`
+        // (P12), as on every other non-unix system below.
+        #[cfg(target_os = "windows")]
+        {
+            self.reported_cwd
+                .as_ref()
+                .map(|report| PathBuf::from(ReportedCwd::windows_form(&report.path)))
+        }
+
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             None
         }
@@ -2360,9 +2429,20 @@ impl Terminal {
     /// the PTY foreground (close-confirm criterion 2) — the "a process
     /// is running" signal, read lazily off the dup'd master handle and
     /// the recorded shell pid. Fails open (criterion 7): a missing
-    /// handle or unreadable state reads as "no process".
+    /// handle or unreadable state reads as "no process". Windows
+    /// answers the shell's own marks through the prompt zone instead
+    /// (windows-powershell, P39) — the zone rule is the only "a
+    /// command is running" Windows has, and never a process read.
     pub fn foreground_child_running(&self) -> bool {
-        foreground_child_running(self.master_fd.as_ref(), self.shell_pid)
+        #[cfg(target_os = "windows")]
+        {
+            zone_is_running(self.prompt_zone)
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            foreground_child_running(self.master_fd.as_ref(), self.shell_pid)
+        }
     }
 
     /// The shell this terminal's PTY was spawned as (the pid recorded
@@ -4007,6 +4087,22 @@ impl Terminal {
 
         let instant = Instant::now();
 
+        // The WSL history seed's drain (windows-wsl, P62): the
+        // distribution's read ran on its own thread — once it is
+        // finished, the ring takes its commands and the handle
+        // retires. Nothing waits: an unfinished thread drains at a
+        // later update.
+        let seed_ready = self
+            .wsl_history_seed
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished);
+        if seed_ready
+            && let Some(handle) = self.wsl_history_seed.take()
+            && let Ok(entries) = handle.join()
+        {
+            self.suggest.seed_history(entries);
+        }
+
         // The autosuggest cycle (autosuggest spec): the kernel's
         // foreground truth read once per update, before the term
         // lock — the running→idle edge is the finish that marks the
@@ -5115,6 +5211,28 @@ impl ReportedCwd {
             (None, _) => false,
             (Some(host), Some(ours)) => !host.eq_ignore_ascii_case(ours),
             (Some(_), None) => true,
+        }
+    }
+
+    /// The Windows form of a reported path (windows-powershell, P44):
+    /// a report that starts with `/`, a drive letter, and a colon
+    /// drops its slash and writes the rest with backslashes
+    /// (`/C:/Users/x` becomes `C:\Users\x`); every other path is
+    /// returned as it is, so a WSL tab's Linux path survives for its
+    /// module. Exists for Linux test builds too: the pure pin runs
+    /// here; the Windows arm of [`Terminal::working_directory`] reads
+    /// it there.
+    #[cfg(any(target_os = "windows", test))]
+    fn windows_form(path: &str) -> String {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            format!("{}{}", &path[1..2], path[2..].replace('/', "\\"))
+        } else {
+            path.to_owned()
         }
     }
 }
