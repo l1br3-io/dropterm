@@ -438,6 +438,7 @@ docs-build:
 site-check: docs-build
     {{just_executable()}} quietly 'python3 scripts/site_check.py check {{site-dir}}/_site'
     {{just_executable()}} quietly 'node --test scripts/theme-script.test.cjs'
+    {{just_executable()}} quietly 'python3 -m unittest scripts/release_data_test.py'
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher
