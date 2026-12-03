@@ -128,7 +128,6 @@ PENDING_REWRITE = frozenset(
         "configuration.md",
         "known-issues.md",
         "releases.md",
-        "README.md",
     }
 )
 
