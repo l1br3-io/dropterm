@@ -406,3 +406,28 @@ fn macos_release_walk_header_names_the_distribution_shape() {
         "the macOS walk header still calls build-from-source the distribution ruling:\n{header}"
     );
 }
+
+#[test]
+fn macos_release_faq_and_index_no_longer_say_planned() {
+    for page in ["docs/docs/faq.md", "docs/docs/index.md"] {
+        let text = repo_file(page);
+        assert!(
+            !text.contains("macOS is planned") && !text.contains("macOS and Windows are planned"),
+            "{page} still calls macOS planned"
+        );
+        assert!(
+            text.contains("#on-macos"),
+            "{page} does not link README's On macOS section"
+        );
+    }
+    assert!(
+        repo_file("docs/docs/releases.md").contains("-aarch64-macos.tar.gz"),
+        "the Next note does not name the macOS tarball"
+    );
+    // A guard clause, green before this lane and after it: the site
+    // description never called macOS planned, and it stays that way.
+    assert!(
+        !repo_file("docs/_config.yml").contains("planned"),
+        "the site description calls a platform planned"
+    );
+}
