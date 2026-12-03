@@ -1,155 +1,18 @@
-<!doctype html>
-<!-- The landing page: erode.dev's section skeleton rebuilt for DropTerm
-     (SPEC-site.md, D1–D13). Self-contained on purpose — inline CSS, one
-     inline script, self-hosted fonts through docs/docs/assets/site.css,
-     favicon as a data URI — so Jekyll passes the file through untouched
-     (assumption A2). Every internal link carries the /dropterm baseurl;
-     there is no front matter yet, so no Liquid runs here and the paths
-     cannot go through relative_url (SS6 moves this head into the
-     marketing layout, where they can). -->
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DropTerm — the drop-down terminal for Linux and macOS</title>
-<meta name="description" content="A native, Yakuake/Guake-style drop-down terminal built for COSMIC, GNOME, X11, macOS, and Windows. Written in Rust on GPUI.">
-<meta property="og:title" content="DropTerm — the drop-down terminal for Linux and macOS">
-<meta property="og:description" content="Summon a full terminal at a keypress: tabs, profiles, rich input, and a Lua plugin system over a Rust/GPUI core.">
-<meta property="og:type" content="website">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='34' rx='6' fill='%231b1b1b'/%3E%3Cpath d='M13 15 L23 21 L13 27' fill='none' stroke='%237cb987' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='27' y='24' width='14' height='3' rx='1.5' fill='%23bebebe'/%3E%3Cpath d='M8 42 L32 54 L56 42 Z' fill='%23494f5c'/%3E%3C/svg%3E">
-<link rel="preload" href="/dropterm/docs/assets/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/dropterm/docs/assets/site.css">
-<style>
-:root{
-  --bg-primary:#0a0a0b;--bg-secondary:#111113;--bg-elevated:#18181b;
-  --text-primary:#fafafa;--text-muted:#a1a1aa;--text-tertiary:#8a8a93;
-  --accent:#7cb987;--accent-glow:#7cb98729;
-  --border:#27272a;
-  --font-body:"Inter",system-ui,-apple-system,sans-serif;
-  --font-mono:"JetBrains Mono",ui-monospace,"Cascadia Code",monospace;
-  --space-xs:.25rem;--space-sm:.5rem;--space-md:1rem;--space-lg:2rem;--space-xl:4rem;--space-2xl:6rem;--space-3xl:8rem;
-  --max-width:72rem;
-  --radius-md:.5rem;--radius-lg:.75rem;
-}
-html{font-family:var(--font-body);color:var(--text-primary);background:var(--bg-primary);-webkit-font-smoothing:antialiased;line-height:1.6}
-body{min-height:100dvh;overflow-x:hidden;margin:0}
-h1,h2,h3{letter-spacing:-.02em;font-weight:600;line-height:1.2;margin:0}
-h1{font-size:clamp(2.5rem,5vw,4rem)}
-h2{font-size:clamp(1.75rem,3vw,2.5rem)}
-h3{font-size:1.25rem}
-p{color:var(--text-muted);margin:0}
-a{color:inherit;text-decoration:none}
-a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-code{font-family:var(--font-mono)}
-.container{width:100%;max-width:var(--max-width);padding-inline:var(--space-lg);margin-inline:auto}
-@media (prefers-reduced-motion:reduce){*,:before,:after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
-
-nav.site-nav{z-index:100;backdrop-filter:blur(12px);border-bottom:1px solid var(--border);background:#0a0a0bcc;position:sticky;top:0}
-.nav-inner{align-items:center;gap:var(--space-md);padding-block:var(--space-md);display:flex}
-.wordmark{font-family:var(--font-mono);color:var(--text-primary);font-size:1.25rem;font-weight:700}
-.nav-link{color:var(--text-muted);font-size:.875rem;transition:color .2s}
-.nav-link:hover{color:var(--text-primary)}
-.github-link{color:var(--text-tertiary);margin-inline-start:auto;display:flex;transition:color .2s}
-.github-link:hover{color:var(--text-primary)}
-
-.hero{padding-block:var(--space-3xl) var(--space-2xl);text-align:center;animation:.6s ease-out fade-in}
-@keyframes fade-in{0%{opacity:0;transform:translateY(1rem)}to{opacity:1;transform:translateY(0)}}
-.hero .subtitle{max-width:40rem;margin-inline:auto;margin-top:var(--space-lg);color:var(--text-muted);font-size:1.125rem}
-.cta-row{margin-top:var(--space-xl);display:flex;gap:var(--space-lg);justify-content:center;align-items:center;flex-wrap:wrap}
-.cta{background:var(--accent);color:var(--bg-primary);border-radius:var(--radius-md);padding:.75rem 2rem;font-weight:600;display:inline-flex;transition:opacity .2s}
-.cta:hover{opacity:.9}
-.cta-quiet{color:var(--text-muted);font-size:.875rem;transition:color .2s}
-.cta-quiet:hover{color:var(--text-primary)}
-.terminal{max-width:42rem;margin:var(--space-xl) auto 0;text-align:left;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-secondary);overflow:hidden}
-.terminal-header{align-items:center;gap:var(--space-sm);padding:var(--space-sm) var(--space-md);background:var(--bg-elevated);border-bottom:1px solid var(--border);display:flex}
-.terminal-dot{background:var(--border);border-radius:50%;width:12px;height:12px}
-.terminal-title{margin-left:var(--space-sm);font-family:var(--font-mono);color:var(--text-tertiary);font-size:.8rem}
-.chips-band{gap:var(--space-md);padding:.375rem var(--space-md);background:#0d0d0f;border-bottom:1px solid var(--border);font-family:var(--font-mono);font-size:.7rem;color:var(--text-tertiary);display:flex;flex-wrap:wrap}
-.chip{display:flex;gap:.35rem}
-.chip b{color:var(--text-muted);font-weight:500}
-.terminal-body{padding:var(--space-md) var(--space-lg);font-family:var(--font-mono);color:var(--text-muted);font-size:.8rem;line-height:1.7;overflow-x:auto}
-.terminal-body pre{margin:0;font-family:inherit}
-.terminal-body .prompt{color:var(--accent)}
-.terminal-body .out{color:var(--text-tertiary)}
-.terminal-body .ghost{color:#5a5a63;font-style:italic}
-
-.why,.how,.features{padding-block:var(--space-2xl);border-top:1px solid var(--border)}
-.why h2,.how h2,.features h2{text-align:center}
-.grid{gap:var(--space-lg);margin-top:var(--space-xl);grid-template-columns:repeat(2,1fr);display:grid}
-.card{padding:var(--space-lg);background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-lg);transition:border-color .2s,box-shadow .2s}
-.card:hover{border-color:var(--accent);box-shadow:0 0 20px var(--accent-glow)}
-.card h3{margin-bottom:var(--space-xs)}
-.card p{font-size:.875rem;line-height:1.5}
-.card code{font-size:.8rem;color:var(--text-muted)}
-
-.prose-section{padding-block:var(--space-2xl);border-top:1px solid var(--border)}
-.prose-section h2{text-align:center}
-.prose{max-width:40rem;margin-inline:auto;margin-top:var(--space-lg)}
-.prose p{font-size:1rem;line-height:1.7}
-.prose p + p{margin-top:var(--space-md)}
-.read-more{margin-top:var(--space-lg);color:var(--accent);font-size:.875rem;font-weight:500;display:inline-block}
-.read-more:hover{opacity:.8}
-
-.how .header{text-align:center}
-.how .subtitle{max-width:36rem;margin:var(--space-md) auto 0;color:var(--text-muted);text-align:center}
-.pipeline{gap:var(--space-lg);margin-top:var(--space-xl);justify-content:center;display:flex;position:relative}
-.stage{text-align:center;max-width:15rem;padding:var(--space-lg);background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-lg);flex:1;transition:border-color .2s,box-shadow .2s;position:relative}
-.stage:hover{border-color:var(--accent);box-shadow:0 0 20px var(--accent-glow)}
-.stage:not(:last-child):after{content:"";top:50%;right:calc(-1 * var(--space-lg));width:var(--space-lg);background:var(--border);height:2px;position:absolute}
-.stage-label{font-family:var(--font-mono);color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--space-sm);font-size:.75rem;display:block}
-.stage-icon{margin-bottom:var(--space-sm);font-size:2rem;display:block}
-.stage h3{margin-bottom:var(--space-xs)}
-.stage p{font-size:.875rem;line-height:1.5}
-.docs-link{margin-top:var(--space-xl);color:var(--accent);font-size:.875rem;display:block;text-align:center}
-.docs-link:hover{color:var(--text-primary)}
-
-.features .grid{grid-template-columns:repeat(3,1fr)}
-.feature{padding:var(--space-lg);background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-lg);transition:border-color .2s,box-shadow .2s}
-.feature:hover{border-color:var(--accent);box-shadow:0 0 20px var(--accent-glow)}
-.feature-icon{margin-bottom:var(--space-md);font-size:1.75rem;display:block}
-.feature h3{margin-bottom:var(--space-xs)}
-.feature p{font-size:.875rem;line-height:1.5}
-.feature code{font-size:.8rem}
-
-.get-started{padding-block:var(--space-2xl);border-top:1px solid var(--border)}
-.get-started .subtitle{max-width:28rem;margin:var(--space-md) auto 0;color:var(--text-muted);text-align:center}
-.code-wrapper{max-width:38rem;margin:var(--space-xl) auto 0}
-.tabs{gap:var(--space-lg);margin-bottom:var(--space-lg);justify-content:center;display:flex}
-.tab{font-family:var(--font-mono);color:var(--text-tertiary);padding:.25rem 0;cursor:pointer;background:none;border:none;border-bottom:2px solid transparent;font-size:.8rem;transition:color .2s,border-color .2s}
-.tab[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--accent)}
-.code-block{border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-secondary);overflow:hidden}
-.code-header{padding:var(--space-sm) var(--space-md);background:var(--bg-elevated);border-bottom:1px solid var(--border)}
-.code-lang{font-family:var(--font-mono);color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.05em;font-size:.75rem}
-pre.code-body{padding:var(--space-md) var(--space-lg);margin:0;overflow-x:auto;font-family:var(--font-mono);color:var(--text-muted);font-size:.8rem;line-height:1.7}
-.code-body .comment{color:var(--text-tertiary)}
-
-footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
-.footer-inner{justify-content:space-between;align-items:center;display:flex}
-.footer-inner p{color:var(--text-tertiary);font-size:.875rem}
-.footer-inner a{color:var(--text-tertiary);transition:color .2s}
-.footer-inner a:hover{color:var(--text-primary)}
-
-@media (max-width:1024px){.features .grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:768px){
-  .grid,.features .grid{grid-template-columns:1fr}
-  .pipeline{flex-direction:column;align-items:center}
-  .stage{max-width:100%}
-  .stage:not(:last-child):after{display:none}
-  .footer-inner{gap:var(--space-md);text-align:center;flex-direction:column}
-}
-</style>
-</head>
-<body>
-<nav class="site-nav">
-  <div class="container nav-inner">
-    <a href="/dropterm/" class="wordmark">dropterm</a>
-    <a href="/dropterm/docs/" class="nav-link">Docs</a>
-    <a href="https://github.com/l1br3-io/dropterm" class="github-link" aria-label="GitHub repository">
-      <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.63 7.63 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-    </a>
-  </div>
-</nav>
-<main>
+---
+layout: marketing
+title: "DropTerm — the drop-down terminal for Linux and macOS"
+description: "A native, Yakuake/Guake-style drop-down terminal built for COSMIC, GNOME, X11, macOS, and Windows. Written in Rust on GPUI."
+og-title: "DropTerm — the drop-down terminal for Linux and macOS"
+og-description: "Summon a full terminal at a keypress: tabs, profiles, rich input, and a Lua plugin system over a Rust/GPUI core."
+og-type: website
+---
+<!-- The landing page's body: erode.dev's section skeleton rebuilt for
+     DropTerm (SPEC-site.md, D1–D13). The head, nav, footer, and the
+     sections' CSS live in _layouts/marketing.html now, on the
+     site.css tokens (SPEC-site-shell SS6) — this file is the page
+     itself, its install tabs and their script included, which landing
+     replaces. The title, description, and og fields above are the
+     old head's, carried byte for byte. -->
 <section class="hero">
   <div class="container">
     <h1>One keypress to your terminal.</h1>
@@ -195,7 +58,7 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
     <div class="prose">
       <p>The windowed terminal asks you to place it, switch to it, and clean it up. The drop-down pattern — Yakuake and Guake wrote it — says the terminal is one keypress away and never in the way: it drops over your work, takes input, and returns the screen when you're done.</p>
       <p>The pattern's implementations mostly ride on web views or tie to one desktop. DropTerm keeps the shape and rebuilds the stack natively per platform, so the panel behaves like the desktop's own surfaces: anchored to the work area, compositor-animated where the compositor animates, honest about what a desktop can't do. Sessions survive restarts, profiles carry the setup, and the everyday actions are CLI verbs over D-Bus.</p>
-      <a href="/dropterm/docs/architecture/" class="read-more">The module map &rarr;</a>
+      <a href="{{ '/docs/architecture/' | relative_url }}" class="read-more">The module map &rarr;</a>
     </div>
   </div>
 </section>
@@ -212,7 +75,7 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
       <div class="stage"><span class="stage-label">Step 3</span><span class="stage-icon" aria-hidden="true">⚙️</span><h3>Script</h3><p>Everyday actions are CLI verbs over D-Bus — <code>new-tab</code>, <code>switch-profile-tab</code>, <code>rename-tab</code> — and Lua plugins hear the terminal's events as they happen.</p></div>
       <div class="stage"><span class="stage-label">Step 4</span><span class="stage-icon" aria-hidden="true">↩️</span><h3>Return</h3><p>Focus loss hides the panel and hands focus back. Open tabs and their titles save across restarts; restore is automatic.</p></div>
     </div>
-    <a href="/dropterm/docs/architecture/" class="docs-link">Learn more &rarr;</a>
+    <a href="{{ '/docs/architecture/' | relative_url }}" class="docs-link">Learn more &rarr;</a>
   </div>
 </section>
 
@@ -227,7 +90,7 @@ footer{padding-block:var(--space-xl);border-top:1px solid var(--border)}
       <div class="feature"><span class="feature-icon" aria-hidden="true">🎨</span><h3>Theming &amp; sessions</h3><p>Twelve built-in schemes, your own scheme files in RON, and sessions that save and restore across shutdowns.</p></div>
       <div class="feature"><span class="feature-icon" aria-hidden="true">🔌</span><h3>Scriptable over D-Bus</h3><p>A documented V1 contract: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise. Drive it from anything.</p></div>
     </div>
-    <a href="/dropterm/docs/" class="docs-link">Explore the docs &rarr;</a>
+    <a href="{{ '/docs/' | relative_url }}" class="docs-link">Explore the docs &rarr;</a>
   </div>
 </section>
 
@@ -269,19 +132,10 @@ cargo build --locked        <span class="comment"># target/release/dropterm</spa
 <span class="comment"># or the release binary and its platform assets:</span>
 just build-all</code></pre>
       </div>
-      <a href="/dropterm/docs/development/" class="docs-link">The dev loop &rarr;</a>
+      <a href="{{ '/docs/development/' | relative_url }}" class="docs-link">The dev loop &rarr;</a>
     </div>
   </div>
 </section>
-</main>
-<footer>
-  <div class="container footer-inner">
-    <p>Built by the <a href="https://github.com/l1br3-io/dropterm" target="_blank" rel="noopener noreferrer">DropTerm contributors</a> — a terminal that stays out of the way.</p>
-    <a href="https://github.com/l1br3-io/dropterm" aria-label="GitHub" target="_blank" rel="noopener noreferrer">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.374 0 0 5.373 0 12c0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.509 11.509 0 0 1 12 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576C20.566 21.797 24 17.3 24 12c0-6.627-5.373-12-12-12z"/></svg>
-    </a>
-  </div>
-</footer>
 <script>
 document.querySelectorAll(".tabs").forEach(function (tabs) {
   var section = tabs.closest("section");
@@ -315,5 +169,3 @@ document.querySelectorAll(".tabs").forEach(function (tabs) {
   });
 });
 </script>
-</body>
-</html>
