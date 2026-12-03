@@ -32,6 +32,14 @@
   --bg-nav: #0a0a0bcc;
   --bg-chips: #0d0d0f;
   --text-ghost: #5a5a63;
+  /* The code colours (DS6): Rouge's token classes reduce to these
+     five plus the body colour, each gated at 4.5:1 on --bg-code in
+     both modes — the checker computes the ratios, not taste. */
+  --code-comment: #8a8a93;
+  --code-keyword: #7cb987;
+  --code-string: #a8c8ec;
+  --code-number: #d3a6ff;
+  --code-operator: #d7d7dc;
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
 }
@@ -48,6 +56,11 @@ html[data-theme="light"] {
   --accent: #2f6b3a;
   --accent-contrast: #ffffff;
   --accent-underline: #2f6b3a59;
+  --code-comment: #6b6b75;
+  --code-keyword: #2f6b3a;
+  --code-string: #3d5a80;
+  --code-number: #6d28a8;
+  --code-operator: #3f3f46;
   /* The home page's two mode-following extras: the glow tints to the
      light accent, the nav wash to translucent white. */
   --accent-glow: #2f6b3a29;

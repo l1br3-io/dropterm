@@ -528,6 +528,21 @@ def check_font_face_resolves(site: Site):
 # token names the spec's table fixes plus the two font stacks that do
 # not change with the mode.
 SITE_CSS = "docs/assets/site.css"
+DOCS_CSS = "docs/assets/docs.css"
+
+# The code colours (DS6): six tokens on top of the spec's table, the
+# Rouge classes reduced to them, and the classes that keep the body
+# colour — names, punctuation, whitespace, and err, which gets no
+# style (all 25 err spans in the build are inert punctuation in three
+# research records).
+CODE_TOKEN_NAMES = (
+    "--code-comment",
+    "--code-keyword",
+    "--code-string",
+    "--code-number",
+    "--code-operator",
+)
+CODE_BODY_CLASSES = frozenset("n nx nb nt nl nf nv na nn nc no bp p w err".split())
 TOKEN_NAMES = (
     "--bg",
     "--bg-panel",
@@ -674,6 +689,85 @@ def check_no_color_literal(site: Site):
             for m in COLOR_LITERAL.finditer(style):
                 problems.append(
                     f'_layouts/{name}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
+                )
+    return problems
+
+
+def docs_css_text(site: Site):
+    path = site.build / DOCS_CSS
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+@check("code-tokens-exist")
+def check_code_tokens_exist(site: Site):
+    """The five code tokens exist in both colour blocks (DS6; the
+    sixth, the body colour, is --text and SS4's table already gates
+    it), and the Rouge classes the build actually carries are all
+    covered: each is styled by a docs.css .highlight rule or is a
+    body-colour class, so a lexer's new class cannot arrive silently
+    unstyled."""
+    css = site_css_text(site)
+    if css is None:
+        return [f"{SITE_CSS}: the build carries no stylesheet"]
+    docs_css = docs_css_text(site)
+    if docs_css is None:
+        return [f"{DOCS_CSS}: the build carries no docs stylesheet"]
+    dark, light = token_blocks(css)
+    if dark is None or light is None:
+        return [f"{SITE_CSS}: the code tokens need both token blocks"]
+    problems = []
+    for mode, block in (("dark", dark.group(1)), ("light", light.group(1))):
+        tokens = token_map(block)
+        for name in CODE_TOKEN_NAMES:
+            if name not in tokens:
+                problems.append(f"{SITE_CSS}: the {mode} block does not define {name}")
+    styled = set(re.findall(r"\.highlight \.([a-z0-9]+)", docs_css))
+    built = {}
+    for rel, raw, _page in docs_pages(site):
+        for m in re.finditer(
+            r'class="[^"]*highlighter-rouge"[^>]*>(.*?)</pre>', raw, re.S
+        ):
+            for cls in re.findall(r'<span class="([^"]+)"', m.group(1)):
+                built.setdefault(cls, rel)
+    for cls, rel in sorted(built.items()):
+        if cls not in styled and cls not in CODE_BODY_CLASSES:
+            problems.append(
+                f"{rel}: Rouge class .{cls} has no token rule and is "
+                "not a body-colour class"
+            )
+    return problems
+
+
+@check("code-contrast")
+def check_code_contrast(site: Site):
+    """The six code tokens — the five new ones and the body colour —
+    meet 4.5:1 on the code background in both modes, computed from
+    the token values (DS6)."""
+    css = site_css_text(site)
+    if css is None:
+        return [f"{SITE_CSS}: the build carries no stylesheet"]
+    dark, light = token_blocks(css)
+    if dark is None or light is None:
+        return [f"{SITE_CSS}: contrast needs both token blocks"]
+    problems = []
+    for mode, block in (("dark", dark.group(1)), ("light", light.group(1))):
+        tokens = token_map(block)
+        for name in ("--text",) + CODE_TOKEN_NAMES:
+            fg = _hex_of(tokens.get(name, ""))
+            if fg is None:
+                problems.append(f"{SITE_CSS}: {mode} {name} is not a hex colour")
+                continue
+            bg = _hex_of(tokens.get("--bg-code", ""))
+            if bg is None:
+                problems.append(f"{SITE_CSS}: {mode} --bg-code is not a hex colour")
+                continue
+            ratio = _contrast_ratio(fg, bg)
+            if ratio < 4.5:
+                problems.append(
+                    f"{SITE_CSS}: {mode} contrast {name} on --bg-code "
+                    f"is {ratio:.2f}, below the minimum 4.5"
                 )
     return problems
 
@@ -1976,6 +2070,11 @@ def write_fixture(root: Path):
         "  --accent: #7cb987;\n"
         "  --accent-contrast: #0a0a0b;\n"
         "  --accent-underline: #7cb98759;\n"
+        "  --code-comment: #8a8a93;\n"
+        "  --code-keyword: #7cb987;\n"
+        "  --code-string: #a8c8ec;\n"
+        "  --code-number: #d3a6ff;\n"
+        "  --code-operator: #d7d7dc;\n"
         '  --font-body: "Inter", system-ui, sans-serif;\n'
         '  --font-mono: "JetBrains Mono", ui-monospace, monospace;\n'
         "}\n"
@@ -1991,6 +2090,11 @@ def write_fixture(root: Path):
         "  --accent: #2f6b3a;\n"
         "  --accent-contrast: #ffffff;\n"
         "  --accent-underline: #2f6b3a59;\n"
+        "  --code-comment: #6b6b75;\n"
+        "  --code-keyword: #2f6b3a;\n"
+        "  --code-string: #3d5a80;\n"
+        "  --code-number: #6d28a8;\n"
+        "  --code-operator: #3f3f46;\n"
         "}\n"
         # The toggle rules (SS5): hidden until html carries js — the
         # state toggle-hidden-without-js demands.
@@ -2191,6 +2295,23 @@ MUTATIONS = {
         fixture_docs_page("t").replace(
             "</head>", "<style>p { margin: 0; }</style></head>"
         ),
+        encoding="utf-8",
+    ),
+    "code-tokens-exist": lambda source, build: (
+        build / "docs" / "assets" / "site.css"
+    ).write_text(
+        (build / "docs" / "assets" / "site.css")
+        .read_text(encoding="utf-8")
+        .replace("  --code-comment: #8a8a93;\n", "")
+        .replace("  --code-comment: #6b6b75;\n", ""),
+        encoding="utf-8",
+    ),
+    "code-contrast": lambda source, build: (
+        build / "docs" / "assets" / "site.css"
+    ).write_text(
+        (build / "docs" / "assets" / "site.css")
+        .read_text(encoding="utf-8")
+        .replace("--code-comment: #8a8a93;", "--code-comment: #5a5a63;"),
         encoding="utf-8",
     ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(

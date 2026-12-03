@@ -215,6 +215,43 @@ a:focus-visible, .nav-button:focus-visible, .theme-toggle:focus-visible { outlin
   color: var(--accent);
 }
 
+/* --- code colours (DS6) --- */
+/* Rouge's token classes, reduced to the site's five code tokens; the
+   body colour keeps names, punctuation, whitespace, and err. The
+   build's inventory also carries c1 (hashbang comments) and the
+   s1/s2 string forms, so they ride their groups. */
+.highlight .c,
+.highlight .sd,
+.highlight .c1 {
+  color: var(--code-comment);
+}
+.highlight .k,
+.highlight .kd,
+.highlight .kc,
+.highlight .kn,
+.highlight .ow {
+  color: var(--code-keyword);
+}
+.highlight .s,
+.highlight .s1,
+.highlight .s2,
+.highlight .sb,
+.highlight .sc,
+.highlight .se,
+.highlight .dl,
+.highlight .sh {
+  color: var(--code-string);
+}
+.highlight .mi,
+.highlight .mf,
+.highlight .mh,
+.highlight .il {
+  color: var(--code-number);
+}
+.highlight .o {
+  color: var(--code-operator);
+}
+
 /* --- content --- */
 main { padding: 2.5rem 2rem 4rem; }
 .content {
