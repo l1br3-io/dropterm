@@ -36,7 +36,7 @@ This layout starts fresh: versions before it kept settings under `~/.config/cosm
 - **A file that parses replaces its section whole.** Keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay on the running values. (Keys a file leaves out when no file parsed before are simply defaults; the next rule covers the ones that do not parse at all.)
 - **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`) and its keys start from their defaults; the other files are unaffected. Correct the `.bak` and move it back.
 - **The drawer rewrites the whole file it saves.** It re-reads the file first, so hand-edited keys are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset.
-- **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, and `output` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
+- **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, `output`, and `background_image` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
 - **The bands' arrangement is state, not config.** `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after you hide, move, or resize a band; the rules above are the config files'.
 
 ## The default config directory
@@ -57,6 +57,9 @@ A fresh install has no files here - each appears the first time something in it 
 | `color_scheme_dark` | `"GitHub Dark"` |
 | `color_scheme_light` | `"GitHub Light"` |
 | `opacity` | `100` |
+| `background_image` | unset |
+| `background_image_mode` | `Cover` |
+| `background_image_opacity` | `100` |
 | `scrollback_lines` | `10000` |
 | `hide_on_focus_loss` | `false` |
 | `hotkey` | `"Alt+Space"` (Linux, macOS) / `` "Ctrl+`" `` (Windows) |
@@ -118,8 +121,11 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 | `color_scheme_dark` | scheme name | `GitHub Dark` | Scheme used while the system is in dark mode. |
 | `color_scheme_light` | scheme name | `GitHub Light` | Scheme used while the system is in light mode. |
 | `theme_preference` | `System`, `Dark`, `Light` | `System` | Follow the OS light/dark setting, or pin one. |
+| `background_image` | image file path | unset | An image painted under the terminal grid, behind every default-background cell - a cell an app paints with its own background keeps covering it. A leading `~` expands against your home directory; a relative path resolves against the directory DropTerm was started from. A dead or undecodable path logs one line and falls back to the flat scheme background. |
+| `background_image_mode` | `Cover`, `Contain`, `Stretch` | `Cover` | How the image fills the pane: `Cover` scales to fill and crops the overflow at the pane's edge, `Contain` scales to fit whole with the scheme background showing beside it, `Stretch` fills the pane exactly. |
+| `background_image_opacity` | 0-100 | `100` | How much of the image shows through - the readability knob once an image is set; the scheme background stays behind it. |
 
-Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). A name the registry does not know falls back to the GitHub pair and is never rewritten. All six keys apply live.
+Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). A name the registry does not know falls back to the GitHub pair and is never rewritten. All nine keys apply live.
 
 ## Bands
 
