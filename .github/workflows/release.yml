@@ -147,7 +147,7 @@ jobs:
       # The ci.yml windows job's image and toolchain line (the same
       # compiler the tests and the walks run on).
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.98.0
+        uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: clippy
 
