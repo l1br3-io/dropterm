@@ -307,7 +307,7 @@ mem-churn:
 # failures name the file and the dangling link.
 docs-check:
     #!/usr/bin/env python3
-    import re
+    import re, subprocess, sys
     from pathlib import Path
     files = [
         f
@@ -341,6 +341,17 @@ docs-check:
                 bad.append(f"{f}: missing anchor {target}")
     if bad:
         raise SystemExit("dangling doc links:\n  " + "\n  ".join(bad))
+    # The docs navigation gate and its tests (docs-nav) ride here, after
+    # the link lint. Captured and replayed only on failure — the same
+    # discipline as `quietly` — so a green `just check` stays silent.
+    for cmd in (
+        [sys.executable, "scripts/check_docs_nav.py"],
+        [sys.executable, "-m", "unittest", "scripts/check_docs_nav_test.py"],
+    ):
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        if out.returncode:
+            sys.stderr.write(out.stdout + out.stderr)
+            raise SystemExit(out.returncode)
 
 # Live preview of the docs site — the plugin set GitHub Pages builds
 # with, via the jekyll/jekyll docker image, so no local Ruby is
