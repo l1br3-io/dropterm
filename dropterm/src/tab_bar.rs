@@ -933,14 +933,14 @@ const GLYPH_SIZE: f32 = 24.0;
 const GLYPH_FONT_SIZE: f32 = 24.0;
 /// Title text size in logical pixels.
 const TITLE_FONT_SIZE: f32 = 14.0;
-/// Narrowest a tab button gets, and the width the strip stops
-/// squeezing at: past it the row area scrolls instead, so a row never
-/// shrinks into an unreadable sliver. The row's chrome alone — the two
-/// paddings, the gap, the close glyph — takes 50 px; the rest holds
+/// A tab button's width band. A row never squeezes: it lays at the
+/// width its own title asks for, inside this band, whatever stands
+/// beside it, and the row area scrolls what does not fit. The floor
+/// keeps a short title tellable: the row's chrome alone (the two
+/// paddings, the gap, the close glyph) takes 50 px, and the rest holds
 /// the default title, `Terminal 30`, whole at 14 px in the UI sans
-/// (77 px in Noto Sans), so two-digit tabs stay tellable apart at the
-/// floor. An empty title lays at the same floor. Widest no matter how
-/// long the title (longer titles ellipsize at the button edge).
+/// (77 px in Noto Sans). An empty title lays at the same floor. Widest
+/// no matter how long the title.
 const MIN_BUTTON_WIDTH: f32 = 128.0;
 const MAX_BUTTON_WIDTH: f32 = 200.0;
 /// The hairline's alpha — the strip foreground at low strength,
@@ -1126,10 +1126,11 @@ impl StripScroll {
 /// scrolls once they outgrow it, then the `+` and gear pinned at the
 /// right corner. The frame owns the height, the hairline, and the
 /// side (`band.rs`); the rows, the `+`, and the gear lay from two tabs
-/// on. A row squeezes no narrower than [`MIN_BUTTON_WIDTH`]: past it
-/// the row area scrolls — a wheel, a trackpad, or the reveal that
-/// brings the active row into view — and the corner never leaves the
-/// strip. Built per frame by the shell from the tab list's view
+/// on. A row never squeezes: each lays at the width its own title asks
+/// for, inside [`MIN_BUTTON_WIDTH`]..=[`MAX_BUTTON_WIDTH`], and once the
+/// rows outgrow the row area it scrolls (a wheel, a trackpad, or the
+/// reveal that brings the active row into view) while the corner never
+/// leaves the strip. Built per frame by the shell from the tab list's view
 /// model; every behavior is a callback into the shell, and the scroll
 /// state is the shell's [`StripScroll`].
 #[derive(IntoElement)]
@@ -1558,6 +1559,12 @@ impl TabBarView {
             .id(gpui::ElementId::Name(format!("tab-{}", id.0).into()))
             .debug_selector(move || format!("tab-row-{row_number}"))
             .h_full()
+            // A row never shrinks. The flex row's default would re-size
+            // every row together whenever the row area is narrower than
+            // the rows at their own widths, down to the floor below;
+            // `flex_none` leaves each row at the width its title asks
+            // for, so the scroller takes what does not fit.
+            .flex_none()
             // The renamed row claims the full max width: its slot's
             // Kit input has no intrinsic width of its own (size_full
             // against a content-sized parent collapses), so a
@@ -1804,8 +1811,9 @@ impl gpui::RenderOnce for TabBarView {
             .overflow_hidden();
         // The row area's scroller: the tab rows, then the docked views'
         // chips (panel-bands decision 14: one slot, after the last tab
-        // row). A row stops shrinking at `MIN_BUTTON_WIDTH` and the
-        // scroller takes the rest. The axis lock hands a trackpad's
+        // row). A row never shrinks, whatever stands beside it (another
+        // row, a chip, a narrower window), and the scroller takes the
+        // rest. The axis lock hands a trackpad's
         // gesture to the scroller's own listener by its dominant axis;
         // a plain wheel has no horizontal axis, so the Kit's mask below
         // turns its vertical lines into the scroll.
