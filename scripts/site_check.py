@@ -676,10 +676,11 @@ def check_contrast(site: Site):
 
 @check("no-color-literal")
 def check_no_color_literal(site: Site):
-    """No colour literal in the layouts' CSS — every colour comes from
-    a token, so a maintainer changes a colour once (SS4 gated
-    default.html; SS6 adds marketing.html, whose acceptance demands
-    the same, so SS7's extension lands here pre-done)."""
+    """No colour literal in the layouts' CSS or in docs.css — every
+    colour comes from a token, so a maintainer changes a colour once
+    (SS4 gated default.html; SS6 adds marketing.html, whose acceptance
+    demands the same, so SS7's extension lands here pre-done; DS12
+    holds docs.css to the same rule)."""
     problems = []
     for name in ("default.html", "marketing.html"):
         path = site.source / "_layouts" / name
@@ -690,6 +691,12 @@ def check_no_color_literal(site: Site):
                 problems.append(
                     f'_layouts/{name}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
                 )
+    docs_css = docs_css_text(site)
+    if docs_css is not None:
+        for m in COLOR_LITERAL.finditer(docs_css):
+            problems.append(
+                f'{DOCS_CSS}: colour literal "{m.group(0)}" — tokens live in {SITE_CSS}'
+            )
     return problems
 
 
@@ -1828,24 +1835,70 @@ def check_download_never_claims(site: Site):
 
 @check("works-without-js")
 def check_works_without_js(site: Site):
-    """In every nav and sidebar, each link is a plain href anchor and
-    the only script-dependent control is the toggle — with scripts
-    off, reading and every link still work."""
+    """In every nav and sidebar (DS12 names the sidebar beside the
+    navbar, breadcrumbs, and pager), each link is a plain href anchor
+    and the only script-dependent control is the toggle — with
+    scripts off, reading and every link still work."""
     problems = []
     for rel, raw, _page in decorated_pages(site):
-        for nav in NAV_BLOCK.finditer(raw):
-            block = nav.group(1)
-            for anchor in re.finditer(r"<a\b([^>]*)>", block):
+        blocks = list(NAV_BLOCK.finditer(raw)) + list(SIDEBAR_BLOCK.finditer(raw))
+        for block in blocks:
+            body = block.group(1)
+            for anchor in re.finditer(r"<a\b([^>]*)>", body):
                 href = re.search(r'href\s*=\s*["\']?([^"\'\s>]*)', anchor.group(1))
                 if not href or not href.group(1):
                     problems.append(f"{rel}: a nav link has no href")
                 elif href.group(1).lower().startswith("javascript:"):
                     problems.append(f"{rel}: a nav link depends on a script")
-            for button in re.finditer(r"<button\b([^>]*)>", block):
+            for button in re.finditer(r"<button\b([^>]*)>", body):
                 if 'id="theme-toggle"' not in button.group(1):
                     problems.append(
                         f"{rel}: a control in the nav other than the toggle depends on a script"
                     )
+    return problems
+
+
+SIDEBAR_BLOCK = re.compile(r'<aside class="sidebar">(.*?)</aside>', re.S)
+
+
+@check("research-pages")
+def check_research_pages(site: Site):
+    """A research record (DS12): the navigation does not list it, so
+    no pager renders, and the decision-log entry — the page the
+    reader came through — is the one aria-current="true"."""
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    log_paths = [
+        p["path"]
+        for g in data["groups"]
+        for p in g["pages"]
+        if p["path"].startswith("research/")
+    ]
+    if len(log_paths) != 1:
+        return ["docs_nav.json: expected exactly the one decision-log entry"]
+    log_url = pretty_url("docs/" + log_paths[0])
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
+        page_url = ("/" + stem + "/") if stem else "/"
+        if not page_url.startswith("/docs/research/") or page_url == log_url:
+            continue
+        if PAGER_BLOCK.search(raw):
+            problems.append(f"{rel}: a research record carries a pager")
+        # The count lives in the sidebar, and only counts real
+        # attributes: the layout's why-comment names the attribute and
+        # ships as an HTML comment inside the aside.
+        aside = SIDEBAR_BLOCK.search(raw)
+        currents = 0
+        if aside:
+            body = re.sub(r"<!--.*?-->", "", aside.group(1), flags=re.S)
+            currents = body.count('aria-current="true"')
+        if currents != 1:
+            problems.append(
+                f"{rel}: the sidebar's aria-current=true appears {currents} times, "
+                "expected the one decision-log entry"
+            )
     return problems
 
 
@@ -2583,12 +2636,16 @@ MUTATIONS = {
         encoding="utf-8",
     ),
     "no-color-literal": lambda source, build: (
-        source / "_layouts" / "default.html"
-    ).write_text(
-        "<!doctype html><html><head><style>"
-        "a { color: #7cb987; }"
-        "</style></head><body>{{ content }}</body></html>",
-        encoding="utf-8",
+        (source / "_layouts" / "default.html").write_text(
+            "<!doctype html><html><head><style>"
+            "a { color: #7cb987; }"
+            "</style></head><body>{{ content }}</body></html>",
+            encoding="utf-8",
+        ),
+        # The DS12 half: a literal in the docs stylesheet.
+        (build / "docs" / "assets" / "docs.css").write_text(
+            "a { color: #7cb987; }\n", encoding="utf-8"
+        ),
     ),
     "home-full-document": lambda source, build: (build / "index.html").write_text(
         # A page served without the layout, the way a static copy
@@ -2772,18 +2829,43 @@ MUTATIONS = {
         ),
         encoding="utf-8",
     ),
-    "works-without-js": lambda source, build: (build / "index.html").write_text(
-        "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
-        '<meta name="description" content="' + HOME_DESCRIPTION + '">'
-        '<script>var t="dropterm-theme";</script>'
-        "</head><body>"
-        '<nav class="site-nav"><a>no href here</a>'
-        '<button type="button" id="theme-toggle" aria-label="Switch to light theme"></button>'
-        "</nav>"
-        '<main><section class="hero"><h1>hero</h1></section></main>'
-        "<footer><p>footer</p></footer>"
-        "</body></html>",
+    "research-pages": lambda source, build: (
+        build / "docs" / "research" / "note" / "index.html"
+    ).write_text(
+        fixture_docs_page(
+            "note",
+            research=True,
+            crumbs="note",
+            prev=("/dropterm/docs/page/", "Page", "Group"),
+        ),
         encoding="utf-8",
+    ),
+    "works-without-js": lambda source, build: (
+        (build / "index.html").write_text(
+            "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
+            '<meta name="description" content="' + HOME_DESCRIPTION + '">'
+            '<script>var t="dropterm-theme";</script>'
+            "</head><body>"
+            '<nav class="site-nav"><a>no href here</a>'
+            '<button type="button" id="theme-toggle" aria-label="Switch to light theme"></button>'
+            "</nav>"
+            '<main><section class="hero"><h1>hero</h1></section></main>'
+            "<footer><p>footer</p></footer>"
+            "</body></html>",
+            encoding="utf-8",
+        ),
+        # The DS12 half: a sidebar link stripped of its href.
+        (build / "docs" / "page" / "index.html").write_text(
+            fixture_docs_page(
+                "t",
+                current="/dropterm/docs/page/",
+                crumbs=("Group", "Page", "/dropterm/docs/page/"),
+            ).replace(
+                '<li><a href="/dropterm/docs/page/">Page</a></li>',
+                "<li><a>Page</a></li>",
+            ),
+            encoding="utf-8",
+        ),
     ),
     "toggle-hidden-without-js": lambda source, build: (
         build / "docs" / "assets" / "site.css"
