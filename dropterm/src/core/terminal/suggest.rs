@@ -2966,18 +2966,27 @@ pub(crate) fn is_allowlisted_shell(program: &str) -> bool {
 const HISTORY_ENTRY_MAX: usize = 4096;
 
 /// The shell's own persistent history file (history-seed spec): the
-/// per-shell default location under the spawn-time HOME, relative so
-/// the engine joins it. Only the three shells with a standard
-/// persistent file seed — `sh`, `dash`, `ksh`, `csh`, and `tcsh` have
-/// no default everyone agrees on, so they stay scrape-only, and a
-/// non-allowlisted program is silence as everywhere. The user's own
-/// `HISTFILE` override is not visible at spawn (only HOME and PATH
-/// are), so the default location is the honest truth read.
+/// per-shell default location, relative so the engine joins its own
+/// base. The three Linux files join the spawn-time HOME; PowerShell's
+/// two names map `PSReadLine`'s file to join %APPDATA% on Windows and
+/// nowhere else (windows-powershell, P42). `sh`, `dash`, `ksh`,
+/// `csh`, and `tcsh` have no default everyone agrees on, so they stay
+/// scrape-only, and a non-allowlisted program is silence as
+/// everywhere — the Windows shells that start without the extras
+/// included. The user's own `HISTFILE` override is not visible at
+/// spawn (only HOME and PATH are), so the default location is the
+/// honest truth read.
 pub(crate) fn shell_history_file(program: &str) -> Option<PathBuf> {
     match Path::new(program).file_name()?.to_str()? {
         "bash" => Some(PathBuf::from(".bash_history")),
         "zsh" => Some(PathBuf::from(".zsh_history")),
         "fish" => Some(PathBuf::from(".local/share/fish/fish_history")),
+        "pwsh" | "pwsh.exe" => Some(PathBuf::from(
+            "Microsoft/PowerShell/PSReadLine/ConsoleHost_history.txt",
+        )),
+        "powershell" | "powershell.exe" => Some(PathBuf::from(
+            "Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+        )),
         _ => None,
     }
 }
@@ -2999,7 +3008,10 @@ pub(crate) fn parse_shell_history(program: &str, contents: &str) -> Vec<String> 
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     let mut parsed: Vec<String> = match shell {
-        "bash" => contents
+        // bash's plain lines — its `#`-led timestamp/comment lines
+        // skipped — and PSReadLine's file in the same shape
+        // (windows-powershell, P42): one command per line.
+        "bash" | "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe" => contents
             .lines()
             .filter(|line| !line.starts_with('#'))
             .map(ToString::to_string)

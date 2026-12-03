@@ -7,11 +7,11 @@ redirect_from:
 
 DropTerm saves your tab layout and reopens it on every launch - here is what is saved, when saves happen, and how each failure mode behaves.
 
-DropTerm reopens your tab layout on every launch: one fresh shell per saved tab, spawned in its saved working directory, with its title, and the tab focused when the session was saved is focused again. Toggle it with `session_persistence_enabled` (default `true`, the Tabs page of the [Settings](settings.md)): `false` stops saves *and* skips restore at launch - the app starts with a single fresh tab, and the existing `session.ron` is left untouched on disk, so re-enabling picks the session back up.
+DropTerm reopens your tab layout on every launch: one fresh shell per saved tab, spawned in its saved working directory, with its title, and the tab focused when the session was saved is focused again. A WSL tab restores the same way, in its saved Linux folder: the folder rides the spawn's `--cd`, inside the same distribution the tab names. Toggle it with `session_persistence_enabled` (default `true`, the Tabs page of the [Settings](settings.md)): `false` stops saves *and* skips restore at launch - the app starts with a single fresh tab, and the existing `session.ron` is left untouched on disk, so re-enabling picks the session back up.
 
 What is saved - deliberately the same scope Guake and Yakuake settle on:
 
-- The tab list in tab-bar order: per-tab `title`, a user rename (`title_override`) if any, the `shell` recorded when the tab was spawned, the tab's `cwd` at save time, the `profile` id a tab launched under (if any), and whether the tab is pinned (`pinned`)
+- The tab list in tab-bar order: per-tab `title`, a user rename (`title_override`) if any, the `shell` recorded when the tab was spawned, the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, today's degrade), the `profile` id a tab launched under (if any), and whether the tab is pinned (`pinned`)
 - The focused tab
 - A schema `version`
 

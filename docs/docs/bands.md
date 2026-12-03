@@ -120,7 +120,7 @@ A view seated in a band, the `tab-strip` band too, receives the status mirror fl
 
 `home`, `cwd`, `reported_cwd` (`{host, path}`, the shell's OSC 7 report), `hostname`, `shell`, `profile_name`, `zoom_adj`, `zoom_step_mul_100`, `foreground`, `branch`, `grid` (`{cols, rows}`), `spawn_grid`, `tab_position` (`{index, total}`), `clock`, `running_elapsed` (seconds), `frozen` (`{name, duration_seconds}`), `exit_status`, `scrolled_back`, `pasted`, `progress` (`{state, value}`), `program_status` (`{state, progress}`), `ssh_destination`, `missed_activity`.
 
-`shell`, `zoom_adj`, `zoom_step_mul_100`, and `missed_activity` are always there; the rest stand only when the terminal has the fact. The core command chip reads three of them:
+`shell`, `zoom_adj`, `zoom_step_mul_100`, and `missed_activity` are always there; the rest stand only when the terminal has the fact. The core command chip reads three of them. On Windows the running fact is the shell's own `C` mark - the prompt zone - and the exit verdict comes from its `D` mark, PowerShell reporting both; a shell that reports nothing shows the chip without them, no elapsed and no verdict (cmd and Git Bash, [known issues](known-issues.md)):
 
 ```lua
 -- A duration as the old band wrote it: `0:04`, `2:41`, and `1:00:00`
