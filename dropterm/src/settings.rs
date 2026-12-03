@@ -43,6 +43,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::select::{Select, SelectEvent, SelectState};
@@ -2652,6 +2653,7 @@ impl SettingsWindow {
                 target.update(cx, Shell::profile_draft_env_add);
             },
         ));
+        card = card.child(self.plugin_picks_element(draft, cx));
         let cancel = self.shell.clone();
         let save = self.shell.clone();
         card = card.child(
@@ -2708,6 +2710,61 @@ impl SettingsWindow {
                 env.into_any_element()
             })
             .collect()
+    }
+
+    /// The profile form's Plugins section (profile-plugin-scope): one
+    /// checkbox per plugin the scan knows, a listed id nothing scans
+    /// checked and marked not installed, and the one-line rule. The
+    /// boxes hold no state: each paints its row's checked state off
+    /// the draft, and a press hands the next value to the shell.
+    fn plugin_picks_element(&self, draft: &settings::ProfileDraft, cx: &App) -> impl IntoElement {
+        let scanned: Vec<String> = self
+            .shell
+            .read(cx)
+            .plugin_manifests
+            .iter()
+            .map(|plugin| plugin.id.clone())
+            .collect();
+        let scanned: Vec<&str> = scanned.iter().map(String::as_str).collect();
+        let mut list = v_flex().gap_1();
+        for (index, (id, checked, installed)) in
+            settings::plugin_pick_rows(&scanned, draft.plugins.as_deref())
+                .into_iter()
+                .enumerate()
+        {
+            let shell = self.shell.clone();
+            let pressed = id.clone();
+            let mut row = h_flex().gap_2().items_center().child(
+                Checkbox::new(("profile-plugin", index))
+                    .label(id.clone())
+                    .checked(checked)
+                    .debug_selector(move || format!("profile-plugin-{pressed}"))
+                    .on_click(move |next: &bool, _window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.profile_draft_plugin_toggle(&id, *next, cx);
+                        });
+                    }),
+            );
+            if !installed {
+                row = row.child(
+                    gpui::div()
+                        .text_size(gpui::px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child("not installed"),
+                );
+            }
+            list = list.child(row);
+        }
+        let rule = gpui::div()
+            .text_size(gpui::px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .child("All checked = every plugin.");
+        field_row(
+            "Plugins",
+            v_flex().gap_1().child(list).child(rule),
+            None,
+            cx,
+        )
     }
 
     /// The Keybindings page: the search box, the grouped rows (a
