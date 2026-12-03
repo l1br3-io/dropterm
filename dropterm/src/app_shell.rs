@@ -2966,32 +2966,9 @@ impl Shell {
             self.reregister_hotkey(&spec);
         }
         // The login entry follows the setting on the same echo
-        // (windows-hotkey task 7): a change applies at once over the
-        // binary's own path and logs the outcome; the seed makes a
-        // boot write nothing.
+        // (windows-hotkey task 7).
         #[cfg(target_os = "windows")]
-        if self.start_at_login_applied != config.start_at_login {
-            let outcome = std::env::current_exe()
-                .map_err(|err| {
-                    format!("the login entry skipped, the binary's path unreadable: {err}")
-                })
-                .and_then(|exe| {
-                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
-                });
-            match outcome {
-                Ok(()) => {
-                    println!(
-                        "dropterm: login entry {}",
-                        if config.start_at_login { "on" } else { "off" }
-                    );
-                    // The seed moves only on success: a failed write
-                    // leaves the echo's answer standing, so the next
-                    // change's echo retries (windows-hotkey review).
-                    self.start_at_login_applied = config.start_at_login;
-                }
-                Err(reason) => eprintln!("dropterm: {reason}"),
-            }
-        }
+        self.apply_login_entry_change(&config);
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -3121,6 +3098,36 @@ impl Shell {
             self.pending_theme = true;
             self.pending_opacity = Some(config.opacity);
             self.pending_font_family = Some(config.font_name.clone());
+        }
+    }
+
+    /// The login entry follows the setting on the same echo
+    /// (windows-hotkey task 7): a change applies at once over the
+    /// binary's own path and logs the outcome; the seed makes a
+    /// boot write nothing.
+    #[cfg(target_os = "windows")]
+    fn apply_login_entry_change(&mut self, config: &DropTermConfig) {
+        if self.start_at_login_applied != config.start_at_login {
+            let outcome = std::env::current_exe()
+                .map_err(|err| {
+                    format!("the login entry skipped, the binary's path unreadable: {err}")
+                })
+                .and_then(|exe| {
+                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
+                });
+            match outcome {
+                Ok(()) => {
+                    println!(
+                        "dropterm: login entry {}",
+                        if config.start_at_login { "on" } else { "off" }
+                    );
+                    // The seed moves only on success: a failed write
+                    // leaves the echo's answer standing, so the next
+                    // change's echo retries (windows-hotkey review).
+                    self.start_at_login_applied = config.start_at_login;
+                }
+                Err(reason) => eprintln!("dropterm: {reason}"),
+            }
         }
     }
 
@@ -7292,16 +7299,7 @@ impl Shell {
                 } else {
                     (self.band_chips(&id, &engine, &palette, fg), 0)
                 };
-                let laid = self
-                    .band_widths
-                    .entry(id.clone())
-                    .or_insert_with(|| Rc::new(Cell::new(0.0)))
-                    .clone();
-                let width = if laid.get() > 0.0 {
-                    laid.get()
-                } else {
-                    window_width
-                };
+                let (laid, width) = self.band_fit_width(&id, window_width);
                 let copied = self.copied_among(&chips);
                 let shell_for_press = shell.clone();
                 let band = BandView::new(
@@ -7344,6 +7342,23 @@ impl Shell {
         move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
             Self::band_menu_pick(&shell, id, pick, cx);
         }
+    }
+
+    /// A band's fit width is its own laid width as its last frame
+    /// recorded it; until a frame lands the window's bounds stand in.
+    /// Returns the laid cell too, the frame keeps teaching it.
+    fn band_fit_width(&mut self, id: &str, window_width: f32) -> (Rc<Cell<f32>>, f32) {
+        let laid = self
+            .band_widths
+            .entry(id.to_owned())
+            .or_insert_with(|| Rc::new(Cell::new(0.0)))
+            .clone();
+        let width = if laid.get() > 0.0 {
+            laid.get()
+        } else {
+            window_width
+        };
+        (laid, width)
     }
 
     /// The strip band's section (panel-bands decision 12): the tab
