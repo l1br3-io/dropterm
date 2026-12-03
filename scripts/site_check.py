@@ -2027,11 +2027,13 @@ def check_cited_anchors(site: Site):
 def check_docs_home(site: Site):
     """The docs home (DS11): the intro and the closing pointer are
     byte-identical, the hand-written sections are gone, the approved
-    cards carry icon, title, and blurb against the data, every page
-    in the navigation is linked by group, no contents list, and no
-    pager cards render (the home's pager is CSS-suppressed — see
-    custom.css), and the screenshot slot stays empty unless the owner
-    supplied both the file and its data."""
+    cards carry icon, title, and blurb against the data, and no
+    per-group page list renders (site-structure DS-2: the sidebar
+    beside the page carries the groups, at phone width behind the
+    menu button), no contents list, and no pager cards render (the
+    home's pager is CSS-suppressed — see custom.css), and the
+    screenshot slot stays empty unless the owner supplied both the
+    file and its data."""
     home_rel = "docs/index.html"
     path = site.build / home_rel
     if not path.is_file():
@@ -2091,20 +2093,11 @@ def check_docs_home(site: Site):
             problems.append(
                 f"docs/: a card for {card['path']!r} does not carry its blurb"
             )
-    linked = set()
-    for href in re.findall(r'href="([^"]*)"', article.group(1)):
-        target = site.internal_target(home_rel, href)
-        if target is not None:
-            linked.add(target)
-    for g in data["groups"]:
-        for p in g["pages"]:
-            expected_target = (
-                site.build
-                / docusaurus_route("docs/" + p["path"]).lstrip("/")
-                / "index.html"
-            )
-            if expected_target not in linked:
-                problems.append(f"docs/: the home does not link {p['path']!r}")
+    if "docs-home-group" in article.group(1):
+        problems.append(
+            "docs/: the home renders a per-group page list "
+            "(the sidebar carries the groups)"
+        )
     if "theme-doc-toc-mobile" in raw:
         problems.append("docs/: the home renders a contents list")
     if "docs-doc-id-index" not in raw:
@@ -2883,9 +2876,10 @@ FIXTURE_CARDS = [
 
 def fixture_docs_home():
     """The built docs home (DS11): the pinned intro sentence and the
-    closing pointer, the cards from the fixture data with their
-    icons, and every fixture page listed by group; no contents list,
-    breadcrumbs, or pager. Classic's chrome around it."""
+    closing pointer, and the cards from the fixture data with their
+    icons — no per-group page list (the sidebar carries the groups),
+    no contents list, breadcrumbs, or pager. Classic's chrome around
+    it."""
     labels = {p: l for _t, pages in FIXTURE_NAV for p, l, _h in pages}
     hrefs = {p: h for _t, pages in FIXTURE_NAV for p, _l, h in pages}
     parts = [
@@ -2924,11 +2918,6 @@ def fixture_docs_home():
             f'<span class="docs-home-card-blurb">{blurb}</span></a>'
         )
     parts.append("</div>")
-    for title, pages in FIXTURE_NAV:
-        parts.append('<section class="docs-home-group"><h2>' + title + "</h2><ul>")
-        for _p, label, href in pages:
-            parts.append(f'<li><a href="{href}">{label}</a></li>')
-        parts.append("</ul></section>")
     parts.append(
         "<p>The install walk, the shortcut setup, credits, and the "
         'roadmap live in the <a href="https://site.test/blob/main/README">'
@@ -3882,9 +3871,16 @@ MUTATIONS = {
         ),
     ),
     "docs-home": lambda source, build: (build / "docs" / "index.html").write_text(
-        fixture_docs_home().replace(
-            '<a class="docs-home-card"', '<a class="docs-home-card-x"'
-        ),
+        fixture_docs_home()
+        .replace(
+            # The per-group page list DS-2 removes, restored: the one
+            # new shape the seam must never render again.
+            "<p>The install walk",
+            '<section class="docs-home-group"><h2>Group</h2><ul>'
+            '<li><a href="/dropterm/docs/page/">Page</a></li></ul></section>'
+            "<p>The install walk",
+        )
+        .replace('<a class="docs-home-card"', '<a class="docs-home-card-x"'),
         encoding="utf-8",
     ),
     "research-pages": lambda source, build: (
