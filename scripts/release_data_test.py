@@ -6,11 +6,13 @@ and a synthetic signed release under the current asset naming.
 unittest, standard library only.
 """
 
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,6 +26,36 @@ SIGNED = FIXTURES / "release-signed.json"
 
 def payload_of(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+class FakeResponse(io.BytesIO):
+    """A urllib response double: readable, usable as a context."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class RecordingOpener:
+    """An opener double: records every request, answers or raises.
+
+    `payload` builds a fresh response per call, so one opener can
+    serve more than one fetch.
+    """
+
+    def __init__(self, payload: bytes = b"", error=None):
+        self.requests = []
+        self._payload = payload
+        self._error = error
+
+    def open(self, request, timeout=None):
+        self.requests.append(request)
+        if self._error is not None:
+            raise self._error
+        return FakeResponse(self._payload)
 
 
 class V031FixtureTests(unittest.TestCase):
@@ -192,6 +224,59 @@ class DeterminismTests(unittest.TestCase):
             path = Path(tmp) / "release.json"
             release_data.write(out, path)
             self.assertEqual(path.read_text(encoding="utf-8"), release_data.render(out))
+
+
+class FetchTests(unittest.TestCase):
+    """The network half, through injected openers — never the network."""
+
+    def fetch_fixture(self, fixture: Path):
+        opener = RecordingOpener(payload=fixture.read_bytes())
+        payload = release_data.fetch(opener, token=None)
+        return release_data.render(release_data.normalize(payload))
+
+    def test_fetch_matches_from_for_both_fixtures(self):
+        for fixture in (V031, SIGNED):
+            via_from = release_data.render(release_data.normalize(payload_of(fixture)))
+            self.assertEqual(self.fetch_fixture(fixture), via_from)
+
+    def test_token_sent_only_when_provided(self):
+        opener = RecordingOpener(payload=V031.read_bytes())
+        release_data.fetch(opener, token=None)
+        self.assertNotIn("Authorization", opener.requests[0].headers)
+        release_data.fetch(opener, token="tok")
+        self.assertEqual(opener.requests[1].headers["Authorization"], "Bearer tok")
+
+    def test_exhausted_rate_limit_is_refused(self):
+        for code in (403, 429):
+            headers = {"X-RateLimit-Remaining": "0"}
+            error = urllib.error.HTTPError(
+                release_data.RELEASES_URL, code, "Too Many Requests", headers, None
+            )
+            opener = RecordingOpener(error=error)
+            with self.assertRaises(release_data.ReleaseError) as ctx:
+                release_data.fetch(opener, token=None)
+            self.assertIn("rate limit", str(ctx.exception))
+
+    def test_http_error_is_refused(self):
+        error = urllib.error.HTTPError(
+            release_data.RELEASES_URL, 404, "Not Found", {}, None
+        )
+        opener = RecordingOpener(error=error)
+        with self.assertRaises(release_data.ReleaseError) as ctx:
+            release_data.fetch(opener, token=None)
+        self.assertIn("404", str(ctx.exception))
+
+    def test_connection_error_is_refused(self):
+        opener = RecordingOpener(error=urllib.error.URLError("connection refused"))
+        with self.assertRaises(release_data.ReleaseError) as ctx:
+            release_data.fetch(opener, token=None)
+        self.assertIn("connection refused", str(ctx.exception))
+
+    def test_non_json_body_is_refused(self):
+        opener = RecordingOpener(payload=b"<html>nope</html>")
+        with self.assertRaises(release_data.ReleaseError) as ctx:
+            release_data.fetch(opener, token=None)
+        self.assertIn("invalid JSON", str(ctx.exception))
 
 
 if __name__ == "__main__":

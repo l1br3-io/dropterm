@@ -387,6 +387,15 @@ docs-serve port='4000':
         jekyll/jekyll:4 \
         sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
 
+# Fetch the latest GitHub release into docs/_data/release.json so a
+# local `docs-serve` or the site-check states render real data. Needs
+# the network; GitHub allows 60 unauthenticated API calls per hour per
+# address, which a preview never approaches. Sends GITHUB_TOKEN when
+# set. The file is gitignored — a committed copy would be a
+# written-down version, the thing this module exists to avoid.
+docs-release:
+    {{just_executable()}} quietly 'python3 scripts/release_data.py'
+
 # The docs build's output (docs-build, site-check). Under the cargo
 # target dir on purpose: `just clean` removes it, and nothing the site
 # build produces ever lands in the working tree.
