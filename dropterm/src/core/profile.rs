@@ -178,6 +178,31 @@ pub struct Profile {
     /// spawn, so an edit holds from the next dispatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<String>>,
+    // --- the behavior overrides (per-profile settings,
+    // profile-behavior): three keys, each named like the global it
+    // overrides and resolved through its named seam at the one site
+    // that reads the key for the tab at hand. A set value is stored
+    // verbatim and never rewritten; `None` (the default) follows the
+    // global, and the key is left out of the store so a profile that
+    // never sets it keeps its pre-field bytes ---
+    /// Whether the profile's shells get the integration injected,
+    /// over the global `shell_integration`. Read once per spawn, at
+    /// the injection decision, so an edit governs the shells spawned
+    /// after it and never a running one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_integration: Option<bool>,
+    /// Whether a bell in the profile's tabs posts a notification
+    /// while the terminal is hidden, over the global
+    /// `bell_notification_enabled`. Read at the bell, through the
+    /// tab's profile, so an edit holds from the next bell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bell_notification_enabled: Option<bool>,
+    /// Whether closing one of the profile's tabs asks first, over
+    /// the global `close_confirmation_enabled`. Read at each close
+    /// request, through the tab's profile, so an edit holds from the
+    /// next close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_confirmation_enabled: Option<bool>,
 }
 
 impl Profile {
@@ -292,6 +317,38 @@ pub fn effective_input_mode(
         .unwrap_or(global)
 }
 
+// --- the behavior resolution seams (per-profile settings,
+// profile-behavior): the same `profile.override ?? global` rule for
+// the keys each read at one site that knows the tab ---
+
+/// Whether the shell spawned for a tab under `profile` gets the
+/// integration injected: the profile's override, else the global
+/// pick. Read once per spawn, at the injection decision, so an edit
+/// governs the shells spawned after it.
+pub fn effective_shell_integration(profile: Option<&Profile>, global: bool) -> bool {
+    profile
+        .and_then(|profile| profile.shell_integration)
+        .unwrap_or(global)
+}
+
+/// Whether a bell in a tab under `profile` posts a notification while
+/// the terminal is hidden: the profile's override, else the global
+/// pick. Read at the bell, so an edit holds from the next bell.
+pub fn effective_bell_notification(profile: Option<&Profile>, global: bool) -> bool {
+    profile
+        .and_then(|profile| profile.bell_notification_enabled)
+        .unwrap_or(global)
+}
+
+/// Whether closing a tab under `profile` asks first: the profile's
+/// override, else the global pick. Read at each close request, so an
+/// edit holds from the next close.
+pub fn effective_close_confirmation(profile: Option<&Profile>, global: bool) -> bool {
+    profile
+        .and_then(|profile| profile.close_confirmation_enabled)
+        .unwrap_or(global)
+}
+
 /// The value of one profile-overridable field for a tab under
 /// `profile`: the profile's pick, else `global` — the one rule
 /// (`profile.override ?? global`) the named seams above each spell
@@ -378,6 +435,9 @@ mod tests {
             autosuggestions_delay_ms: None,
             images_enabled: None,
             plugins: None,
+            shell_integration: None,
+            bell_notification_enabled: None,
+            close_confirmation_enabled: None,
         }
     }
 
@@ -1133,11 +1193,138 @@ mod tests {
         );
     }
 
+    // --- the behavior overrides and their seams (per-profile
+    // settings, profile-behavior B1) ---
+
+    /// Every behavior override set off at once: `Some(false)` is the
+    /// value a round trip must keep as an override, never collapse
+    /// into an unset key.
+    fn every_behavior_override_off(name: &str) -> Profile {
+        Profile {
+            shell_integration: Some(false),
+            bell_notification_enabled: Some(false),
+            close_confirmation_enabled: Some(false),
+            ..profile(name, "ssh web-prod")
+        }
+    }
+
+    #[test]
+    fn a_pre_field_profile_loads_with_every_behavior_override_unset() {
+        // The pre-field on-disk shape — none of the keys present —
+        // loads as "follow the global picks", never an error: the
+        // same additive-field leniency as every other Profile field.
+        let loaded: Profile =
+            ron::from_str(r#"(name: "ssh", command: "ssh web")"#).expect("old shape loads");
+        assert_eq!(loaded.shell_integration, None);
+        assert_eq!(loaded.bell_notification_enabled, None);
+        assert_eq!(loaded.close_confirmation_enabled, None);
+    }
+
+    #[test]
+    fn a_profile_with_every_behavior_override_set_round_trips_through_ron() {
+        let stored = every_behavior_override_off("ssh-prod");
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back, stored);
+    }
+
+    #[test]
+    fn unset_behavior_overrides_are_skipped_on_serialize() {
+        // A profile that never set the keys stores its pre-field
+        // bytes: each unset key is left out, not written as `None`.
+        let text = ron::to_string(&profile("ssh", "ssh web-prod")).expect("serialize");
+        assert!(!text.contains("shell_integration"), "serialized as {text}");
+        assert!(
+            !text.contains("bell_notification_enabled"),
+            "serialized as {text}"
+        );
+        assert!(
+            !text.contains("close_confirmation_enabled"),
+            "serialized as {text}"
+        );
+    }
+
+    #[test]
+    fn no_profile_resolves_every_behavior_key_to_the_global() {
+        // The None arm of the three seams: a plain tab, or a recorded
+        // id the list no longer carries — a dangling profile id is
+        // all-global, like every other seam.
+        assert!(!effective_shell_integration(None, false));
+        assert!(!effective_bell_notification(None, false));
+        assert!(!effective_close_confirmation(None, false));
+        assert!(effective_shell_integration(None, true));
+        assert!(effective_bell_notification(None, true));
+        assert!(effective_close_confirmation(None, true));
+    }
+
+    #[test]
+    fn unset_behavior_overrides_follow_the_global_picks() {
+        // The rule's unset half: an unset override on the resolved
+        // profile is exactly the global value.
+        let inheritor = profile("ssh", "ssh web-prod");
+        assert!(!effective_shell_integration(Some(&inheritor), false));
+        assert!(!effective_bell_notification(Some(&inheritor), false));
+        assert!(!effective_close_confirmation(Some(&inheritor), false));
+        assert!(effective_shell_integration(Some(&inheritor), true));
+        assert!(effective_bell_notification(Some(&inheritor), true));
+        assert!(effective_close_confirmation(Some(&inheritor), true));
+    }
+
+    #[test]
+    fn a_profile_behavior_override_wins_over_the_global_pick() {
+        // The override half of the rule, in both directions: an
+        // override off beats a global on, and an override on beats a
+        // global off.
+        let off = every_behavior_override_off("ssh-prod");
+        assert!(!effective_shell_integration(Some(&off), true));
+        assert!(!effective_bell_notification(Some(&off), true));
+        assert!(!effective_close_confirmation(Some(&off), true));
+
+        let on = Profile {
+            shell_integration: Some(true),
+            bell_notification_enabled: Some(true),
+            close_confirmation_enabled: Some(true),
+            ..profile("ssh-prod", "ssh web-prod")
+        };
+        assert!(effective_shell_integration(Some(&on), false));
+        assert!(effective_bell_notification(Some(&on), false));
+        assert!(effective_close_confirmation(Some(&on), false));
+    }
+
+    #[test]
+    fn each_behavior_override_resolves_on_its_own() {
+        // The rule is per key, not per profile: an override on one
+        // key never drags the other two off their global values.
+        let only_integration = Profile {
+            shell_integration: Some(false),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert!(!effective_shell_integration(Some(&only_integration), true));
+        assert!(effective_bell_notification(Some(&only_integration), true));
+        assert!(effective_close_confirmation(Some(&only_integration), true));
+
+        let only_bell = Profile {
+            bell_notification_enabled: Some(false),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert!(effective_shell_integration(Some(&only_bell), true));
+        assert!(!effective_bell_notification(Some(&only_bell), true));
+        assert!(effective_close_confirmation(Some(&only_bell), true));
+
+        let only_close = Profile {
+            close_confirmation_enabled: Some(false),
+            ..profile("ssh", "ssh web-prod")
+        };
+        assert!(effective_shell_integration(Some(&only_close), true));
+        assert!(effective_bell_notification(Some(&only_close), true));
+        assert!(!effective_close_confirmation(Some(&only_close), true));
+    }
+
     /// Every `Profile` field. Hand-kept because the config docs gate
     /// enumerates section defaults and `ProfilesSection::default()`
     /// carries an empty list, so it cannot see a `Profile` field; a
     /// later module appends its field here.
-    const PROFILE_FIELDS: [&str; 24] = [
+    const PROFILE_FIELDS: [&str; 27] = [
         "name",
         "command",
         "cwd",
@@ -1162,6 +1349,9 @@ mod tests {
         "autosuggestions_history_context",
         "autosuggestions_delay_ms",
         "images_enabled",
+        "shell_integration",
+        "bell_notification_enabled",
+        "close_confirmation_enabled",
     ];
 
     #[test]

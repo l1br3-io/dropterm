@@ -1900,6 +1900,10 @@ pub fn plugin_pick_rows(
 
 /// What the draft is committing as: a fresh profile (Add), a copy of
 /// one (Clone), or an edit of the list profile at `index` (Edit).
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one draft exists at a time, so the Clone payload's size costs nothing"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProfileDraftMode {
     /// The Add button: empty fields, appended on first valid commit.
@@ -2399,6 +2403,9 @@ pub fn plan_profile_save(
                     .plugins
                     .as_deref()
                     .map(|ids| sorted_deduplicated(ids.to_vec())),
+                shell_integration: None,
+                bell_notification_enabled: None,
+                close_confirmation_enabled: None,
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
