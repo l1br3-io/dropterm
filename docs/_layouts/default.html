@@ -109,7 +109,53 @@
     {% endcomment %}
     <div class="docs-body">
     <article class="content">
+    {% if page.path == "docs/index.md" %}
+      {% comment %}
+        The docs home (DS11): the markdown carries the intro and the
+        closing pointer with a seam comment between; the layout
+        renders the screenshot slot, the approved cards, and every
+        page by group through it. The slot renders only when the
+        owner has supplied both the file and its alt text.
+      {% endcomment %}
+      {% assign home_parts = content | split: "<!-- home-seam: the layout renders the screenshot slot, the cards, and the page lists here -->" %}
+      {{ home_parts[0] }}
+      {% assign shot = site.static_files | where: "name", "screenshot.webp" | first %}
+      {% if shot and site.data.screenshot %}
+      <img class="docs-screenshot" src="{{ shot.path | relative_url }}" alt="{{ site.data.screenshot.alt }}" width="{{ site.data.screenshot.width }}" height="{{ site.data.screenshot.height }}">
+      {% endif %}
+      <div class="docs-home-cards">
+      {% for card in nav.home_cards %}
+        {% assign card_rel = card.path | prepend: "docs/" %}
+        {% assign card_target = site.pages | where: "path", card_rel | first %}
+        {% assign card_label = card.path %}
+        {% for group in nav.groups %}
+          {% for item in group.pages %}
+            {% if item.path == card.path %}{% assign card_label = item.label %}{% endif %}
+          {% endfor %}
+        {% endfor %}
+        <a class="docs-home-card" href="{{ card_target.url | relative_url }}">
+          {% include icon.html name=card.icon %}
+          <span class="docs-home-card-title">{{ card_label }}</span>
+          <span class="docs-home-card-blurb">{{ card.blurb }}</span>
+        </a>
+      {% endfor %}
+      </div>
+      {% for group in nav.groups %}
+      <section class="docs-home-group">
+        <h2>{{ group.title }}</h2>
+        <ul>
+        {% for item in group.pages %}
+          {% assign rel = item.path | prepend: "docs/" %}
+          {% assign target = site.pages | where: "path", rel | first %}
+          <li><a href="{{ target.url | relative_url }}">{{ item.label }}</a></li>
+        {% endfor %}
+        </ul>
+      </section>
+      {% endfor %}
+      {{ home_parts[1] }}
+    {% else %}
       {{ content }}
+    {% endif %}
     </article>
     {% if page.path != "docs/index.md" %}
     <nav class="docs-toc" aria-label="On this page"></nav>
