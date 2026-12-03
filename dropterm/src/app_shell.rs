@@ -5633,6 +5633,39 @@ impl Shell {
         }
     }
 
+    /// A confirmed row of one of the form's "Input and suggestions"
+    /// dropdowns (per-profile settings, profile-pane-options O5). The
+    /// row resolves through the field's own fixed row list — a
+    /// boolean's "Use the global setting / On / Off", the mode's "Use
+    /// the global setting / Rich / Native" — and writes the draft's
+    /// field; every dropdown of the section shares this one handler,
+    /// keyed by its field. A stale row, a field without a dropdown, or
+    /// no draft open writes nothing and opens none.
+    pub(crate) fn profile_draft_pick(
+        &mut self,
+        field: dropterm::core::settings::ProfileField,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(draft) = self.settings.profile_draft.as_mut() {
+            match field {
+                dropterm::core::settings::ProfileField::InputMode => {
+                    if let Some(pick) = dropterm::core::settings::profile_mode_write(row) {
+                        draft.input_mode = pick.field_value();
+                        cx.notify();
+                    }
+                }
+                field => {
+                    if let Some(pick) = dropterm::core::settings::profile_boolean_write(row)
+                        && draft.set_boolean_pick(field, pick.field_value())
+                    {
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
     /// The opacity override's pick (the follow-global toggle with the
     /// slider beside it): off writes `None`, on writes the slider's
     /// figure, and the model retires the field's stale error. With no
@@ -33150,6 +33183,167 @@ end)";
         assert!(
             pass.contains("self.pane_options_for(*id, &table)"),
             "the pass hands each pane its own tab's profile:\n{pass}"
+        );
+    }
+
+    // --- the pane-option picks: the editor (per-profile settings,
+    // profile-pane-options O5) ---
+
+    use dropterm::core::settings::ProfileField;
+
+    /// The open draft's boolean pick for `field`, `None` when unset or
+    /// no draft stands.
+    fn draft_boolean_pick(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        field: ProfileField,
+    ) -> Option<bool> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.boolean_pick(field))
+        })
+    }
+
+    /// The open draft's mode pick, `None` when unset or no draft
+    /// stands.
+    fn draft_input_mode(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+    ) -> Option<dropterm::core::config::InputMode> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.input_mode)
+        })
+    }
+
+    /// One confirmed dropdown row for `field`, the way the form's
+    /// select hands it to the shell.
+    fn confirm_pick(
+        shell: &Entity<Shell>,
+        cx: &mut gpui::TestAppContext,
+        field: ProfileField,
+        row: usize,
+    ) {
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.profile_draft_pick(field, row, cx)));
+    }
+
+    /// One confirmed row of a boolean dropdown, through the one
+    /// handler every dropdown of the section shares: "On" and "Off"
+    /// write their explicit value under the row's own field alone,
+    /// "Use the global setting" the unset field, a stale row nothing.
+    /// With no draft open, nothing moves and none opens.
+    #[gpui::test]
+    fn a_boolean_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "boolean-pick");
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 1);
+        assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 1);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
+            Some(true),
+            "the on row writes an explicit true"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 2);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
+            Some(false),
+            "the off row writes an explicit false"
+        );
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputMenu),
+            None,
+            "a pick under one field leaves the others alone"
+        );
+
+        confirm_pick(&shell, cx, ProfileField::ImagesEnabled, 3);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::ImagesEnabled),
+            None,
+            "a stale row writes nothing"
+        );
+
+        confirm_pick(&shell, cx, ProfileField::InputGhost, 0);
+        assert_eq!(
+            draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
+            None,
+            "the global row writes the unset field"
+        );
+    }
+
+    /// The mode dropdown shares the handler: "Rich" and "Native" write
+    /// their mode, the global row the unset field, a stale row nothing
+    /// — and a row under a field that has no dropdown moves nothing.
+    #[gpui::test]
+    fn the_mode_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        use dropterm::core::config::InputMode;
+        let shell = shell_over_two_plugins(cx, "mode-pick");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+
+        confirm_pick(&shell, cx, ProfileField::InputMode, 1);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            Some(InputMode::Rich),
+            "the rich row writes the mode"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputMode, 2);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            Some(InputMode::Native),
+            "the native row writes the mode"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputMode, 3);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            Some(InputMode::Native),
+            "a stale row writes nothing"
+        );
+        confirm_pick(&shell, cx, ProfileField::InputMode, 0);
+        assert_eq!(
+            draft_input_mode(&shell, cx),
+            None,
+            "the global row writes the unset field"
+        );
+
+        // A field with no dropdown in the section: its row moves
+        // nothing — the font size keeps its text.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                if let Some(draft) = shell.settings.profile_draft.as_mut() {
+                    draft.font_size = "12".to_string();
+                }
+            });
+        });
+        confirm_pick(&shell, cx, ProfileField::FontSize, 1);
+        let font_size = cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .map(|draft| draft.font_size.clone())
+        });
+        assert_eq!(
+            font_size.as_deref(),
+            Some("12"),
+            "a text input's field is no dropdown's to write"
         );
     }
 }
