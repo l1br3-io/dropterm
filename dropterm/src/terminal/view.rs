@@ -877,6 +877,12 @@ impl TerminalPane {
         cx.notify();
     }
 
+    /// The colors the pane paints with now: the shell's live theme
+    /// pass reads them to skip a pane already at its own resolution.
+    pub(crate) fn colors(&self) -> &Colors {
+        &self.skin.colors
+    }
+
     /// Swap the pane's background opacity (the live-opacity fix,
     /// called by the tick's apply point): the alpha is paint-side
     /// only — the frame's whole use is `bg.a *= skin.opacity_alpha`
