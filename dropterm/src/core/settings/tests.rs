@@ -4593,3 +4593,373 @@ fn the_hotkey_draft_refuses_through_the_parsers_own_verdict() {
     assert_eq!(submit_write(TextField::Hotkey, "Hyper+Space"), None);
     assert_eq!(submit_write(TextField::Hotkey, ""), None);
 }
+
+// --- the "Input and suggestions" picks: the draft model (per-profile
+// settings, profile-pane-options O4) ---
+
+/// The draft's twelve boolean picks, in `PROFILE_PICK_ROWS` order.
+fn boolean_picks(draft: &ProfileDraft) -> [Option<bool>; 12] {
+    [
+        draft.input_ghost,
+        draft.input_menu,
+        draft.input_auto_popup,
+        draft.input_descriptions,
+        draft.input_badges,
+        draft.input_icons,
+        draft.input_argument_hint,
+        draft.input_compact_rows,
+        draft.autosuggestions_paths_enabled,
+        draft.autosuggestions_commands_enabled,
+        draft.autosuggestions_history_context,
+        draft.images_enabled,
+    ]
+}
+
+/// A profile's twelve boolean overrides, the same order.
+fn boolean_overrides(profile: &Profile) -> [Option<bool>; 12] {
+    [
+        profile.input_ghost,
+        profile.input_menu,
+        profile.input_auto_popup,
+        profile.input_descriptions,
+        profile.input_badges,
+        profile.input_icons,
+        profile.input_argument_hint,
+        profile.input_compact_rows,
+        profile.autosuggestions_paths_enabled,
+        profile.autosuggestions_commands_enabled,
+        profile.autosuggestions_history_context,
+        profile.images_enabled,
+    ]
+}
+
+/// The twelve picks [`every_pick_set`] sets, the same order: each
+/// against its global default, so a pick left following the global
+/// cannot read as a set override.
+const EVERY_BOOLEAN_SET: [Option<bool>; 12] = [
+    Some(false),
+    Some(false),
+    Some(false),
+    Some(false),
+    Some(false),
+    Some(false),
+    Some(false),
+    Some(true),
+    Some(false),
+    Some(false),
+    Some(false),
+    Some(false),
+];
+
+/// A profile with every pane-option pick set: the mode, the twelve
+/// booleans, and the delay.
+fn every_pick_set() -> Profile {
+    Profile {
+        input_mode: Some(InputMode::Native),
+        input_ghost: EVERY_BOOLEAN_SET[0],
+        input_menu: EVERY_BOOLEAN_SET[1],
+        input_auto_popup: EVERY_BOOLEAN_SET[2],
+        input_descriptions: EVERY_BOOLEAN_SET[3],
+        input_badges: EVERY_BOOLEAN_SET[4],
+        input_icons: EVERY_BOOLEAN_SET[5],
+        input_argument_hint: EVERY_BOOLEAN_SET[6],
+        input_compact_rows: EVERY_BOOLEAN_SET[7],
+        autosuggestions_paths_enabled: EVERY_BOOLEAN_SET[8],
+        autosuggestions_commands_enabled: EVERY_BOOLEAN_SET[9],
+        autosuggestions_history_context: EVERY_BOOLEAN_SET[10],
+        images_enabled: EVERY_BOOLEAN_SET[11],
+        autosuggestions_delay_ms: Some(300),
+        ..sourced_profile()
+    }
+}
+
+#[test]
+fn draft_seeding_carries_every_pane_option_into_clone_and_edit_forms() {
+    // A Clone draft copies the source's picks verbatim, the delay as
+    // its text; an Edit draft seeds from the profile; an Add draft
+    // starts unset: follow the global.
+    let source = every_pick_set();
+    let clone = ProfileDraft::clone_of(&source, std::slice::from_ref(&source));
+    let edit = ProfileDraft::edit(0, &source);
+    for draft in [&clone, &edit] {
+        assert_eq!(draft.input_mode, Some(InputMode::Native));
+        assert_eq!(boolean_picks(draft), EVERY_BOOLEAN_SET);
+        assert_eq!(draft.autosuggestions_delay_ms, "300");
+    }
+    let add = ProfileDraft::add();
+    assert_eq!(add.input_mode, None);
+    assert!(boolean_picks(&add).iter().all(Option::is_none));
+    assert_eq!(add.autosuggestions_delay_ms, "");
+}
+
+#[test]
+fn an_unset_pane_option_seeds_as_follow_the_global() {
+    let draft = ProfileDraft::edit(0, &sourced_profile());
+    assert_eq!(draft.input_mode, None);
+    assert!(boolean_picks(&draft).iter().all(Option::is_none));
+    assert_eq!(draft.autosuggestions_delay_ms, "");
+}
+
+#[test]
+fn boolean_picks_resolve_to_the_field_value_or_reject() {
+    // Row 0 commits the cleared field; rows 1 and 2 commit an
+    // explicit on and off; anything else is stale and rejects — a
+    // pick can never invent a value.
+    assert_eq!(profile_boolean_write(0), Some(ProfileBooleanPick::Global));
+    assert_eq!(profile_boolean_write(1), Some(ProfileBooleanPick::On));
+    assert_eq!(profile_boolean_write(2), Some(ProfileBooleanPick::Off));
+    assert_eq!(profile_boolean_write(3), None);
+    assert_eq!(ProfileBooleanPick::Global.field_value(), None);
+    assert_eq!(ProfileBooleanPick::On.field_value(), Some(true));
+    assert_eq!(ProfileBooleanPick::Off.field_value(), Some(false));
+    assert_eq!(profile_boolean_selected(None), 0);
+    assert_eq!(profile_boolean_selected(Some(true)), 1);
+    assert_eq!(profile_boolean_selected(Some(false)), 2);
+}
+
+#[test]
+fn a_boolean_pick_rides_an_edit_save_both_ways() {
+    // "Off" writes an explicit false — an override, never an unset
+    // key; "Use the global setting" writes the field back to unset.
+    let profiles = [sourced_profile()];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    draft.input_ghost = profile_boolean_write(2).expect("the off row").field_value();
+    let written = write_of(&draft, &profiles);
+    assert_eq!(written[0].input_ghost, Some(false));
+
+    let mut cleared = ProfileDraft::edit(0, &written[0]);
+    cleared.input_ghost = profile_boolean_write(0)
+        .expect("the global row")
+        .field_value();
+    let restored = write_of(&cleared, &written);
+    assert_eq!(restored[0].input_ghost, None);
+}
+
+#[test]
+fn mode_picks_resolve_to_the_field_value_or_reject() {
+    assert_eq!(profile_mode_write(0), Some(ProfileModePick::Global));
+    assert_eq!(profile_mode_write(1), Some(ProfileModePick::Rich));
+    assert_eq!(profile_mode_write(2), Some(ProfileModePick::Native));
+    assert_eq!(profile_mode_write(3), None);
+    assert_eq!(ProfileModePick::Global.field_value(), None);
+    assert_eq!(ProfileModePick::Rich.field_value(), Some(InputMode::Rich));
+    assert_eq!(
+        ProfileModePick::Native.field_value(),
+        Some(InputMode::Native)
+    );
+    assert_eq!(profile_mode_selected(None), 0);
+    assert_eq!(profile_mode_selected(Some(InputMode::Rich)), 1);
+    assert_eq!(profile_mode_selected(Some(InputMode::Native)), 2);
+}
+
+#[test]
+fn the_mode_pick_rides_the_save_in_every_mode() {
+    // Edit writes the draft's mode over the base's; a Clone carries
+    // the mode it seeded; an Add carries none.
+    let profiles = [Profile {
+        input_mode: Some(InputMode::Rich),
+        ..sourced_profile()
+    }];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    draft.input_mode = profile_mode_write(2).expect("the native row").field_value();
+    let written = write_of(&draft, &profiles);
+    assert_eq!(written[0].input_mode, Some(InputMode::Native));
+
+    let source = every_pick_set();
+    let clone = ProfileDraft::clone_of(&source, std::slice::from_ref(&source));
+    let written = write_of(&clone, std::slice::from_ref(&source));
+    assert_eq!(
+        written.last().expect("the appended clone").input_mode,
+        Some(InputMode::Native)
+    );
+
+    let mut add = ProfileDraft::add();
+    add.name = "top".to_string();
+    add.command = "htop".to_string();
+    let written = write_of(&add, &[]);
+    assert_eq!(written[0].input_mode, None);
+}
+
+#[test]
+fn a_delay_parses_like_the_font_size_and_rejects_the_same_way() {
+    // A whole number of milliseconds rides the Save — any `u16`, the
+    // global key's own band; empty text clears the field to inherit;
+    // text with no whole number in it fails Save under its own field
+    // and error, and nothing is written.
+    let profiles = [sourced_profile()];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    draft.autosuggestions_delay_ms = " 250 ".to_string();
+    let written = write_of(&draft, &profiles);
+    assert_eq!(written[0].autosuggestions_delay_ms, Some(250));
+
+    let mut cleared = ProfileDraft::edit(0, &written[0]);
+    cleared.autosuggestions_delay_ms = "   ".to_string();
+    let restored = write_of(&cleared, &written);
+    assert_eq!(restored[0].autosuggestions_delay_ms, None);
+
+    for text in ["soon", "-5", "70000", "2.5"] {
+        let mut draft = ProfileDraft::edit(0, &profiles[0]);
+        draft.autosuggestions_delay_ms = text.to_string();
+        let ProfileSavePlan::Invalid { errors } = plan_profile_save(&draft, &profiles, None, &[])
+        else {
+            panic!("an invalid save at {text:?}");
+        };
+        assert_eq!(
+            errors,
+            vec![(
+                ProfileField::AutosuggestionsDelay,
+                ProfileFieldError::UnparsableDelay
+            )]
+        );
+    }
+    assert_eq!(
+        ProfileFieldError::UnparsableDelay.message(),
+        "Delay must be a whole number of milliseconds"
+    );
+}
+
+#[test]
+fn a_keystroke_in_the_delay_input_retires_its_stale_error() {
+    // The keystroke rule's contract holds for the delay as for every
+    // text input: the text buffers, and the delay's own error retires
+    // with the text it described; the other fields' errors stay.
+    let mut draft = ProfileDraft::add();
+    draft.errors = vec![
+        (
+            ProfileField::AutosuggestionsDelay,
+            ProfileFieldError::UnparsableDelay,
+        ),
+        (ProfileField::FontSize, ProfileFieldError::FontOutOfRange),
+    ];
+    draft.set_field_text(ProfileField::AutosuggestionsDelay, "250".to_string());
+    assert_eq!(draft.autosuggestions_delay_ms, "250");
+    assert_eq!(
+        draft.errors,
+        vec![(ProfileField::FontSize, ProfileFieldError::FontOutOfRange)]
+    );
+}
+
+#[test]
+fn a_save_with_every_pick_set_writes_each_override() {
+    // Edit and Clone alike: every pick rides the Save as its field,
+    // and an untouched Edit of a profile with every pick set is still
+    // the empty transaction — the seeding round-trips each field.
+    let profiles = [sourced_profile()];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    draft.input_mode = Some(InputMode::Native);
+    [
+        draft.input_ghost,
+        draft.input_menu,
+        draft.input_auto_popup,
+        draft.input_descriptions,
+        draft.input_badges,
+        draft.input_icons,
+        draft.input_argument_hint,
+        draft.input_compact_rows,
+        draft.autosuggestions_paths_enabled,
+        draft.autosuggestions_commands_enabled,
+        draft.autosuggestions_history_context,
+        draft.images_enabled,
+    ] = EVERY_BOOLEAN_SET;
+    draft.autosuggestions_delay_ms = "300".to_string();
+    let written = write_of(&draft, &profiles);
+    assert_eq!(written[0].input_mode, Some(InputMode::Native));
+    assert_eq!(boolean_overrides(&written[0]), EVERY_BOOLEAN_SET);
+    assert_eq!(written[0].autosuggestions_delay_ms, Some(300));
+
+    let source = every_pick_set();
+    let clone = ProfileDraft::clone_of(&source, std::slice::from_ref(&source));
+    let written = write_of(&clone, std::slice::from_ref(&source));
+    let added = written.last().expect("the appended clone");
+    assert_eq!(added.input_mode, Some(InputMode::Native));
+    assert_eq!(boolean_overrides(added), EVERY_BOOLEAN_SET);
+    assert_eq!(added.autosuggestions_delay_ms, Some(300));
+
+    let untouched = ProfileDraft::edit(0, &source);
+    assert_eq!(
+        plan_profile_save(&untouched, std::slice::from_ref(&source), None, &[]),
+        ProfileSavePlan::Unchanged
+    );
+}
+
+#[test]
+fn the_pick_rows_cover_every_pane_option_field_once() {
+    // The form renders the section from the table alone: each of the
+    // fourteen fields stands in exactly one row, with a label, and
+    // its control is the one its kind takes — the mode and the delay
+    // their own, every boolean the three-entry dropdown.
+    let mut fields: Vec<String> = PROFILE_PICK_ROWS
+        .iter()
+        .map(|row| format!("{:?}", row.field))
+        .collect();
+    fields.sort();
+    let mut expected: Vec<String> = [
+        "InputMode",
+        "InputGhost",
+        "InputMenu",
+        "InputAutoPopup",
+        "InputDescriptions",
+        "InputBadges",
+        "InputIcons",
+        "InputArgumentHint",
+        "InputCompactRows",
+        "AutosuggestionsPathsEnabled",
+        "AutosuggestionsCommandsEnabled",
+        "AutosuggestionsHistoryContext",
+        "AutosuggestionsDelay",
+        "ImagesEnabled",
+    ]
+    .iter()
+    .map(|field| (*field).to_string())
+    .collect();
+    expected.sort();
+    assert_eq!(fields, expected, "each field stands in exactly one row");
+    for row in &PROFILE_PICK_ROWS {
+        assert!(!row.label.is_empty());
+        let control = match row.field {
+            ProfileField::InputMode => ProfilePickControl::Mode,
+            ProfileField::AutosuggestionsDelay => ProfilePickControl::Delay,
+            _ => ProfilePickControl::Boolean,
+        };
+        assert_eq!(row.control, control, "{}", row.label);
+    }
+}
+
+#[test]
+fn an_offers_in_place_edit_keeps_the_written_pane_options() {
+    // A declaration names none of the pane-option keys (like the
+    // family and the opacity): an in-place update keeps what the user
+    // wrote, and a fresh Add carries nothing, whatever the offer
+    // holds.
+    let written = every_pick_set();
+    let declared = Profile {
+        command: "ssh web-2".to_string(),
+        ..sourced_profile()
+    };
+    let ProfileSavePlan::Write {
+        profiles: updated, ..
+    } = plan_profile_offer(
+        &offer_of(declared.clone()),
+        std::slice::from_ref(&written),
+        None,
+        &[],
+    )
+    else {
+        panic!("an in-place write");
+    };
+    assert_eq!(updated[0].command, "ssh web-2");
+    assert_eq!(updated[0].input_mode, Some(InputMode::Native));
+    assert_eq!(boolean_overrides(&updated[0]), EVERY_BOOLEAN_SET);
+    assert_eq!(updated[0].autosuggestions_delay_ms, Some(300));
+
+    let fresh = plan_profile_offer(&offer_of(declared), &[], None, &[]);
+    let ProfileSavePlan::Write {
+        profiles: added, ..
+    } = fresh
+    else {
+        panic!("a fresh add");
+    };
+    assert_eq!(added[0].input_mode, None);
+    assert!(boolean_overrides(&added[0]).iter().all(Option::is_none));
+    assert_eq!(added[0].autosuggestions_delay_ms, None);
+}
