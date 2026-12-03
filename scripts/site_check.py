@@ -1016,6 +1016,50 @@ def check_no_inline_style_on_docs(site: Site):
     return problems
 
 
+@check("highlight-wrapper")
+def check_highlight_wrapper(site: Site):
+    """Every Rouge block wrapper carries both highlighter-rouge and a
+    language- class (DS7): the copy button and the label key off that
+    wrapper, so a highlighted block in one without the language would
+    lose its label. kramdown stamps the same classes on inline
+    <code>, which carries no <pre> — only the div wrappers count.
+    The build also carries mermaid diagrams as bare
+    <pre><code class="language-mermaid">: no lexer claims them, so
+    they are no wrapper's business and get no button, per the task's
+    own scope ("every Rouge wrapper")."""
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        wrappers = re.findall(r'<div class="([^"]*highlighter-rouge[^"]*)"', raw)
+        for cls in wrappers:
+            if not re.search(r"\blanguage-[a-z0-9-]+\b", cls):
+                problems.append(
+                    f"{rel}: a wrapper carries {cls!r} with no language- class"
+                )
+        pres = re.findall(r"<pre\b", raw)
+        if len(wrappers) > len(pres):
+            problems.append(
+                f"{rel}: {len(wrappers)} Rouge wrappers for {len(pres)} blocks"
+            )
+    return problems
+
+
+@check("docs-js-linked")
+def check_docs_js_linked(site: Site):
+    """docs.js is linked once, deferred, on every docs page (DS7),
+    and the static page carries none of what it injects: without
+    scripts there is no copy button."""
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        tags = re.findall(r'<script[^>]*src="[^"]*docs/assets/docs\.js"[^>]*>', raw)
+        if len(tags) != 1:
+            problems.append(f"{rel}: docs.js is linked {len(tags)} times, not once")
+        elif "defer" not in tags[0]:
+            problems.append(f"{rel}: docs.js is not deferred")
+        if "highlight-copy" in raw:
+            problems.append(f"{rel}: a copy button sits in the static page")
+    return problems
+
+
 @check("docs-navbar")
 def check_docs_navbar(site: Site):
     """Every docs page's navbar carries the five parts (DS2): the
@@ -1699,6 +1743,9 @@ def fixture_docs_page(
     # The docs stylesheet (DS1): the built docs pages link it once —
     # the state docs-css-linked-once demands.
     parts.append('<link rel="stylesheet" href="/dropterm/docs/assets/docs.css">')
+    # The docs script (DS7): linked once, deferred — the state
+    # docs-js-linked demands.
+    parts.append('<script src="/dropterm/docs/assets/docs.js" defer></script>')
     parts.append("</head><body>")
     parts.append('<a class="skip-link" href="#main-content">Skip to main content</a>')
     parts.append('<nav class="docs-nav">')
@@ -1723,6 +1770,13 @@ def fixture_docs_page(
     if crumbs is not None:
         parts.append(fixture_breadcrumbs(crumbs))
     parts.append("<h1>" + title + "</h1>" + body)
+    # A highlighted block (DS7): every docs page carries at least one,
+    # inside a wrapper naming both the highlighter and the language.
+    parts.append(
+        '<div class="language-sh highlighter-rouge">'
+        '<div class="highlight"><pre class="highlight"><code>echo hello</code>'
+        "</pre></div></div>"
+    )
     parts.append("</main></div>")
     if with_edit_link:
         parts.append(
@@ -2045,6 +2099,11 @@ def write_fixture(root: Path):
     (build / "docs" / "assets" / "docs.css").write_text(
         "a { color: var(--accent); }\n", encoding="utf-8"
     )
+    # The docs script (DS7) beside it: the fixture pages link it, so
+    # internal-links' clean twin needs it to resolve.
+    (build / "docs" / "assets" / "docs.js").write_text(
+        "/* fixture */\n", encoding="utf-8"
+    )
     (build / "docs" / "assets" / "site.css").write_text(
         "@font-face {\n"
         '  font-family: "Inter";\n'
@@ -2312,6 +2371,26 @@ MUTATIONS = {
         (build / "docs" / "assets" / "site.css")
         .read_text(encoding="utf-8")
         .replace("--code-comment: #8a8a93;", "--code-comment: #5a5a63;"),
+        encoding="utf-8",
+    ),
+    "highlight-wrapper": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page(
+            "t",
+            current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
+        ).replace("language-sh ", ""),
+        encoding="utf-8",
+    ),
+    "docs-js-linked": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page(
+            "t",
+            current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
+        ).replace('<script src="/dropterm/docs/assets/docs.js" defer></script>', ""),
         encoding="utf-8",
     ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(
