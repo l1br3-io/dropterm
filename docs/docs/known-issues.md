@@ -2,10 +2,8 @@
 title: Known issues
 sidebar_label: Known issues
 hide_title: true
-redirect_from:
-  - /known-issues/
+description: "The rough edges, with upstream links."
 ---
-
 # Known issues
 
 The current rough edges of running DropTerm - each with the upstream link where it is tracked. Rows marked *carried* predate the GPUI cutover and describe the pin's behavior; the manual checklist's rows re-verify them on the shipped binary.

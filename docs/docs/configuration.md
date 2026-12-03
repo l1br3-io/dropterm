@@ -2,10 +2,8 @@
 title: Configuration
 sidebar_label: Configuration
 hide_title: true
-redirect_from:
-  - /configuration/
+description: "All 55 config keys, profiles, and direct editing."
 ---
-
 # Configuration
 
 DropTerm keeps every setting in plain RON files under one directory and reloads them live - a change made in [Settings](settings.md) or by editing a file directly applies without a restart.

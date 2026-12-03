@@ -2,10 +2,8 @@
 title: Rich input
 sidebar_label: Rich input
 hide_title: true
-redirect_from:
-  - /rich-input/
+description: "The suggestions over your shell's own line behind `input_mode`."
 ---
-
 # Rich input
 
 DropTerm can finish your command line the way [Warp](https://docs.warp.dev/terminal/editor) does - the rest of the command as dim ghost text, and a completion menu over the line - behind one setting, without taking the line away from your shell. The default is `native`: the bare shell, every keystroke forwarded verbatim, no ghost, no menu.

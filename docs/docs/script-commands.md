@@ -2,10 +2,8 @@
 title: Script commands
 sidebar_label: Script commands
 hide_title: true
-redirect_from:
-  - /script-commands/
+description: "Plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`."
 ---
-
 # Script commands
 
 A Lua plugin can register named commands, and those commands become keybindable like the built-in verbs: a row in Settings' Keybindings page, a chord you bind there, and a press that runs the script's handler. A `plugins/uptime.lua` like this

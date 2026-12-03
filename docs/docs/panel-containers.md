@@ -2,10 +2,8 @@
 title: Panel containers
 sidebar_label: Panel containers
 hide_title: true
-redirect_from:
-  - /panel-containers/
+description: "The shell side of the rails and bands a plugin's views seat into."
 ---
-
 # Panel containers
 
 The host-owned panel containers are shell-side chrome the plugins

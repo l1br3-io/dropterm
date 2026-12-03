@@ -2,10 +2,8 @@
 title: Autosuggestions
 sidebar_label: Autosuggestions
 hide_title: true
-redirect_from:
-  - /autosuggestions/
+description: "Fish-style ghost text from the tab's own history."
 ---
-
 # Autosuggestions
 
 Typing a repeated command finishes itself: as you type, the rest of the most recent matching command from this tab's own history shows as dim ghost text after the cursor - fish's interaction, computed entirely terminal-side. The ghost shows in [`rich` mode](rich-input.md#the-two-modes) only; `native`, the default `input_mode`, is the bare shell and shows none of it.

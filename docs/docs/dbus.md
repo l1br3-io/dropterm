@@ -2,10 +2,8 @@
 title: The D-Bus contract
 sidebar_label: D-Bus contract
 hide_title: true
-redirect_from:
-  - /dbus/
+description: "The V1 surface for integrators: the address, both interfaces' members, and the stability promise."
 ---
-
 # The D-Bus contract
 
 Everything an integrator needs to drive or query DropTerm from another program - a GNOME Shell extension, a KDE widget, a swaybar module - without reading Rust: the address, the two interfaces, the CLI's wire encoding, and the stability promise. Every member named below is pinned to the served surface by a wire test in the terminal's own suite: a member added to either interface without a row on this page fails `just check`.

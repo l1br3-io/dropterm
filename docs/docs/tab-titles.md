@@ -2,10 +2,8 @@
 title: Script tab titles
 sidebar_label: Tab titles
 hide_title: true
-redirect_from:
-  - /tab-titles/
+description: "Plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder."
 ---
-
 # Script tab titles
 
 The tab strip's titles are not all built in: a Lua plugin can derive them, and its answers render as the tabs' names. A `plugins/titles.lua` like this

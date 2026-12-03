@@ -2,10 +2,8 @@
 title: Settings
 sidebar_label: Settings window
 hide_title: true
-redirect_from:
-  - /settings/
+description: "The eleven pages and when each edit applies."
 ---
-
 # Settings
 
 Every DropTerm setting is editable in Settings, and every edit applies the moment you commit it - there is no Apply button. The one exception is the Profiles page's edit form, a transactional draft with its own Save and Cancel.

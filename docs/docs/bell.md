@@ -2,10 +2,8 @@
 title: Bell notifications
 sidebar_label: Bell notifications
 hide_title: true
-redirect_from:
-  - /bell/
+description: "Hidden-terminal bells and the per-tab latch."
 ---
-
 # Bell notifications
 
 A bell that rings while the terminal is hidden posts a desktop notification naming the tab's title (`printf '\a'` in a long-running build now finds you) - the one desktop-environment feature a hidden drop-down uniquely needs. On Windows the toast is posted under DropTerm's own identity, so it says DropTerm, not PowerShell.

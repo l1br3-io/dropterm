@@ -2,10 +2,8 @@
 title: Slide animation
 sidebar_label: Slide animation
 hide_title: true
-redirect_from:
-  - /animation/
+description: "The 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME."
 ---
-
 # Slide animation
 
 Showing and hiding slide the whole drawer in from, and back out toward, the anchored screen edge over about 150 ms - pure translation, deliberately cheap for the compositor.
