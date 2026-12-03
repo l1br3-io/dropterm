@@ -1090,7 +1090,12 @@ def check_no_stale_release_url(site: Site):
         rel = path.relative_to(site.source).as_posix()
         if rel == "docs/docs/releases.md" or rel in exempt:
             continue
-        if "_site" in path.parts or ".jekyll-cache" in path.parts:
+        if (
+            "_site" in path.parts
+            or ".jekyll-cache" in path.parts
+            or ".docusaurus" in path.parts
+            or "node_modules" in path.parts
+        ):
             continue
         if re.search(
             r"releases/download/v[0-9]",

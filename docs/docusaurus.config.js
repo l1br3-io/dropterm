@@ -5,6 +5,22 @@
 // scripts/gen_redirects.py — never hand-edited.
 const redirects = require("./redirects.json");
 
+// DD-9: the release data the download page renders from, read at
+// config time — the one Node context the build always has, so the
+// generated (just docs-release), gitignored file can be absent
+// without breaking the build: the page renders its fallback.
+const fs = require("fs");
+const path = require("path");
+const release = (() => {
+  try {
+    return JSON.parse(
+      fs.readFileSync(path.join(__dirname, "_data", "release.json"), "utf8")
+    );
+  } catch {
+    return null;
+  }
+})();
+
 // DD-4: a broken link or anchor fails the build. Wave runs "warn"
 // and "ignore" here; this site does not. The markdown-link hook is a
 // function rather than the string "throw" so a broken link's message
@@ -88,6 +104,7 @@ const config = {
     },
   },
   favicon: "docs/assets/icon.svg",
+  customFields: { release },
   presets: [
     [
       "@docusaurus/preset-classic",
