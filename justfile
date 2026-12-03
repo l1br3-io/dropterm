@@ -401,17 +401,14 @@ docs-release:
 # build produces ever lands in the working tree.
 site-dir := cargo-target-dir / 'site'
 
-# Build the docs site once into target/site/_site — the same plugin set
-# GitHub Pages builds with, via the jekyll/jekyll docker image (no local
-# Ruby), as `docs-serve` does. The container runs as the invoking user
-# with HOME on tmp and GEM_HOME on a host-owned cache, so every output
-# file stays owned (and deletable) by the user and the plugin install
-# is paid once (~30 s cold, ~7 s warm); docs/ is mounted read-only and
-# `--disable-disk-cache` keeps Jekyll's cache in memory, so the build
-# writes nothing into the tree. `--conservative` lets a warm run skip
-# the satisfied gems instead of re-resolving them remotely. Silent on
-# success; a failure replays the build log.
-docs-build:
+# Build one source directory to one output directory — the Docker
+# invocation `docs-build` and the download states (DL3) both call, so
+# it exists once: the container runs as the invoking user with HOME on
+# tmp and GEM_HOME on a host-owned cache, docs source mounted
+# read-only, output to the given directory. Silent on success; a
+# failure replays the build log.
+[private]
+docs-build-to source out:
     #!/usr/bin/env bash
     set -euo pipefail
     if ! command -v docker >/dev/null 2>&1; then
@@ -422,12 +419,12 @@ docs-build:
     trap 'rm -f "$out"' EXIT
     set +e
     {
-        mkdir -p "{{site-dir}}/gems" "{{site-dir}}/_site"
+        mkdir -p "{{site-dir}}/gems" "{{out}}"
         docker run --rm --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e GEM_HOME=/gems \
-            -v "{{justfile_directory()}}/docs:/srv/jekyll:ro" \
+            -v "{{source}}:/srv/jekyll:ro" \
             -v "{{site-dir}}/gems:/gems" \
-            -v "{{site-dir}}/_site:/site" \
+            -v "{{out}}:/site" \
             jekyll/jekyll:4 \
             sh -c "gem install --no-document --conservative jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll build --source /srv/jekyll --destination /site --disable-disk-cache"
     } >"$out" 2>&1
@@ -438,16 +435,58 @@ docs-build:
         exit "$status"
     fi
 
+# Build the docs site once into target/site/_site — the same plugin set
+# GitHub Pages builds with, via the jekyll/jekyll docker image (no local
+# Ruby), as `docs-serve` does. The container runs as the invoking user
+# with HOME on tmp and GEM_HOME on a host-owned cache, so every output
+# file stays owned (and deletable) by the user and the plugin install
+# is paid once (~30 s cold, ~7 s warm); docs/ is mounted read-only and
+# `--disable-disk-cache` keeps Jekyll's cache in memory, so the build
+# writes nothing into the tree. `--conservative` lets a warm run skip
+# the satisfied gems instead of re-resolving them remotely.
+docs-build:
+    {{just_executable()}} docs-build-to "{{justfile_directory()}}/docs" "{{site-dir}}/_site"
+
 # The site gate: build once, then assert on the OUTPUT — the gap
 # `docs-check` leaves, since that gate lints markdown links, not
-# layouts or built HTML — and run the theme script's vm tests under
-# Node's runner. Its own recipe, not part of `just check`: that gate
-# runs on machines without docker, and the Pages workflow already
-# builds the site on every pull request.
+# layouts or built HTML — and run the theme script's vm tests and the
+# release normalizer's tests under their runners. The download states
+# (DL3) each build a fresh copy of docs/ with the state's release data
+# written from its fixture (`--from`) or left absent, and run the
+# generic checks plus the state's tagged ones over that build — the
+# fixtures are saved payloads, nothing here touches the network. Its
+# own recipe, not part of `just check`: that gate runs on machines
+# without docker, and the Pages workflow already builds the site on
+# every pull request.
 site-check: docs-build
-    {{just_executable()}} quietly 'python3 scripts/site_check.py check {{site-dir}}/_site'
-    {{just_executable()}} quietly 'node --test scripts/theme-script.test.cjs'
-    {{just_executable()}} quietly 'python3 -m unittest scripts/release_data_test.py'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    j="{{just_executable()}}"
+    dir="{{justfile_directory()}}"
+    site="{{site-dir}}"
+    "$j" quietly "python3 scripts/site_check.py check {{site-dir}}/_site"
+    "$j" quietly "node --test scripts/theme-script.test.cjs"
+    "$j" quietly "python3 -m unittest scripts/release_data_test.py"
+    for state in unsigned signed no-data; do
+        root="$site/states/$state"
+        rm -rf "$root"
+        mkdir -p "$root/source"
+        cp -R "$dir/docs/." "$root/source/"
+        rm -rf "$root/source/_site" "$root/source/.jekyll-cache"
+        case "$state" in
+            unsigned)
+                python3 scripts/release_data.py --from scripts/fixtures/release-v0.3.1.json --out "$root/source/_data/release.json"
+                ;;
+            signed)
+                python3 scripts/release_data.py --from scripts/fixtures/release-signed.json --out "$root/source/_data/release.json"
+                ;;
+            no-data)
+                rm -f "$root/source/_data/release.json"
+                ;;
+        esac
+        "$j" docs-build-to "$root/source" "$root/_site"
+        "$j" quietly "python3 scripts/site_check.py check '$root/_site' --state $state --source '$root/source'"
+    done
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher

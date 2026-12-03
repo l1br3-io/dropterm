@@ -38,6 +38,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
 
+# The download checks (DL3) recompute their expected values from the
+# saved release fixtures through the normalizer itself.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import release_data
+
 # The checker lives in scripts/, the site source in docs/.
 DEFAULT_SOURCE = Path(__file__).resolve().parent.parent / "docs"
 
@@ -111,11 +117,14 @@ def parse_page(path: Path) -> PageParser:
 
 
 class Site:
-    """One build directory plus the source tree that produced it."""
+    """One build directory plus the source tree that produced it, and
+    the download build state it carries (`--state`), which picks the
+    fixture release the download checks expect."""
 
-    def __init__(self, build: Path, source: Path):
+    def __init__(self, build: Path, source: Path, state: str | None = None):
         self.build = build
         self.source = source
+        self.state = state
         self.baseurl = self._baseurl()
         self._pages = None
 
@@ -240,14 +249,51 @@ def refresh_target(stub: Path):
 
 
 CHECKS = {}
+STATES = {}
 
 
-def check(name):
+def check(name, states=None):
+    """Register a check. `states` tags it for the download build states
+    it belongs to; untagged checks are generic and run in every build,
+    the main tree's included."""
+
     def register(fn):
         CHECKS[name] = fn
+        if states:
+            STATES[name] = states
         return fn
 
     return register
+
+
+# The expected download values come from the fixtures themselves — the
+# checker recomputes them through the normalizer, never restates them.
+STATE_FIXTURES = {
+    "unsigned": "release-v0.3.1.json",
+    "signed": "release-signed.json",
+}
+
+
+def fixture_release(state="unsigned"):
+    path = Path(__file__).resolve().parent / "fixtures" / STATE_FIXTURES[state]
+    return release_data.normalize(json.loads(path.read_text(encoding="utf-8")))
+
+
+def state_release(site: Site):
+    """The normalized fixture release the site's state was built from,
+    or None when the state carries no data."""
+    try:
+        return fixture_release(site.state or "unsigned")
+    except KeyError:
+        return None
+
+
+def size_label(size: int) -> str:
+    """The page's size label: whole MiB, or KiB (rounded up) under one."""
+    mib = size // 1048576
+    if mib:
+        return f"{mib} MiB"
+    return f"{-(-size // 1024)} KiB"
 
 
 @check("internal-links")
@@ -793,14 +839,171 @@ def check_toggle_hidden_without_js(site: Site):
 
 @check("edit-link-present")
 def check_edit_link_present(site: Site):
-    """Every docs page carries the Improve-this-page link (the home
-    page uses the marketing layout and has none, as today)."""
+    """Every docs page carries the Improve-this-page link. The pages on
+    the marketing layout have none, by design — the home page as of
+    today, the download page from DL3 on."""
+    marketing = marketing_urls(site)
     problems = []
     for rel, raw, _page in decorated_pages(site):
-        if rel == "index.html":
+        stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
+        page_url = ("/" + stem + "/") if stem else "/"
+        if page_url == "/" or page_url in marketing:
             continue
         if 'class="edit-link"' not in raw:
             problems.append(f"{rel}: the edit link is missing")
+    return problems
+
+
+def marketing_urls(site: Site):
+    """The built URLs whose source declares `layout: marketing` — the
+    marketing layout carries no edit link, by design."""
+    out = set()
+    for path in sorted(site.source.rglob("*.html")):
+        if "_site/" in path.relative_to(site.source).parts:
+            continue
+        m = FRONT_MATTER.match(path.read_text(encoding="utf-8", errors="replace"))
+        if m and re.search(r"^layout:\s*marketing\s*$", m.group(1), re.M):
+            out.add(pretty_url(path.relative_to(site.source).as_posix()))
+    return out
+
+
+# ── The download page (DL3) ──
+#
+# The page renders what GitHub has actually published, so the checks
+# hold it to the state's fixture: the version, every URL, every size
+# label. Each state builds a copy of docs/ with that state's data file
+# written from the fixture (`--from`) or left absent; a check tagged
+# for a state runs only in that state's build.
+
+DOWNLOAD_REL = "download/index.html"
+DOWNLOAD_URL = re.compile(
+    r"https://github\.com/l1br3-io/dropterm/releases/download/[^\s\"'<>()]+"
+)
+MARKETING_NAV = re.compile(r'<nav class="site-nav">(.*?)</nav>', re.S)
+
+
+def download_html(site: Site):
+    path = site.build / DOWNLOAD_REL
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+@check("download-page", states=("unsigned", "signed", "no-data"))
+def check_download_page(site: Site):
+    """/download/ exists, is a full marketing document, and is linked
+    from the marketing nav on every page that carries one."""
+    html = download_html(site)
+    if html is None:
+        return ["/download/: the build carries no download page"]
+    problems = []
+    if not html.lstrip().lower().startswith("<!doctype html"):
+        problems.append("/download/: no doctype — no layout served it")
+    for name, needle in (
+        ("the nav", '<nav class="site-nav">'),
+        ("the main landmark", "<main>"),
+        ("the footer", "<footer>"),
+        ("the theme script", "dropterm-theme"),
+        ("the toggle", 'id="theme-toggle"'),
+    ):
+        if needle not in html:
+            problems.append(f"/download/: {name} is missing")
+    target = site.build / DOWNLOAD_REL
+    unlinked = []
+    for rel, _page in site.pages():
+        nav = MARKETING_NAV.search(
+            (site.build / rel).read_text(encoding="utf-8", errors="replace")
+        )
+        if nav is None:
+            continue
+        for href in re.findall(r'href="([^"]+)"', nav.group(1)):
+            if site.internal_target(rel, href) == target:
+                break
+        else:
+            unlinked.append(rel)
+    if unlinked:
+        problems.append(
+            "/download/: not linked from the site-nav on " + ", ".join(sorted(unlinked))
+        )
+    return problems
+
+
+@check("download-unsigned-state", states=("unsigned",))
+def check_download_unsigned_state(site: Site):
+    """The page in the unsigned state: the fixture's version and date,
+    both tarballs with their sizes, the checksum check, no signature
+    step, and the installer notice instead of an installer."""
+    release = state_release(site)
+    html = download_html(site)
+    if release is None or html is None:
+        return ["no download page or fixture release to check"]
+    problems = []
+    for name, needle in (
+        ("the version", f"DropTerm {release['version']}"),
+        ("the publish date", release["published_at"][:10]),
+        ("the installer notice", "signed checksums"),
+        ("the checksum check", "sha256sum -c --ignore-missing sha256sums"),
+        ("the platform sentence", "published for Linux only"),
+    ):
+        if needle not in html:
+            problems.append(f"/download/: {name} {needle!r} is missing")
+    for arch, entry in release["tarballs"].items():
+        label = f"Download for Linux {arch} ({size_label(entry['size'])})"
+        if label not in html:
+            problems.append(f"/download/: the {arch} button {label!r} is missing")
+        if entry["url"] not in html:
+            problems.append(f"/download/: the {arch} URL is missing")
+    if "ssh-keygen" in html:
+        problems.append("/download/: an unsigned state carries a signature step")
+    if "install.sh | sh" in html:
+        problems.append(
+            "/download/: the installer is offered while the release is unsigned"
+        )
+    for entry in (release["source_archive"], release["vendor_tar"]):
+        if entry["url"] not in html:
+            problems.append(f"/download/: {entry['name']} is not linked")
+    if "Offline-rebuild snapshot" not in html:
+        problems.append("/download/: vendor.tar is missing its offline-rebuild label")
+    return problems
+
+
+@check("download-urls-from-data", states=("unsigned", "signed", "no-data"))
+def check_download_urls_from_data(site: Site):
+    """Every release-file URL on the page is one the state's fixture
+    carries — and the no-data state allows none at all."""
+    release = state_release(site)
+    allowed = set()
+    if release:
+        for entry in (
+            *release["tarballs"].values(),
+            release["checksums"],
+            release["signature"],
+            release["source_archive"],
+            release["vendor_tar"],
+        ):
+            if entry:
+                allowed.add(entry["url"])
+    html = download_html(site)
+    if html is None:
+        return ["no download page to check"]
+    return [
+        f"/download/: URL {url} is not in the state's release data"
+        for url in sorted(set(DOWNLOAD_URL.findall(html)) - allowed)
+    ]
+
+
+@check("download-no-data-state", states=("no-data",))
+def check_download_no_data_state(site: Site):
+    """With no data file the page shows the fallback line and the
+    releases-page link; download-urls-from-data holds the no-URL half."""
+    html = download_html(site)
+    if html is None:
+        return ["no download page to check"]
+    problems = []
+    if "This build has no release information" not in html:
+        problems.append("/download/: the no-data fallback line is missing")
+    if "https://github.com/l1br3-io/dropterm/releases" not in html:
+        problems.append("/download/: the releases-page link is missing")
     return problems
 
 
@@ -865,6 +1068,93 @@ def fixture_docs_page(
     return "".join(parts)
 
 
+def fixture_download_page():
+    """The built /download/ in the unsigned fixture state: the values
+    the download checks assert, computed from the fixture itself."""
+    r = fixture_release("unsigned")
+    buttons = "".join(
+        f'<a class="cta" href="{e["url"]}">Download for Linux {a}'
+        f" ({size_label(e['size'])})</a>"
+        for a, e in r["tarballs"].items()
+    )
+    files = "".join(
+        f"<tr><td>{e['name']}</td><td>{size_label(e['size'])}</td>"
+        f'<td><a href="{e["url"]}">{label}</a></td></tr>'
+        for e, label in (
+            *((e, f"Linux {a}") for a, e in r["tarballs"].items()),
+            (r["checksums"], "SHA-256 checksums"),
+            (r["source_archive"], "Source archive"),
+            (r["vendor_tar"], "Offline-rebuild snapshot"),
+        )
+    )
+    return (
+        "<!doctype html><html><head><title>Download DropTerm</title>"
+        '<meta name="description" content="The current release.">'
+        '<script>var t="dropterm-theme";</script>'
+        "</head><body>"
+        '<nav class="site-nav">'
+        '<a href="/dropterm/docs/page/">page</a>'
+        '<a href="/dropterm/download/">Download</a>'
+        '<a href="https://github.com/l1br3-io/dropterm">GitHub</a>'
+        '<button type="button" id="theme-toggle" '
+        'aria-label="Switch to light theme"></button>'
+        "</nav>"
+        "<main>"
+        '<section class="dl-hero"><h1>Download DropTerm</h1>'
+        f"<p>DropTerm {r['version']} · published {r['published_at'][:10]}"
+        ' · <a href="/dropterm/docs/page/">release notes</a></p>'
+        f"{buttons}"
+        "<p>Prebuilt packages are published for Linux only; "
+        "on macOS and Windows, build from source.</p>"
+        "</section>"
+        '<section class="dl-onecommand"><h2>One command</h2>'
+        "<p>The one-command installer runs only against a release with "
+        "signed checksums. The latest release has none, so use a "
+        "tarball below.</p>"
+        "</section>"
+        '<section class="dl-release"><h2>From a release</h2>'
+        f"<table>{files}</table>"
+        "<pre><code>"
+        f"curl -LO {r['tarballs']['x86_64']['url']}\n"
+        f"curl -LO {r['checksums']['url']}\n"
+        "sha256sum -c --ignore-missing sha256sums\n"
+        f"tar -xzf {r['tarballs']['x86_64']['name']}\n"
+        "sudo cp -a usr/. /usr/"
+        "</code></pre>"
+        "</section>"
+        '<section class="dl-source"><h2>From source</h2>'
+        "<pre><code>git clone https://github.com/l1br3-io/dropterm "
+        "&amp;&amp; cd dropterm\ncargo build --locked\njust build-all"
+        "</code></pre>"
+        "</section>"
+        "</main>"
+        "<footer><p>footer</p></footer>"
+        "</body></html>"
+    )
+
+
+def fixture_download_fallback_page():
+    """The built /download/ with no data file: the fallback line and
+    the releases-page link, and nothing invented."""
+    return (
+        "<!doctype html><html><head><title>Download DropTerm</title>"
+        '<meta name="description" content="The current release.">'
+        '<script>var t="dropterm-theme";</script></head><body>'
+        '<nav class="site-nav">'
+        '<a href="/dropterm/docs/page/">page</a>'
+        '<a href="/dropterm/download/">Download</a>'
+        '<a href="https://github.com/l1br3-io/dropterm">GitHub</a>'
+        '<button type="button" id="theme-toggle" '
+        'aria-label="Switch to light theme"></button>'
+        "</nav>"
+        '<main><section class="dl-hero"><h1>Download DropTerm</h1>'
+        "<p>This build has no release information — see the "
+        '<a href="https://github.com/l1br3-io/dropterm/releases">'
+        "releases page</a> on GitHub.</p></section></main>"
+        "<footer><p>footer</p></footer></body></html>"
+    )
+
+
 def write_fixture(root: Path):
     """A minimal but faithful site: a config with the baseurl, one docs
     page declaring a redirect, its stub, a root page in the full home
@@ -906,6 +1196,19 @@ def write_fixture(root: Path):
         ),
         encoding="utf-8",
     )
+    # The download page (DL3) in the unsigned fixture state: the
+    # values the download checks demand, computed from the fixture
+    # itself. The source carries the page on the marketing layout, so
+    # the marketing exemption edit-link-present grants it holds here
+    # too.
+    (source / "download.html").write_text(
+        "---\nlayout: marketing\npermalink: /download/\n---\n\n# Download\n",
+        encoding="utf-8",
+    )
+    (build / "download").mkdir(parents=True)
+    (build / "download" / "index.html").write_text(
+        fixture_download_page(), encoding="utf-8"
+    )
     (build / "old").mkdir(parents=True)
     (build / "old/index.html").write_text(
         "<!doctype html><html><head>"
@@ -943,6 +1246,7 @@ def write_fixture(root: Path):
         "</head><body>"
         '<nav class="site-nav">'
         '<a href="/dropterm/docs/page/">page</a>'
+        '<a href="/dropterm/download/">Download</a>'
         '<a href="https://github.com/l1br3-io/dropterm">GitHub</a>'
         '<button type="button" id="theme-toggle" aria-label="Switch to light theme"></button>'
         "</nav>"
@@ -1170,6 +1474,52 @@ MUTATIONS = {
         ":root {\n  --bg: #0a0a0b;\n}\n",
         encoding="utf-8",
     ),
+    # The download checks (DL3). A plain lambda mutates only the bad
+    # twin; a dict may also reshape the clean twin — the no-data
+    # state's real page is the fallback shape, which the shared
+    # fixture cannot carry.
+    "download-page": {
+        "bad": lambda source, build: (build / "index.html").write_text(
+            (build / "index.html")
+            .read_text(encoding="utf-8")
+            .replace('<a href="/dropterm/download/">Download</a>', ""),
+            encoding="utf-8",
+        ),
+    },
+    "download-unsigned-state": {
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            (build / "download" / "index.html")
+            .read_text(encoding="utf-8")
+            .replace("DropTerm 0.3.1", "DropTerm 9.9.9")
+            .replace("sha256sum -c --ignore-missing sha256sums\n", "")
+            + "<p>ssh-keygen -Y verify</p>",
+            encoding="utf-8",
+        ),
+    },
+    "download-urls-from-data": {
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            (build / "download" / "index.html").read_text(encoding="utf-8")
+            + '<a href="https://github.com/l1br3-io/dropterm/releases/download/'
+            'v9.9.9/other.tar.gz">x</a>',
+            encoding="utf-8",
+        ),
+    },
+    "download-no-data-state": {
+        "clean": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_fallback_page(), encoding="utf-8"
+        ),
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_fallback_page()
+            # The line gone and the link pointing somewhere else: both
+            # halves of the fallback contract broken.
+            .replace("This build has no release information — see the", "No line:")
+            .replace(
+                '<a href="https://github.com/l1br3-io/dropterm/releases">',
+                '<a href="https://example.com/releases">',
+            ),
+            encoding="utf-8",
+        ),
+    },
 }
 
 
@@ -1187,10 +1537,18 @@ def run_self_test() -> int:
             clean_root.mkdir(parents=True)
             bad_root.mkdir(parents=True)
             clean_source, clean_build = write_fixture(clean_root)
-            clean = Site(clean_build, clean_source)
+            clean = Site(clean_build, clean_source, state="unsigned")
             source, build = write_fixture(bad_root)
-            MUTATIONS[name](source, build)
-            bad = Site(build, source)
+            mutation = MUTATIONS[name]
+            if isinstance(mutation, dict):
+                # A per-check clean adjustment: the state's real page
+                # may differ from the shared fixture's (no-data).
+                if mutation.get("clean"):
+                    mutation["clean"](clean_source, clean_build)
+                mutation["bad"](source, build)
+            else:
+                mutation(source, build)
+            bad = Site(build, source, state="unsigned")
             clean_problems = CHECKS[name](clean)
             bad_problems = CHECKS[name](bad)
             if clean_problems or not bad_problems:
@@ -1209,7 +1567,7 @@ def run_self_test() -> int:
     return 1 if failures else 0
 
 
-def cmd_check(site: Site, only: str) -> int:
+def cmd_check(site: Site, only: str, state: str | None) -> int:
     if only is not None and only not in CHECKS:
         print(
             f"unknown check {only!r} (have: {', '.join(sorted(CHECKS))})",
@@ -1220,6 +1578,12 @@ def cmd_check(site: Site, only: str) -> int:
     failed = False
     blocks = []
     for name in names:
+        tagged = STATES.get(name)
+        # A state-tagged check runs in its state's build; `--only`
+        # names one explicitly, which is how a red is seen against any
+        # build.
+        if only is None and tagged is not None and state not in tagged:
+            continue
         problems = CHECKS[name](site)
         if problems:
             failed = True
@@ -1244,6 +1608,11 @@ def main(argv=None) -> int:
     p_check = sub.add_parser("check", help="run checks over a build directory")
     p_check.add_argument("build", type=Path)
     p_check.add_argument("--only", help="run one named check")
+    p_check.add_argument(
+        "--state",
+        help="the download build state (unsigned, signed, no-data): runs "
+        "the generic checks plus those tagged for this state",
+    )
     p_check.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
 
     p_self = sub.add_parser("self-test", help="every check fails bad, passes clean")
@@ -1254,7 +1623,9 @@ def main(argv=None) -> int:
 
     args = ap.parse_args(argv)
     if args.cmd == "check":
-        return cmd_check(Site(args.build, args.source), args.only)
+        return cmd_check(
+            Site(args.build, args.source, args.state), args.only, args.state
+        )
     if args.cmd == "self-test":
         return run_self_test()
     if args.cmd == "text":

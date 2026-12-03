@@ -1,0 +1,227 @@
+---
+layout: marketing
+title: "Download DropTerm"
+description: "Prebuilt Linux tarballs, the checksums to verify them, and the source path for every other system — the latest release, resolved at build time."
+og-title: "Download DropTerm"
+og-description: "Prebuilt Linux tarballs, the checksums to verify them, and the source path for every other system."
+og-type: website
+---
+<!-- The download page (SPEC-download.md). Everything the reader can
+     act on renders from site.data.release — the normalized latest
+     GitHub release, written at build time. This file carries no
+     version, no file name, no size, and no download URL: when the
+     data file is absent the release sections collapse to the
+     fallback line. The one-command installer appears only against a
+     release with signed checksums; until one exists, the section says
+     so and points at the tarballs. -->
+<style>
+  /* Page-local layout on the site's tokens; no colours here. */
+  .dl-hero {
+    padding-block: var(--space-2xl) var(--space-xl);
+    text-align: center;
+  }
+  .dl-meta {
+    color: var(--text-muted);
+    margin-top: var(--space-md);
+  }
+  .dl-meta a, .dl-files a, .dl-close a { color: var(--accent); }
+  .dl-actions {
+    gap: var(--space-md);
+    justify-content: center;
+    margin-top: var(--space-xl);
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .dl-note {
+    color: var(--text-muted);
+    font-size: .875rem;
+    margin-top: var(--space-lg);
+    text-align: center;
+  }
+  .dl-section {
+    border-top: 1px solid var(--border);
+    padding-block: var(--space-xl);
+  }
+  .dl-section h2 { text-align: center; }
+  .dl-panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    margin: var(--space-xl) auto 0;
+    max-width: 46rem;
+    padding: var(--space-lg);
+  }
+  .dl-files {
+    border-collapse: collapse;
+    margin-top: var(--space-sm);
+    width: 100%;
+  }
+  .dl-files td {
+    border-top: 1px solid var(--border);
+    font-size: .875rem;
+    padding: var(--space-sm) var(--space-md);
+    text-align: left;
+  }
+  .dl-files td:first-child {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: .8rem;
+  }
+  .dl-close {
+    border-top: 1px solid var(--border);
+    padding-block: var(--space-xl) var(--space-2xl);
+    text-align: center;
+  }
+</style>
+
+<section class="dl-hero">
+  <div class="container">
+    <h1>Download DropTerm</h1>
+    {% if site.data.release %}
+    {% assign r = site.data.release %}
+    <p class="dl-meta">
+      DropTerm {{ r.version }} · published
+      {{ r.published_at | date: "%Y-%m-%d" }} · tarballs for
+      {%- assign first = true -%}
+      {%- for pair in r.tarballs -%}
+        {%- unless first %} and {% endunless -%}{{ pair[0] }}
+        {%- assign first = false -%}
+      {%- endfor %}
+      ·
+      <a href="{{ '/docs/releases/' | relative_url }}">release notes</a>
+    </p>
+    <div class="dl-actions">
+      {% for pair in r.tarballs %}
+      {% assign f = pair[1] %}
+      {% assign mib = f.size | divided_by: 1048576 %}
+      <a class="cta" href="{{ f.url }}" data-arch="{{ pair[0] }}">Download for Linux {{ pair[0] }} ({% if mib > 0 %}{{ mib }} MiB{% else %}{{ f.size | times: 1.0 | divided_by: 1024 | ceil }} KiB{% endif %})</a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="dl-meta">
+      This build has no release information — see the
+      <a href="https://github.com/l1br3-io/dropterm/releases">releases page</a>
+      on GitHub for the current files.
+    </p>
+    {% endif %}
+    <p class="dl-note">Prebuilt packages are published for Linux only. On macOS or Windows, build from source below.</p>
+  </div>
+</section>
+
+{% if site.data.release %}
+<section class="dl-section">
+  <div class="container">
+    <h2>One command</h2>
+    {% unless r.signed %}
+    <div class="dl-panel">
+      <p>
+        The one-command installer runs only against a release with
+        signed checksums. The latest release has none, so there is
+        nothing it could verify — use a tarball from “From a release”
+        below.
+      </p>
+    </div>
+    {% endunless %}
+  </div>
+</section>
+
+<section class="dl-section">
+  <div class="container">
+    <h2>From a release</h2>
+    <div class="dl-panel">
+      <table class="dl-files">
+        <tbody>
+          {% for pair in r.tarballs %}
+          {% assign f = pair[1] %}
+          {% assign mib = f.size | divided_by: 1048576 %}
+          <tr>
+            <td>{{ f.name }}</td>
+            <td>{% if mib > 0 %}{{ mib }} MiB{% else %}{{ f.size | times: 1.0 | divided_by: 1024 | ceil }} KiB{% endif %}</td>
+            <td><a href="{{ f.url }}">Download for Linux {{ pair[0] }}</a></td>
+          </tr>
+          {% endfor %}
+          {% if r.checksums %}
+          {% assign mib = r.checksums.size | divided_by: 1048576 %}
+          <tr>
+            <td>{{ r.checksums.name }}</td>
+            <td>{% if mib > 0 %}{{ mib }} MiB{% else %}{{ r.checksums.size | times: 1.0 | divided_by: 1024 | ceil }} KiB{% endif %}</td>
+            <td><a href="{{ r.checksums.url }}">SHA-256 checksums</a></td>
+          </tr>
+          {% endif %}
+          {% if r.signature %}
+          {% assign mib = r.signature.size | divided_by: 1048576 %}
+          <tr>
+            <td>{{ r.signature.name }}</td>
+            <td>{% if mib > 0 %}{{ mib }} MiB{% else %}{{ r.signature.size | times: 1.0 | divided_by: 1024 | ceil }} KiB{% endif %}</td>
+            <td><a href="{{ r.signature.url }}">Signature</a></td>
+          </tr>
+          {% endif %}
+          {% if r.source_archive %}
+          {% assign mib = r.source_archive.size | divided_by: 1048576 %}
+          <tr>
+            <td>{{ r.source_archive.name }}</td>
+            <td>{% if mib > 0 %}{{ mib }} MiB{% else %}{{ r.source_archive.size | times: 1.0 | divided_by: 1024 | ceil }} KiB{% endif %}</td>
+            <td><a href="{{ r.source_archive.url }}">Source archive</a></td>
+          </tr>
+          {% endif %}
+          {% if r.vendor_tar %}
+          {% assign mib = r.vendor_tar.size | divided_by: 1048576 %}
+          <tr>
+            <td>{{ r.vendor_tar.name }}</td>
+            <td>{% if mib > 0 %}{{ mib }} MiB{% else %}{{ r.vendor_tar.size | times: 1.0 | divided_by: 1024 | ceil }} KiB{% endif %}</td>
+            <td><a href="{{ r.vendor_tar.url }}">Offline-rebuild snapshot</a></td>
+          </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% assign example = r.tarballs.x86_64 %}
+    {% unless example %}
+      {% for pair in r.tarballs %}
+      {% assign example = pair[1] %}
+      {% break %}
+      {% endfor %}
+    {% endunless %}
+    <div class="code-wrapper">
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">sh</span></div>
+        <pre class="code-body"><code>curl -LO {{ example.url }}
+curl -LO {{ r.checksums.url }}
+sha256sum -c --ignore-missing sha256sums
+tar -xzf {{ example.name }}
+sudo cp -a usr/. /usr/</code></pre>
+      </div>
+      {% if r.tarballs.aarch64 %}
+      <p class="dl-note">ARM machines take the aarch64 asset instead.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="dl-section">
+  <div class="container">
+    <h2>From source</h2>
+    <div class="code-wrapper">
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">sh</span></div>
+        <pre class="code-body"><code>git clone https://github.com/l1br3-io/dropterm &amp;&amp; cd dropterm
+cargo build --locked        <span class="comment"># target/release/dropterm</span>
+
+<span class="comment"># or the release binary and its platform assets:</span>
+just build-all</code></pre>
+      </div>
+      <a class="docs-link" href="{{ '/docs/development/' | relative_url }}">The dev loop &rarr;</a>
+    </div>
+  </div>
+</section>
+
+<section class="dl-close">
+  <div class="container">
+    <p>
+      Installed? Give DropTerm a key —
+      <a href="{{ '/docs/howto/' | relative_url }}">Common tasks</a>
+      shows how to bind <code>dropterm</code> to a keystroke.
+    </p>
+  </div>
+</section>
