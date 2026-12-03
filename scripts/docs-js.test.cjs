@@ -44,3 +44,65 @@ test("copyText adds nothing and strips nothing", () => {
   const pre = { textContent: "  indented\n\nblank line kept\n" };
   assert.strictEqual(docs.copyText(pre), "  indented\n\nblank line kept\n");
 });
+
+// ── tocTree (DS8): the contents list's nesting ──
+
+test("tocTree nests a flat h2 list as siblings", () => {
+  const tree = docs.tocTree([
+    { level: 2, id: "one", text: "One" },
+    { level: 2, id: "two", text: "Two" },
+  ]);
+  assert.deepStrictEqual(
+    tree.map((h) => [h.level, h.id, h.text, h.children.length]),
+    [
+      [2, "one", "One", 0],
+      [2, "two", "Two", 0],
+    ],
+  );
+});
+
+test("tocTree nests h3 under the h2 before it", () => {
+  const tree = docs.tocTree([
+    { level: 2, id: "one", text: "One" },
+    { level: 3, id: "sub", text: "Sub" },
+    { level: 3, id: "sub2", text: "Sub two" },
+    { level: 2, id: "two", text: "Two" },
+  ]);
+  assert.strictEqual(tree.length, 2);
+  assert.deepStrictEqual(
+    tree[0].children.map((h) => h.id),
+    ["sub", "sub2"],
+  );
+  assert.deepStrictEqual(tree[1].children, []);
+});
+
+test("tocTree returns nothing for no headings", () => {
+  assert.deepStrictEqual(docs.tocTree([]), []);
+});
+
+test("tocTree promotes an h3 that arrives before any h2", () => {
+  const tree = docs.tocTree([
+    { level: 3, id: "orphan", text: "Orphan" },
+    { level: 2, id: "one", text: "One" },
+  ]);
+  assert.strictEqual(tree.length, 2);
+  assert.strictEqual(tree[0].id, "orphan");
+  assert.deepStrictEqual(tree[0].children, []);
+});
+
+test("tocTree keeps two siblings of the same level in order", () => {
+  const tree = docs.tocTree([
+    { level: 2, id: "a", text: "A" },
+    { level: 3, id: "a1", text: "A1" },
+    { level: 2, id: "b", text: "B" },
+    { level: 3, id: "b1", text: "B1" },
+  ]);
+  assert.deepStrictEqual(
+    tree.map((h) => h.id),
+    ["a", "b"],
+  );
+  assert.deepStrictEqual(
+    tree.map((h) => h.children[0].id),
+    ["a1", "b1"],
+  );
+});

@@ -1060,6 +1060,42 @@ def check_docs_js_linked(site: Site):
     return problems
 
 
+TOC_BLOCK = re.compile(r'<nav class="docs-toc"[^>]*>(.*?)</nav>', re.S)
+
+
+@check("docs-toc-container")
+def check_docs_toc_container(site: Site):
+    """The empty contents-list container exists on every docs page
+    except the home (DS8) — docs.js fills it, so the static page
+    carries it empty and its text is unchanged — and every h2 and h3
+    any docs page carries has an id for the list to link."""
+    problems = []
+    for rel, raw, _page in docs_pages(site):
+        stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
+        page_url = ("/" + stem + "/") if stem else "/"
+        toc = TOC_BLOCK.search(raw)
+        if page_url == "/docs/":
+            if toc is not None:
+                problems.append(f"{rel}: the home carries a contents container")
+            continue
+        if toc is None:
+            problems.append(f"{rel}: no contents container")
+        elif toc.group(1).strip():
+            problems.append(
+                f"{rel}: the contents container is not empty in the static page"
+            )
+        article = re.search(r"<article\b[^>]*>(.*?)</article>", raw, re.S)
+        if article is None:
+            problems.append(f"{rel}: no article to read headings from")
+            continue
+        for tag, attrs, _body in re.findall(
+            r"<(h[23])([^>]*)>(.*?)</\1>", article.group(1), re.S
+        ):
+            if 'id="' not in attrs:
+                problems.append(f"{rel}: a {tag} carries no id for the contents list")
+    return problems
+
+
 @check("docs-navbar")
 def check_docs_navbar(site: Site):
     """Every docs page's navbar carries the five parts (DS2): the
@@ -1728,6 +1764,7 @@ def fixture_docs_page(
     prev=None,
     nxt=None,
     crumbs=None,
+    toc=True,
 ):
     """A built docs page in the shape DS2's chrome checks demand: the
     skip link first, the navbar with its five parts, the theme script
@@ -1769,6 +1806,8 @@ def fixture_docs_page(
     parts.append('<main id="main-content">')
     if crumbs is not None:
         parts.append(fixture_breadcrumbs(crumbs))
+    parts.append('<div class="docs-body">')
+    parts.append('<article class="content">')
     parts.append("<h1>" + title + "</h1>" + body)
     # A highlighted block (DS7): every docs page carries at least one,
     # inside a wrapper naming both the highlighter and the language.
@@ -1777,7 +1816,10 @@ def fixture_docs_page(
         '<div class="highlight"><pre class="highlight"><code>echo hello</code>'
         "</pre></div></div>"
     )
-    parts.append("</main></div>")
+    parts.append("</article>")
+    if toc:
+        parts.append('<nav class="docs-toc" aria-label="On this page"></nav>')
+    parts.append("</div></main></div>")
     if with_edit_link:
         parts.append(
             '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
@@ -1979,7 +2021,7 @@ def write_fixture(root: Path):
     # so internal-links' clean twin needs it to resolve.
     (build / "docs").mkdir(parents=True)
     (build / "docs" / "index.html").write_text(
-        fixture_docs_page("docs home", current="/dropterm/docs/"),
+        fixture_docs_page("docs home", current="/dropterm/docs/", toc=False),
         encoding="utf-8",
     )
     (build / "docs/page").mkdir(parents=True)
@@ -2391,6 +2433,16 @@ MUTATIONS = {
             current="/dropterm/docs/page/",
             crumbs=("Group", "Page", "/dropterm/docs/page/"),
         ).replace('<script src="/dropterm/docs/assets/docs.js" defer></script>', ""),
+        encoding="utf-8",
+    ),
+    "docs-toc-container": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page(
+            "t",
+            current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
+        ).replace('<nav class="docs-toc" aria-label="On this page"></nav>', ""),
         encoding="utf-8",
     ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(
