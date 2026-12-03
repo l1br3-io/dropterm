@@ -2203,6 +2203,8 @@ pub fn plan_profile_save(
                     .plugins
                     .as_deref()
                     .map(|ids| sorted_deduplicated(ids.to_vec())),
+                font_name: None,
+                opacity: None,
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
