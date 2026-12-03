@@ -1669,6 +1669,9 @@ pub enum ProfileField {
     /// The scheme pick. No text input exists — the arm is where a
     /// rejected Save's scheme error lives (under the picker).
     Scheme,
+    /// The plugin pick list. No text input exists, and no error
+    /// state: every pick is valid.
+    Plugins,
     /// The font-size override input (raw text; empty = inherit).
     FontSize,
     /// The scrollback-override input (raw text; empty = inherit).
@@ -1794,6 +1797,69 @@ pub fn env_row_errors(rows: &[ProfileEnvRow]) -> Vec<(ProfileField, ProfileField
         .collect()
 }
 
+/// A plugin list in the store's shape for a set of ids: sorted, and
+/// without duplicates.
+fn sorted_deduplicated(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// One press on the profile form's plugin pick list
+/// (profile-plugin-scope): the draft's next list once `id` reads
+/// `checked`. `None` is every plugin, so an uncheck from it writes
+/// every other scanned id, and a list that ends up checking every
+/// scanned id is every plugin again and returns to `None`. A listed
+/// id nothing scans is kept through another id's toggle and drops
+/// with that normalization, since it names nothing.
+pub fn plugin_pick_toggle(
+    scanned_ids: &[&str],
+    picked: Option<&[String]>,
+    id: &str,
+    checked: bool,
+) -> Option<Vec<String>> {
+    let mut ids: Vec<String> = match picked {
+        Some(list) => list.to_vec(),
+        None if checked => return None,
+        None => scanned_ids
+            .iter()
+            .map(|scanned| (*scanned).to_string())
+            .collect(),
+    };
+    ids.retain(|other| other != id);
+    if checked {
+        ids.push(id.to_string());
+    }
+    let ids = sorted_deduplicated(ids);
+    let every_scanned_checked = scanned_ids
+        .iter()
+        .all(|scanned| ids.iter().any(|picked| picked == *scanned));
+    (!every_scanned_checked).then_some(ids)
+}
+
+/// The pick list's rows over the scanned plugin ids and the draft's
+/// list: `(id, checked, installed)`. Every scanned id stands in the
+/// scan's order, then each listed id nothing scans once, checked and
+/// marked not installed. An unset list checks every row.
+pub fn plugin_pick_rows(
+    scanned_ids: &[&str],
+    picked: Option<&[String]>,
+) -> Vec<(String, bool, bool)> {
+    let mut rows: Vec<(String, bool, bool)> = scanned_ids
+        .iter()
+        .map(|id| {
+            let checked = picked.is_none_or(|ids| ids.iter().any(|picked| picked == *id));
+            ((*id).to_string(), checked, true)
+        })
+        .collect();
+    for id in picked.unwrap_or_default() {
+        if !scanned_ids.contains(&id.as_str()) && !rows.iter().any(|(row, ..)| row == id) {
+            rows.push((id.clone(), true, false));
+        }
+    }
+    rows
+}
+
 /// What the draft is committing as: a fresh profile (Add), a copy of
 /// one (Clone), or an edit of the list profile at `index` (Edit).
 #[derive(Debug, Clone, PartialEq)]
@@ -1835,6 +1901,11 @@ pub struct ProfileDraft {
     /// The scrollback input's buffered text: empty = inherit the
     /// global capacity; any other text must parse at Save.
     pub scrollback: String,
+    /// The plugin pick list's buffered value: `None` runs every
+    /// plugin. The checkboxes buffer into it through
+    /// [`plugin_pick_toggle`], and the whole list rides Save like the
+    /// env rows, sorted and deduplicated.
+    pub plugins: Option<Vec<String>>,
     /// The env rows' buffered text ([`env_rows_from_map`] seeds them
     /// from the profile). The whole row list rides Save
     /// ([`env_map_from_rows`]); add/remove are buffered list edits,
@@ -1856,6 +1927,7 @@ impl ProfileDraft {
             scheme: None,
             font_size: String::new(),
             scrollback: String::new(),
+            plugins: None,
             env_rows: Vec::new(),
             errors: Vec::new(),
         }
@@ -1874,6 +1946,7 @@ impl ProfileDraft {
             scheme: source.color_scheme.clone(),
             font_size: override_text(source.font_size),
             scrollback: override_text(source.scrollback_lines),
+            plugins: source.plugins.clone(),
             env_rows: env_rows_from_map(source.env.as_ref()),
             errors: Vec::new(),
         }
@@ -1890,6 +1963,7 @@ impl ProfileDraft {
             scheme: profile.color_scheme.clone(),
             font_size: override_text(profile.font_size),
             scrollback: override_text(profile.scrollback_lines),
+            plugins: profile.plugins.clone(),
             env_rows: env_rows_from_map(profile.env.as_ref()),
             errors: Vec::new(),
         }
@@ -1907,7 +1981,8 @@ impl ProfileDraft {
             ProfileField::Cwd => self.cwd = text,
             // No text input buffers the scheme — the pick's own
             // handler clears a stale scheme error when it re-picks.
-            ProfileField::Scheme => {}
+            // The plugin list has no error to clear at all.
+            ProfileField::Scheme | ProfileField::Plugins => {}
             ProfileField::FontSize => self.font_size = text,
             ProfileField::Scrollback => self.scrollback = text,
             ProfileField::EnvKey(index) => {
@@ -2026,6 +2101,10 @@ pub fn plan_profile_save(
             edited.font_size = parse_profile_font_size(&draft.font_size);
             edited.scrollback_lines = parse_scrollback(&draft.scrollback);
             edited.env = env_map_from_rows(&draft.env_rows);
+            edited.plugins = draft
+                .plugins
+                .as_deref()
+                .map(|ids| sorted_deduplicated(ids.to_vec()));
             if edited == *base {
                 return ProfileSavePlan::Unchanged;
             }
@@ -2075,13 +2154,13 @@ pub fn plan_profile_save(
                     // the base whole).
                     ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
                 },
-                // The same carry for the plugin list: the form has no
-                // row for it yet, so Clone keeps its source's list
-                // rather than dropping a hand-set value.
-                plugins: match &draft.mode {
-                    ProfileDraftMode::Clone { source } => source.plugins.clone(),
-                    ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
-                },
+                // The plugin list is the draft's own in every mode,
+                // like the override text: seeding copied the source's
+                // list into a Clone.
+                plugins: draft
+                    .plugins
+                    .as_deref()
+                    .map(|ids| sorted_deduplicated(ids.to_vec())),
             };
             ProfileSavePlan::Write {
                 profiles: add_profile(profiles, added),
@@ -2121,6 +2200,12 @@ pub fn plan_profile_offer(
         scheme: declared.color_scheme.clone(),
         font_size: override_text(declared.font_size),
         scrollback: override_text(declared.scrollback_lines),
+        // A declaration has no `plugins` field: an Add carries nothing
+        // to carry, and an in-place edit keeps the list the user wrote,
+        // since the form never drops a hand-set value.
+        plugins: profile_named(profiles, &declared.name)
+            .and_then(|index| profiles.get(index))
+            .and_then(|profile| profile.plugins.clone()),
         env_rows: env_rows_from_map(declared.env.as_ref()),
         errors: Vec::new(),
     };
