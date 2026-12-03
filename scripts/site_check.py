@@ -2136,6 +2136,42 @@ def check_docs_home(site: Site):
     return problems
 
 
+@check("llms-txt")
+def check_llms_txt(site: Site):
+    """The generated llms.txt (site-structure DS3): the served file
+    carries one Docs line per navigation page, in the navigation's
+    order, so an agent reading the file reads the map the sidebar
+    renders. The records are not navigation pages; they are not
+    listed."""
+    path = site.build / "llms.txt"
+    if not path.is_file():
+        return ["llms.txt: the build carries none"]
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    origin = site.site_origin()
+    if not origin:
+        return ["docusaurus.config.js: no url to read the file's origin from"]
+    base = site._baseurl()
+    raw = path.read_text(encoding="utf-8")
+    problems = []
+    prev_at, prev_path = -1, None
+    for g in data["groups"]:
+        for p in g["pages"]:
+            prefix = f"- [{p['label']}]({origin}{base}{docusaurus_route('docs/' + p['path'])}):"
+            at = raw.find(prefix)
+            if at == -1:
+                problems.append(f"llms.txt: no line for {p['path']!r}")
+                continue
+            if at < prev_at:
+                problems.append(
+                    f"llms.txt: {p['path']!r} sits outside the navigation's order"
+                    + (f", before {prev_path!r}" if prev_path else "")
+                )
+            prev_at, prev_path = at, p["path"]
+    return problems
+
+
 @check("docs-toc-container")
 def check_docs_toc_container(site: Site):
     """Every docs page except the home carries classic's contents
@@ -3250,6 +3286,21 @@ def write_fixture(root: Path):
     )
     (build / "assets").mkdir(parents=True)
     (build / "assets/pic.png").write_bytes(b"png")
+    # The generated llms.txt (site-structure DS3): one Docs line per
+    # navigation page in the navigation's order — the artifact the
+    # llms-txt check reads against the same FIXTURE_NAV, at the same
+    # origin, base, and route the check builds its prefixes from.
+    (build / "llms.txt").write_text(
+        "# fixture llms.txt\n\n## Docs\n\n"
+        + "\n".join(
+            f"- [{label}](https://site.test/dropterm{docusaurus_route('docs/' + path)}):"
+            f" The fixture {label}."
+            for _t, pages in FIXTURE_NAV
+            for path, label, _h in pages
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     # The docs home (DS2): the navbar's Docs item links /dropterm/docs/,
     # so internal-links' clean twin needs it to resolve.
     (build / "docs").mkdir(parents=True)
@@ -3881,6 +3932,17 @@ MUTATIONS = {
             "<p>The install walk",
         )
         .replace('<a class="docs-home-card"', '<a class="docs-home-card-x"'),
+        encoding="utf-8",
+    ),
+    "llms-txt": lambda source, build: (build / "llms.txt").write_text(
+        # A navigation page missing its line: the one shape the
+        # generator exists to prevent.
+        "\n".join(
+            l
+            for l in (build / "llms.txt").read_text(encoding="utf-8").splitlines()
+            if not l.startswith("- [Page](")
+        )
+        + "\n",
         encoding="utf-8",
     ),
     "research-pages": lambda source, build: (
