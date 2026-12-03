@@ -2972,7 +2972,7 @@ mod tests {
     // --- declared profiles: the `profiles` key and its scan
     // (profile-contrib PR1) ---
 
-    /// The docs' example manifest, verbatim (docs/docs/plugins.md,
+    /// The docs' example manifest, verbatim (docs/docs/plugin-manifest.md,
     /// "Profiles"): one plugin offering one profile.
     const PROFILES_EXAMPLE: &str = r#"{
   "name": "Ops helpers",
@@ -3889,12 +3889,12 @@ mod tests {
     fn plugins_doc() -> String {
         fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../docs/docs/plugins.md"
+            "/../docs/docs/plugin-manifest.md"
         ))
-        .expect("plugins.md is in-tree")
+        .expect("plugin-manifest.md is in-tree")
     }
 
-    /// The Profiles subsection of docs/docs/plugins.md.
+    /// The Profiles subsection of docs/docs/plugin-manifest.md.
     fn profiles_doc_section() -> String {
         let doc = plugins_doc();
         doc[doc.find("### Profiles").expect("the Profiles subsection")..].to_owned()
@@ -3932,7 +3932,7 @@ mod tests {
         // the scan pin parses is what a plugin author copies.
         assert!(
             plugins_doc().contains(PROFILES_EXAMPLE),
-            "docs/docs/plugins.md's Profiles example must carry the spec's JSON verbatim"
+            "docs/docs/plugin-manifest.md's Profiles example must carry the spec's JSON verbatim"
         );
     }
 
@@ -4313,7 +4313,7 @@ mod tests {
     // (context-menu-rows, CM1) ---
 
     /// The spec's example manifest, verbatim (the Objective's; from
-    /// CM5 on docs/docs/plugins.md's "Menu rows" carries the same text): one
+    /// CM5 on docs/docs/plugin-manifest.md's "Menu rows" carries the same text): one
     /// plugin putting one declared command on the menu.
     const MENU_EXAMPLE: &str = r#"{
   "name": "Case helpers",
@@ -4697,7 +4697,7 @@ mod tests {
 
     // --- the menu rows' docs pins (context-menu-rows, CM5) ---
 
-    /// The Menu rows subsection of docs/docs/plugins.md: from its heading
+    /// The Menu rows subsection of docs/docs/plugin-manifest.md: from its heading
     /// to the next heading of any level.
     fn menu_rows_doc_section() -> String {
         let doc = plugins_doc();
@@ -4713,7 +4713,7 @@ mod tests {
         // the scan pin parses is what a plugin author copies.
         assert!(
             plugins_doc().contains(MENU_EXAMPLE),
-            "docs/docs/plugins.md's Menu rows example must carry the spec's JSON verbatim"
+            "docs/docs/plugin-manifest.md's Menu rows example must carry the spec's JSON verbatim"
         );
     }
 
@@ -4812,7 +4812,7 @@ mod tests {
     // (clipboard-signal, CS1) ---
 
     /// The spec's example manifest, verbatim (the Objective's; from
-    /// CS5 on docs/docs/plugins.md's "Permissions" carries the same text):
+    /// CS5 on docs/docs/plugin-manifest.md's "Permissions" carries the same text):
     /// a plugin asking to be told of each clipboard change.
     const PERMISSIONS_EXAMPLE: &str = r#"{
   "name": "Clipboard echo",
@@ -4970,7 +4970,7 @@ mod tests {
 
     // --- the Permissions docs pins (clipboard-signal, CS5) ---
 
-    /// The Permissions subsection of docs/docs/plugins.md: from its heading
+    /// The Permissions subsection of docs/docs/plugin-manifest.md: from its heading
     /// to the next heading of any level. The profiles doc pins slice
     /// the page from `### Profiles` on, so this section keeps to its
     /// own table headers.
@@ -4990,7 +4990,7 @@ mod tests {
         // the scan pin parses is what a plugin author copies.
         assert!(
             plugins_doc().contains(PERMISSIONS_EXAMPLE),
-            "docs/docs/plugins.md's Permissions example must carry the spec's JSON verbatim"
+            "docs/docs/plugin-manifest.md's Permissions example must carry the spec's JSON verbatim"
         );
     }
 
@@ -5056,7 +5056,7 @@ mod tests {
   ]
 }"#;
 
-    /// The `### Panels` subsection of docs/docs/plugins.md: the
+    /// The `### Panels` subsection of docs/docs/plugin-manifest.md: the
     /// manifest's, which stands before the section of the same name
     /// that carries the behaviour.
     fn panels_doc_section() -> String {
@@ -5071,7 +5071,7 @@ mod tests {
     fn the_docs_carry_the_panels_example_verbatim() {
         assert!(
             plugins_doc().contains(PANELS_EXAMPLE),
-            "docs/docs/plugins.md's Panels example must carry the spec's JSON verbatim"
+            "docs/docs/plugin-manifest.md's Panels example must carry the spec's JSON verbatim"
         );
     }
 

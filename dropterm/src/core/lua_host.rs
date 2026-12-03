@@ -16097,9 +16097,10 @@ end)";
     }
 
     /// The docs' Permissions example manifest, lifted from
-    /// docs/docs/plugins.md: the first fenced JSON block of its subsection.
+    /// docs/docs/plugin-manifest.md: the first fenced JSON block of its
+    /// subsection.
     fn docs_permissions_manifest() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-manifest.md");
         let (_, rest) = docs
             .split_once("\n### Permissions\n")
             .expect("the docs carry the Permissions subsection");
