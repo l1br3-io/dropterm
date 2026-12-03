@@ -9,9 +9,9 @@
 //! [`TextHost`] trait is the seam: the frontend injects a host that
 //! owns the buffer and measures through its font system.
 //!
-//! Adapted from cosmic-term (<https://github.com/pop-os/cosmic-term>);
-//! see the module-level comments in `engine.rs` and `theme_source.rs`
-//! for what changed and why.
+//! Originated from cosmic-term (<https://github.com/pop-os/cosmic-term>),
+//! substantially diverged since; see the module-level comments in
+//! `engine.rs` and `../theme_source.rs` for what changed and why.
 
 mod engine;
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2023 System76 <info@system76.com>
 //
-// Adapted from cosmic-term
+// Originated from cosmic-term
 // (<https://github.com/pop-os/cosmic-term>) src/terminal.rs at commit
-// 9129277.
+// 9129277. The file has since diverged substantially from that pin
+// while remaining recognizably derived.
 //
 // Changes from upstream: this is a drop-down terminal without
 // panes/profiles/context-menu/password-manager, so
@@ -13,7 +14,8 @@
 // coupling to cosmic-term's own `Config`/`ColorSchemeKind`/profile-keyed
 // theme map has been replaced with a small local `TerminalOptions`
 // struct plus an already-resolved `Colors` value passed in by the
-// caller. The PTY/VTE/grid-to-buffer logic itself is unmodified.
+// caller. The PTY/VTE/grid-to-buffer logic was carried over
+// unmodified at the adaptation pin; the divergence above came later.
 
 use alacritty_terminal::{
     Term,

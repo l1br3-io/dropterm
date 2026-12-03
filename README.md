@@ -1,10 +1,10 @@
 # DropTerm
 
-A native, Yakuake/Guake-style cross-platform drop-down terminal, written in Rust on [GPUI](https://github.com/zed-industries/gpui).
+The Yakuake/Guake drop-down you know, rebuilt to work everywhere: a true layer-shell overlay on Wayland, a real summonable window on macOS and Windows. Written in Rust on [GPUI](https://github.com/zed-industries/gpui).
 
-The terminal slides down from the top (or bottom) edge of the screen and is toggled with a global keyboard shortcut. It is a true layer-shell overlay - not a minimize/restore window trick - so it stays above other windows, is hidden from Alt-Tab and the dock, and keeps your shell session alive while hidden.
+A global key summons the terminal from the top (or bottom) edge of the screen, and it hides again when you're done - your shell session stays alive while hidden. On Wayland it is a true layer-shell overlay - not a minimize/restore window trick - so it stays above other windows and is hidden from Alt-Tab and the dock. Where layer-shell doesn't exist - on GNOME and other X11 sessions - DropTerm runs in an experimental window mode instead: the same shortcut summons a normal terminal window, and a GNOME Shell extension bundled with the tarball (experimental) gives that window the drop-down's shape at the top or bottom edge of the screen.
 
-On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an experimental window mode instead: the same shortcut summons a normal terminal window. On GNOME, a GNOME Shell extension bundled with the tarball (experimental) gives that window the drop-down's shape at the top or bottom edge of the screen.
+Platform tiers: **Linux Wayland** is the per-release-tested primary; **GNOME/X11 and macOS** are milestone-tested secondaries; **Windows** builds in CI, with its own summon key registered and hardware walks still pending.
 
 - App ID: `io.github.l1br3_io.dropterm`
 - License: GPL-3.0-only (see [Credits](#credits))
@@ -48,7 +48,7 @@ DropTerm v0.5.0 is released — see [Installing](#installing); [release notes](d
 
 ## Building
 
-### Build dependencies
+### Build dependencies (Linux)
 
 Nothing to install by hand: the build and install recipes run a prerequisite gate first (`just deps` runs it standalone) — it checks the C toolchain, `pkg-config`, the system libraries, and cargo, and installs whatever is missing, through apt, dnf, pacman, or zypper. Rust comes via [rustup](https://rustup.rs/) (stable, minimal profile) when `cargo` is absent — never as root, so `sudo just install` never writes a root-owned toolchain. With everything already present the gate is a silent no-op that touches neither `sudo` nor the network, so CI and packaging environments are unaffected. Only `just` itself must be present up front — the official installer at [just.systems](https://just.systems/) is the reliable source (Ubuntu 24.04's apt `just` predates this justfile's `set quiet`).
 
@@ -80,32 +80,25 @@ cargo build --locked        # target/release/dropterm
 
 ## Setting up the shortcut
 
-COSMIC has no XDG `GlobalShortcuts` portal, so DropTerm cannot register its own hotkey. Bind it to a COSMIC custom shortcut instead:
+DropTerm needs a global key to summon it; on macOS and Windows it registers its own, rebindable in the [Keybindings editor](docs/docs/keybindings.md):
 
-**COSMIC Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts → Add shortcut**
-
-```
-Command: dropterm
-Key: F12
-```
-
-On COSMIC, DropTerm can do this for you: open settings and the Keybindings tab's **Global** group (or answer the setup wizard's summon page), take **Configure for me**, and press **Use F12** - or choose your own chord. DropTerm writes the custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global row's **Remove the key DropTerm set** undoes exactly that entry later.
+- **macOS**: nothing to do - DropTerm registers a native global summon key itself at launch, `Alt+Space` by default (no Accessibility permission needed).
+- **Windows**: nothing to do either - DropTerm registers its own summon key, `` Ctrl+` `` by default.
+- **Linux**: DropTerm never installs or seeds a shortcut on any desktop - the bind is always yours to make, binding the `dropterm` command through your desktop's own settings:
+  - **COSMIC**: no XDG `GlobalShortcuts` portal there yet, so bind a COSMIC custom shortcut - **COSMIC Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts → Add shortcut**, command `dropterm`, key `F12`. DropTerm can do this for you: open settings and the Keybindings tab's **Global** group (or answer the setup wizard's summon page), take **Configure for me**, and press **Use F12** - or choose your own chord. DropTerm writes the custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global row's **Remove the key DropTerm set** undoes exactly that entry later.
+  - **sway**: `bindsym F12 exec dropterm` in `~/.config/sway/config`
+  - **Hyprland**: `bind = , F12, exec, dropterm` in `~/.config/hypr/hyprland.conf`
+  - **KDE Plasma**: System Settings → Keyboard → Shortcuts → Add New → Command or Script, command `dropterm`, then assign it a key
+  - **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm toggle`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/docs/known-issues.md). With the bundled GNOME Shell extension switched on (experimental), that window takes the drop-down's shape; the shortcut stays the same.
+  - **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm toggle`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/docs/known-issues.md) too. This recipe has not been walked by hand.
 
 Running the command again toggles the terminal (single-instance: the second launch just tells the first one to show/hide, then exits). You can also bind separate shortcuts to `dropterm show` / `dropterm hide` if you want dedicated show/hide keys instead of a toggle. On desktops that host status icons there is a tray icon too: left-click toggles the dropdown, and its menu adds Help and Quit.
-
-The other desktops bind the same command through their own settings. DropTerm never installs or seeds a shortcut on any desktop - the bind is always yours to make:
-
-- **sway**: `bindsym F12 exec dropterm` in `~/.config/sway/config`
-- **Hyprland**: `bind = , F12, exec, dropterm` in `~/.config/hypr/hyprland.conf`
-- **KDE Plasma**: System Settings → Keyboard → Shortcuts → Add New → Command or Script, command `dropterm`, then assign it a key
-- **GNOME**: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut, command `dropterm toggle`. GNOME has no layer-shell, so this summons a normal window instead of a drop-down - the experimental [window mode](docs/docs/known-issues.md). With the bundled GNOME Shell extension switched on (experimental), that window takes the drop-down's shape; the shortcut stays the same.
-- **Xfce**: Settings → Keyboard → Application Shortcuts → Add, command `dropterm toggle`, then press the key (labels per [Xfce's own documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard)). An X11 session has no layer-shell, so this summons the experimental [window mode](docs/docs/known-issues.md) too. This recipe has not been walked by hand.
 
 For everything else the command line can do - scripting new tabs, the tab verbs, and `--is-visible` - see the [CLI reference](docs/docs/cli.md).
 
 Prefer an unshifted key like `F12` over combinations like `Ctrl+Shift+<digit>` - see [Known risks](docs/docs/known-issues.md).
 
-No COSMIC shortcut configured yet? You can still open and dismiss the overlay from a local run - see [Running locally without a shortcut](docs/docs/development.md#running-locally-without-a-shortcut).
+No shortcut configured yet? You can still open and dismiss the overlay from a local run - see [Running locally without a shortcut](docs/docs/development.md#running-locally-without-a-shortcut).
 
 ## Documentation
 
@@ -130,7 +123,7 @@ The details live in the `docs/` directory:
 - [Script commands](docs/docs/script-commands.md) - plugins registering keybindable commands: `dropterm.command` rows beside the built-ins in the Keybindings editor, fire-and-forget dispatch with `{ tab }`, and `dropterm.send_text` as v1's one host verb
 - [Styling](docs/docs/styling.md) - the CSS-convention style engine: quoted-kebab declarations, compound selectors, the specificity cascade over the whole surface, and the two sources (manifest `styles`, the `dropterm.styles` verb)
 - [Script dialogs, panel views, output channels, state, progress, clipboard, and menu rows](docs/docs/plugins.md) - the typed-slots surfaces: `dropterm.dialog` opens a host-owned modal (buttons, a text field, or a pick list) and presses and answers return as `slot-event`s, `dropterm.panel_view` docks a titled view into either rail (`panel_rail_enabled` for the right, `left_rail_enabled` for the left), its rows pressing or, as text fields, taking the keyboard and reporting each change to the plugin alone, `dropterm.output` opens a titled log channel below the views, `dropterm.state` is a plugin's own key-value store that outlives reloads and restarts, `dropterm.progress` puts a plugin's own job progress chip in the chips band, `dropterm.clipboard` reads and writes the clipboard's text, or the primary selection, capped at 1 MiB, a plugin declaring the `clipboard-watch` permission hears each text copy as `clipboard-change`, a manifest's `menu` rows put a plugin's commands on the terminal's context menu, and [the panel containers](docs/docs/panel-containers.md) are the shell side
-- [Slide animation](docs/docs/animation.md) - the 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME
+- [Slide animation](docs/docs/animation.md) - the 150 ms slide and its reversal rules: layer-shell desktops, GNOME window mode (the slide is pinned off there), and Windows
 - [Bell notifications](docs/docs/bell.md) - hidden-terminal bells and the per-tab latch
 - [Autosuggestions](docs/docs/autosuggestions.md) - fish-style ghost text from the tab's own history; Right accepts, Alt+Right takes a word
 - [Inline images](docs/docs/images.md) - `imgcat` and OSC 1337: images render in the terminal and scroll away with the output
@@ -146,7 +139,7 @@ The details live in the `docs/` directory:
 
 ## Features
 
-- **The drop-down core** - a layer-shell window anchored to the top (or bottom) edge, full width, above other windows and hidden from Alt-Tab and the dock; keyboard focus while shown, returned to the previous window on hide, and shared with other windows unless **Hide on focus loss** is switched on; the shell session stays alive while hidden (the PTY is never torn down - only the surface). COSMIC theme integration ([theming](docs/docs/theming.md)), copy/paste with primary-selection paste, scrollback, mouse reporting, `Ctrl`-click to open URLs, zoom, select-all and clear-scrollback.
+- **The drop-down core** - on Wayland, a layer-shell window anchored to the top (or bottom) edge, full width, above other windows and hidden from Alt-Tab and the dock; keyboard focus while shown, returned to the previous window on hide, and shared with other windows unless **Hide on focus loss** is switched on; the shell session stays alive while hidden (the PTY is never torn down - only the surface). Theme integration on COSMIC ([theming](docs/docs/theming.md)), copy/paste with primary-selection paste, scrollback, mouse reporting, `Ctrl`-click to open URLs, zoom, select-all and clear-scrollback.
 - **Tabs and sessions** - open/close, duplicate, inline rename, drag reorder, a tab strip that scrolls once the tabs outgrow it and toggles with `Ctrl+Shift+J`, cycle and jump chords ([keybindings](docs/docs/keybindings.md)), and titles a plugin can derive ([script tab titles](docs/docs/tab-titles.md)); attention markers for bells and background output; sessions save and restore across shutdowns ([sessions](docs/docs/sessions.md)); drag-to-resize with remembered geometry; the 150 ms slide ([animation](docs/docs/animation.md)); and the [Settings](docs/docs/settings.md) popup with its eleven-page sidebar.
 - **Profiles** - named presets like `ssh web-prod` as a first-class tab: each carries its own command, working directory, color scheme, font size, scrollback, and environment variables, and the context menu's Switch Profile respawns any tab under another profile in place ([configuration](docs/docs/configuration.md#profiles)). New tabs inherit the active tab's working directory, with a configurable default directory and editable spawn defaults.
 - **The chips band** - a slim strip at the top or bottom edge of the drop-down narrating the active terminal: foreground process, working directory with git branch, the last command and its cost, the scrolled-back lines, and the clock; most chips copy their value on click and the scrolled chip jumps to the bottom; hide the band with `Ctrl+Shift+B`, move or resize it by hand, and replace any one chip with a plugin's own ([bands](docs/docs/bands.md)).
@@ -155,18 +148,18 @@ The details live in the `docs/` directory:
 
 ## Known risks
 
-A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (the toggle must be a COSMIC custom shortcut), no main-app Flatpak, and window mode on GNOME and X11 with its GNOME Shell extension, which is experimental and not yet fully walked by hand, and whose slide is not supported on GNOME (the settings pinned: slide animation off, respect panel on) — each detailed in [Known issues](docs/docs/known-issues.md).
+A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (on COSMIC the toggle must be a custom shortcut), no main-app Flatpak, and window mode on GNOME and X11 with its GNOME Shell extension, which is experimental and not yet fully walked by hand, and whose slide is not supported on GNOME (the settings pinned: slide animation off, respect panel on) — each detailed in [Known issues](docs/docs/known-issues.md).
 
 ## Non-goals
 
 - Flatpak packaging (COSMIC does not expose layer-shell/toplevel protocols to sandboxed clients)
-- Built-in global hotkey registration on Linux (no GlobalShortcuts portal on COSMIC yet; on Windows DropTerm registers its own hotkey - `` Ctrl+` `` by default)
+- Built-in global hotkey registration on Linux (no GlobalShortcuts portal on COSMIC yet; macOS and Windows register their own - `Alt+Space` and `` Ctrl+` `` by default)
 - Wrapping an external terminal emulator (may be reconsidered later; see the ROADMAP)
 
 ## Contributing
 
-Start from [CONTRIBUTING.md](CONTRIBUTING.md); the dev loop, the verification bar, and the module map: [Development](docs/docs/development.md), [Testing](docs/docs/testing.md), [Architecture](docs/docs/architecture.md). Runtime behavior is only testable on real COSMIC hardware, so the manual checklist is the contract every change answers to.
+Start from [CONTRIBUTING.md](CONTRIBUTING.md); the dev loop, the verification bar, and the module map: [Development](docs/docs/development.md), [Testing](docs/docs/testing.md), [Architecture](docs/docs/architecture.md). Runtime behavior is only testable on real desktop hardware - the Linux sessions and the Mac - so the manual checklist is the contract every change answers to.
 
 ## Credits
 
-DropTerm's terminal engine is adapted from [cosmic-term](https://github.com/pop-os/cosmic-term) (Copyright System76, GPL-3.0-only), reused under the same license per the file-level attributions in `dropterm/src/core/terminal/`. The single-instance/toggle pattern was cross-checked against [cosmic-ext-quake-terminal](https://github.com/M0Rf30/cosmic-ext-quake-terminal).
+DropTerm's terminal engine originated from [cosmic-term](https://github.com/pop-os/cosmic-term) (Copyright System76, GPL-3.0-only) and has since diverged substantially; the origin is acknowledged per the file-level attributions in `dropterm/src/core/terminal/` and `dropterm/src/core/theme_source.rs`. The single-instance/toggle pattern was cross-checked against [cosmic-ext-quake-terminal](https://github.com/M0Rf30/cosmic-ext-quake-terminal).
