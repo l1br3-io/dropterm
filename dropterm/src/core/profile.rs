@@ -438,7 +438,6 @@ mod tests {
             shell_integration: None,
             bell_notification_enabled: None,
             close_confirmation_enabled: None,
-            plugins: None,
         }
     }
 
