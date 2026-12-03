@@ -112,7 +112,29 @@ og-type: website
 <section class="dl-section">
   <div class="container">
     <h2>One command</h2>
-    {% unless r.signed %}
+    {% if r.signed %}
+    <div class="dl-panel">
+      <p>One command:</p>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">sh</span></div>
+        <pre class="code-body"><code>curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh</code></pre>
+      </div>
+      <p>Inspect before running:</p>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">sh</span></div>
+        <pre class="code-body"><code>curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh</code></pre>
+      </div>
+      <p>
+        It resolves the latest release, verifies the checksums file's
+        SSH signature and the tarball against the verified checksums,
+        and installs the <code>usr/</code> tree into
+        <code>~/.local</code> — no sudo. Knobs
+        (<code>DROPTERM_VERSION</code>, <code>DROPTERM_PREFIX</code>,
+        <code>DROPTERM_NO_MODIFY_PATH</code>) and the exact file list
+        are in the script header.
+      </p>
+    </div>
+    {% else %}
     <div class="dl-panel">
       <p>
         The one-command installer runs only against a release with
@@ -121,7 +143,7 @@ og-type: website
         below.
       </p>
     </div>
-    {% endunless %}
+    {% endif %}
   </div>
 </section>
 
@@ -187,6 +209,11 @@ og-type: website
         <div class="code-header"><span class="code-lang">sh</span></div>
         <pre class="code-body"><code>curl -LO {{ example.url }}
 curl -LO {{ r.checksums.url }}
+{% if r.signed %}
+curl -LO {{ r.signature.url }}
+curl -LO https://raw.githubusercontent.com/l1br3-io/dropterm/main/keys/allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I dropterm-release -s sha256sums.sig -n file &lt; sha256sums
+{% endif %}
 sha256sum -c --ignore-missing sha256sums
 tar -xzf {{ example.name }}
 sudo cp -a usr/. /usr/</code></pre>
