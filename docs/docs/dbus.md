@@ -16,7 +16,7 @@ All of it lives on the user's session bus, at one object path, owned by the runn
 - **Object path**: `/io/github/l1br3_io/dropterm`
 - **Interfaces**: `io.github.l1br3_io.dropterm.V1` (state) and `org.freedesktop.DbusActivation` (verbs), both served at that path, beside the standard `org.freedesktop.DBus` interfaces every object server adds (`Introspectable`, `Peer`, `Properties`)
 
-The bus name is owned, not queued for: the first launch owns it for its lifetime, a second launch forwards through it and exits, and a name owned by a stale instance that no longer answers refuses the launch rather than spawning a duplicate. Development builds (`just dev`, the `dev-identity` feature - [Development](development.md#development-launcher)) answer at `io.github.l1br3_io.dropterm.Dev` and `/io/github/l1br3_io/dropterm/Dev` instead, so a dev build never collides with an installed one.
+The bus name is owned, not queued for: the first launch owns it for its lifetime, a second launch forwards through it and exits, and a name owned by a stale instance that no longer answers refuses the launch rather than spawning a duplicate. Development builds (`just dev`, the `dev-identity` feature - [Development](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#development-launcher)) answer at `io.github.l1br3_io.dropterm.Dev` and `/io/github/l1br3_io/dropterm/Dev` instead, so a dev build never collides with an installed one.
 
 That is the Linux binding. On macOS the same contract is served over a local unix domain socket instead - [The macOS binding](#the-macos-binding).
 
@@ -50,7 +50,7 @@ The `a{sv} platform_data` dictionary (activation token, startup id) is accepted 
 
 Every member is fire-and-forget, and that is the contract: the call always replies `Ok` - even when the verb's queue is full (bounded at 64 pending verbs; overflow is dropped with a server-side warning) or the receiver side has died. An `Ok` reply means the running instance's server accepted the call, never that the verb was applied - if you need to observe the effect, watch `Visible`/`TabCount`.
 
-The authority model is the CLI's own: any process in the same session can drive every verb, including spawning a command through `new-tab --cmd`. That is exactly the authority a `dropterm --cmd ...` launch has always had; the seam's trust boundary is the session bus ([Architecture](architecture.md)).
+The authority model is the CLI's own: any process in the same session can drive every verb, including spawning a command through `new-tab --cmd`. That is exactly the authority a `dropterm --cmd ...` launch has always had; the seam's trust boundary is the session bus ([Architecture](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md)).
 
 ## The CLI verbs over the wire
 
@@ -98,7 +98,7 @@ The same contract, one different address: on macOS there is no session bus, so t
 - **A stale socket** - the owner crashed and left the file behind - refuses the connect, is unlinked, and is retaken by the relaunch before serving. An owner that accepts but never answers (wedged) refuses the second launch after the same 5 s silence deadline as on Linux: exit 1, never a duplicate instance.
 - **`platform_data`** rides empty from DropTerm's own second launch - the XDG activation tokens do not exist on macOS - and is accepted and dropped exactly as on Linux; the member's argument shape is unchanged for consumers.
 
-The trust boundary is the socket file's `0600` mode in the user's own `$TMPDIR` - the same-session authority model the session bus carries on Linux ([Architecture](architecture.md)).
+The trust boundary is the socket file's `0600` mode in the user's own `$TMPDIR` - the same-session authority model the session bus carries on Linux ([Architecture](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md)).
 
 ## Writing a consumer
 

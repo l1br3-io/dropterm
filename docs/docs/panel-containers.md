@@ -50,5 +50,5 @@ dock into - never a plugin surface themselves. Four kinds:
   a field inside holds it as a rail field does.
 
 The container model's maintainer note lives in
-[development.md](development.md); the walk rows in
-[testing.md](testing.md).
+[development.md](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md); the walk rows in
+[testing.md](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/testing.md).
