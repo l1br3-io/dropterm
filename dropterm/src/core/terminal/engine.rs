@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2023 System76 <info@system76.com>
 //
-// Adapted from cosmic-term
+// Originated from cosmic-term
 // (<https://github.com/pop-os/cosmic-term>) src/terminal.rs at commit
-// 9129277.
+// 9129277. The file has since diverged substantially from that pin
+// while remaining recognizably derived.
 //
 // Changes from upstream: this is a drop-down terminal without
 // panes/profiles/context-menu/password-manager, so
@@ -13,7 +14,8 @@
 // coupling to cosmic-term's own `Config`/`ColorSchemeKind`/profile-keyed
 // theme map has been replaced with a small local `TerminalOptions`
 // struct plus an already-resolved `Colors` value passed in by the
-// caller. The PTY/VTE/grid-to-buffer logic itself is unmodified.
+// caller. The PTY/VTE/grid-to-buffer logic was carried over
+// unmodified at the adaptation pin; the divergence above came later.
 
 use alacritty_terminal::{
     Term,
@@ -426,7 +428,11 @@ fn convert_color(colors: &Colors, color: Color) -> cosmic_text::Color {
 /// own confirmation (criterion 7). Non-unix reads `false` too: the
 /// master handle is only captured on unix. The pgrp gate itself is
 /// POSIX, not Linux (macos-process decision 1), so it runs on every
-/// unix target.
+/// unix target. Gone from the Windows lib target, where its one
+/// caller (`Terminal::foreground_child_running`'s non-Windows arm) is
+/// cfg'd out and the function would hang dead; present in test builds
+/// for the unix pins, the same shape [`zone_is_running`] takes.
+#[cfg(any(not(target_os = "windows"), test))]
 pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Option<u32>) -> bool {
     let (Some(master), Some(shell_pid)) = (master, shell_pid) else {
         return false;

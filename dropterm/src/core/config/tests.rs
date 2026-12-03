@@ -194,6 +194,9 @@ fn defaults_are_sane() {
     assert!(config.output.is_none());
     assert!(config.shell.is_none());
     assert_eq!(config.opacity, 100);
+    assert_eq!(config.background_image, None);
+    assert_eq!(config.background_image_mode, BackgroundImageMode::Cover);
+    assert_eq!(config.background_image_opacity, 100);
     assert!(config.respect_panel);
 }
 
@@ -764,6 +767,91 @@ fn default_spawn_keys_round_trip_through_the_config_store() {
 
     let loaded = load_config(&dir);
     assert_eq!(loaded, stored);
+}
+
+#[test]
+fn a_config_from_before_the_background_image_keys_loads_the_flat_defaults() {
+    // A settings section from a version that did not yet write the
+    // three `background_image*` keys loads `None`, `Cover`, `100` —
+    // exactly today's paint — through the same missing-key leniency
+    // pinned for the default-spawn keys; the key list is additive.
+    let dir = TempDir::new("missing-background-keys");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.background_image, None);
+    assert_eq!(loaded.background_image_mode, BackgroundImageMode::Cover);
+    assert_eq!(loaded.background_image_opacity, 100);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
+fn the_background_image_keys_round_trip_through_the_config_store() {
+    // A set path, a non-default mode, and a lowered opacity survive a
+    // write→load cycle with equality — the `default_cwd` precedent.
+    let dir = TempDir::new("background-roundtrip");
+    let stored = DropTermConfig {
+        background_image: Some(PathBuf::from("/tmp/w.jpg")),
+        background_image_mode: BackgroundImageMode::Contain,
+        background_image_opacity: 40,
+        ..DropTermConfig::default()
+    };
+    save_sections(&dir, &stored);
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded, stored);
+}
+
+#[test]
+fn a_background_image_path_survives_the_store_verbatim() {
+    // The file keeps what the user typed: no expansion, no
+    // canonicalization at load (`~` expands at resolve). A path with
+    // spaces and a tilde comes back byte-identical.
+    let dir = TempDir::new("background-path-verbatim");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        r#"(background_image: Some("~/My Pictures/wall ~1.jpg"))"#,
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(
+        loaded.background_image,
+        Some(PathBuf::from("~/My Pictures/wall ~1.jpg"))
+    );
+}
+
+#[test]
+fn a_background_image_opacity_over_100_loads_verbatim() {
+    // The band clamps at use (the `opacity` rule); the store is never
+    // rewritten to fix a value, so an out-of-band hand edit loads as
+    // written and degrades at the paint.
+    let dir = TempDir::new("background-opacity-over-band");
+    write_section(
+        &dir,
+        store::SETTINGS_FILE,
+        "(background_image_opacity: 250)",
+    );
+
+    let loaded = load_config(&dir);
+    assert_eq!(loaded.background_image_opacity, 250);
+}
+
+#[test]
+fn background_image_mode_deserializes_exactly_its_three_names() {
+    // The mode's RON spelling is the bare variant (the `h_align`
+    // rule): its three names parse and serialize back to themselves,
+    // and anything else fails the parse — the file-ignored-while-
+    // unparsable rule owns the rest. No second spelling: not the
+    // lowercase form, not a future name.
+    for name in ["Cover", "Contain", "Stretch"] {
+        let mode: BackgroundImageMode = ron::from_str(name).expect("a documented name parses");
+        let serialized = ron::to_string(&mode).expect("the variant serializes");
+        assert_eq!(serialized, name);
+    }
+    assert!(ron::from_str::<BackgroundImageMode>("Tile").is_err());
+    assert!(ron::from_str::<BackgroundImageMode>("cover").is_err());
 }
 
 #[test]

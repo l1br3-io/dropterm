@@ -6,518 +6,217 @@
   <title>{% if page.title %}{{ page.title }} · {{ site.title }}{% else %}{{ site.title }}{% endif %}</title>
   <meta name="description" content="{{ site.description }}">
   <link rel="icon" href="{{ '/docs/assets/icon.svg' | relative_url }}" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  {% assign cur = page.url | default: '/docs/' %}
-  {% assign on_theming = false %}
-  {% if cur == '/docs/theming/' or cur == '/docs/theming.html' %}{% assign on_theming = true %}{% endif %}
-  {% if on_theming %}
-  <script>
-    // Restore the picked scheme before first paint: no flash of the
-    // default. No localStorage (privacy mode, blocked storage): the
-    // docs wear their own classic chrome. The picker — and this
-    // restore — live on the theming page only; every other page
-    // reads in the classic chrome.
-    try {
-      var s = localStorage.getItem("dropterm-docs-scheme");
-      if (s) document.documentElement.dataset.scheme = s;
-    } catch (e) {}
-  </script>
-  {% endif %}
-  <style>
-    /* --- the docs' own chrome, plus the twelve registry schemes --
-       The default — no pick, or the Classic dot — is DropTerm's own
-       dark chrome: the #0a0a0b tiers with the icon green #7cb987 as
-       the only accent, the palette the landing page wears and the
-       one the docs have always worn.
-
-       The twelve scheme blocks below lift every registry color
-       verbatim from dropterm/src/core/theme_source.rs — the same
-       table the terminal, the settings pickers, and the cargo-test
-       docs gate read. Their derived tokens follow one uniform rule
-       per token, the way the app derives dims ("one uniform rule
-       for every scheme"):
-         --muted   = text mixed 45% toward the scheme background
-         --border  = text mixed 20% toward the background
-         --panel   = text mixed 7% toward the background
-         --code-bg = text mixed 9% toward the background
-       color-mix does the blending, so the derivations hold in both
-       directions on the five light schemes.
-
-       --accent is the scheme's bright blue slot — the app's own
-       chrome-accent rule. One documented exception: in both
-       Solarized schemes the bright-blue slot is base0 (#839496),
-       the scheme's body-text color, so the accent falls back to
-       the normal blue (#268bd2).
-    ---------------------------------------------------------------- */
-    :root {
-      color-scheme: dark;
-      --bg: #0a0a0b;
-      --panel: #111113;
-      --code-bg: #18181b;
-      --text: #fafafa;
-      --muted: #a1a1aa;
-      --border: #27272a;
-      --accent: #7cb987;
-      --accent-underline: #7cb98759;
-      --sel: #7cb98729;
-    }
-    /* A pick re-themes everything through the registry's own
-       palettes; these derivations replace the classic hand-picked
-       values for as long as the pick stands — one uniform rule per
-       token, both directions, so they hold on the five light
-       schemes too. This block must out-rank :root's literals
-       (0,1,1 vs 0,1,0); scheme blocks then override --bg, --text,
-       and --accent, and the derivations follow them. */
-    html[data-scheme] {
-      --muted: color-mix(in oklab, var(--text) 55%, var(--bg));
-      --border: color-mix(in oklab, var(--text) 20%, var(--bg));
-      --panel: color-mix(in oklab, var(--text) 7%, var(--bg));
-      --code-bg: color-mix(in oklab, var(--text) 9%, var(--bg));
-      --accent-underline: color-mix(in srgb, var(--accent) 35%, transparent);
-      --sel: color-mix(in srgb, var(--accent) 28%, transparent);
-    }
-    /* The Classic dot is the default as an explicit pick (so the
-       switcher can always be un-picked); it restores the exact
-       hand-picked values above, not the derivations. */
-    html[data-scheme="classic"] {
-      color-scheme: dark;
-      --bg: #0a0a0b; --panel: #111113; --code-bg: #18181b;
-      --text: #fafafa; --muted: #a1a1aa; --border: #27272a;
-      --accent: #7cb987; --accent-underline: #7cb98759;
-      --sel: #7cb98729;
-    }
-    html[data-scheme="github-dark"] {
-      color-scheme: dark;
-      --bg: #0d1117; --text: #e6edf3; --accent: #2f81f7;
-    }
-    html[data-scheme="github-light"] {
-      color-scheme: light;
-      --bg: #ffffff; --text: #1f2328; --accent: #0969da;
-    }
-    html[data-scheme="catppuccin-latte"] {
-      color-scheme: light;
-      --bg: #eff1f5; --text: #4c4f69; --accent: #1e66f5;
-    }
-    html[data-scheme="catppuccin-mocha"] {
-      color-scheme: dark;
-      --bg: #1e1e2e; --text: #cdd6f4; --accent: #89b4fa;
-    }
-    html[data-scheme="dracula"] {
-      color-scheme: dark;
-      --bg: #282a36; --text: #f8f8f2; --accent: #caa9fa;
-    }
-    html[data-scheme="gruvbox-dark"] {
-      color-scheme: dark;
-      --bg: #282828; --text: #ebdbb2; --accent: #83a598;
-    }
-    html[data-scheme="gruvbox-light"] {
-      color-scheme: light;
-      --bg: #fbf1c7; --text: #3c3836; --accent: #076678;
-    }
-    html[data-scheme="nord"] {
-      color-scheme: dark;
-      --bg: #2e3440; --text: #d8dee9; --accent: #81a1c1;
-    }
-    html[data-scheme="solarized-dark"] {
-      color-scheme: dark;
-      --bg: #002b36; --text: #839496; --accent: #268bd2;
-    }
-    html[data-scheme="solarized-light"] {
-      color-scheme: light;
-      --bg: #fdf6e3; --text: #586e75; --accent: #268bd2;
-    }
-    html[data-scheme="tokyo-night-day"] {
-      color-scheme: light;
-      --bg: #e1e2e7; --text: #3760bf; --accent: #358aff;
-    }
-    html[data-scheme="tokyo-night-storm"] {
-      color-scheme: dark;
-      --bg: #24283b; --text: #a9b1d6; --accent: #7da6ff;
-    }
-
-    /* --- base --- */
-    * { box-sizing: border-box; }
-    html { scrollbar-gutter: stable; }
-    body {
-      margin: 0;
-      display: grid;
-      grid-template-columns: 280px minmax(0, 1fr);
-      min-height: 100vh;
-      background: var(--bg);
-      color: var(--text);
-      font: 18px/1.75 "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
-      transition: background-color 0.2s ease-out, color 0.2s ease-out;
-    }
-    ::selection { background: var(--sel); }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; text-decoration-color: var(--accent-underline); text-decoration-thickness: 2px; }
-    a:focus-visible, .nav-button:focus-visible, .scheme-dot:focus-visible {
-      outline: 2px solid var(--accent); outline-offset: 2px;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      body, .sidebar { transition: none !important; }
-    }
-
-    /* --- sidebar: the drawer --------------------------------- */
-    .sidebar {
-      position: sticky;
-      top: 0;
-      align-self: start;
-      height: 100vh;
-      overflow-y: auto;
-      padding: 1.6rem 1.15rem 1.15rem;
-      background: var(--panel);
-      border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      gap: 0.2rem;
-      transition: background-color 0.2s ease-out, border-color 0.2s ease-out;
-    }
-    .wordmark {
-      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 1.1rem;
-      font-weight: 600;
-      color: var(--text);
-    }
-    .wordmark .chevron { color: var(--accent); }
-    .tagline {
-      margin: 0.1rem 0 1.15rem;
-      font-size: 0.8rem;
-      color: var(--muted);
-    }
-    .sidebar nav { display: flex; flex-direction: column; gap: 0.9rem; }
-    .nav-group { border: 0; margin: 0; padding: 0; }
-    /* Group names carry information (which section of the docs) —
-       sentence case, the machine face, no tracking, no shout. The
-       hairline groups the section the way a rule groups rows. */
-    .nav-group h2 {
-      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 0.72rem;
-      font-weight: 500;
-      color: var(--muted);
-      margin: 0 0 0.3rem 0.5rem;
-      padding: 0 0 0.3rem;
-      border-bottom: 1px solid var(--border);
-    }
-    .nav-group ul { list-style: none; margin: 0; padding: 0; }
-    .nav-group a {
-      display: block;
-      padding: 0.24rem 0.5rem;
-      border-radius: 5px;
-      color: var(--text);
-      font-size: 0.9rem;
-      line-height: 1.45;
-    }
-    .nav-group a:hover { background: color-mix(in oklab, var(--text) 5%, var(--bg)); text-decoration: none; }
-    .nav-group a.active {
-      background: color-mix(in oklab, var(--text) 9%, var(--bg));
-      color: var(--accent);
-      font-weight: 600;
-    }
-    .sidebar-foot {
-      margin-top: auto;
-      padding-top: 1rem;
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-    .sidebar-foot a { color: var(--muted); }
-    .sidebar-foot a:hover { color: var(--accent); }
-
-    /* --- the scheme picker: the docs wear the classic chrome by
-       default; the twelve registry schemes are one click away on
-       the theming page — the one page where schemes are the
-       subject — and its pick rides localStorage from there. The
-       rules below ship in the shared style but only the theming
-       page renders the markup. --- */
-    .scheme-picker { margin: 0 0 0.8rem; }
-    .scheme-picker .scheme-label {
-      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 0.72rem;
-      font-weight: 500;
-      color: var(--muted);
-      display: block;
-      margin-bottom: 0.4rem;
-    }
-    .scheme-dots { display: flex; flex-wrap: wrap; gap: 0.45rem; }
-    .scheme-dot {
-      width: 1.05rem;
-      height: 1.05rem;
-      border-radius: 50%;
-      border: 1px solid var(--border);
-      background: var(--dot);
-      padding: 0;
-      cursor: pointer;
-    }
-    .scheme-dot:hover { border-color: var(--accent); }
-    .scheme-dot[aria-pressed="true"] {
-      outline: 2px solid var(--accent);
-      outline-offset: 1px;
-    }
-
-    /* --- content --- */
-    main { padding: 3rem 2.5rem 4.5rem; }
-    .content {
-      max-width: 46rem;
-      margin: 0 auto;
-    }
-    .content > *:first-child { margin-top: 0; }
-    /* Headings in the terminal's own monospace: docs for a terminal,
-       typeset like one. Mono runs wide, so the scale steps down a
-       notch from the landing page's clamp sizes and carries no
-       letter-spacing. */
-    h1, h2, h3, h4 {
-      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      line-height: 1.3;
-    }
-    h1 { font-size: 2.1rem; font-weight: 600; margin: 0 0 1.4rem; }
-    h2 { font-size: 1.5rem; font-weight: 600; margin: 2.6rem 0 0.9rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--border); }
-    h3 { font-size: 1.2rem; font-weight: 600; margin: 2rem 0 0.6rem; }
-    p { margin: 1rem 0; }
-    ul, ol { padding-left: 1.5rem; }
-    li { margin: 0.45rem 0; }
-    li > p { margin: 0.5rem 0; }
-    blockquote {
-      margin: 1rem 0;
-      padding: 0.35rem 1rem;
-      border-left: 3px solid var(--accent-underline);
-      color: var(--muted);
-    }
-    code, kbd, samp {
-      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 0.9em;
-    }
-    :not(pre) > code {
-      background: var(--code-bg);
-      border-radius: 4px;
-      padding: 0.1em 0.35em;
-    }
-    pre {
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 1rem 1.15rem;
-      overflow-x: auto;
-      line-height: 1.55;
-    }
-    pre code { background: none; border: 0; padding: 0; }
-    /* Tables read as terminal output: row hairlines only — no
-       spreadsheet grid, no outer box. Columns separate by gutter,
-       so they carry generous padding. */
-    table {
-      display: block;
-      overflow-x: auto;
-      border-collapse: collapse;
-      margin: 1.1rem 0;
-      font-size: 0.95rem;
-      line-height: 1.6;
-    }
-    th, td { border: 0; border-bottom: 1px solid var(--border); padding: 0.65rem 1.2rem 0.65rem 0; text-align: left; vertical-align: top; }
-    th {
-      font-family: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
-      font-size: 0.85rem;
-      font-weight: 600;
-      border-bottom-width: 2px;
-    }
-    hr { border: 0; border-top: 1px solid var(--border); margin: 2rem 0; }
-    img { max-width: 100%; }
-    mark { background: color-mix(in srgb, var(--accent) 30%, var(--bg)); color: inherit; }
-    .edit-link {
-      max-width: 48rem;
-      margin: 3.5rem auto 0;
-      padding-top: 1rem;
-      border-top: 1px solid var(--border);
-      font-size: 0.85rem;
-      color: var(--muted);
-    }
-    .edit-link a { color: var(--muted); }
-    .edit-link a:hover { color: var(--accent); }
-
-    /* --- mobile: off-canvas nav, no JS — the drawer, as on the
-       desktop the app itself draws --- */
-    .nav-toggle, .nav-button { display: none; }
-    @media (max-width: 860px) {
-      body { grid-template-columns: minmax(0, 1fr); }
-      .sidebar {
-        position: fixed;
-        inset: 0 auto 0 0;
-        width: min(300px, 85vw);
-        z-index: 10;
-        transform: translateX(-100%);
-        transition: transform 0.15s ease-out;
-        box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35);
-      }
-      .nav-button {
-        display: inline-flex;
-        position: fixed;
-        top: 0.75rem;
-        right: 0.75rem;
-        z-index: 11;
-        align-items: center;
-        justify-content: center;
-        width: 2.4rem;
-        height: 2.4rem;
-        border-radius: 8px;
-        background: var(--panel);
-        border: 1px solid var(--border);
-        color: var(--text);
-        font-size: 1.1rem;
-        cursor: pointer;
-        user-select: none;
-      }
-      .nav-toggle:checked ~ .sidebar { transform: none; }
-      .nav-toggle:checked ~ .nav-button { background: var(--bg); }
-      main { padding: 3.5rem 1.1rem 3rem; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .sidebar { transition: none !important; }
-    }
-  </style>
+  {% include theme-script.html %}
+  <link rel="preload" href="{{ '/docs/assets/fonts/Inter.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ '/docs/assets/site.css' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/docs/assets/docs.css' | relative_url }}">
+  <script src="{{ '/docs/assets/docs.js' | relative_url }}" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">
   <label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">☰</label>
 
+  <!-- The docs navbar (DS2): wordmark and tagline moved here from the
+       sidebar, the toggle with them (the same include). The search slot
+       stays empty until docs-search fills it; it renders nothing now. -->
+  <nav class="docs-nav">
+    <div class="docs-nav-inner">
+      <div class="docs-nav-brand">
+        <a class="wordmark" href="{{ '/' | relative_url }}"><span class="chevron">▁</span> DropTerm</a>
+        <p class="docs-nav-tagline">a cross-platform drop-down terminal</p>
+      </div>
+      <a class="docs-nav-link" aria-current="page" href="{{ '/docs/' | relative_url }}">Docs</a>
+      <!-- Download rides the docs navbar (landing LD5): the item
+           docs-shell left to this module, beside the Docs item. -->
+      <a class="docs-nav-link" href="{{ '/download/' | relative_url }}">Download</a>
+      <a class="docs-nav-github" href="{{ site.github_repo_url }}" aria-label="GitHub repository">
+        <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.63 7.63 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      {% include theme-toggle.html %}
+      <div data-docs-search></div>
+    </div>
+  </nav>
+
+  <!-- The shell carries the sidebar grid so the navbar can sit above
+       it in normal flow and stay sticky; the off-canvas rules need the
+       checkbox and the sidebar to remain siblings. -->
+  <div class="docs-shell">
   <aside class="sidebar">
-    <a class="wordmark" href="{{ '/' | relative_url }}"><span class="chevron">▁</span> DropTerm</a>
-    <p class="tagline">a cross-platform drop-down terminal</p>
     <nav>
-      <!-- The docs pages live at /docs/<name>/ (the markdown is in
-           docs/docs/); the short /<name>/ paths are only the
-           redirect_from stubs, so both the href and the active check
-           must carry the /docs segment or no entry ever highlights.
-           Groups and entries mirror docs/docs/index.md — keep the
-           two in sync. cur is assigned at the top of <head>. -->
-      <section class="nav-group">
-        <h2>Start here</h2>
+      <!-- The approved navigation renders from docs_nav.json (DN2).
+           Entry paths are relative to docs/docs/ and page.path is
+           relative to docs/, so the lookup carries the docs/ prefix.
+           A research record is not in the navigation, so its
+           decision-log entry — the page the reader came through —
+           carries aria-current="true" instead of page. -->
+      {% assign nav = site.data.docs_nav %}
+      {% for group in nav.groups %}
+      <section class="docs-nav-group">
+        <h2 class="docs-nav-title">{{ group.title }}</h2>
         <ul>
-          <li><a href="{{ '/docs/' | relative_url }}" {% if cur == '/docs/' or cur == '/docs/index.html' %}class="active"{% endif %}>Introduction</a></li>
-          <li><a href="{{ '/docs/howto/' | relative_url }}" {% if cur == '/docs/howto/' or cur == '/docs/howto.html' %}class="active"{% endif %}>Common tasks</a></li>
-          <li><a href="{{ '/docs/configuration/' | relative_url }}" {% if cur == '/docs/configuration/' or cur == '/docs/configuration.html' %}class="active"{% endif %}>Configuration</a></li>
-          <li><a href="{{ '/docs/keybindings/' | relative_url }}" {% if cur == '/docs/keybindings/' or cur == '/docs/keybindings.html' %}class="active"{% endif %}>Keybindings</a></li>
-          <li><a href="{{ '/docs/cli/' | relative_url }}" {% if cur == '/docs/cli/' or cur == '/docs/cli.html' %}class="active"{% endif %}>CLI reference</a></li>
-          <li><a href="{{ '/docs/faq/' | relative_url }}" {% if cur == '/docs/faq/' or cur == '/docs/faq.html' %}class="active"{% endif %}>FAQ</a></li>
-          <li><a href="{{ '/docs/known-issues/' | relative_url }}" {% if cur == '/docs/known-issues/' or cur == '/docs/known-issues.html' %}class="active"{% endif %}>Known issues</a></li>
+          {% for item in group.pages %}
+          {% assign rel = item.path | prepend: "docs/" %}
+          {% assign target = site.pages | where: "path", rel | first %}
+          <li><a href="{{ target.url | relative_url }}" {% if target.url == page.url %}aria-current="page"{% elsif page.path contains "docs/research/" and item.path == "research/README.md" %}aria-current="true"{% endif %}>{{ item.label }}</a></li>
+          {% endfor %}
         </ul>
       </section>
-      <section class="nav-group">
-        <h2>Using DropTerm</h2>
-        <ul>
-          <li><a href="{{ '/docs/settings/' | relative_url }}" {% if cur == '/docs/settings/' or cur == '/docs/settings.html' %}class="active"{% endif %}>Settings</a></li>
-          <li><a href="{{ '/docs/command-palette/' | relative_url }}" {% if cur == '/docs/command-palette/' or cur == '/docs/command-palette.html' %}class="active"{% endif %}>Command palette</a></li>
-          <li><a href="{{ '/docs/rich-input/' | relative_url }}" {% if cur == '/docs/rich-input/' or cur == '/docs/rich-input.html' %}class="active"{% endif %}>Rich input</a></li>
-          <li><a href="{{ '/docs/autosuggestions/' | relative_url }}" {% if cur == '/docs/autosuggestions/' or cur == '/docs/autosuggestions.html' %}class="active"{% endif %}>Autosuggestions</a></li>
-          <li><a href="{{ '/docs/shell-integration/' | relative_url }}" {% if cur == '/docs/shell-integration/' or cur == '/docs/shell-integration.html' %}class="active"{% endif %}>Shell integration</a></li>
-          <li><a href="{{ '/docs/theming/' | relative_url }}" {% if cur == '/docs/theming/' or cur == '/docs/theming.html' %}class="active"{% endif %}>Theming</a></li>
-          <li><a href="{{ '/docs/status-bar/' | relative_url }}" {% if cur == '/docs/status-bar/' or cur == '/docs/status-bar.html' %}class="active"{% endif %}>Status bar</a></li>
-          <li><a href="{{ '/docs/sessions/' | relative_url }}" {% if cur == '/docs/sessions/' or cur == '/docs/sessions.html' %}class="active"{% endif %}>Sessions</a></li>
-          <li><a href="{{ '/docs/animation/' | relative_url }}" {% if cur == '/docs/animation/' or cur == '/docs/animation.html' %}class="active"{% endif %}>Slide animation</a></li>
-          <li><a href="{{ '/docs/bell/' | relative_url }}" {% if cur == '/docs/bell/' or cur == '/docs/bell.html' %}class="active"{% endif %}>Bell notifications</a></li>
-          <li><a href="{{ '/docs/images/' | relative_url }}" {% if cur == '/docs/images/' or cur == '/docs/images.html' %}class="active"{% endif %}>Inline images</a></li>
-          <li><a href="{{ '/docs/memory-diagnostics/' | relative_url }}" {% if cur == '/docs/memory-diagnostics/' or cur == '/docs/memory-diagnostics.html' %}class="active"{% endif %}>Memory diagnostics</a></li>
-          <li><a href="{{ '/docs/releases/' | relative_url }}" {% if cur == '/docs/releases/' or cur == '/docs/releases.html' %}class="active"{% endif %}>Release notes</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Plugins</h2>
-        <ul>
-          <li><a href="{{ '/docs/plugins/' | relative_url }}" {% if cur == '/docs/plugins/' or cur == '/docs/plugins.html' %}class="active"{% endif %}>Plugins</a></li>
-          <li><a href="{{ '/docs/bands/' | relative_url }}" {% if cur == '/docs/bands/' or cur == '/docs/bands.html' %}class="active"{% endif %}>Bands and chips</a></li>
-          <li><a href="{{ '/docs/panel-containers/' | relative_url }}" {% if cur == '/docs/panel-containers/' or cur == '/docs/panel-containers.html' %}class="active"{% endif %}>Panel containers</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Scripting</h2>
-        <ul>
-          <li><a href="{{ '/docs/script-commands/' | relative_url }}" {% if cur == '/docs/script-commands/' or cur == '/docs/script-commands.html' %}class="active"{% endif %}>Script commands</a></li>
-          <li><a href="{{ '/docs/tab-titles/' | relative_url }}" {% if cur == '/docs/tab-titles/' or cur == '/docs/tab-titles.html' %}class="active"{% endif %}>Tab titles</a></li>
-          <li><a href="{{ '/docs/status-segments/' | relative_url }}" {% if cur == '/docs/status-segments/' or cur == '/docs/status-segments.html' %}class="active"{% endif %}>Status segments</a></li>
-          <li><a href="{{ '/docs/styling/' | relative_url }}" {% if cur == '/docs/styling/' or cur == '/docs/styling.html' %}class="active"{% endif %}>Styling</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Building</h2>
-        <ul>
-          <li><a href="{{ '/docs/development/' | relative_url }}" {% if cur == '/docs/development/' or cur == '/docs/development.html' %}class="active"{% endif %}>Development</a></li>
-          <li><a href="{{ '/docs/testing/' | relative_url }}" {% if cur == '/docs/testing/' or cur == '/docs/testing.html' %}class="active"{% endif %}>Testing</a></li>
-          <li><a href="{{ '/docs/architecture/' | relative_url }}" {% if cur == '/docs/architecture/' or cur == '/docs/architecture.html' %}class="active"{% endif %}>Architecture</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Integrators</h2>
-        <ul>
-          <li><a href="{{ '/docs/dbus/' | relative_url }}" {% if cur == '/docs/dbus/' or cur == '/docs/dbus.html' %}class="active"{% endif %}>The D-Bus contract</a></li>
-        </ul>
-      </section>
+      {% endfor %}
     </nav>
     <div class="sidebar-foot">
-      {% if on_theming %}
-      <div class="scheme-picker" role="group" aria-label="Docs color scheme">
-        <span class="scheme-label">Scheme</span>
-        <div class="scheme-dots">
-          <!-- The first dot is the docs' own classic chrome (painted
-               its accent green); the rest are the twelve registry
-               schemes, each dot the scheme's true background, in the
-               app's picker order: the GitHub pair, then alphabetical. -->
-          <button type="button" class="scheme-dot" data-scheme="classic" style="--dot:#7cb987" title="DropTerm classic" aria-label="DropTerm classic" aria-pressed="true"></button>
-          <button type="button" class="scheme-dot" data-scheme="github-dark" style="--dot:#0d1117" title="GitHub Dark" aria-label="GitHub Dark" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="github-light" style="--dot:#ffffff" title="GitHub Light" aria-label="GitHub Light" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="catppuccin-latte" style="--dot:#eff1f5" title="Catppuccin Latte" aria-label="Catppuccin Latte" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="catppuccin-mocha" style="--dot:#1e1e2e" title="Catppuccin Mocha" aria-label="Catppuccin Mocha" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="dracula" style="--dot:#282a36" title="Dracula" aria-label="Dracula" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="gruvbox-dark" style="--dot:#282828" title="Gruvbox Dark" aria-label="Gruvbox Dark" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="gruvbox-light" style="--dot:#fbf1c7" title="Gruvbox Light" aria-label="Gruvbox Light" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="nord" style="--dot:#2e3440" title="Nord" aria-label="Nord" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="solarized-dark" style="--dot:#002b36" title="Solarized Dark" aria-label="Solarized Dark" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="solarized-light" style="--dot:#fdf6e3" title="Solarized Light" aria-label="Solarized Light" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="tokyo-night-day" style="--dot:#e1e2e7" title="Tokyo Night Day" aria-label="Tokyo Night Day" aria-pressed="false"></button>
-          <button type="button" class="scheme-dot" data-scheme="tokyo-night-storm" style="--dot:#24283b" title="Tokyo Night Storm" aria-label="Tokyo Night Storm" aria-pressed="false"></button>
-        </div>
-      </div>
-      {% endif %}
-      <p style="margin:0;">
-        <a href="{{ site.github_repo_url }}">GitHub</a>
-      </p>
-      <p style="margin:0.15rem 0 0;">GPL-3.0-only, Rust + GPUI</p>
+      <a href="{{ site.github_repo_url }}">GitHub</a> · GPL-3.0-only · Rust + GPUI
     </div>
   </aside>
 
-  <main>
+  <main id="main-content">
+    {% comment %}
+      Breadcrumbs (DS5): Docs › group › page for a page in the
+      navigation; a research record, unlisted, shows Docs › its own
+      title. The home carries none. A crumb that is a page links; the
+      group is not a page and stays text.
+    {% endcomment %}
+    {% assign nav = site.data.docs_nav %}
+    {% assign crumb_group = "" %}
+    {% assign crumb_label = "" %}
+    {% assign in_nav = false %}
+    {% for group in nav.groups %}
+      {% for item in group.pages %}
+        {% assign rel = item.path | prepend: "docs/" %}
+        {% assign target = site.pages | where: "path", rel | first %}
+        {% if target.url == page.url %}
+          {% assign in_nav = true %}
+          {% assign crumb_group = group.title %}
+          {% assign crumb_label = item.label %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if page.path != "docs/index.md" %}
+    <nav class="docs-breadcrumbs" aria-label="Breadcrumbs">
+      <a href="{{ '/docs/' | relative_url }}">Docs</a>
+      <span aria-hidden="true">›</span>
+      {% if in_nav == true %}
+      <span>{{ crumb_group }}</span>
+      <span aria-hidden="true">›</span>
+      <a href="{{ page.url | relative_url }}">{{ crumb_label }}</a>
+      {% else %}
+      <span>{{ page.title }}</span>
+      {% endif %}
+    </nav>
+    {% endif %}
+    {% comment %}
+      The contents list (DS8): an empty nav docs.js fills from the
+      article's h2[id] and h3[id]; with scripts off it is empty and
+      nothing depends on it. The home carries none. Right of the
+      article from 1200 px, a disclosure above it below that.
+    {% endcomment %}
+    <div class="docs-body">
     <article class="content">
+    {% if page.path == "docs/index.md" %}
+      {% comment %}
+        The docs home (DS11): the markdown carries the intro and the
+        closing pointer with a seam comment between; the layout
+        renders the screenshot slot, the approved cards, and every
+        page by group through it. The slot renders only when the
+        owner has supplied both the file and its alt text.
+      {% endcomment %}
+      {% assign home_parts = content | split: "<!-- home-seam: the layout renders the screenshot slot, the cards, and the page lists here -->" %}
+      {{ home_parts[0] }}
+      {% assign shot = site.static_files | where: "name", "screenshot.webp" | first %}
+      {% if shot and site.data.screenshot %}
+      <img class="docs-screenshot" src="{{ shot.path | relative_url }}" alt="{{ site.data.screenshot.alt }}" width="{{ site.data.screenshot.width }}" height="{{ site.data.screenshot.height }}">
+      {% endif %}
+      <div class="docs-home-cards">
+      {% for card in nav.home_cards %}
+        {% assign card_rel = card.path | prepend: "docs/" %}
+        {% assign card_target = site.pages | where: "path", card_rel | first %}
+        {% assign card_label = card.path %}
+        {% for group in nav.groups %}
+          {% for item in group.pages %}
+            {% if item.path == card.path %}{% assign card_label = item.label %}{% endif %}
+          {% endfor %}
+        {% endfor %}
+        <a class="docs-home-card" href="{{ card_target.url | relative_url }}">
+          {% include icon.html name=card.icon %}
+          <span class="docs-home-card-title">{{ card_label }}</span>
+          <span class="docs-home-card-blurb">{{ card.blurb }}</span>
+        </a>
+      {% endfor %}
+      </div>
+      {% for group in nav.groups %}
+      <section class="docs-home-group">
+        <h2>{{ group.title }}</h2>
+        <ul>
+        {% for item in group.pages %}
+          {% assign rel = item.path | prepend: "docs/" %}
+          {% assign target = site.pages | where: "path", rel | first %}
+          <li><a href="{{ target.url | relative_url }}">{{ item.label }}</a></li>
+        {% endfor %}
+        </ul>
+      </section>
+      {% endfor %}
+      {{ home_parts[1] }}
+    {% else %}
       {{ content }}
+    {% endif %}
     </article>
+    {% if page.path != "docs/index.md" %}
+    <nav class="docs-toc" aria-label="On this page"></nav>
+    {% endif %}
+    </div>
     <p class="edit-link">
       <a href="{{ site.github_repo_url }}/blob/main/docs/{{ page.path }}">Improve this page on GitHub</a>
     </p>
+    {% comment %}
+      The pager (DS4): the neighbours in the navigation flattened in
+      the file's order. concat joins arrays; push would nest them.
+      Nothing renders until the scan has found this page in the
+      navigation, so the home — never scanned past — and the research
+      records, which the navigation does not list, carry no pager.
+    {% endcomment %}
+    {% assign nav = site.data.docs_nav %}
+    {% assign seen = false %}
+    {% assign has_prev = false %}
+    {% assign has_next = false %}
+    {% for group in nav.groups %}
+      {% for item in group.pages %}
+        {% assign rel = item.path | prepend: "docs/" %}
+        {% assign target = site.pages | where: "path", rel | first %}
+        {% if seen == true and has_next == false %}
+          {% assign has_next = true %}
+          {% assign next = target %}
+          {% assign next_label = item.label %}
+          {% assign next_group = group.title %}
+        {% endif %}
+        {% if target.url == page.url %}
+          {% assign seen = true %}
+        {% elsif seen == false %}
+          {% assign prev = target %}
+          {% assign prev_label = item.label %}
+          {% assign prev_group = group.title %}
+          {% assign has_prev = true %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if seen == true and page.path != "docs/index.md" %}
+    <nav class="docs-pager" aria-label="Pagination">
+      {% if has_prev == true %}
+      <a class="docs-pager-card docs-pager-prev" href="{{ prev.url | relative_url }}">
+        <span class="docs-pager-direction">Previous</span>
+        <span class="docs-pager-label">{{ prev_label }}</span>
+        <span class="docs-pager-group">{{ prev_group }}</span>
+      </a>
+      {% endif %}
+      {% if has_next == true %}
+      <a class="docs-pager-card docs-pager-next" href="{{ next.url | relative_url }}">
+        <span class="docs-pager-direction">Next</span>
+        <span class="docs-pager-label">{{ next_label }}</span>
+        <span class="docs-pager-group">{{ next_group }}</span>
+      </a>
+      {% endif %}
+    </nav>
+    {% endif %}
   </main>
-  {% if on_theming %}
-  <script>
-    // The scheme picker: one click re-themes the docs through the
-    // registry's own palettes; the pick rides localStorage like the
-    // app's scheme pin rides the config. The picker renders on the
-    // theming page only — the one page where schemes are the
-    // subject — so the rest of the docs read in quiet classic.
-    (function () {
-      var root = document.documentElement;
-      var dots = Array.prototype.slice.call(document.querySelectorAll(".scheme-dot"));
-      function apply(name) {
-        root.dataset.scheme = name;
-        dots.forEach(function (d) {
-          d.setAttribute("aria-pressed", d.dataset.scheme === name ? "true" : "false");
-        });
-      }
-      dots.forEach(function (d) {
-        d.addEventListener("click", function () {
-          apply(d.dataset.scheme);
-          try { localStorage.setItem("dropterm-docs-scheme", d.dataset.scheme); } catch (e) {}
-        });
-      });
-      var saved = null;
-      try { saved = localStorage.getItem("dropterm-docs-scheme"); } catch (e) {}
-      if (saved && saved !== root.dataset.scheme) apply(saved);
-    })();
-  </script>
-  {% endif %}
+  </div>
 </body>
 </html>
