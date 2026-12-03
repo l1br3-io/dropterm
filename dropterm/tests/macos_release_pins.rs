@@ -282,3 +282,57 @@ fn macos_release_script_parses() {
         .expect("run sh -n over the installer");
     assert!(status.success(), "sh -n rejected the installer");
 }
+
+// --- The release workflow ---------------------------------------------------
+
+#[test]
+fn macos_release_workflow_builds_and_gates_the_tarball() {
+    let workflow = repo_file(".github/workflows/release.yml");
+    let build_at = workflow
+        .find("\n  build-macos:\n")
+        .unwrap_or_else(|| panic!("release.yml has no build-macos job"));
+    let release_at = workflow
+        .find("\n  release:\n")
+        .expect("release.yml has a release job");
+    assert!(
+        build_at < release_at,
+        "build-macos must stand before the release job"
+    );
+    let job = &workflow[build_at..release_at];
+    for step in [
+        "macos-latest",
+        "xcodebuild -downloadComponent MetalToolchain",
+        "aarch64-apple-darwin.tar.gz",
+        "just build-release --locked",
+        "just rootdir=stage install",
+        "-aarch64-macos.tar.gz",
+        "name: macos",
+    ] {
+        assert!(
+            job.contains(step),
+            "the build-macos job lacks `{step}`:\n{job}"
+        );
+    }
+
+    let release_job = &workflow[release_at..];
+    let needs = release_job
+        .lines()
+        .find(|line| line.trim_start().starts_with("needs:"))
+        .expect("the release job has a needs line");
+    assert!(
+        needs.contains("build-macos"),
+        "the release job does not need build-macos:\n{needs}"
+    );
+
+    let assemble_at = release_job
+        .find("- name: Assemble artifact set")
+        .unwrap_or_else(|| panic!("the release job has no assemble step"));
+    let assemble_end = release_job[assemble_at..]
+        .find("\n      - name:")
+        .map_or(release_job.len(), |at| assemble_at + at);
+    let assemble = &release_job[assemble_at..assemble_end];
+    assert!(
+        assemble.contains("vars.MACOS_RELEASE") && assemble.contains("dist/macos"),
+        "the assemble step does not gate the macOS tarball:\n{assemble}"
+    );
+}

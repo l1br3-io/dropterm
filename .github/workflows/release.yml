@@ -188,9 +188,59 @@ jobs:
             dropterm-*-x86_64-windows.zip
           if-no-files-found: error
 
+  # The macOS tarball, the Linux build job's steps on the mac runner:
+  # the same usr/ tree, which `just rootdir=stage install` stages on
+  # Darwin as the binary and the completions file. It always runs, dry
+  # runs included, so the lane is proven before anything publishes; the
+  # release job keeps the tarball out of a published release while
+  # MACOS_RELEASE is off. The arch token is the literal aarch64:
+  # `uname -m` says arm64 on the runner.
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ci.yml mac job's step: gpui-pre-apple's build script
+      # compiles Metal shaders, and the runner image may not preinstall
+      # the component. `just deps` (through build-release) downloads it
+      # when missing.
+      - name: Ensure Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain || true
+
+      # The ci.yml install line on the Darwin asset: the binary comes
+      # straight from GitHub Releases, pinned (ci.yml's comment there
+      # says why not the just.systems installer).
+      - name: Install just
+        run: |
+          ver=1.59.0
+          mkdir -p "$HOME/.local/bin"
+          curl --proto '=https' --tlsv1.2 -sSfL --retry 3 \
+            "https://github.com/casey/just/releases/download/${ver}/just-${ver}-aarch64-apple-darwin.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin" just
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the release binary (locked)
+        run: just build-release --locked
+
+      - name: Stage install tree and tarball
+        run: |
+          just rootdir=stage install
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+          tar -C stage -czf "dropterm-${ver}-aarch64-macos.tar.gz" usr
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dropterm-*-aarch64-macos.tar.gz
+          if-no-files-found: error
+
   release:
     name: assemble + publish
-    needs: [vendor, build, test, build-windows]
+    needs: [vendor, build, test, build-windows, build-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -218,6 +268,14 @@ jobs:
         run: |
           set -eu
           mkdir -p out
+          # A tag push carries the macOS tarball only while the
+          # MACOS_RELEASE repository variable reads true: the owner's
+          # publish flag for macOS. A dry run assembles the whole set
+          # regardless.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ vars.MACOS_RELEASE }}" != "true" ]; then
+            rm -rf dist/macos
+            echo "::notice::MACOS_RELEASE is off - the macOS tarball stays out of this release (a dry run assembles it)"
+          fi
           find dist -type f -exec cp {} out/ \;
           if [ "${{ github.event_name }}" = "push" ]; then
             tag="${GITHUB_REF_NAME}"
