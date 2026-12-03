@@ -1079,7 +1079,11 @@ def check_no_stale_release_url(site: Site):
     rots under it."""
     problems = []
     binary = {".woff2", ".woff", ".ttf", ".png", ".jpg", ".webp", ".ico", ".gz"}
-    exempt = {"_data/release.json", "docs/assets/fonts/FONTS.sha256"}
+    exempt = {
+        "_data/release.json",
+        "docs/assets/fonts/FONTS.sha256",
+        "src/css/fonts/FONTS.sha256",
+    }
     for path in sorted(site.source.rglob("*")):
         if not path.is_file() or path.suffix in binary:
             continue

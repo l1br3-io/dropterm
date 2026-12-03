@@ -1,0 +1,184 @@
+/* DropTerm's tokens on Infima (DD-6 of tasks/docs-docusaurus.md).
+   The token values are docs/docs/assets/site.css's, unchanged: the
+   same colours the checker computes its contrast bars from. Infima's
+   variables point at the tokens so classic's chrome wears the site's
+   palette; the ported pages keep speaking the token names. Raw colour
+   literals live only in the two token blocks. */
+
+:root {
+  /* Dark is the site's default (ruling 2), so the tokens sit on
+     :root: a no-JS visitor — no data-theme attribute at all — gets
+     the dark site. */
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --bg-panel: #111113;
+  --bg-code: #18181b;
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-tertiary: #8a8a93;
+  --border: #27272a;
+  --accent: #7cb987;
+  --accent-contrast: #0a0a0b;
+  --accent-underline: #7cb98759;
+  --mark: #451a03;
+  --scrim: rgba(0, 0, 0, 0.35);
+  --accent-glow: #7cb98729;
+  --bg-nav: #0a0a0bcc;
+  --bg-chips: #0d0d0f;
+  --text-ghost: #5a5a63;
+  --code-comment: #8a8a93;
+  --code-keyword: #7cb987;
+  --code-string: #a8c8ec;
+  --code-number: #d3a6ff;
+  --code-operator: #d7d7dc;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+
+  /* Infima mapped onto the tokens. The dark set is mirrored under
+     html[data-theme="dark"] below: Infima's own dark block sits on
+     that attribute, whose specificity beats :root. */
+  --ifm-background-color: var(--bg);
+  --ifm-background-surface-color: var(--bg-panel);
+  --ifm-font-color-base: var(--text);
+  --ifm-font-color-secondary: var(--text-muted);
+  --ifm-heading-color: var(--text);
+  --ifm-font-family-base: var(--font-body);
+  --ifm-font-family-monospace: var(--font-mono);
+  --ifm-heading-font-family: var(--font-mono);
+  --ifm-link-color: var(--accent);
+  --ifm-link-hover-color: var(--accent);
+  /* The site's palette is flat: no shades for the primary family to
+     compute, so hover and active states keep the one accent. */
+  --ifm-color-primary: var(--accent);
+  --ifm-color-primary-dark: var(--accent);
+  --ifm-color-primary-darker: var(--accent);
+  --ifm-color-primary-darkest: var(--accent);
+  --ifm-color-primary-light: var(--accent);
+  --ifm-color-primary-lighter: var(--accent);
+  --ifm-color-primary-lightest: var(--accent);
+  --ifm-code-background: var(--bg-code);
+  --ifm-pre-background: var(--bg-panel);
+  --ifm-navbar-background-color: var(--bg-nav);
+  --ifm-navbar-link-color: var(--text-muted);
+  --ifm-navbar-link-hover-color: var(--text);
+  --ifm-navbar-link-active-color: var(--accent);
+  --ifm-menu-color: var(--text);
+  --ifm-menu-color-active: var(--accent);
+  --ifm-menu-color-background-active: var(--bg);
+  --ifm-menu-color-background-hover: var(--bg);
+  --ifm-blockquote-border-color: var(--accent-underline);
+  --ifm-alert-border-color: var(--border);
+}
+
+/* See the mapping above: at equal or higher specificity than
+   Infima's dark block, and later in source order. */
+html[data-theme="dark"] {
+  --ifm-background-color: var(--bg);
+  --ifm-background-surface-color: var(--bg-panel);
+  --ifm-font-color-base: var(--text);
+  --ifm-font-color-secondary: var(--text-muted);
+  --ifm-heading-color: var(--text);
+  --ifm-link-color: var(--accent);
+  --ifm-link-hover-color: var(--accent);
+  --ifm-color-primary: var(--accent);
+  --ifm-color-primary-dark: var(--accent);
+  --ifm-color-primary-darker: var(--accent);
+  --ifm-color-primary-darkest: var(--accent);
+  --ifm-color-primary-light: var(--accent);
+  --ifm-color-primary-lighter: var(--accent);
+  --ifm-color-primary-lightest: var(--accent);
+  --ifm-code-background: var(--bg-code);
+  --ifm-pre-background: var(--bg-panel);
+  --ifm-navbar-background-color: var(--bg-nav);
+  --ifm-navbar-link-color: var(--text-muted);
+  --ifm-navbar-link-hover-color: var(--text);
+  --ifm-navbar-link-active-color: var(--accent);
+  --ifm-menu-color: var(--text);
+  --ifm-menu-color-active: var(--accent);
+  --ifm-menu-color-background-active: var(--bg);
+  --ifm-menu-color-background-hover: var(--bg);
+  --ifm-blockquote-border-color: var(--accent-underline);
+  --ifm-alert-border-color: var(--border);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-panel: #f4f4f5;
+  --bg-code: #f4f4f5;
+  --text: #18181b;
+  --text-muted: #3f3f46;
+  --text-tertiary: #52525b;
+  --border: #e4e4e7;
+  --accent: #2f6b3a;
+  --accent-contrast: #ffffff;
+  --accent-underline: #2f6b3a59;
+  --mark: #fef3c7;
+  --accent-glow: #2f6b3a29;
+  --bg-nav: #ffffffcc;
+  --code-comment: #6b6b75;
+  --code-keyword: #2f6b3a;
+  --code-string: #3d5a80;
+  --code-number: #6d28a8;
+  --code-operator: #3f3f46;
+
+  --ifm-background-color: var(--bg);
+  --ifm-background-surface-color: var(--bg-panel);
+  --ifm-font-color-base: var(--text);
+  --ifm-font-color-secondary: var(--text-muted);
+  --ifm-heading-color: var(--text);
+  --ifm-link-color: var(--accent);
+  --ifm-link-hover-color: var(--accent);
+  --ifm-color-primary: var(--accent);
+  --ifm-color-primary-dark: var(--accent);
+  --ifm-color-primary-darker: var(--accent);
+  --ifm-color-primary-darkest: var(--accent);
+  --ifm-color-primary-light: var(--accent);
+  --ifm-color-primary-lighter: var(--accent);
+  --ifm-color-primary-lightest: var(--accent);
+  --ifm-code-background: var(--bg-code);
+  --ifm-pre-background: var(--bg-panel);
+  --ifm-navbar-background-color: var(--bg-nav);
+  --ifm-navbar-link-color: var(--text-muted);
+  --ifm-navbar-link-hover-color: var(--text);
+  --ifm-navbar-link-active-color: var(--accent);
+  --ifm-menu-color: var(--text);
+  --ifm-menu-color-active: var(--accent);
+  --ifm-menu-color-background-active: var(--bg);
+  --ifm-menu-color-background-hover: var(--bg);
+  --ifm-blockquote-border-color: var(--accent-underline);
+  --ifm-alert-border-color: var(--border);
+}
+
+/* Self-hosted Inter and JetBrains Mono, the same Latin subsets
+   site.css served, now beside this file: the relative urls let
+   webpack rebase them under the base URL. font-display: swap keeps
+   text on the fallback stack until the font arrives. */
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
