@@ -16942,6 +16942,8 @@ deploy:line('deploy started')";
                     font_size: String::new(),
                     scrollback: String::new(),
                     plugins: None,
+                    font_name: None,
+                    opacity: None,
                     env_rows: Vec::new(),
                     errors: Vec::new(),
                 });
@@ -17016,6 +17018,8 @@ deploy:line('deploy started')";
                     font_size: String::new(),
                     scrollback: String::new(),
                     plugins: None,
+                    font_name: None,
+                    opacity: None,
                     env_rows: Vec::new(),
                     errors: Vec::new(),
                 });
