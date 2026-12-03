@@ -889,18 +889,22 @@ fn a_rule_restyles_the_focused_tab_and_the_strip_root() {
         RowVm {
             id: TabId(1),
             label: "one".to_owned(),
+            name: "one".to_owned(),
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
         RowVm {
             id: TabId(2),
             label: "two".to_owned(),
+            name: "two".to_owned(),
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
     ];
     let palette = strip_palette();
@@ -953,18 +957,22 @@ fn a_plain_tab_rule_colors_every_tab_and_active_outspecifies_it() {
         RowVm {
             id: TabId(1),
             label: "one".to_owned(),
+            name: "one".to_owned(),
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
         RowVm {
             id: TabId(2),
             label: "two".to_owned(),
+            name: "two".to_owned(),
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
     ];
     let palette = strip_palette();
@@ -1021,6 +1029,12 @@ struct SectionHost {
     label: &'static str,
     docked: usize,
     decorations: Vec<(u32, TabDecoration)>,
+    /// The pinned tabs' ids.
+    pinned: Vec<u32>,
+    /// Each marked tab's id and its attention state.
+    marked: Vec<(u32, Attention)>,
+    /// Each filled tab's id and the content it wears (tab-rows spec).
+    content: Vec<(u32, RowContent)>,
     rename: Option<(TabId, gpui::Entity<gpui_component::input::InputState>)>,
     strip: gpui::Hsla,
     fg: gpui::Hsla,
@@ -1040,17 +1054,30 @@ impl gpui::Render for SectionHost {
         let rows = (0..self.tabs)
             .map(|k| {
                 let id = u32::try_from(k).expect("a test tab") + 1;
+                let pinned = self.pinned.contains(&id);
+                let attention = self
+                    .marked
+                    .iter()
+                    .find(|(marked, _)| *marked == id)
+                    .map_or(Attention::None, |(_, attention)| *attention);
+                let name = format!("{} {k}", self.label);
                 RowVm {
                     id: TabId(id),
-                    label: format!("{} {k}", self.label),
+                    label: format!("{}{}", title_prefix(pinned, attention), name),
+                    name,
                     is_active: k == self.active,
-                    is_pinned: false,
-                    attention: Attention::None,
+                    is_pinned: pinned,
+                    attention,
                     decoration: self
                         .decorations
                         .iter()
                         .find(|(decorated, _)| *decorated == id)
                         .map(|(_, decoration)| decoration.clone()),
+                    content: self
+                        .content
+                        .iter()
+                        .find(|(filled, _)| *filled == id)
+                        .map(|(_, content)| content.clone()),
                 }
             })
             .collect();
@@ -1107,6 +1134,9 @@ fn mount_section(
             label: "tab",
             docked,
             decorations,
+            pinned: Vec::new(),
+            marked: Vec::new(),
+            content: Vec::new(),
             rename: None,
             strip,
             fg,
@@ -1185,6 +1215,9 @@ fn open_strip(
             label: "tab",
             docked: 0,
             decorations: Vec::new(),
+            pinned: Vec::new(),
+            marked: Vec::new(),
+            content: Vec::new(),
             rename: None,
             strip,
             fg,
@@ -1941,14 +1974,17 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
         RowVm {
             id: TabId(1),
             label: "one".to_owned(),
+            name: "one".to_owned(),
             is_active: true,
             is_pinned: false,
             attention: Attention::None,
             decoration: None,
+            content: None,
         },
         RowVm {
             id: TabId(2),
             label: "two".to_owned(),
+            name: "two".to_owned(),
             is_active: false,
             is_pinned: false,
             attention: Attention::None,
@@ -1956,6 +1992,7 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
                 class: Some("remote".to_owned()),
                 ..full_decoration()
             }),
+            content: None,
         },
     ];
     let palette = strip_palette();
@@ -2077,5 +2114,238 @@ fn a_decorated_tab_s_tip_stands_on_hover(cx: &mut gpui::TestAppContext) {
     assert!(
         visual.debug_bounds("tab-tip-2").is_none(),
         "and only the decorated tab has one"
+    );
+}
+
+// --- a filled tab (tab-rows spec; TR1, TR5, TR6, TR10) ---
+
+/// A tab row's chip for the strip host, built the way the shell's own
+/// chips are: one plain run in the strip's foreground, under the tab's
+/// address.
+fn row_chip(tab: u32, fg: gpui::Hsla, id: &str, text: &str) -> crate::band::ChipVm {
+    crate::band::ChipVm {
+        key: crate::band::ChipKey {
+            view: format!("tab:{tab}"),
+            chip: id.to_owned(),
+        },
+        runs: vec![crate::band::StyledRun {
+            text: text.to_owned(),
+            color: fg,
+            background: None,
+            weight: None,
+            slant: None,
+            decoration: None,
+        }],
+        badge: None,
+        tip: None,
+        fill: gpui::Hsla { a: 0.1, ..fg },
+        text: fg,
+        outline: gpui::Hsla { a: 0.25, ..fg },
+        click: crate::band::ChipClick::Press,
+    }
+}
+
+/// A tab row's text row for the strip host: one plain run.
+fn row_text(fg: gpui::Hsla, text: &str) -> RowItem {
+    RowItem::Text(RowText {
+        runs: vec![crate::band::StyledRun {
+            text: text.to_owned(),
+            color: fg,
+            background: None,
+            weight: None,
+            slant: None,
+            decoration: None,
+        }],
+        color: None,
+        background: None,
+    })
+}
+
+/// The filled content the strip pins lay: a chip, then a text row.
+fn filled_items(fg: gpui::Hsla, tab: u32, text: &str) -> Vec<RowItem> {
+    vec![
+        RowItem::Chip(row_chip(tab, fg, "run", "▶")),
+        row_text(fg, text),
+    ]
+}
+
+/// A replaced tab lays its marks, then its rows, then the close glyph,
+/// and lays no label and no badge: the rows replace the app's own
+/// title (TR5, R9). A tab beside it is the app's own.
+#[gpui::test]
+fn a_replaced_tab_lays_its_marks_then_its_rows_then_the_close_glyph(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.pinned = vec![1];
+        host.marked = vec![(1, Attention::Bell)];
+        host.content = vec![(
+            1,
+            RowContent {
+                wrap: false,
+                items: filled_items(fg, 1, "the name"),
+            },
+        )];
+    });
+    let marks = visual.debug_bounds("tab-marks-1").expect("the marks lay");
+    let chip = visual
+        .debug_bounds("tab-chip-1-run")
+        .expect("the chip lays");
+    let text = visual
+        .debug_bounds("tab-text-1-0")
+        .expect("the text row lays");
+    let close = visual
+        .debug_bounds("tab-close-1")
+        .expect("the close glyph lays");
+    assert!(
+        marks.origin.x + marks.size.width <= chip.origin.x
+            && chip.origin.x + chip.size.width <= text.origin.x
+            && text.origin.x + text.size.width <= close.origin.x,
+        "the marks, then the rows, then the close glyph, left to right: {marks:?} {chip:?} {text:?} {close:?}"
+    );
+    assert!(
+        !paints(&mut visual, "tab-label-1"),
+        "a replaced tab lays no label"
+    );
+    assert!(!paints(&mut visual, "tab-badge-1"), "and wears no badge");
+    assert!(
+        paints(&mut visual, "tab-label-2"),
+        "a tab beside it is the app's own"
+    );
+}
+
+/// A filled tab keeps the width band (TR10, R13): it lies within
+/// [`MIN_BUTTON_WIDTH`]..=[`MAX_BUTTON_WIDTH`] by what it holds, short
+/// or long, and its neighbours keep their widths when its content
+/// changes.
+#[gpui::test]
+fn a_replaced_tab_keeps_the_width_band_and_never_squeezes(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 3, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    let before = row_widths(&mut visual, 3);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            2,
+            RowContent {
+                wrap: false,
+                items: vec![RowItem::Chip(row_chip(2, fg, "run", "▶"))],
+            },
+        )];
+    });
+    let short = row_widths(&mut visual, 3);
+    assert!(
+        paints(&mut visual, "tab-chip-2-run"),
+        "the filled tab lays its chip"
+    );
+    assert!(
+        gpui::px(MIN_BUTTON_WIDTH) <= short[1] && short[1] <= gpui::px(MAX_BUTTON_WIDTH),
+        "a short content lies inside the band: {:?}",
+        short[1]
+    );
+    assert_eq!(
+        (&short[0], &short[2]),
+        (&before[0], &before[2]),
+        "its neighbours keep their widths"
+    );
+    let long: Vec<RowItem> = std::iter::once(row_text(fg, LONG_LABEL))
+        .chain((0..8).map(|k| RowItem::Chip(row_chip(2, fg, &format!("chip-{k}"), "▶"))))
+        .collect();
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            2,
+            RowContent {
+                wrap: false,
+                items: long,
+            },
+        )];
+    });
+    let full = row_widths(&mut visual, 3);
+    assert!(
+        paints(&mut visual, "tab-chip-2-chip-7"),
+        "every row of the content lays"
+    );
+    assert_eq!(
+        full[1],
+        gpui::px(MAX_BUTTON_WIDTH),
+        "a full row sits at the cap, which clips what does not fit"
+    );
+    assert_eq!(
+        (&full[0], &full[2]),
+        (&before[0], &before[2]),
+        "and still no neighbour moves"
+    );
+}
+
+/// A replaced tab's hover tip is its name (TR6): the tab lays no title
+/// of its own, so the name stands over the row once the pointer rests
+/// there.
+#[gpui::test]
+fn a_replaced_tab_s_hover_tip_is_its_name(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            1,
+            RowContent {
+                wrap: false,
+                items: filled_items(fg, 1, "⇄"),
+            },
+        )];
+    });
+    assert!(
+        visual.debug_bounds("tab-tip-1").is_none(),
+        "no tip before the hover"
+    );
+    let at = center(&mut visual, "tab-row-1");
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    draw(&mut visual);
+    assert!(
+        visual.debug_bounds("tab-tip-1").is_some(),
+        "the tab's name stands as the hover tip"
+    );
+    assert!(
+        visual.debug_bounds("tab-tip-2").is_none(),
+        "and only the replaced tab has one"
+    );
+}
+
+/// The rename box takes a replaced tab's row and hands it back (R8):
+/// while the rename is open the row claims the full max width and lays
+/// neither its chip nor its text row; closed, the chip lays again.
+#[gpui::test]
+fn the_rename_box_takes_a_replaced_tab_and_hands_it_back(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), Some(1));
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            1,
+            RowContent {
+                wrap: false,
+                items: filled_items(fg, 1, "the name"),
+            },
+        )];
+    });
+    let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+    assert_eq!(
+        row.size.width,
+        gpui::px(MAX_BUTTON_WIDTH),
+        "the renamed row claims the full max width"
+    );
+    assert!(
+        !paints(&mut visual, "tab-chip-1-run") && !paints(&mut visual, "tab-text-1-0"),
+        "the rename box takes the content's place"
+    );
+    reframe(&mut visual, &host, |host| host.rename = None);
+    assert!(
+        paints(&mut visual, "tab-chip-1-run") && paints(&mut visual, "tab-text-1-0"),
+        "and hands the row back once it closes"
     );
 }

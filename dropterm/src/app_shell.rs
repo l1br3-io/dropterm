@@ -1309,6 +1309,54 @@ fn chip_vm(
     }
 }
 
+/// A tab chip's address as a chip key's view (tab-rows spec): the chip
+/// lays in a tab, not a plugin view, and no view id carries a colon,
+/// so the two never meet.
+fn tab_chip_seat(tab: u32) -> String {
+    format!("tab:{tab}")
+}
+
+/// A filled tab's text row, laid as a view's is (tab-rows spec): the
+/// spans' runs, and the `row` node's resolved color and background.
+fn tab_text(
+    row: &dropterm::core::slots::PanelRow,
+    engine: &dropterm::core::style_engine::StyleSet,
+    palette: &crate::band::ScriptPalette,
+) -> tab_bar::RowText {
+    use dropterm::core::slots::SlotColor;
+    let paint = |value: Option<&SlotColor>| match value {
+        Some(SlotColor::Token(token)) => palette.color(token),
+        Some(SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
+        None => None,
+    };
+    let classes: Vec<&str> = row
+        .class
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let id = row.id.map(|id| id.to_string());
+    let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+        element: "row",
+        classes: &classes,
+        id: id.as_deref(),
+        inline: &row.style,
+    });
+    tab_bar::RowText {
+        runs: crate::band::paint_script_segment(
+            &dropterm::core::status::script_runs(
+                &dropterm::core::slots::SlotContent::Styled {
+                    spans: row.spans.clone(),
+                },
+                engine,
+            ),
+            palette,
+        ),
+        color: paint(style.color.as_ref()),
+        background: paint(style.background.as_ref()),
+    }
+}
+
 /// The manifest-declared commands as advertising rows, in dir order —
 /// the scan's registry speaking, no interpreter (plugin-manifest).
 fn declared_command_rows_of(
@@ -6925,7 +6973,14 @@ impl Shell {
                         Self::band_menu_pick(&shell_for_menu, id, pick, cx);
                     };
                 if id == dropterm::core::plugins_manifest::SHELL_BAND_ID {
-                    let section = self.strip_section(strip, fg, &engine, &palette, cx);
+                    let section = self.strip_section(
+                        strip,
+                        fg,
+                        &engine,
+                        &palette,
+                        crate::band::lane_height(height_px),
+                        cx,
+                    );
                     let frame = crate::band::BandFrame::new(
                         &id,
                         edge,
@@ -6988,13 +7043,16 @@ impl Shell {
     /// The strip band's section (panel-bands decision 12): the tab
     /// strip, with the chips of the views docked in the band in its
     /// slot after the last tab row. The band's frame around it is the
-    /// caller's: the section owns its rows alone.
+    /// caller's: the section owns its rows alone, and `row_height` is
+    /// the lane the frame leaves them (tab-rows spec: a wrapping tab
+    /// takes the lines that fit from it).
     fn strip_section(
         &self,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
         engine: &dropterm::core::style_engine::StyleSet,
         palette: &crate::band::ScriptPalette,
+        row_height: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let chips = self.band_chips(
@@ -7022,7 +7080,7 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
-        self.tab_strip(cx, strip, fg)
+        self.tab_strip(cx, strip, fg, row_height)
             .docked(docked)
             .into_any_element()
     }
@@ -8542,6 +8600,7 @@ impl Shell {
         cx: &mut Context<Self>,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
+        row_height: f32,
     ) -> tab_bar::TabBarView {
         let shell = cx.entity();
         // The strip's palette beside the band's (SE3): same scheme,
@@ -8552,8 +8611,16 @@ impl Shell {
             .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
         let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let scroll = std::rc::Rc::clone(&self.strip_scroll);
-        let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg, scroll)
+        let rows = self.laid_rows(&palette, fg);
+        let copied = self.chip_copied.as_ref().map(|(key, _)| key.clone());
+        let bar = tab_bar::TabBarView::new(rows, strip, fg, scroll)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
+            .row_height(row_height)
+            .chip_press(
+                self.band_font.clone(),
+                copied,
+                Rc::new(|_: &ChipKey, _: &ChipClick, _: &mut Window, _: &mut App| {}),
+            )
             .on_select({
                 let shell = shell.clone();
                 move |id, _window, cx: &mut App| {
@@ -8642,6 +8709,60 @@ impl Shell {
                 |bar, (tab, state)| bar.renaming(tab, state),
             );
         bar
+    }
+
+    /// The strip's rows, each wearing the content the tab rows source
+    /// answered for its tab (tab-rows spec).
+    fn laid_rows(
+        &self,
+        palette: &crate::band::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> Vec<tab_bar::RowVm> {
+        let engine = self.style_engine.borrow();
+        let mut rows = self.tabs.rows();
+        for (row, record) in rows.iter_mut().zip(self.tabs.records()) {
+            row.content = record
+                .content
+                .as_ref()
+                .map(|content| Self::lay_tab_content(record.id.0, content, &engine, palette, fg));
+        }
+        rows
+    }
+
+    /// One tab's content as the strip lays it (tab-rows spec, R4,
+    /// R10): each chip through the band's chip painter under the tab's
+    /// address, each text row as a view's is laid, and the wrap choice
+    /// as the source gave it.
+    fn lay_tab_content(
+        tab: u32,
+        content: &dropterm::core::tabs::TabContent,
+        engine: &dropterm::core::style_engine::StyleSet,
+        palette: &crate::band::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> tab_bar::RowContent {
+        use dropterm::core::slots::PanelItem;
+        tab_bar::RowContent {
+            wrap: content.wrap,
+            items: content
+                .rows
+                .iter()
+                .flatten()
+                .filter_map(|item| match item {
+                    PanelItem::Chip(chip) => Some(tab_bar::RowItem::Chip(chip_vm(
+                        &tab_chip_seat(tab),
+                        chip,
+                        engine,
+                        palette,
+                        fg,
+                    ))),
+                    PanelItem::Row(row) => {
+                        Some(tab_bar::RowItem::Text(tab_text(row, engine, palette)))
+                    }
+                    // The parse refuses a field row inside a tab (TR9).
+                    PanelItem::Field(_) => None,
+                })
+                .collect(),
+        }
     }
 
     /// The hide button the strip is handed (close-button spec, R1 to
@@ -22178,6 +22299,118 @@ deploy:line('deploy started')";
                 "one more tab rows ask, and no new badge ask"
             );
         });
+    }
+
+    /// A filled tab paints through the shell (tab-rows spec): the
+    /// record's content lays inside its row, its chip through the
+    /// band's own chip painter, and the row lays no label.
+    #[gpui::test]
+    fn a_filled_tab_paints_through_the_shell(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, _remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let chip = visual
+            .debug_bounds("tab-chip-1-host")
+            .expect("the filled tab lays its chip");
+        let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+        assert!(
+            row.origin.x <= chip.origin.x
+                && chip.origin.x + chip.size.width <= row.origin.x + row.size.width,
+            "the chip lays inside its row: {chip:?} in {row:?}"
+        );
+        assert!(
+            visual.debug_bounds("tab-text-1-0").is_some(),
+            "and its text row lays"
+        );
+        assert!(
+            visual.debug_bounds("tab-label-1").is_none(),
+            "and the row lays no label"
+        );
+        assert!(
+            visual.debug_bounds("tab-label-0").is_some(),
+            "while a tab the source left out keeps its own"
+        );
+    }
+
+    /// The close glyph still closes a replaced tab (TR5): the row's
+    /// frame is the app's, whatever the tab shows inside it.
+    #[gpui::test]
+    fn the_close_glyph_still_closes_a_replaced_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, _remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("tab-chip-1-host").is_some(),
+            "the tab is replaced: its chip lays"
+        );
+        click_selector(&mut visual, "tab-close-1");
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).tabs.records().len(), 2, "one tab fewer");
+        });
+    }
+
+    /// A tab asked to wrap lays the lines the row has room for (TR12,
+    /// R12): one line in the default strip, and two once the strip is
+    /// dragged tall enough. Each height is read against a short label's
+    /// line, never a pixel count.
+    #[gpui::test]
+    fn a_wrapped_title_lays_the_lines_the_row_has_room_for(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("tabrows-wrap");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.tab_rows(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if #tab.name > 24 then out[tab.id] = { wrap = true } end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let wrapping = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let wrapping = shell.tabs.spawn(false);
+                let _plain = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(wrapping, "a name with more than twenty-four letters in it")
+                );
+                Shell::sync_tab_titles(shell, cx);
+                wrapping
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, wrapping).is_some(),
+            "the source's wrap choice lands",
+        );
+        for (band, lines) in [(32., 1.), (60., 2.)] {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| shell.band_resized(SHELL_BAND_ID, band, cx));
+            });
+            let mut visual = draw_band_probe(&shell, None, cx);
+            let short = visual
+                .debug_bounds("tab-label-1")
+                .expect("the short tab's label lays")
+                .size
+                .height;
+            let long = visual
+                .debug_bounds("tab-label-0")
+                .expect("the wrapping tab's label lays")
+                .size
+                .height;
+            assert_eq!(
+                long,
+                short * lines,
+                "a {band}px strip gives the wrapping tab {lines} line(s): {long:?} against one of {short:?}"
+            );
+        }
     }
 
     // --- the tab verbs through the shell (panel-bands decision 16) ---
