@@ -151,15 +151,17 @@ pub(crate) struct RowVm {
     pub(crate) decoration: Option<TabDecoration>,
     /// The tab rows source's answer for this tab, laid (tab-rows
     /// spec). `None` on a tab the source did not answer; with no
-    /// rows, the app's own tab stands with the wrap choice applied.
+    /// rows, the app's own tab wears the class and the wrap choice
+    /// alone.
     pub(crate) content: Option<RowContent>,
 }
 
 /// What a tab rows source answered for one tab, laid (tab-rows spec):
-/// the wrap choice, and the rows that replace the app's own title and
-/// badge.
+/// the class, the wrap choice, and the rows that replace the app's
+/// own title and badge.
 #[derive(Debug, Clone)]
 pub(crate) struct RowContent {
+    pub(crate) class: Option<String>,
     pub(crate) wrap: bool,
     pub(crate) items: Vec<RowItem>,
 }
@@ -1130,17 +1132,27 @@ fn resolve_strip_styles(
     let tab_styles = rows
         .iter()
         .map(|row| {
-            // The active row's class and the decoration's class
-            // (panel-bands decision 13) both ride the node, so a
-            // `tab.<class>` rule reaches that row alone.
-            let mut classes: Vec<&str> = Vec::with_capacity(2);
+            // The active row's class, the decoration's (panel-bands
+            // decision 13), and the content's (tab-rows spec, R10) all
+            // ride the node, so a `tab.<class>` rule reaches that row
+            // alone. A replaced tab wears no badge and none of the
+            // badge hook's class (R9).
+            let mut classes: Vec<&str> = Vec::with_capacity(3);
             if row.is_active {
                 classes.push("active");
             }
+            if !row.content.as_ref().is_some_and(RowContent::replaces)
+                && let Some(class) = row
+                    .decoration
+                    .as_ref()
+                    .and_then(|decoration| decoration.class.as_deref())
+            {
+                classes.push(class);
+            }
             if let Some(class) = row
-                .decoration
+                .content
                 .as_ref()
-                .and_then(|decoration| decoration.class.as_deref())
+                .and_then(|content| content.class.as_deref())
             {
                 classes.push(class);
             }
@@ -1156,6 +1168,7 @@ fn resolve_strip_styles(
                     dropterm::core::style_engine::FontWeight::Bold => gpui::FontWeight::BOLD,
                     dropterm::core::style_engine::FontWeight::Normal => gpui::FontWeight::NORMAL,
                 }),
+                background: resolved.background.as_ref().and_then(resolve_color),
             }
         })
         .collect();
@@ -1168,6 +1181,7 @@ fn resolve_strip_styles(
 struct TabStyle {
     color: Option<gpui::Hsla>,
     weight: Option<gpui::FontWeight>,
+    background: Option<gpui::Hsla>,
 }
 
 /// The lines a wrapping tab has room for (TR12): the row's height over
@@ -1183,6 +1197,17 @@ fn lines_that_fit(row_height: f32, line_height: f32) -> usize {
     )]
     {
         (row_height / line_height).floor().max(1.) as usize
+    }
+}
+
+/// What fills a tab row's background (tab-rows spec, TR13): the active
+/// row keeps its highlight over a class fill, an inactive row wears
+/// the fill its class resolved, and any other row paints none.
+fn row_fill(is_active: bool, style: TabStyle, active_pill: gpui::Hsla) -> Option<gpui::Hsla> {
+    if is_active {
+        Some(active_pill)
+    } else {
+        style.background
     }
 }
 
@@ -1810,7 +1835,10 @@ impl TabBarView {
             .flex()
             .items_center()
             .gap(gpui::px(6.0))
-            .when(row.is_active, |button| button.bg(active_pill))
+            .when_some(
+                row_fill(row.is_active, style, active_pill),
+                gpui::Styled::bg,
+            )
             .text_color(text)
             .overflow_hidden()
             .child(label_slot)
