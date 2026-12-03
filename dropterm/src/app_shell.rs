@@ -57,7 +57,7 @@ use gpui_component::menu::ContextMenuExt as _;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use notify::Watcher as _;
 
-use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipVm};
+use crate::band::{BandMenuPick, BandView, ChipClick, ChipKey, ChipSeat, ChipVm};
 use crate::cli;
 // The shell's executor and action list, cfg-picked per backend
 // (macos-surface ms-2's seam): the layer-shell translation on
@@ -1041,6 +1041,11 @@ pub(crate) struct Shell {
     /// `sync_tab_titles` asks through it and the tick's drain lands
     /// replies through it.
     tab_chips: dropterm::core::tabs::TabTitleAsks,
+    /// The tab rows ask state (tab-rows spec): the two seats' shape
+    /// over its own row, which carries the tab's name too, so a rename
+    /// re-asks this seat alone. `sync_tab_titles` asks through it and
+    /// the tick's drain lands replies through it.
+    tab_rows: dropterm::core::tabs::TabTitleAsks<dropterm::core::tabs::TabRowsAsk>,
     /// The tab mirror (panel-bands decision 16): the fleet's ids in
     /// strip order as they last crossed to the host, the diff the
     /// push reads. The `dropterm.tabs` verbs are judged against it.
@@ -1252,7 +1257,7 @@ fn plugin_surfaces() -> (PanelContainer, PanelContainer, PanelRail) {
 /// chip wears the resolved text color on its one run; a spans chip
 /// keeps each span's own style, the row's way.
 fn chip_vm(
-    view: &str,
+    seat: ChipSeat,
     chip: &dropterm::core::slots::PanelChip,
     engine: &dropterm::core::style_engine::StyleSet,
     palette: &crate::band::ScriptPalette,
@@ -1299,7 +1304,7 @@ fn chip_vm(
     let fill = paint(style.background.as_ref()).unwrap_or(gpui::Hsla { a: 0.1, ..fg });
     ChipVm {
         key: ChipKey {
-            view: view.to_owned(),
+            seat,
             chip: chip.chip.clone(),
         },
         runs,
@@ -1315,6 +1320,47 @@ fn chip_vm(
         } else {
             ChipClick::Press
         },
+    }
+}
+
+/// A filled tab's text row, laid as a view's is (tab-rows spec): the
+/// spans' runs, and the `row` node's resolved color and background.
+fn tab_text(
+    row: &dropterm::core::slots::PanelRow,
+    engine: &dropterm::core::style_engine::StyleSet,
+    palette: &crate::band::ScriptPalette,
+) -> tab_bar::RowText {
+    use dropterm::core::slots::SlotColor;
+    let paint = |value: Option<&SlotColor>| match value {
+        Some(SlotColor::Token(token)) => palette.color(token),
+        Some(SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
+        None => None,
+    };
+    let classes: Vec<&str> = row
+        .class
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let id = row.id.map(|id| id.to_string());
+    let style = engine.resolve(&dropterm::core::style_engine::StyleNode {
+        element: "row",
+        classes: &classes,
+        id: id.as_deref(),
+        inline: &row.style,
+    });
+    tab_bar::RowText {
+        runs: crate::band::paint_script_segment(
+            &dropterm::core::status::script_runs(
+                &dropterm::core::slots::SlotContent::Styled {
+                    spans: row.spans.clone(),
+                },
+                engine,
+            ),
+            palette,
+        ),
+        color: paint(style.color.as_ref()),
+        background: paint(style.background.as_ref()),
     }
 }
 
@@ -1637,6 +1683,7 @@ impl Shell {
             command_timer_logged: (false, None, None),
             tab_titles,
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
+            tab_rows: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
             panels_mirror: Vec::new(),
             tab_scopes_pushed: TabScopes::new(),
@@ -6918,9 +6965,11 @@ impl Shell {
     /// ask material, every tab's row (its latched report, folder, and
     /// profile name), and asks through the Lua host for each provider
     /// with tabs due: the title provider's for the due rows, the
-    /// strip's decoration source's for the whole list (panel-bands
-    /// decision 13). Change-gated, never a per-tick ask, and nobody
-    /// is asked with no provider known (tab-titles spec).
+    /// strip's decoration source's and the tab rows source's for the
+    /// whole list (panel-bands decision 13; tab-rows spec). The tab
+    /// rows row carries the tab's name too, so a rename is a change
+    /// for that seat alone. Change-gated, never a per-tick ask, and
+    /// nobody is asked with no provider known (tab-titles spec).
     fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
         for id in ids {
@@ -6935,11 +6984,17 @@ impl Shell {
         }
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
+        let tab_rows = self.tab_rows.ask_due(&self.tabs.rows_asks());
         // The decoration source receives the whole list whenever its
         // gate fires, so the due rows are the gate's word alone.
         if let Some((token, _)) = self.tab_chips.ask_due(&rows) {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: rows });
+        }
+        // The tab rows source receives the whole list on the same word.
+        if let Some((token, tabs)) = tab_rows {
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::QueryTabRows { token, tabs });
         }
         if let Some((token, tabs)) = titles {
             self.lua_host
@@ -7095,6 +7150,25 @@ impl Shell {
         );
     }
 
+    /// A tab chip's `scroll_to_bottom` (tab-rows spec, R6; TR15): the
+    /// chip's own pane jumps, active or not, through the pane's own
+    /// funnel. The engine's scroll is a touch and clears the
+    /// missed-activity mark; the jump is not a look at the tab, so a
+    /// mark that stood is set again.
+    fn scroll_tab_to_bottom(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let terminal = pane.read(cx).terminal.clone();
+        let marked = terminal.lock().expect("engine lock").missed_activity();
+        pane.update(cx, |pane, cx| {
+            pane.perform_term_action(crate::terminal::input::TermAction::ScrollToBottom, cx);
+        });
+        if marked {
+            terminal.lock().expect("engine lock").note_missed_activity();
+        }
+    }
+
     /// The bands the column lays (panel-bands): the set's bands that
     /// stand, each at its resolved edge. A band stands on content:
     /// the strip band by its own rule, any tab or one docked view
@@ -7183,19 +7257,17 @@ impl Shell {
         standing
             .into_iter()
             .map(|(id, edge, height_px)| {
-                // The band's controls, the same for every band: the
-                // handle's drag and the menu's picks.
-                let shell_for_resize = shell.clone();
-                let on_resize = move |id: &str, height: f32, _window: &mut Window, cx: &mut App| {
-                    shell_for_resize.update(cx, |shell, cx| shell.band_resized(id, height, cx));
-                };
-                let shell_for_menu = shell.clone();
-                let on_menu_pick =
-                    move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
-                        Self::band_menu_pick(&shell_for_menu, id, pick, cx);
-                    };
+                let on_resize = Self::band_on_resize(&shell);
+                let on_menu_pick = Self::band_on_menu_pick(&shell);
                 if id == dropterm::core::plugins_manifest::SHELL_BAND_ID {
-                    let section = self.strip_section(strip, fg, &engine, &palette, cx);
+                    let section = self.strip_section(
+                        strip,
+                        fg,
+                        &engine,
+                        &palette,
+                        crate::band::lane_height(height_px),
+                        cx,
+                    );
                     let frame = crate::band::BandFrame::new(
                         &id,
                         edge,
@@ -7256,16 +7328,37 @@ impl Shell {
             .collect()
     }
 
+    /// A band's handle drag, aimed back at the shell entity.
+    fn band_on_resize(shell: &Entity<Self>) -> impl Fn(&str, f32, &mut Window, &mut App) + 'static {
+        let shell = shell.clone();
+        move |id: &str, height: f32, _window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| shell.band_resized(id, height, cx));
+        }
+    }
+
+    /// A band's menu pick, aimed back at the shell entity.
+    fn band_on_menu_pick(
+        shell: &Entity<Self>,
+    ) -> impl Fn(&str, BandMenuPick, &mut Window, &mut App) + 'static {
+        let shell = shell.clone();
+        move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
+            Self::band_menu_pick(&shell, id, pick, cx);
+        }
+    }
+
     /// The strip band's section (panel-bands decision 12): the tab
     /// strip, with the chips of the views docked in the band in its
     /// slot after the last tab row. The band's frame around it is the
-    /// caller's: the section owns its rows alone.
+    /// caller's: the section owns its rows alone, and `row_height` is
+    /// the lane the frame leaves them (tab-rows spec: a wrapping tab
+    /// takes the lines that fit from it).
     fn strip_section(
         &self,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
         engine: &dropterm::core::style_engine::StyleSet,
         palette: &crate::band::ScriptPalette,
+        row_height: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let chips = self.band_chips(
@@ -7275,10 +7368,7 @@ impl Shell {
             fg,
         );
         let copied = self.copied_among(&chips);
-        let shell_for_press = cx.entity();
-        let on_press: Rc<crate::band::ChipPressFn> = Rc::new(move |key, click, _window, cx| {
-            shell_for_press.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
-        });
+        let on_press = Self::chip_press_route(cx.entity());
         let docked: Vec<gpui::AnyElement> = chips
             .into_iter()
             .map(|chip| {
@@ -7293,7 +7383,7 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
-        self.tab_strip(cx, strip, fg)
+        self.tab_strip(cx, strip, fg, row_height)
             .docked(docked)
             .into_any_element()
     }
@@ -7307,7 +7397,7 @@ impl Shell {
     fn native_chips(&self, attention: gpui::Hsla, fg: gpui::Hsla) -> Vec<ChipVm> {
         let chip = |id: &str, text: String, color: gpui::Hsla, tip, click| ChipVm {
             key: ChipKey {
-                view: SHELL_CHIPS.to_owned(),
+                seat: ChipSeat::View(SHELL_CHIPS.to_owned()),
                 chip: id.to_owned(),
             },
             runs: vec![crate::band::StyledRun {
@@ -7368,7 +7458,13 @@ impl Shell {
                     .into_iter()
                     .find(|section| section.id == view.id)?;
                 Some(section.rows.into_iter().filter_map(|item| match item {
-                    LaidItem::Chip(chip) => Some(chip_vm(&view.id, &chip, engine, palette, fg)),
+                    LaidItem::Chip(chip) => Some(chip_vm(
+                        ChipSeat::View(view.id.clone()),
+                        &chip,
+                        engine,
+                        palette,
+                        fg,
+                    )),
                     _ => None,
                 }))
             })
@@ -7376,21 +7472,43 @@ impl Shell {
             .collect()
     }
 
-    /// A chip's click in a band (panel-bands decision 7): `copy`
-    /// writes the clipboard, `action` runs its host verb, and a chip
-    /// with neither reaches its view's owning plugin alone. The first
-    /// two send nothing to Lua.
+    /// Where every chip's click goes, a band's or a tab row's
+    /// (panel-bands decision 7; tab-rows spec): the shell's one press
+    /// fork.
+    fn chip_press_route(shell: Entity<Self>) -> Rc<crate::band::ChipPressFn> {
+        Rc::new(move |key, click, _window, cx| {
+            shell.update(cx, |shell, cx| shell.band_chip_pressed(key, click, cx));
+        })
+    }
+
+    /// A chip's click (panel-bands decision 7; tab-rows spec, R6). In
+    /// a band, `copy` writes the clipboard, `action` runs its host verb
+    /// on the active pane, and a chip with neither reaches its view's
+    /// owning plugin alone. Inside a tab, `action` runs on the chip's
+    /// own tab, active or not, and a press reaches the plugin holding
+    /// the tab rows seat. The first two send nothing to Lua.
     fn band_chip_pressed(&mut self, key: &ChipKey, click: &ChipClick, cx: &mut Context<Self>) {
-        match click {
-            ChipClick::Copy(payload) => self.chip_copy(key, payload, cx),
-            ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom) => {
+        match (&key.seat, click) {
+            (ChipSeat::View(view), ChipClick::Press) => {
+                self.lua_host.panel_chip(view, &key.chip);
+            }
+            (ChipSeat::Tab(tab), ChipClick::Press) => {
+                self.lua_host.tab_chip(*tab, &key.chip);
+            }
+            (_, ChipClick::Copy(payload)) => self.chip_copy(key, payload, cx),
+            (
+                ChipSeat::Tab(tab),
+                ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom),
+            ) => {
+                self.scroll_tab_to_bottom(TabId(*tab), cx);
+            }
+            (_, ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom)) => {
                 self.scroll_active_to_bottom(cx);
             }
-            ChipClick::Press => self.lua_host.panel_chip(&key.view, &key.chip),
             // The progress chip's click forks on the standing item
             // (panel-bands decision 8): the cancel intent while the
             // item is cancellable, and the copy otherwise.
-            ChipClick::Progress => {
+            (_, ChipClick::Progress) => {
                 let Some(item) = self.script_progress.clone() else {
                     return;
                 };
@@ -7401,7 +7519,7 @@ impl Shell {
                 }
             }
             // A verdict reports; a click on it does nothing.
-            ChipClick::Inert => {}
+            (_, ChipClick::Inert) => {}
         }
     }
 
@@ -7410,7 +7528,7 @@ impl Shell {
     fn chip_copy(&mut self, key: &ChipKey, payload: &str, cx: &mut Context<Self>) {
         println!(
             "dropterm: band chip copy {}.{} ({} bytes) at +{}ms",
-            key.view,
+            key.seat.label(),
             key.chip,
             payload.len(),
             self.boot.elapsed().as_millis()
@@ -8517,11 +8635,26 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
+                dropterm::core::lua_host::HostEvent::TabRowsProvider { present } => {
+                    self.tab_rows.note_provider(present);
+                    // A load that ends with no source returns every
+                    // tab to the app's own (tab-rows spec, R11). The
+                    // badge seat above keeps its decorations painted
+                    // when its source leaves; this seat clears.
+                    if !present && self.tabs.clear_content() {
+                        cx.notify();
+                    }
+                }
                 dropterm::core::lua_host::HostEvent::TabChips {
                     token,
                     stale,
                     values,
                 } => self.land_tab_chips(token, stale, values, cx),
+                dropterm::core::lua_host::HostEvent::TabRows {
+                    token,
+                    stale,
+                    values,
+                } => self.land_tab_rows(token, stale, values, cx),
                 dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
                     self.tab_titles.note_provider(present);
                     self.close_dialog(cx);
@@ -8614,6 +8747,26 @@ impl Shell {
             for value in values {
                 self.tabs
                     .note_decoration(TabId(value.tab), value.decoration);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The tab rows reply's landing step (tab-rows spec), the
+    /// decoration's own shape: a matched reply writes each tab's
+    /// content (`None` is the app's own tab and clears it), a tab the
+    /// source malformed is absent and keeps its prior, and a stale or
+    /// superseded reply drops whole.
+    fn land_tab_rows(
+        &mut self,
+        token: u64,
+        stale: bool,
+        values: Vec<dropterm::core::tabs::TabRowValue>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(values) = self.tab_rows.apply_reply(token, stale, values) {
+            for value in values {
+                self.tabs.note_content(TabId(value.tab), value.content);
             }
             cx.notify();
         }
@@ -8849,6 +9002,7 @@ impl Shell {
         cx: &mut Context<Self>,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
+        row_height: f32,
     ) -> tab_bar::TabBarView {
         let shell = cx.entity();
         // The strip's palette beside the band's (SE3): same scheme,
@@ -8859,8 +9013,13 @@ impl Shell {
             .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
         let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let scroll = std::rc::Rc::clone(&self.strip_scroll);
-        let bar = tab_bar::TabBarView::new(self.tabs.rows(), strip, fg, scroll)
+        let rows = self.laid_rows(&palette, fg);
+        let copied = self.chip_copied.as_ref().map(|(key, _)| key.clone());
+        let on_press = Self::chip_press_route(shell.clone());
+        let bar = tab_bar::TabBarView::new(rows, strip, fg, scroll)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
+            .row_height(row_height)
+            .chip_press(self.band_font.clone(), copied, on_press)
             .on_select({
                 let shell = shell.clone();
                 move |id, _window, cx: &mut App| {
@@ -8949,6 +9108,61 @@ impl Shell {
                 |bar, (tab, state)| bar.renaming(tab, state),
             );
         bar
+    }
+
+    /// The strip's rows, each wearing the content the tab rows source
+    /// answered for its tab (tab-rows spec).
+    fn laid_rows(
+        &self,
+        palette: &crate::band::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> Vec<tab_bar::RowVm> {
+        let engine = self.style_engine.borrow();
+        let mut rows = self.tabs.rows();
+        for (row, record) in rows.iter_mut().zip(self.tabs.records()) {
+            row.content = record
+                .content
+                .as_ref()
+                .map(|content| Self::lay_tab_content(record.id.0, content, &engine, palette, fg));
+        }
+        rows
+    }
+
+    /// One tab's content as the strip lays it (tab-rows spec, R4,
+    /// R10): each chip through the band's chip painter under the tab's
+    /// address, each text row as a view's is laid, and the class and
+    /// the wrap choice as the source gave them.
+    fn lay_tab_content(
+        tab: u32,
+        content: &dropterm::core::tabs::TabContent,
+        engine: &dropterm::core::style_engine::StyleSet,
+        palette: &crate::band::ScriptPalette,
+        fg: gpui::Hsla,
+    ) -> tab_bar::RowContent {
+        use dropterm::core::slots::PanelItem;
+        tab_bar::RowContent {
+            class: content.class.clone(),
+            wrap: content.wrap,
+            items: content
+                .rows
+                .iter()
+                .flatten()
+                .filter_map(|item| match item {
+                    PanelItem::Chip(chip) => Some(tab_bar::RowItem::Chip(chip_vm(
+                        ChipSeat::Tab(tab),
+                        chip,
+                        engine,
+                        palette,
+                        fg,
+                    ))),
+                    PanelItem::Row(row) => {
+                        Some(tab_bar::RowItem::Text(tab_text(row, engine, palette)))
+                    }
+                    // The parse refuses a field row inside a tab (TR9).
+                    PanelItem::Field(_) => None,
+                })
+                .collect(),
+        }
     }
 
     /// The hide button the strip is handed (close-button spec, R1 to
@@ -16509,19 +16723,37 @@ mod tests {
             copy: None,
             action: None,
         };
-        let failed = chip_vm("v", &chip(Some("attention")), &engine, &palette, fg);
+        let failed = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(Some("attention")),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             failed.runs[0].color,
             tab_bar::hsla(200, 40, 40),
             "the builtin rule's token resolves to the scheme's bright-or-plain red"
         );
-        let remote = chip_vm("v", &chip(Some("remote")), &engine, &palette, fg);
+        let remote = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(Some("remote")),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             remote.runs[0].color,
             tab_bar::hsla(40, 200, 40),
             "the plugin's rule reaches its own chip"
         );
-        let plain = chip_vm("v", &chip(None), &engine, &palette, fg);
+        let plain = chip_vm(
+            ChipSeat::View("v".to_owned()),
+            &chip(None),
+            &engine,
+            &palette,
+            fg,
+        );
         assert_eq!(
             plain.runs[0].color, fg,
             "a chip with no class keeps the look"
@@ -19236,12 +19468,12 @@ deploy:line('deploy started')";
                     .read(cx)
                     .chip_copied
                     .as_ref()
-                    .map(|(key, _)| (key.view.clone(), key.chip.clone()))
+                    .map(|(key, _)| (key.seat.clone(), key.chip.clone()))
             })
         };
         assert_eq!(
             flashing(cx),
-            Some(("chips".to_owned(), "cwd".to_owned())),
+            Some((ChipSeat::View("chips".to_owned()), "cwd".to_owned())),
             "the chip flashes"
         );
         // The flashing chip still lays, its `✓` measured in the fit.
@@ -21764,10 +21996,24 @@ deploy:line('deploy started')";
             2,
             "and the menu's picks:\n{bands}"
         );
+        let drag = production
+            .split("fn band_on_resize(")
+            .nth(1)
+            .expect("the drag stands")
+            .split("\n    }\n")
+            .next()
+            .expect("band_on_resize's body");
+        let picks = production
+            .split("fn band_on_menu_pick(")
+            .nth(1)
+            .expect("the picks stand")
+            .split("\n    }\n")
+            .next()
+            .expect("band_on_menu_pick's body");
         assert!(
-            bands.contains("shell.band_resized(id, height, cx)")
-                && bands.contains("Self::band_menu_pick(&shell_for_menu, id, pick, cx)"),
-            "and each callback lands in the shell's own door:\n{bands}"
+            drag.contains("shell.band_resized(id, height, cx)")
+                && picks.contains("Self::band_menu_pick(&shell, id, pick, cx)"),
+            "and each callback lands in the shell's own door:\n{drag}\n{picks}"
         );
     }
 
@@ -22503,7 +22749,7 @@ deploy:line('deploy started')";
     /// the chip `progress`.
     fn progress_chip_key() -> ChipKey {
         ChipKey {
-            view: SHELL_CHIPS.to_owned(),
+            seat: ChipSeat::View(SHELL_CHIPS.to_owned()),
             chip: "progress".to_owned(),
         }
     }
@@ -23170,6 +23416,606 @@ deploy:line('deploy started')";
                 "the label is the record's title whatever the source returned"
             );
         }
+    }
+
+    // --- the tab rows round trip (tab-rows spec; R2, R3, R7, R11) ---
+
+    use dropterm::core::slots::{PanelChip, PanelItem, PanelRow, Span};
+
+    /// One tab's content as the record holds it (tab-rows spec): what
+    /// the tab rows source answered, `None` for the app's own tab.
+    fn tab_content(
+        cx: &gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        id: TabId,
+    ) -> Option<dropterm::core::tabs::TabContent> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .and_then(|tab| tab.content.clone())
+        })
+    }
+
+    /// The fixture's filled content: a chip, then the tab's name.
+    fn filled_content(name: &str) -> dropterm::core::tabs::TabContent {
+        dropterm::core::tabs::TabContent {
+            class: None,
+            wrap: false,
+            rows: Some(vec![
+                PanelItem::Chip(PanelChip {
+                    chip: "host".to_owned(),
+                    text: Some("⇄".to_owned()),
+                    spans: None,
+                    badge: None,
+                    tip: None,
+                    class: None,
+                    copy: None,
+                    action: None,
+                }),
+                PanelItem::Row(PanelRow {
+                    spans: vec![Span {
+                        text: name.to_owned(),
+                        class: None,
+                        id: None,
+                        style: Vec::new(),
+                    }],
+                    id: None,
+                    class: None,
+                    style: Vec::new(),
+                }),
+            ]),
+        }
+    }
+
+    /// How many asks each seat of the tab rows fixture has had, as its
+    /// handler wrote them to the `asks` channel.
+    fn tab_rows_asks(shell: &Shell, seat: &str) -> usize {
+        output_lines(shell, "rows", "asks")
+            .unwrap_or_default()
+            .iter()
+            .filter(|line| line.as_str() == seat)
+            .count()
+    }
+
+    /// A Shell over one tab rows source on a real host (tab-rows
+    /// spec). The source fills a tab whose report starts `ssh ` (a
+    /// chip and its name), asks `wrap` for a tab whose name is long,
+    /// and leaves every other tab the app's own. It also takes the
+    /// badge seat, and each seat's handler writes one line to the
+    /// `asks` channel per ask; every load writes one to `loads`. Three
+    /// tabs stand when it returns, in order: the plain one (no
+    /// report), `ssh web-prod`, and one named by hand with more than
+    /// twenty-four letters.
+    fn shell_over_a_tab_rows_source(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 3]) {
+        let dir = ScratchDir::new("tabrows");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.output('loads'):line('loaded')\n\
+             d.tab_rows(function(tabs)\n\
+               d.output('asks'):line('rows')\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { rows = { { chip = 'host', text = '⇄' }, { text = tab.name } } }\n\
+                 elseif #tab.name > 24 then\n\
+                   out[tab.id] = { wrap = true }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)\n\
+             d.tab_chips(function()\n\
+               d.output('asks'):line('chips')\n\
+               return {}\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let plain = shell.tabs.spawn(false);
+                let remote = shell.tabs.spawn(false);
+                let lengthy = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(remote, Some("ssh web-prod".to_owned()), None)
+                );
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(lengthy, "a name with more than twenty-four letters in it")
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [plain, remote, lengthy]
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, tabs[1]).is_some(),
+            "the source's arrival asks every tab and its answers land",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// The tab rows round trip (tab-rows spec): the pump's startup
+    /// mark wakes the host, its load delivers the source, the arrival
+    /// asks every tab, and the answer lands on the tabs it names
+    /// alone: the `ssh` tab is filled with its chip and its name, the
+    /// long-named tab takes its wrap choice, and the plain tab is the
+    /// app's own.
+    #[gpui::test]
+    fn the_tab_rows_round_trip_fills_the_named_tab_and_leaves_the_other(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [plain, remote, lengthy]) = shell_over_a_tab_rows_source(cx);
+        assert_eq!(
+            tab_content(cx, &shell, remote),
+            Some(filled_content("Terminal 2")),
+            "the named tab's record holds its content, the name it was asked with"
+        );
+        assert_eq!(
+            tab_content(cx, &shell, lengthy),
+            Some(dropterm::core::tabs::TabContent {
+                class: None,
+                wrap: true,
+                rows: None,
+            }),
+            "the long-named tab takes its wrap choice and replaces nothing"
+        );
+        assert_eq!(
+            tab_content(cx, &shell, plain),
+            None,
+            "a tab the answer leaves out holds none"
+        );
+    }
+
+    /// A reload that registers the seat again is no arrival (R11):
+    /// nothing is cleared and nothing is asked. A reload that ends with
+    /// no source returns every tab to the app's own.
+    #[gpui::test]
+    fn a_reload_into_no_tab_rows_source_returns_every_tab_to_the_app_s_own(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, dir, [_plain, remote, lengthy]) = shell_over_a_tab_rows_source(cx);
+        let script = dir.0.join("plugins").join("rows").join("plugin.lua");
+        let loads = |shell: &Shell| output_lines(shell, "rows", "loads").map(|lines| lines.len());
+        // The same script again: the generation is rebuilt and the
+        // seat registered afresh, and the standing content stays.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| loads(shell.read(cx)).is_some_and(|count| count >= 2)),
+            "the reload loads the script again",
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (1, 1),
+                "a re-registered seat is no arrival: nobody is asked again"
+            );
+        });
+        assert_eq!(
+            tab_content(cx, &shell, remote),
+            Some(filled_content("Terminal 2")),
+            "the standing content stays across the reload"
+        );
+        assert!(
+            tab_content(cx, &shell, lengthy).is_some(),
+            "and so does the wrap choice"
+        );
+        // The edit drops the registration whole: a reload into a
+        // script with no source clears every tab.
+        std::fs::write(
+            script,
+            "local d = require('dropterm')\nd.output('loads'):line('no source')",
+        )
+        .expect("the sourceless script writes");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || {
+                tab_content(cx, &shell, remote).is_none()
+                    && tab_content(cx, &shell, lengthy).is_none()
+            },
+            "a reload into no tab rows source returns every tab to the app's own",
+        );
+    }
+
+    /// A rename re-asks the tab rows source alone (R7): the tab's name
+    /// is ask material for that seat, and the badge seat, which never
+    /// sees the name, is not asked again.
+    #[gpui::test]
+    fn a_rename_re_asks_the_tab_rows_source_alone(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (1, 1),
+                "each seat is asked once on its arrival"
+            );
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(shell.tabs.commit_rename(remote, "work"));
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, remote) == Some(filled_content("work")),
+            "the rename re-asks the source, and the new name lands in its answer",
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
+                (2, 1),
+                "one more tab rows ask, and no new badge ask"
+            );
+        });
+    }
+
+    /// A filled tab paints through the shell (tab-rows spec): the
+    /// record's content lays inside its row, its chip through the
+    /// band's own chip painter, and the row lays no label.
+    #[gpui::test]
+    fn a_filled_tab_paints_through_the_shell(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, _remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let chip = visual
+            .debug_bounds("tab-chip-1-host")
+            .expect("the filled tab lays its chip");
+        let row = visual.debug_bounds("tab-row-1").expect("the row lays");
+        assert!(
+            row.origin.x <= chip.origin.x
+                && chip.origin.x + chip.size.width <= row.origin.x + row.size.width,
+            "the chip lays inside its row: {chip:?} in {row:?}"
+        );
+        assert!(
+            visual.debug_bounds("tab-text-1-0").is_some(),
+            "and its text row lays"
+        );
+        assert!(
+            visual.debug_bounds("tab-label-1").is_none(),
+            "and the row lays no label"
+        );
+        assert!(
+            visual.debug_bounds("tab-label-0").is_some(),
+            "while a tab the source left out keeps its own"
+        );
+    }
+
+    /// The close glyph still closes a replaced tab (TR5): the row's
+    /// frame is the app's, whatever the tab shows inside it.
+    #[gpui::test]
+    fn the_close_glyph_still_closes_a_replaced_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, _remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        assert!(
+            visual.debug_bounds("tab-chip-1-host").is_some(),
+            "the tab is replaced: its chip lays"
+        );
+        click_selector(&mut visual, "tab-close-1");
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).tabs.records().len(), 2, "one tab fewer");
+        });
+    }
+
+    /// A tab asked to wrap lays the lines the row has room for (TR12,
+    /// R12): one line in the default strip, and two once the strip is
+    /// dragged tall enough. Each height is read against a short label's
+    /// line, never a pixel count.
+    #[gpui::test]
+    fn a_wrapped_title_lays_the_lines_the_row_has_room_for(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("tabrows-wrap");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.tab_rows(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if #tab.name > 24 then out[tab.id] = { wrap = true } end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let wrapping = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let wrapping = shell.tabs.spawn(false);
+                let _plain = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .commit_rename(wrapping, "a name with more than twenty-four letters in it")
+                );
+                Shell::sync_tab_titles(shell, cx);
+                wrapping
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, wrapping).is_some(),
+            "the source's wrap choice lands",
+        );
+        for (band, lines) in [(32., 1.), (60., 2.)] {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| shell.band_resized(SHELL_BAND_ID, band, cx));
+            });
+            let mut visual = draw_band_probe(&shell, None, cx);
+            let short = visual
+                .debug_bounds("tab-label-1")
+                .expect("the short tab's label lays")
+                .size
+                .height;
+            let long = visual
+                .debug_bounds("tab-label-0")
+                .expect("the wrapping tab's label lays")
+                .size
+                .height;
+            assert_eq!(
+                long,
+                short * lines,
+                "a {band}px strip gives the wrapping tab {lines} line(s): {long:?} against one of {short:?}"
+            );
+        }
+    }
+
+    // --- a tab chip's click (tab-rows spec; R5, R6, TR15) ---
+
+    /// A Shell over one tab rows source whose filled tab wears three
+    /// buttons (tab-rows spec): `run`, which reports its press to the
+    /// plugin; `copy`; and `jump`, the one host word. The filled tab is
+    /// the first tab (`ssh act`); the second is the plain, active one.
+    /// The plugin echoes every `slot-event` it sees into `saw`.
+    fn shell_over_tab_chip_actions(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, ScratchDir, [TabId; 2]) {
+        let dir = ScratchDir::new("tabrows-chips");
+        std::fs::create_dir_all(dir.0.join("plugins").join("rows")).expect("plugin dir");
+        std::fs::write(
+            dir.0.join("plugins").join("rows").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('slot-event', function(p)\n\
+               d.output('saw'):line(p.surface .. ' ' .. p.element_id .. ' ' .. tostring(p.slot))\n\
+             end)\n\
+             d.tab_rows(function(tabs)\n\
+               local out = {}\n\
+               for _, tab in ipairs(tabs) do\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { rows = {\n\
+                     { chip = 'run', text = '▶' },\n\
+                     { chip = 'copy', text = '⧉', copy = 'copied from a tab' },\n\
+                     { chip = 'jump', text = '↓', action = 'scroll_to_bottom' },\n\
+                   } }\n\
+                 end\n\
+               end\n\
+               return out\n\
+             end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        let tabs = cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let filled = shell.tabs.spawn(false);
+                let plain = shell.tabs.spawn(false);
+                assert!(
+                    shell
+                        .tabs
+                        .sync_title(filled, Some("ssh act".to_owned()), None)
+                );
+                Shell::sync_tab_titles(shell, cx);
+                [filled, plain]
+            })
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, tabs[0]).is_some(),
+            "the source's answer lands on the filled tab",
+        );
+        (shell, dir, tabs)
+    }
+
+    /// A press on a tab chip selects no tab and reaches the plugin
+    /// (tab-rows spec, R5, R6): the chip stops the row's own press, and
+    /// the click lands as `chip:press` naming the tab.
+    #[gpui::test]
+    fn a_press_on_a_tab_chip_selects_no_tab_and_reaches_the_plugin(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_filled, plain]) = shell_over_tab_chip_actions(cx);
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tabs.active_id(),
+                Some(plain),
+                "the plain tab is the active one"
+            );
+        });
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-run");
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tabs.active_id(),
+                Some(plain),
+                "the press selects no tab"
+            );
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| output_lines(shell.read(cx), "rows", "saw").is_some()),
+            "the plugin's handler saw the press",
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                output_lines(shell.read(cx), "rows", "saw"),
+                Some(vec!["tab run 0".to_owned()]),
+                "the event names the tab surface and the tab's id"
+            );
+        });
+    }
+
+    /// A `copy` chip in a tab copies its value and flashes (tab-rows
+    /// spec, R6): the clipboard holds the value, the flash names the
+    /// tab's chip, and nothing reached Lua.
+    #[gpui::test]
+    fn a_copy_chip_in_a_tab_copies_and_flashes(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, tabs) = shell_over_tab_chip_actions(cx);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-copy");
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text()),
+            Some("copied from a tab".to_owned()),
+            "the chip wrote its value"
+        );
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell
+                    .chip_copied
+                    .as_ref()
+                    .map(|(key, _)| (key.seat.clone(), key.chip.clone())),
+                Some((ChipSeat::Tab(tabs[0].0), "copy".to_owned())),
+                "the tab's chip flashes"
+            );
+            assert_eq!(
+                output_lines(shell, "rows", "saw"),
+                None,
+                "nothing reached Lua"
+            );
+        });
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("tab-chip-0-copy").is_some(),
+            "the flashing chip still lays"
+        );
+    }
+
+    /// A tab chip's `action` scrolls its own tab to the bottom, active
+    /// or not, and keeps a background tab's missed-activity mark
+    /// (tab-rows spec, R6; TR15): the jump is not a look at the tab.
+    #[gpui::test]
+    fn a_tab_chip_s_action_scrolls_its_own_tab_to_bottom_and_keeps_its_mark(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, tabs @ [_filled, _plain]) = shell_over_tab_chip_actions(cx);
+        // Two live panes, one per tab. The panes are real I/O, a PTY
+        // and the engine's threads, so the boot owes gpui's
+        // `allow_parking`.
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let config = cx.update(|cx| shell.read(cx).config.clone());
+        let engines: Vec<Arc<Mutex<dropterm::core::terminal::Terminal>>> = tabs
+            .iter()
+            .map(|tab| {
+                let (engine, pane) = cx.update(|cx| {
+                    let request = view::PaneRequest::for_command(
+                        &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+                        None,
+                        &config,
+                        &[],
+                    );
+                    view::boot_pane(cx, &config, request, None, *tab, None).expect("the pane boots")
+                });
+                cx.update(|cx| {
+                    shell.update(cx, |shell, _| {
+                        shell.panes.insert(*tab, pane);
+                    });
+                });
+                engine
+            })
+            .collect();
+        let engine = |tab: usize| engines[tab].clone();
+        // Both shells print more lines than a pane shows, then both
+        // viewports scroll to the top of what they printed.
+        for pane in &engines {
+            pane.lock()
+                .expect("engine lock")
+                .input_no_scroll(b"printf 'line %s\\n' $(seq 1 120)\n".to_vec());
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engines
+            .iter()
+            .any(|pane| pane.lock().expect("engine lock").scrollbar().is_none())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for pane in &engines {
+            assert!(
+                pane.lock().expect("engine lock").scrollbar().is_some(),
+                "the shell printed its lines"
+            );
+            pane.lock()
+                .expect("engine lock")
+                .scroll(dropterm::core::terminal::TerminalScroll::Top);
+        }
+        let scrolled: Vec<u16> = engines
+            .iter()
+            .map(|pane| pane.lock().expect("engine lock").scrolled_back_lines())
+            .collect();
+        assert!(
+            scrolled.iter().all(|lines| *lines > 0),
+            "both viewports stand scrolled back: {scrolled:?}"
+        );
+        engine(0)
+            .lock()
+            .expect("engine lock")
+            .note_missed_activity();
+
+        let mut visual = draw_band_probe(&shell, None, cx);
+        click_selector(&mut visual, "tab-chip-0-jump");
+
+        assert_eq!(
+            engine(0).lock().expect("engine lock").scrolled_back_lines(),
+            0,
+            "the chip's own tab, not the active one, is at the bottom"
+        );
+        assert_eq!(
+            engine(1).lock().expect("engine lock").scrolled_back_lines(),
+            scrolled[1],
+            "the active tab's viewport is where it was"
+        );
+        assert!(
+            engine(0).lock().expect("engine lock").missed_activity(),
+            "and the background tab keeps its mark"
+        );
     }
 
     // --- the tab verbs through the shell (panel-bands decision 16) ---

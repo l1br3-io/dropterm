@@ -39,6 +39,16 @@ pub(crate) const ROW_HEIGHT: f32 = 28.0;
 /// the Kit's resize handle: the handle is 1 px plus 4 px of padding.
 pub(crate) const HANDLE_ROOM: f32 = 5.0;
 
+/// The height a band leaves its content (tab-rows spec): the band's
+/// own less the hairline and the handle's lane, which no row lays in.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a px height from a u32 band height: f32's mantissa is exact for any band height"
+)]
+pub(crate) fn lane_height(band_height_px: u32) -> f32 {
+    band_height_px as f32 - 1.0 - HANDLE_ROOM
+}
+
 /// The chip's font size.
 pub(crate) const CHIP_FONT_SIZE: f32 = 12.0;
 
@@ -118,12 +128,30 @@ impl gpui::Render for BandDrag {
     }
 }
 
-/// A chip's address: its view's id and its own, which is also the
-/// press event's.
+/// A chip's address: the surface it lays on and its own id, which is
+/// also the press event's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChipKey {
-    pub view: String,
+    pub seat: ChipSeat,
     pub chip: String,
+}
+
+/// Where a chip lays: a plugin view seated in a band, or a tab row
+/// (tab-rows spec).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChipSeat {
+    View(String),
+    Tab(u32),
+}
+
+impl ChipSeat {
+    /// The seat's name in a painted chip's selector and its log lines.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::View(view) => view.clone(),
+            Self::Tab(tab) => format!("tab-{tab}"),
+        }
+    }
 }
 
 /// What a click on a chip does, all of it in the shell (panel-bands
@@ -414,8 +442,9 @@ fn paint_chip(
     measure: Measure<'_>,
     on_press: &Rc<ChipPressFn>,
 ) -> AnyElement {
-    let ChipKey { view, chip: id } = &chip.key;
-    let selector: Rc<str> = format!("band-chip-{view}-{id}").into();
+    let seat = chip.key.seat.label();
+    let id = &chip.key.chip;
+    let selector: Rc<str> = format!("band-chip-{seat}-{id}").into();
     let mut label = div().flex().flex_row().items_center();
     if elided {
         let box_width = width.elided - tag_chrome() - badge_width(chip.badge.as_deref(), measure);
@@ -627,6 +656,66 @@ impl gpui::RenderOnce for DockedChip {
             &measure,
             &self.on_press,
         )
+    }
+}
+
+/// A tab row's chip (tab-rows spec): a replaced tab lays its rows
+/// inside the app's own row, and a chip among them paints as a docked
+/// one does, at the width it is written. Its left press stops at the
+/// chip, as the close glyph's does, so the row's own select, drag, and
+/// rename never run under it; the click still fires on release.
+#[derive(IntoElement)]
+pub(crate) struct TabChip {
+    /// The row's tab: the selector's first part.
+    tab: u32,
+    chip: ChipVm,
+    /// Whether the chip flashes its `✓`, the copy's confirm.
+    flashing: bool,
+    font: gpui::Font,
+    fg: gpui::Hsla,
+    on_press: Rc<ChipPressFn>,
+}
+
+impl TabChip {
+    pub(crate) fn new(
+        tab: u32,
+        chip: ChipVm,
+        flashing: bool,
+        font: gpui::Font,
+        fg: gpui::Hsla,
+        on_press: Rc<ChipPressFn>,
+    ) -> Self {
+        Self {
+            tab,
+            chip,
+            flashing,
+            font,
+            fg,
+            on_press,
+        }
+    }
+}
+
+impl gpui::RenderOnce for TabChip {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let measure = chip_measure(self.font, self.fg, window);
+        let width = chip_width(&self.chip, self.flashing, &measure);
+        let selector: Rc<str> = format!("tab-chip-{}-{}", self.tab, self.chip.key.chip).into();
+        div()
+            .debug_selector({
+                let selector = Rc::clone(&selector);
+                move || selector.to_string()
+            })
+            .flex_none()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(paint_chip(
+                &self.chip,
+                width,
+                false,
+                self.flashing,
+                &measure,
+                &self.on_press,
+            ))
     }
 }
 
@@ -1131,7 +1220,7 @@ mod tests {
     fn chip(view: &str, id: &str, text: &str) -> ChipVm {
         ChipVm {
             key: ChipKey {
-                view: view.to_owned(),
+                seat: ChipSeat::View(view.to_owned()),
                 chip: id.to_owned(),
             },
             runs: vec![StyledRun {
