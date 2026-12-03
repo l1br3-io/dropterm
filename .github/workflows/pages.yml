@@ -8,6 +8,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A published release rebuilds the page, whose data step fetches
+  # that release (DL6): without this trigger the page would lag one
+  # push behind every release.
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -24,6 +29,15 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
+      # The release data (DL6): the download page renders what GitHub
+      # has actually published, fetched before the build. A failure
+      # fails the job — a broken release publish must not serve a
+      # stale or invented page.
+      - name: Fetch the latest release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/release_data.py
+
       # No Gemfile: the action's image carries the github-pages
       # dependency set, and _config.yml lists only plugins GitHub
       # Pages enables by default.
@@ -37,8 +51,11 @@ jobs:
           path: ./_site
 
   deploy:
-    # Main only — PR builds stop after the artifact upload.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Main pushes and published releases — PR builds stop after the
+    # artifact upload. A release event's ref is the tag, so checkout
+    # builds the site at the tagged commit: the content that matches
+    # the release.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'release'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
