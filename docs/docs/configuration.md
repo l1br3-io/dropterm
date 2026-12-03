@@ -136,7 +136,7 @@ What you do to a band is state, not config, and it lives in `panels.ron` under t
 | `version` | the file's schema version, `1` today |
 | `bands` | one entry per band, keyed by the band's id |
 
-An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. An edge you move by hand stands over the declaration.
+An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. The height is a minimum: a band grows past it, up to half the column, while its chips need more rows, and shrinks back when they fit again. An edge you move by hand stands over the declaration.
 
 A missing file is the default state, at no line. One that does not parse, or carries another version, is one line and the defaults, and nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
 
