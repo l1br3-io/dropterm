@@ -107,6 +107,10 @@ const config = {
           sidebarCollapsible: false,
           remarkPlugins: [resolveRecordLinks],
         },
+        // DD-6: the tokens and fonts are the site's own.
+        theme: {
+          customCss: require.resolve("./src/css/custom.css"),
+        },
       },
     ],
   ],
@@ -126,6 +130,34 @@ const config = {
       defaultMode: "dark",
       disableSwitch: false,
       respectPrefersColorScheme: false,
+    },
+    // DD-6: the code colours are site.css's five code tokens — the
+    // same values the checker gates at 4.5:1 on --bg-code in both
+    // modes. Docusaurus 3 renders code blocks with prism-react-
+    // renderer, so the token colours are a theme object here, not a
+    // stylesheet; names and punctuation keep the plain colour, the
+    // way Rouge's body colour did.
+    prism: {
+      theme: {
+        plain: { color: "#18181b", backgroundColor: "#f4f4f5" },
+        styles: [
+          { types: ["comment", "prolog", "doctype", "cdata"], style: { color: "#6b6b75" } },
+          { types: ["keyword", "control", "directive", "unit", "boolean", "important", "atrule", "rule"], style: { color: "#2f6b3a" } },
+          { types: ["string", "char", "attr-value", "regex", "template-string"], style: { color: "#3d5a80" } },
+          { types: ["number", "constant", "symbol"], style: { color: "#6d28a8" } },
+          { types: ["operator", "entity", "url"], style: { color: "#3f3f46" } },
+        ],
+      },
+      darkTheme: {
+        plain: { color: "#fafafa", backgroundColor: "#18181b" },
+        styles: [
+          { types: ["comment", "prolog", "doctype", "cdata"], style: { color: "#8a8a93" } },
+          { types: ["keyword", "control", "directive", "unit", "boolean", "important", "atrule", "rule"], style: { color: "#7cb987" } },
+          { types: ["string", "char", "attr-value", "regex", "template-string"], style: { color: "#a8c8ec" } },
+          { types: ["number", "constant", "symbol"], style: { color: "#d3a6ff" } },
+          { types: ["operator", "entity", "url"], style: { color: "#d7d7dc" } },
+        ],
+      },
     },
     navbar: {
       // The docs navbar today: wordmark, Docs, Download, GitHub.
