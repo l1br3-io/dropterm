@@ -1096,6 +1096,34 @@ def check_docs_toc_container(site: Site):
     return problems
 
 
+@check("mobile-nav-control")
+def check_mobile_nav_control(site: Site):
+    """The off-canvas control exists once per docs page as the static
+    checkbox and its label (DS9), the stylesheet still opens the
+    sidebar through the checkbox, and the static page carries none of
+    what docs.js builds at runtime — no button replaces the label in
+    the HTML a no-script visitor receives."""
+    css = docs_css_text(site)
+    if css is None:
+        return [f"{DOCS_CSS}: the build carries no docs stylesheet"]
+    problems = []
+    if not re.search(r"\.nav-toggle:checked\s*~\s*\.sidebar", css):
+        problems.append(f"{DOCS_CSS}: the checkbox no longer opens the sidebar")
+    for rel, raw, _page in docs_pages(site):
+        boxes = re.findall(
+            r'<input type="checkbox" id="nav-toggle" class="nav-toggle"', raw
+        )
+        labels = re.findall(r'<label for="nav-toggle" class="nav-button"', raw)
+        buttons = re.findall(r'<button[^>]*class="[^"]*nav-button', raw)
+        if len(boxes) != 1 or len(labels) != 1:
+            problems.append(
+                f"{rel}: the off-canvas control is not one checkbox and label"
+            )
+        if buttons:
+            problems.append(f"{rel}: a script-built control sits in the static page")
+    return problems
+
+
 @check("docs-navbar")
 def check_docs_navbar(site: Site):
     """Every docs page's navbar carries the five parts (DS2): the
@@ -1785,6 +1813,15 @@ def fixture_docs_page(
     parts.append('<script src="/dropterm/docs/assets/docs.js" defer></script>')
     parts.append("</head><body>")
     parts.append('<a class="skip-link" href="#main-content">Skip to main content</a>')
+    # The off-canvas control (DS9): the static checkbox and its label,
+    # which docs.js replaces with a real button when scripts run.
+    parts.append(
+        '<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">'
+    )
+    parts.append(
+        '<label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">'
+        "☰</label>"
+    )
     parts.append('<nav class="docs-nav">')
     parts.append(
         '<a class="wordmark" href="/dropterm/">'
@@ -2139,7 +2176,13 @@ def write_fixture(root: Path):
     # The docs stylesheet (DS1) beside site.css: the fixture pages
     # link it, so internal-links' clean twin needs it to resolve.
     (build / "docs" / "assets" / "docs.css").write_text(
-        "a { color: var(--accent); }\n", encoding="utf-8"
+        "a { color: var(--accent); }\n"
+        # The off-canvas mechanism (DS9): the checkbox opens the
+        # sidebar without scripts, which mobile-nav-control demands.
+        ".nav-toggle:checked ~ .sidebar {\n"
+        "  transform: none;\n"
+        "}\n",
+        encoding="utf-8",
     )
     # The docs script (DS7) beside it: the fixture pages link it, so
     # internal-links' clean twin needs it to resolve.
@@ -2443,6 +2486,20 @@ MUTATIONS = {
             current="/dropterm/docs/page/",
             crumbs=("Group", "Page", "/dropterm/docs/page/"),
         ).replace('<nav class="docs-toc" aria-label="On this page"></nav>', ""),
+        encoding="utf-8",
+    ),
+    "mobile-nav-control": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page(
+            "t",
+            current="/dropterm/docs/page/",
+            crumbs=("Group", "Page", "/dropterm/docs/page/"),
+        ).replace(
+            '<label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">'
+            "☰</label>",
+            "",
+        ),
         encoding="utf-8",
     ),
     "works-without-js": lambda source, build: (build / "index.html").write_text(
