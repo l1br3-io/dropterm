@@ -9,7 +9,7 @@
 //! uses, so bracketed paste rides unchanged. The name is generated
 //! — timestamp and collision counter — never derived from the bytes.
 //!
-//! The four-format sniff ([`sniff_image_format`]) is the pipeline's
+//! The five-format sniff ([`sniff_image_format`]) is the pipeline's
 //! one content gate: the first bytes decide, never a name, an
 //! extension, or an offer's say-so.
 
@@ -35,16 +35,20 @@ pub const PASTE_PAYLOAD_CAP: usize = 32 * 1024 * 1024;
 /// that just landed is never a candidate.
 pub const PASTE_CACHE_CAP: u64 = 256 * 1024 * 1024;
 
-/// The four decodable image formats the paste pipeline accepts
-/// (paste-uri spec, PU-3): the sniff's answer, carrying the cache
-/// extension (PU-4) and the clipboard mime (PU-5) so every consumer
-/// reads one classification instead of re-deriving it.
+/// The five decodable image formats the paste pipeline accepts
+/// (paste-uri spec, PU-3; BMP joins at windows-desktop P66): the
+/// sniff's answer, carrying the cache extension (PU-4) and the
+/// clipboard mime (PU-5) so every consumer reads one classification
+/// instead of re-deriving it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SniffedFormat {
     Png,
     Jpeg,
     Gif,
     Webp,
+    /// BMP (windows-desktop, P66): the DIBs Windows's own clipboard
+    /// conversion writes (a Paint or Office copy among them).
+    Bmp,
 }
 
 impl SniffedFormat {
@@ -56,6 +60,7 @@ impl SniffedFormat {
             Self::Jpeg => "jpg",
             Self::Gif => "gif",
             Self::Webp => "webp",
+            Self::Bmp => "bmp",
         }
     }
 
@@ -66,14 +71,16 @@ impl SniffedFormat {
             Self::Jpeg => "image/jpeg",
             Self::Gif => "image/gif",
             Self::Webp => "image/webp",
+            Self::Bmp => "image/bmp",
         }
     }
 }
 
-/// The paste pipeline's one content gate (paste-uri spec, PU-3): the
-/// first bytes decide — PNG, JPEG, GIF, WebP magic — never a name, an
-/// extension, or an offer's say-so. Hand-rolled prefix compares: the
-/// format set is small and fixed, no dependency is owed it.
+/// The paste pipeline's one content gate (paste-uri spec, PU-3; BMP
+/// joins at windows-desktop P66): the first bytes decide — PNG,
+/// JPEG, GIF, WebP, and BMP magic — never a name, an extension, or
+/// an offer's say-so. Hand-rolled prefix compares: the format set is
+/// small and fixed, no dependency is owed it.
 pub fn sniff_image_format(bytes: &[u8]) -> Option<SniffedFormat> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(SniffedFormat::Png)
@@ -83,6 +90,18 @@ pub fn sniff_image_format(bytes: &[u8]) -> Option<SniffedFormat> {
         Some(SniffedFormat::Gif)
     } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
         Some(SniffedFormat::Webp)
+    } else if bytes.len() >= 18
+        && bytes.starts_with(b"BM")
+        && matches!(
+            u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]),
+            // The DIB header sizes the decoder accepts: the core
+            // header, the InfoHeader, the V2/V3 Infos, and the V4/V5s
+            // (windows-desktop, P66 — the toolkit's own DIB
+            // conversion's set).
+            12 | 40 | 52 | 56 | 108 | 124
+        )
+    {
+        Some(SniffedFormat::Bmp)
     } else {
         None
     }
@@ -290,6 +309,29 @@ mod tests {
     }
 
     #[test]
+    fn a_bmp_sniffs_by_its_signature_and_header_size() {
+        // BMP (windows-desktop, P66): `BM` then, at offset 14, a DIB
+        // header size the decoder accepts — the six the toolkit's own
+        // DIB conversion and `image` both know. A foreign header size
+        // and a truncated buffer answer `None`.
+        for header_size in [12u32, 40, 52, 56, 108, 124] {
+            let mut bytes = vec![0u8; 18];
+            bytes[..2].copy_from_slice(b"BM");
+            bytes[14..18].copy_from_slice(&header_size.to_le_bytes());
+            assert_eq!(
+                sniff_image_format(&bytes),
+                Some(SniffedFormat::Bmp),
+                "a {header_size}-byte DIB header sniffs BMP"
+            );
+        }
+        let mut foreign = vec![0u8; 18];
+        foreign[..2].copy_from_slice(b"BM");
+        foreign[14..18].copy_from_slice(&16u32.to_le_bytes());
+        assert_eq!(sniff_image_format(&foreign), None, "a foreign DIB size");
+        assert_eq!(sniff_image_format(b"BM\x00\x00"), None, "truncated BMP");
+    }
+
+    #[test]
     fn the_sniffed_formats_carry_their_extensions_and_mimes() {
         assert_eq!(SniffedFormat::Png.extension(), "png");
         assert_eq!(SniffedFormat::Png.mime(), "image/png");
@@ -299,6 +341,8 @@ mod tests {
         assert_eq!(SniffedFormat::Gif.mime(), "image/gif");
         assert_eq!(SniffedFormat::Webp.extension(), "webp");
         assert_eq!(SniffedFormat::Webp.mime(), "image/webp");
+        assert_eq!(SniffedFormat::Bmp.extension(), "bmp");
+        assert_eq!(SniffedFormat::Bmp.mime(), "image/bmp");
     }
 
     #[test]

@@ -10,6 +10,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 ## First run
 
 - **Install it and bring it down once** - take the release tarball or build from source ([README: Installing](https://github.com/l1br3-io/dropterm#installing)), then bind `dropterm` to a COSMIC custom shortcut (`F12` is a safe pick) and press it - the walk, including why it must be a COSMIC shortcut, is [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). No shortcut configured yet? Launch the binary from a terminal - one instance runs, and every further launch toggles the overlay ([development](development.md#running-locally-without-a-shortcut)).
+- **On Windows, let it start at sign-in** - the setup wizard's **Start with Windows** page asks once with the switch on: confirming writes the login entry that runs `dropterm.exe --hidden`, so `` Ctrl+` `` summons after a reboot; the **Start with Windows** switch in Settings' Drop-down card edits it live ([keybindings](keybindings.md#the-summon-key)).
 
 ## Shape and placement
 
@@ -38,6 +39,9 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 
 - **Copy text out of a program that grabs the mouse (vim, tmux, htop)** - hold Shift: Shift+drag selects, Shift+right-click opens the context menu, and `Ctrl+Shift+C` copies the selection; without Shift the program owns the pointer, and the wheel stays its either way ([FAQ](faq.md)).
 - **Make it hide when I click another window** - the terminal stays open by default (`hide_on_focus_loss` is `false`); write `true` for the hotkey-driven drop-down - click away, it is gone; press the key, it is back ([configuration](configuration.md#behavior-toggles)).
+- **Summon it on Windows** - press `` Ctrl+` `` anywhere (the default global hotkey, registered through `RegisterHotKey`), or run `dropterm.exe toggle` from any terminal; change the key in Settings' **Summon hotkey** field, and a taken key leaves nothing registered until you pick a free one there ([keybindings](keybindings.md#the-summon-key), [known issues](known-issues.md)).
+- **The Windows drag and edits land at once** - the grab bar resizes live while the pointer moves, a width, alignment, or edge edit in the drawer moves the window in place, and it opens on the monitor the mouse is on ([known issues](known-issues.md)).
+- **The tray on Windows** - the icon is always there in the notification area: left-click toggles the terminal, right-click opens the menu with Toggle, About, and Quit.
 - **Silence the bell - or its desktop notifications** - `bell_notification_enabled` gates the hidden-terminal notification and `command_finish_notification_enabled` the finished-command one; a visible terminal never notifies, it only marks the tab ([bell](bell.md)).
 - **Get fish-style suggestions - or turn them off** - new on main, shipping in the release after v0.2.0: set `input_mode` to `Rich` (Settings' Auto complete page, or [configuration](configuration.md#auto-complete)) and dim ghost text after the cursor completes the most recent matching command from this tab's own history - Right accepts it, Alt+Right takes one word, Escape clears it until the line changes; path, command-name, and flag completion ride the same gate, and `input_ghost` is the kill switch ([autosuggestions](autosuggestions.md)).
 - **Stop the suggestion ghost from appearing over ssh** - no action needed: suggestions are local-machine knowledge and stay silent over ssh by design ([autosuggestions](autosuggestions.md)).

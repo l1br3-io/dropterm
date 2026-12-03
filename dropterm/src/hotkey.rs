@@ -75,6 +75,7 @@ pub(crate) fn to_global_hotkey(hotkey: Hotkey) -> global_hotkey::hotkey::HotKey 
         Key::Insert => Code::Insert,
         Key::Delete => Code::Delete,
         Key::Backspace => Code::Backspace,
+        Key::Backquote => Code::Backquote,
     };
     HotKey::new(Some(mods), key)
 }
@@ -200,7 +201,7 @@ fn deliver(event: global_hotkey::GlobalHotKeyEvent, wake: &std::sync::mpsc::Send
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod delivery_tests {
     // The press/release seam's pins: the crate reports one press of
     // the chord as two events, and only the press half is a summon.
@@ -231,7 +232,7 @@ mod delivery_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod conversion_tests {
     // The conversion's headless pins: the modifier flags and the key
     // table land on the crate's shape, one representative per family
@@ -273,6 +274,7 @@ mod conversion_tests {
             ("Ctrl+PageDown", Code::PageDown),
             ("Ctrl+Insert", Code::Insert),
             ("Ctrl+Backspace", Code::Backspace),
+            ("Ctrl+`", Code::Backquote),
         ];
         for (spec, code) in cases {
             let hotkey = parse_hotkey(spec).expect("the spec parses");
@@ -303,6 +305,7 @@ mod conversion_tests {
                 Key::Insert,
                 Key::Delete,
                 Key::Backspace,
+                Key::Backquote,
             ])
             .chain(
                 b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -310,7 +313,7 @@ mod conversion_tests {
                     .map(|b| Key::Char(*b as char)),
             )
             .collect::<Vec<_>>();
-        assert_eq!(keys.len(), 12 + 15 + 36);
+        assert_eq!(keys.len(), 12 + 16 + 36);
         for key in keys {
             let hotkey = Hotkey {
                 modifiers: dropterm::core::hotkey::Modifiers::default(),
@@ -321,7 +324,7 @@ mod conversion_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod probe {
     // mh-2's integration probe (decision 1): the crate's manager
     // comes up in a plain mac process, takes a throwaway key

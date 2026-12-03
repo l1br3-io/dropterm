@@ -8,7 +8,10 @@ redirect_from:
 DropTerm watches its own RAM. Every second, always on, in every
 build — release included — the process reads its own `/proc` numbers
 and appends one plain-text row to a bounded rotating log under XDG
-state. The 2026-11-17 incident ([a 47.1 GB OOM in ~12 s of resize
+state. On Windows there is no watch: the engine reads `/proc`, which
+does not exist there, and no Windows reader is written, so no
+`memory.log` is written and the RAM figure stays dashed
+([known issues](known-issues.md)). The 2026-11-17 incident ([a 47.1 GB OOM in ~12 s of resize
 churn](research/ram-leak.md)) was found only because a probe
 happened to be running; this watch exists so the next one captures
 itself. Post-fix, a **flat curve is the regression signal** — a
