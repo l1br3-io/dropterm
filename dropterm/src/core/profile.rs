@@ -104,6 +104,66 @@ pub struct Profile {
     /// config-apply pass (the `color_scheme` pattern).
     #[serde(default)]
     pub input_mode: Option<crate::core::config::InputMode>,
+    // --- the pane-option overrides (per-profile settings,
+    // profile-pane-options): thirteen keys, each named like the global
+    // it overrides and resolved through [`effective`] into the pane's
+    // terminal options at construction and on every live options pass
+    // — so an edit lands on the config echo, the global keys' own
+    // timing, never at a respawn. A set value is stored verbatim (any
+    // `u16` delay, like the global key's) and never rewritten; `None`
+    // (the default) follows the global, and the key is left out of
+    // the store so a profile that never sets one keeps its pre-field
+    // bytes ---
+    /// Ghost text over the prompt row; the profile's pick over the
+    /// global `input_ghost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_ghost: Option<bool>,
+    /// The completion menu over the prompt row; over the global
+    /// `input_menu`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_menu: Option<bool>,
+    /// The menu popping up as you type; over the global
+    /// `input_auto_popup`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_auto_popup: Option<bool>,
+    /// Descriptions on the menu rows; over the global
+    /// `input_descriptions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_descriptions: Option<bool>,
+    /// Type badges on the menu rows; over the global `input_badges`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_badges: Option<bool>,
+    /// Icons on the menu rows; over the global `input_icons`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_icons: Option<bool>,
+    /// The argument hint line above the menu; over the global
+    /// `input_argument_hint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_argument_hint: Option<bool>,
+    /// The menu's row density, `true` compact; over the global
+    /// `input_compact_rows`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_compact_rows: Option<bool>,
+    /// Path completion joining the suggestions; over the global
+    /// `autosuggestions_paths_enabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosuggestions_paths_enabled: Option<bool>,
+    /// Command-name completion joining the suggestions; over the
+    /// global `autosuggestions_commands_enabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosuggestions_commands_enabled: Option<bool>,
+    /// History keeping its directory context; over the global
+    /// `autosuggestions_history_context`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosuggestions_history_context: Option<bool>,
+    /// The suggest idle delay in milliseconds, any `u16`; over the
+    /// global `autosuggestions_delay_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosuggestions_delay_ms: Option<u16>,
+    /// Inline images in the terminal output; over the global
+    /// `images_enabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images_enabled: Option<bool>,
     /// The ids of the plugins whose per-tab output (chips and titles,
     /// terminal events, script commands, context-menu rows) reaches
     /// the profile's tabs. Ids are plugin directory names, stored
@@ -232,6 +292,24 @@ pub fn effective_input_mode(
         .unwrap_or(global)
 }
 
+/// The value of one profile-overridable field for a tab under
+/// `profile`: the profile's pick, else `global` — the one rule
+/// (`profile.override ?? global`) the named seams above each spell
+/// out, for the thirteen pane-option keys that share it without a
+/// rule of their own (the rich-input presentation, the autosuggestion
+/// providers and delay, inline images). `profile` is `None` for a
+/// plain tab and for a dangling id alike, so both are all-global.
+/// The keys reach a pane's terminal options only through this, at
+/// pane construction and on every live options pass, so an edit lands
+/// on the config echo, never at a respawn.
+pub fn effective<T>(
+    profile: Option<&Profile>,
+    pick: impl FnOnce(&Profile) -> Option<T>,
+    global: T,
+) -> T {
+    profile.and_then(pick).unwrap_or(global)
+}
+
 /// Which plugins' per-tab output a tab runs with: the one rule every
 /// shell-side filter (the scope map pushed to the host, the palette
 /// and the context-menu row filters) resolves through, so it can
@@ -286,6 +364,19 @@ mod tests {
             opacity: None,
             scrollback_lines: None,
             input_mode: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: None,
+            images_enabled: None,
             plugins: None,
         }
     }
@@ -888,11 +979,165 @@ mod tests {
         assert_eq!(effective_opacity(Some(&only_opacity), 100), 80);
     }
 
+    // --- the pane-option fields (per-profile settings,
+    // profile-pane-options O1) ---
+
+    /// Every pane-option key set at once, against its global default
+    /// where there is one: `false` for the keys that default on,
+    /// `true` for `input_compact_rows`, and the widest delay a `u16`
+    /// holds — so a round trip proves `Some(false)` stays an override
+    /// and never collapses into unset, and any delay is the user's.
+    fn every_pane_option_set(name: &str) -> Profile {
+        Profile {
+            input_ghost: Some(false),
+            input_menu: Some(false),
+            input_auto_popup: Some(false),
+            input_descriptions: Some(false),
+            input_badges: Some(false),
+            input_icons: Some(false),
+            input_argument_hint: Some(false),
+            input_compact_rows: Some(true),
+            autosuggestions_paths_enabled: Some(false),
+            autosuggestions_commands_enabled: Some(false),
+            autosuggestions_history_context: Some(false),
+            autosuggestions_delay_ms: Some(u16::MAX),
+            images_enabled: Some(false),
+            ..profile(name, "ssh web-prod")
+        }
+    }
+
+    /// The thirteen pane-option keys, by their on-disk names.
+    const PANE_OPTION_FIELDS: [&str; 13] = [
+        "input_ghost",
+        "input_menu",
+        "input_auto_popup",
+        "input_descriptions",
+        "input_badges",
+        "input_icons",
+        "input_argument_hint",
+        "input_compact_rows",
+        "autosuggestions_paths_enabled",
+        "autosuggestions_commands_enabled",
+        "autosuggestions_history_context",
+        "autosuggestions_delay_ms",
+        "images_enabled",
+    ];
+
+    #[test]
+    fn a_pre_field_profile_loads_with_every_pane_option_unset() {
+        // The pre-field on-disk shape — none of the keys present —
+        // loads as "follow the global picks", never an error: the
+        // same additive-field leniency as every other Profile field.
+        let loaded: Profile =
+            ron::from_str(r#"(name: "ssh", command: "ssh web")"#).expect("old shape loads");
+        assert_eq!(loaded.input_ghost, None);
+        assert_eq!(loaded.input_menu, None);
+        assert_eq!(loaded.input_auto_popup, None);
+        assert_eq!(loaded.input_descriptions, None);
+        assert_eq!(loaded.input_badges, None);
+        assert_eq!(loaded.input_icons, None);
+        assert_eq!(loaded.input_argument_hint, None);
+        assert_eq!(loaded.input_compact_rows, None);
+        assert_eq!(loaded.autosuggestions_paths_enabled, None);
+        assert_eq!(loaded.autosuggestions_commands_enabled, None);
+        assert_eq!(loaded.autosuggestions_history_context, None);
+        assert_eq!(loaded.autosuggestions_delay_ms, None);
+        assert_eq!(loaded.images_enabled, None);
+    }
+
+    #[test]
+    fn a_profile_with_every_pane_option_set_round_trips_through_ron() {
+        let stored = every_pane_option_set("ssh-prod");
+        let text = ron::to_string(&stored).expect("serialize");
+        let back: Profile = ron::from_str(&text).expect("deserialize");
+        assert_eq!(back, stored);
+    }
+
+    #[test]
+    fn a_hand_written_override_loads_exactly_as_written() {
+        // The on-disk shape as a hand writes it: an explicit
+        // `Some(false)` is an override off, never an unset key, and
+        // the delay is any `u16`, the global key's own leniency —
+        // neither clamped nor rewritten at load.
+        let loaded: Profile = ron::from_str(
+            r#"(name: "ssh", command: "ssh web", input_ghost: Some(false), images_enabled: Some(false), autosuggestions_delay_ms: Some(65535))"#,
+        )
+        .expect("hand-written shape loads");
+        assert_eq!(loaded.input_ghost, Some(false));
+        assert_eq!(loaded.images_enabled, Some(false));
+        assert_eq!(loaded.autosuggestions_delay_ms, Some(u16::MAX));
+    }
+
+    #[test]
+    fn unset_pane_options_are_skipped_on_serialize() {
+        // A profile that never set the keys stores its pre-field
+        // bytes: each unset key is left out, not written as `None`.
+        let text = ron::to_string(&profile("ssh", "ssh web-prod")).expect("serialize");
+        for key in PANE_OPTION_FIELDS {
+            assert!(!text.contains(key), "`{key}` serialized as {text}");
+        }
+    }
+
+    // --- the generic seam ---
+
+    #[test]
+    fn effective_without_a_profile_answers_the_global_value() {
+        // The None arm: a plain tab, or a recorded id the list no
+        // longer carries — a dangling profile id is all-global, like
+        // every named seam.
+        assert!(!effective(None, |profile| profile.input_ghost, false));
+        assert_eq!(
+            effective(None, |profile| profile.autosuggestions_delay_ms, 250),
+            250
+        );
+    }
+
+    #[test]
+    fn effective_follows_the_global_value_while_the_field_is_unset() {
+        // The rule's unset half: an unset override on the resolved
+        // profile is exactly the global value.
+        let inheritor = profile("ssh", "ssh web-prod");
+        assert!(!effective(
+            Some(&inheritor),
+            |profile| profile.input_ghost,
+            false
+        ));
+        assert_eq!(
+            effective(
+                Some(&inheritor),
+                |profile| profile.autosuggestions_delay_ms,
+                250
+            ),
+            250
+        );
+    }
+
+    #[test]
+    fn effective_answers_the_override_once_the_field_is_set() {
+        // The override half of the rule: a set pick wins, whatever
+        // the global says.
+        let fixed = every_pane_option_set("ssh-prod");
+        assert!(!effective(
+            Some(&fixed),
+            |profile| profile.input_ghost,
+            true
+        ));
+        assert!(effective(
+            Some(&fixed),
+            |profile| profile.input_compact_rows,
+            false
+        ));
+        assert_eq!(
+            effective(Some(&fixed), |profile| profile.autosuggestions_delay_ms, 0),
+            u16::MAX
+        );
+    }
+
     /// Every `Profile` field. Hand-kept because the config docs gate
     /// enumerates section defaults and `ProfilesSection::default()`
     /// carries an empty list, so it cannot see a `Profile` field; a
     /// later module appends its field here.
-    const PROFILE_FIELDS: [&str; 11] = [
+    const PROFILE_FIELDS: [&str; 24] = [
         "name",
         "command",
         "cwd",
@@ -904,6 +1149,19 @@ mod tests {
         "input_mode",
         "env",
         "plugins",
+        "input_ghost",
+        "input_menu",
+        "input_auto_popup",
+        "input_descriptions",
+        "input_badges",
+        "input_icons",
+        "input_argument_hint",
+        "input_compact_rows",
+        "autosuggestions_paths_enabled",
+        "autosuggestions_commands_enabled",
+        "autosuggestions_history_context",
+        "autosuggestions_delay_ms",
+        "images_enabled",
     ];
 
     #[test]
