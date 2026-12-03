@@ -878,15 +878,15 @@ GRID_CARDS = (
     ),
 )
 
-# The home page's regions in the order landing has built so far (LD3:
-# the grid replaces the Features section, directly after the blocks).
-# Each task keeps this true to what the page shows once it is done.
+# The home page's regions in the spec's final order (LD7): nav, hero,
+# five blocks, the grid, How it works, the prose band, Get started,
+# footer.
 HOME_SECTIONS = (
     "hero",
     "feature-blocks",
     "grid",
-    "prose-section",
     "how",
+    "prose-section",
     "get-started",
 )
 
@@ -1035,6 +1035,67 @@ FOOTER_COLUMNS = (
 )
 
 
+@check("home-one-h1")
+def check_home_one_h1(site: Site):
+    """Exactly one H1 on the home page (SPEC-landing's accessibility
+    rule): the hero's — every later heading is an h2 or h3."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    body = html[html.index("<body>") :]
+    found = len(re.findall(r"<h1\b", body))
+    if found != 1:
+        problems = [f"index.html: {found} H1 elements in the body, expected exactly 1"]
+        return problems
+    return []
+
+
+@check("home-svg-aria")
+def check_home_svg_aria(site: Site):
+    """Every svg on the home page is aria-hidden="true" (SPEC-landing):
+    an icon-only element is never the label — the title beside it or an
+    aria-label on its parent anchor is."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    return [
+        "index.html: an svg is not aria-hidden"
+        for m in re.finditer(r"<svg\b([^>]*)>", html)
+        if 'aria-hidden="true"' not in m.group(1)
+    ]
+
+
+@check("no-stale-release-url")
+def check_no_stale_release_url(site: Site):
+    """No file under the docs source matches releases/download/v<digit>
+    (LD7), except docs/docs/releases.md, which keeps its history
+    sections. Two more files carry the literal by their job, not by
+    rot: _data/release.json is the fetched release data the download
+    page renders from (download-urls-from-data holds the page to it),
+    and docs/assets/fonts/FONTS.sha256 records the fonts' upstream
+    sources, which the fetch script regenerates — neither is a
+    DropTerm release URL written into a page. The home page's dead
+    v0.5.0 links taught this check: a release URL written into a page
+    rots under it."""
+    problems = []
+    binary = {".woff2", ".woff", ".ttf", ".png", ".jpg", ".webp", ".ico", ".gz"}
+    exempt = {"_data/release.json", "docs/assets/fonts/FONTS.sha256"}
+    for path in sorted(site.source.rglob("*")):
+        if not path.is_file() or path.suffix in binary:
+            continue
+        rel = path.relative_to(site.source).as_posix()
+        if rel == "docs/docs/releases.md" or rel in exempt:
+            continue
+        if "_site/" in path.parts or ".jekyll-cache" in path.parts:
+            continue
+        if re.search(
+            r"releases/download/v[0-9]",
+            path.read_text(encoding="utf-8", errors="replace"),
+        ):
+            problems.append(f"{rel}: a stale release URL literal")
+    return problems
+
+
 @check("home-stage-icons")
 def check_home_stage_icons(site: Site):
     """The How-it-works stages carry icons from the include (LD6):
@@ -1114,14 +1175,15 @@ def check_home_cta_band(site: Site):
 
 @check("home-no-install")
 def check_home_no_install(site: Site):
-    """The home page carries none of the install tabs' remains (LD4):
-    no tablist, no tab roles, no install command, and no inline script
-    in the page body — the theme script lives in the head, the
-    layout's. The ban reads the page with the hero mock cut out: its
-    chips band narrates `cargo build --locked` as the demo's last-run
-    line, LD1 pins that mock exactly as it stands, and the sentence
-    accounting keeps it, so the tabs' command blocks are what the ban
-    names — never the mock's."""
+    """The home page carries none of the install tabs' remains (LD4),
+    and no version (LD7): no tablist, no tab roles, no install command,
+    no version literal, and no inline script in the page body — the
+    theme script lives in the head, the layout's. The ban reads the
+    page with the hero mock cut out: its chips band narrates
+    `cargo build --locked` as the demo's last-run line, LD1 pins that
+    mock exactly as it stands, and the sentence accounting keeps it, so
+    the tabs' command blocks are what the ban names — never the
+    mock's."""
     html = home_html(site)
     if html is None:
         return ["index.html: the build carries no home page"]
@@ -1145,6 +1207,8 @@ def check_home_no_install(site: Site):
     ):
         if needle in html:
             problems.append(f"index.html: {what} is still on the page")
+    if re.search(r"v[0-9]+\.[0-9]+\.[0-9]+", html):
+        problems.append("index.html: a version literal is still on the page")
     if "<script" in body:
         problems.append("index.html: an inline script remains in the page body")
     return problems
@@ -1249,9 +1313,9 @@ def check_docs_navbar_download(site: Site):
 
 @check("home-section-order")
 def check_home_section_order(site: Site):
-    """The home page's regions keep the order landing has built so far
-    (LD3): nav, hero, the five feature blocks, the grid, the prose
-    band, How it works, Get started, footer."""
+    """The home page's regions keep the spec's final order (LD7): nav,
+    hero, the five feature blocks, the grid, How it works, the prose
+    band, Get started, footer."""
     html = home_html(site)
     if html is None:
         return ["index.html: the build carries no home page"]
@@ -3000,7 +3064,6 @@ def write_fixture(root: Path):
         '<section class="grid"><div class="container">'
         f"<h2>{GRID_HEADING}</h2>"
         '<div class="grid-cards">' + home_cards + "</div></div></section>"
-        '<section class="prose-section"><h2>prose</h2></section>'
         '<section class="how"><h2>how</h2>'
         '<div class="stage"><span class="stage-label">Step 1</span>'
         '<span class="stage-icon" aria-hidden="true">'
@@ -3015,6 +3078,7 @@ def write_fixture(root: Path):
         '<span class="stage-icon" aria-hidden="true">'
         '<svg class="icon" aria-hidden="true"></svg></span><h3>Return</h3></div>'
         "</section>"
+        '<section class="prose-section"><h2>prose</h2></section>'
         '<section class="get-started"><div class="container">'
         "<h2>get started</h2>"
         f'<p class="subtitle">{CTA_LEAD}</p>'
@@ -3312,8 +3376,36 @@ MUTATIONS = {
         .replace(
             "</main>",
             '<div role="tablist"><code>curl -fsSL example.invalid | sh</code>'
+            "<p>DropTerm v0.5.0</p>"
             "<script>var t=document;</script></div></main>",
         ),
+        encoding="utf-8",
+    ),
+    "home-one-h1": lambda source, build: (build / "index.html").write_text(
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace("<h2>get started</h2>", "<h2><h1>get started</h1></h2>", 1),
+        encoding="utf-8",
+    ),
+    "home-svg-aria": lambda source, build: (build / "index.html").write_text(
+        # One svg stripped of its aria-hidden: the include's discipline
+        # broken the way a hand-edited icon breaks it.
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace(
+            '<svg class="icon" aria-hidden="true"></svg></span>'
+            '<h3 class="feature-title">The chips band</h3>',
+            '<svg class="icon"></svg></span>'
+            '<h3 class="feature-title">The chips band</h3>',
+            1,
+        ),
+        encoding="utf-8",
+    ),
+    "no-stale-release-url": lambda source, build: (
+        source / "docs" / "howto.md"
+    ).write_text(
+        "---\n---\n\n# Page\n\n"
+        "curl -LO https://github.com/l1br3-io/dropterm/releases/download/v0.0.1/x.tar.gz\n",
         encoding="utf-8",
     ),
     "home-footer": lambda source, build: (build / "index.html").write_text(
