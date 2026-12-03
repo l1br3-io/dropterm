@@ -428,7 +428,11 @@ fn convert_color(colors: &Colors, color: Color) -> cosmic_text::Color {
 /// own confirmation (criterion 7). Non-unix reads `false` too: the
 /// master handle is only captured on unix. The pgrp gate itself is
 /// POSIX, not Linux (macos-process decision 1), so it runs on every
-/// unix target.
+/// unix target. Gone from the Windows lib target, where its one
+/// caller (`Terminal::foreground_child_running`'s non-Windows arm) is
+/// cfg'd out and the function would hang dead; present in test builds
+/// for the unix pins, the same shape [`zone_is_running`] takes.
+#[cfg(any(not(target_os = "windows"), test))]
 pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Option<u32>) -> bool {
     let (Some(master), Some(shell_pid)) = (master, shell_pid) else {
         return false;
