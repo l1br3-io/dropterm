@@ -7684,13 +7684,43 @@ impl Shell {
     /// last one sent. The gate opens on the host's own initial state
     /// (an empty map), so an unscoped fleet never pushes and never
     /// spawns the host over it.
+    ///
+    /// A tab whose scope moved loses what the now-refused plugins
+    /// left on it: its decoration clears and a provider-set title
+    /// withdraws, under its rename. The shell cannot tell which
+    /// plugin holds a seat, so every changed tab clears and both ask
+    /// gates re-ask the whole list once, refilling the tabs an
+    /// allowed plugin still names. Tabs whose scope stood are not
+    /// touched, and a map change no live tab felt (a scoped tab
+    /// closed) re-asks nobody.
     fn sync_tab_scopes(&mut self) {
         let scopes = self.tab_scopes();
-        if scopes != self.tab_scopes_pushed {
-            self.tab_scopes_pushed = scopes.clone();
-            self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::SetTabScopes { scopes });
+        if scopes == self.tab_scopes_pushed {
+            return;
         }
+        let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
+        let mut changed = false;
+        for id in ids {
+            let before = self
+                .tab_scopes_pushed
+                .get(&id.0)
+                .map_or(PluginScope::Every, |plugins| {
+                    PluginScope::Only(plugins.clone())
+                });
+            if before == self.tab_scope(id) {
+                continue;
+            }
+            changed = true;
+            self.tabs.note_decoration(id, None);
+            self.tabs.note_script_title(id, None);
+        }
+        if changed {
+            self.tab_titles.invalidate();
+            self.tab_chips.invalidate();
+        }
+        self.tab_scopes_pushed = scopes.clone();
+        self.lua_host
+            .send(dropterm::core::lua_host::HostCommand::SetTabScopes { scopes });
     }
 
     /// The Panel mirror's push (panel-verbs spec): the standing
@@ -18999,6 +19029,199 @@ deploy:line('deploy started')";
         assert!(
             send.contains("HostCommand::StartupMark"),
             "the call the push precedes is the mark's own send"
+        );
+    }
+
+    // --- a profile scopes its plugins: the scope change (profile-plugin-scope P3) ---
+
+    /// The decoration the pins land: one badge, nothing else.
+    fn badge_two() -> dropterm::core::tabs::TabDecoration {
+        dropterm::core::tabs::TabDecoration {
+            badge: Some("2".to_owned()),
+            class: None,
+            tip: None,
+        }
+    }
+
+    /// One tab's decoration, script title, and display title: what a
+    /// change left on it.
+    fn landed(
+        shell: &Entity<Shell>,
+        id: TabId,
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        Option<dropterm::core::tabs::TabDecoration>,
+        Option<String>,
+        String,
+    ) {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .find(|tab| tab.id == id)
+                .map(|tab| {
+                    (
+                        tab.decoration.clone(),
+                        tab.script_title.clone(),
+                        tab.title.clone(),
+                    )
+                })
+                .expect("the tab stands")
+        })
+    }
+
+    /// A landed answer on every tab, the drains' own writes: a shell
+    /// report, a decoration, and a script title. Both providers stand
+    /// and their arrival asks are spent, so the gates rest.
+    fn land_answers(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let ids: Vec<TabId> = shell.tabs.records().iter().map(|tab| tab.id).collect();
+                for id in ids {
+                    shell.tabs.sync_title(id, Some("vim".to_owned()), None);
+                    shell.tabs.note_decoration(id, Some(badge_two()));
+                    shell
+                        .tabs
+                        .note_script_title(id, Some("git: main".to_owned()));
+                }
+                shell.tab_titles.note_provider(true);
+                shell.tab_chips.note_provider(true);
+                let rows = shell.tabs.ask_rows();
+                let _ = shell.tab_titles.ask_due(&rows).expect("the arrival ask");
+                let _ = shell.tab_chips.ask_due(&rows).expect("the arrival ask");
+            });
+        });
+    }
+
+    /// How many tabs each gate asks next, titles then chips: `(0, 0)`
+    /// when both rest.
+    fn next_ask_sizes(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> (usize, usize) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let rows = shell.tabs.ask_rows();
+                let size = |ask: Option<(u64, Vec<_>)>| ask.map_or(0, |(_, tabs)| tabs.len());
+                (
+                    size(shell.tab_titles.ask_due(&rows)),
+                    size(shell.tab_chips.ask_due(&rows)),
+                )
+            })
+        })
+    }
+
+    /// A scope change clears exactly the changed tabs and arms one
+    /// re-ask: the tab whose profile's list moved loses its decoration
+    /// and its script title, the tabs whose scope stood keep theirs,
+    /// and both gates ask the whole list once, then rest.
+    #[gpui::test]
+    fn a_scope_change_clears_the_changed_tabs_and_arms_one_reask(cx: &mut gpui::TestAppContext) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-change");
+        let [ssh, plain, top] = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                std::array::from_fn(|index| shell.tabs.records()[index].id)
+            })
+        });
+        land_answers(&shell, cx);
+        assert_eq!(next_ask_sizes(&shell, cx), (0, 0), "the gates rest");
+
+        // The edit: `ssh` lets one more plugin in.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles[0].plugins =
+                    Some(vec!["git".to_owned(), "core-chips".to_owned()]);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert_eq!(
+            landed(&shell, ssh, cx),
+            (None, None, "Terminal 1".to_owned()),
+            "the changed tab is cleared back to the default"
+        );
+        let kept = (
+            Some(badge_two()),
+            Some("git: main".to_owned()),
+            "git: main".to_owned(),
+        );
+        assert_eq!(
+            landed(&shell, plain, cx),
+            kept,
+            "a plain tab is not touched"
+        );
+        assert_eq!(
+            landed(&shell, top, cx),
+            kept,
+            "an unscoped profile's tab is not touched"
+        );
+        assert_eq!(
+            pushed_scopes(&shell, cx),
+            TabScopes::from([(
+                ssh.0,
+                ["core-chips".to_owned(), "git".to_owned()]
+                    .into_iter()
+                    .collect(),
+            )]),
+            "the widened list crossed"
+        );
+        assert_eq!(
+            next_ask_sizes(&shell, cx),
+            (3, 3),
+            "both gates ask the whole list"
+        );
+        assert_eq!(
+            next_ask_sizes(&shell, cx),
+            (0, 0),
+            "and rest after the one re-ask"
+        );
+    }
+
+    /// A withdrawn provider title keeps a rename and otherwise shows
+    /// the default. The strip's title ladder has no report arm
+    /// (panel-bands ruling 33), so below a withdrawn script answer
+    /// stands `Terminal N`, whatever the shell reported.
+    #[gpui::test]
+    fn a_withdrawn_provider_title_falls_back_to_the_report_and_keeps_a_rename(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_with_a_scoped_tab(cx, "scope-withdraw");
+        let (renamed, named) = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.sync_tab_scopes();
+                let ids: Vec<TabId> = shell.tabs.records().iter().map(|tab| tab.id).collect();
+                (ids[0], ids[2])
+            })
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                // Two tabs under the scoped profile, each carrying a
+                // shell report and a plugin's title; the first is the
+                // user's rename on top.
+                shell
+                    .tabs
+                    .note_spawn_facts(named, Some("ssh".to_owned()), false);
+                shell.sync_tab_scopes();
+                for id in [renamed, named] {
+                    shell.tabs.sync_title(id, Some("vim".to_owned()), None);
+                    shell
+                        .tabs
+                        .note_script_title(id, Some("git: main".to_owned()));
+                }
+                shell.tabs.commit_rename(renamed, "prod");
+                // The edit: `ssh` trades `git` for another plugin.
+                shell.config.profiles[0].plugins = Some(vec!["core-chips".to_owned()]);
+                shell.sync_tab_scopes();
+            });
+        });
+        assert_eq!(
+            landed(&shell, renamed, cx),
+            (None, None, "prod".to_owned()),
+            "the rename stays over the withdrawn answer"
+        );
+        assert_eq!(
+            landed(&shell, named, cx),
+            (None, None, "Terminal 3".to_owned()),
+            "with no rename the default shows, not the report"
         );
     }
 

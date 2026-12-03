@@ -686,6 +686,30 @@ fn a_changed_tab_and_a_spawn_each_ask_exactly_their_tabs() {
     assert_eq!(entries, vec![ask(2, "")]);
 }
 
+/// An invalidation re-arms the whole list once (profile-plugin-scope):
+/// a tab's plugin scope can move while its report, folder, and
+/// profile name all stand, a change the row diff cannot see, so the
+/// shell arms the gate by hand. Every tab crosses, seen or not, and
+/// the pass after is quiet again.
+#[test]
+fn invalidate_re_arms_the_whole_list() {
+    let mut asks = TabTitleAsks::default();
+    asks.note_provider(true);
+    let steady = snap(&[(0, Some("vim")), (1, Some("zsh"))]);
+    let _ = asks.ask_due(&steady).expect("seed what the last ask sent");
+    assert!(asks.ask_due(&steady).is_none(), "the list stands asked");
+    asks.invalidate();
+    let (token, entries) = asks
+        .ask_due(&steady)
+        .expect("the invalidation asks every tab, changed or not");
+    assert_eq!(token, 2, "the re-ask is its own dispatch");
+    assert_eq!(entries, vec![ask(0, "vim"), ask(1, "zsh")]);
+    assert!(
+        asks.ask_due(&steady).is_none(),
+        "once: the same rows re-ask nobody"
+    );
+}
+
 /// A due row crosses whole (panel-bands open question 18): the
 /// folder and the profile name ride the ask beside the report, and a
 /// tab with neither crosses with neither.
