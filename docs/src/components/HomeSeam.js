@@ -7,7 +7,12 @@
 import nav from "../../_data/docs_nav.json";
 import { ICONS } from "./Icon";
 
-const routeOf = (pagePath) => `/docs/${pagePath.replace(/\.(md|mdx)$/, "")}/`;
+const routeOf = (pagePath) =>
+  pagePath === "index.md" || pagePath === "index.mdx"
+    ? "/docs/"
+    : /(^|\/)README\.mdx?$/.test(pagePath)
+      ? `/docs/${pagePath.replace(/(^|\/)README\.mdx?$/, "")}/`
+      : `/docs/${pagePath.replace(/\.(md|mdx)$/, "")}/`;
 
 export default function HomeSeam() {
   const labels = new Map(
