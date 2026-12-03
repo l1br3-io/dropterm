@@ -35,6 +35,7 @@ import re
 import sys
 import tempfile
 from html.parser import HTMLParser
+from html import unescape
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -830,15 +831,62 @@ FEATURE_BLOCKS = (
     ),
 )
 
-# The home page's regions in the order landing has built so far (LD2:
-# the five feature blocks replace the Why grid). Each task keeps this
-# true to what the page shows once it is done.
+# The landing copy (LD3): the spec's grid table — the heading and the
+# six cards, held byte for byte.
+GRID_HEADING = "Everything you need from a drop-down terminal"
+GRID_CARDS = (
+    (
+        "cpu",
+        "Rust on GPUI, no web view",
+        "The render stack is GPUI over each platform's native surfaces. An "
+        "always-on RAM log and a memory-diagnostics page ship in the box, so "
+        "the footprint is published where you can read it.",
+    ),
+    (
+        "monitor",
+        "The same key everywhere",
+        "Layer-shell on COSMIC and Wayland; a GNOME Shell extension and an "
+        "X11 window mode where layer-shell is missing; source builds on "
+        "macOS, a Windows port under way. Where a desktop can't do something "
+        "— the slide on GNOME — DropTerm switches it off and the docs say so.",
+    ),
+    (
+        "folder-cog",
+        "Profiles",
+        "Named presets — command, working directory, scheme, font, "
+        "scrollback, environment. Switch a tab's profile in place from the "
+        "context menu.",
+    ),
+    (
+        "palette",
+        "Theming & sessions",
+        "Twelve built-in schemes, your own scheme files in RON, and sessions "
+        "that save and restore across shutdowns.",
+    ),
+    (
+        "plug",
+        "Scriptable over D-Bus",
+        "A documented V1 contract: the address, both interfaces' members, "
+        "the CLI verbs' wire encoding, and the stability promise. Drive it "
+        "from anything.",
+    ),
+    (
+        "git-branch",
+        "Open source, all local",
+        "GPL-3.0-only, written in Rust. One keypress, four moving parts, all "
+        "local, no daemon you administer.",
+    ),
+)
+
+# The home page's regions in the order landing has built so far (LD3:
+# the grid replaces the Features section, directly after the blocks).
+# Each task keeps this true to what the page shows once it is done.
 HOME_SECTIONS = (
     "hero",
     "feature-blocks",
+    "grid",
     "prose-section",
     "how",
-    "features",
     "get-started",
 )
 
@@ -974,8 +1022,8 @@ def check_home_hero_visual(site: Site):
 @check("home-section-order")
 def check_home_section_order(site: Site):
     """The home page's regions keep the order landing has built so far
-    (LD2): nav, hero, the five feature blocks, the prose band, How it
-    works, Features, Get started, footer."""
+    (LD3): nav, hero, the five feature blocks, the grid, the prose
+    band, How it works, Get started, footer."""
     html = home_html(site)
     if html is None:
         return ["index.html: the build carries no home page"]
@@ -1032,6 +1080,64 @@ def check_home_feature_blocks(site: Site):
             )
     if "Why DropTerm?" in visible_text(html):
         problems.append('index.html: the "Why DropTerm?" grid is still on the page')
+    return problems
+
+
+@check("home-grid")
+def check_home_grid(site: Site):
+    """The grid (LD3): one section, directly after the feature blocks
+    with no section between them, six cards under the approved heading,
+    each card's icon, title, and text byte for byte from the spec's
+    table — and the Features section it replaces gone entirely."""
+    html = home_html(site)
+    if html is None:
+        return ["index.html: the build carries no home page"]
+    problems = []
+    blocks = re.search(r'<div class="feature-blocks">', html)
+    grid = re.search(r'<section class="grid">', html)
+    if grid is None:
+        return ["index.html: the grid section is missing"]
+    if blocks is not None:
+        between = html[blocks.end() : grid.start()]
+        if "<section" in between:
+            problems.append(
+                "index.html: a section sits between the feature blocks and the grid"
+            )
+    h2 = re.search(r'<section class="grid">.*?<h2[^>]*>(.*?)</h2>', html, re.S)
+    found = visible_text(h2.group(1)) if h2 else "(none)"
+    if found != GRID_HEADING:
+        problems.append(
+            f"index.html: the grid heading reads {found!r}, expected {GRID_HEADING!r}"
+        )
+    body = re.search(r'<section class="grid">(.*?)</section>', html, re.S)
+    cards = (
+        re.findall(r'<div class="grid-card">(.*?)</div>', body.group(1), re.S)
+        if body
+        else []
+    )
+    if len(cards) != len(GRID_CARDS):
+        problems.append(
+            f"index.html: {len(cards)} grid cards rendered, expected {len(GRID_CARDS)}"
+        )
+    for card, (icon, title, text) in zip(cards, GRID_CARDS):
+        if '<svg class="icon" aria-hidden="true"' not in card:
+            problems.append(
+                f"index.html: the card {title!r} carries no icon from the include"
+            )
+        h3 = re.search(r'<h3 class="grid-title">(.*?)</h3>', card, re.S)
+        found = visible_text(h3.group(1)) if h3 else "(none)"
+        if found != title:
+            problems.append(f"index.html: a card reads {found!r}, expected {title!r}")
+        p = re.search(r'<p class="grid-text">(.*?)</p>', card, re.S)
+        found = visible_text(p.group(1)) if p else "(none)"
+        if found != text:
+            problems.append(
+                f"index.html: the card {title!r} does not carry its text byte for byte"
+            )
+    if '<section class="features">' in html:
+        problems.append('index.html: the "Features" section is still on the page')
+    if "Explore the docs" in visible_text(html):
+        problems.append('index.html: the "Explore the docs" link is still on the page')
     return problems
 
 
@@ -1266,9 +1372,10 @@ DOCS_HOME_RETIRED_HEADINGS = (
 
 
 def visible_text(html: str) -> str:
-    """Tag-stripped, whitespace-collapsed text of a fragment — how a
-    reader reads it."""
-    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+    """Tag-stripped, whitespace-collapsed, entity-decoded text of a
+    fragment — how a reader reads it (Theming & sessions, not
+    Theming &amp; sessions)."""
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
 
 
 @check("docs-home")
@@ -2627,6 +2734,14 @@ def write_fixture(root: Path):
         f'<p class="feature-text">{text}</p></article>'
         for _icon, title, text in FEATURE_BLOCKS
     )
+    home_cards = "".join(
+        '<div class="grid-card">'
+        '<span class="grid-icon" aria-hidden="true">'
+        '<svg class="icon" aria-hidden="true"></svg></span>'
+        f'<h3 class="grid-title">{title}</h3>'
+        f'<p class="grid-text">{text}</p></div>'
+        for _icon, title, text in GRID_CARDS
+    )
     (build / "index.html").write_text(
         "<!doctype html><html><head><title>" + HOME_TITLE + "</title>"
         '<meta name="description" content="' + HOME_DESCRIPTION + '">'
@@ -2652,9 +2767,11 @@ def write_fixture(root: Path):
         '<div class="feature-blocks"><div class="container">'
         + home_blocks
         + "</div></div>"
+        '<section class="grid"><div class="container">'
+        f"<h2>{GRID_HEADING}</h2>"
+        '<div class="grid-cards">' + home_cards + "</div></div></section>"
         '<section class="prose-section"><h2>prose</h2></section>'
         '<section class="how"><h2>how</h2></section>'
-        '<section class="features"><h2>features</h2></section>'
         '<section class="get-started"><h2>get started</h2></section>'
         "</main>"
         "<footer><p>footer</p></footer>"
@@ -2886,10 +3003,10 @@ MUTATIONS = {
         '<nav class="site-nav"></nav>'
         "<main>"
         '<section class="hero"><h1>hero</h1></section>'
-        '<section class="prose-section"><h2>prose</h2></section>'
+        '<section class="grid"><h2>grid</h2></section>'
         '<div class="feature-blocks"></div>'
+        '<section class="prose-section"><h2>prose</h2></section>'
         '<section class="how"><h2>how</h2></section>'
-        '<section class="features"><h2>features</h2></section>'
         '<section class="get-started"><h2>get started</h2></section>'
         "</main>"
         "<footer><p>footer</p></footer>"
@@ -2903,6 +3020,14 @@ MUTATIONS = {
         (build / "index.html")
         .read_text(encoding="utf-8")
         .replace('<article class="feature">', '<article class="feature-x">', 1),
+        encoding="utf-8",
+    ),
+    "home-grid": lambda source, build: (build / "index.html").write_text(
+        # The first card renamed out of the shape the check reads, the
+        # same silent-shape failure the blocks' fixture breaks.
+        (build / "index.html")
+        .read_text(encoding="utf-8")
+        .replace('<div class="grid-card">', '<div class="grid-card-x">', 1),
         encoding="utf-8",
     ),
     "theme-script-in-head": lambda source, build: (

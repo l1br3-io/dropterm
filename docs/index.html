@@ -84,6 +84,48 @@ og-type: website
       <p class="feature-text">A plugin is a Lua 5.4 script in your config directory: commands for the keybindings editor, tab titles, chips, dialogs, panel views, state that survives restarts. Hot-reloaded, with the full-trust model stated plainly.</p>
     </article>
   </div>
+
+<!-- The grid (landing LD3): the spec's card table, byte for byte,
+     where the "Features" grid stood — directly after the blocks, its
+     final position. -->
+<section class="grid">
+  <div class="container">
+    <h2>Everything you need from a drop-down terminal</h2>
+    <div class="grid-cards">
+      <div class="grid-card">
+        <span class="grid-icon" aria-hidden="true">{% include icon.html name="cpu" %}</span>
+        <h3 class="grid-title">Rust on GPUI, no web view</h3>
+        <p class="grid-text">The render stack is GPUI over each platform's native surfaces. An always-on RAM log and a memory-diagnostics page ship in the box, so the footprint is published where you can read it.</p>
+      </div>
+      <div class="grid-card">
+        <span class="grid-icon" aria-hidden="true">{% include icon.html name="monitor" %}</span>
+        <h3 class="grid-title">The same key everywhere</h3>
+        <p class="grid-text">Layer-shell on COSMIC and Wayland; a GNOME Shell extension and an X11 window mode where layer-shell is missing; source builds on macOS, a Windows port under way. Where a desktop can't do something — the slide on GNOME — DropTerm switches it off and the docs say so.</p>
+      </div>
+      <div class="grid-card">
+        <span class="grid-icon" aria-hidden="true">{% include icon.html name="folder-cog" %}</span>
+        <h3 class="grid-title">Profiles</h3>
+        <p class="grid-text">Named presets — command, working directory, scheme, font, scrollback, environment. Switch a tab's profile in place from the context menu.</p>
+      </div>
+      <div class="grid-card">
+        <span class="grid-icon" aria-hidden="true">{% include icon.html name="palette" %}</span>
+        <h3 class="grid-title">Theming &amp; sessions</h3>
+        <p class="grid-text">Twelve built-in schemes, your own scheme files in RON, and sessions that save and restore across shutdowns.</p>
+      </div>
+      <div class="grid-card">
+        <span class="grid-icon" aria-hidden="true">{% include icon.html name="plug" %}</span>
+        <h3 class="grid-title">Scriptable over D-Bus</h3>
+        <p class="grid-text">A documented V1 contract: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise. Drive it from anything.</p>
+      </div>
+      <div class="grid-card">
+        <span class="grid-icon" aria-hidden="true">{% include icon.html name="git-branch" %}</span>
+        <h3 class="grid-title">Open source, all local</h3>
+        <p class="grid-text">GPL-3.0-only, written in Rust. One keypress, four moving parts, all local, no daemon you administer.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 </div>
 
 <section class="prose-section">
@@ -113,20 +155,6 @@ og-type: website
   </div>
 </section>
 
-<section class="features">
-  <div class="container">
-    <h2>Features</h2>
-    <div class="grid">
-      <div class="feature"><span class="feature-icon" aria-hidden="true">👻</span><h3>Rich input</h3><p>Opt in with <code>input_mode</code> and the tab's own history ghosts the rest of your command. Right accepts, Alt+Right takes a word, and your shell's own editing and history stay intact.</p></div>
-      <div class="feature"><span class="feature-icon" aria-hidden="true">🌙</span><h3>Lua plugins</h3><p>Hot-reloaded Lua 5.4 in your config directory: keybindable commands, derived tab titles, chips, dialogs, panel views, output channels, state, clipboard, menu rows.</p></div>
-      <div class="feature"><span class="feature-icon" aria-hidden="true">📊</span><h3>The chips band</h3><p>A slim narrating strip: foreground process, directory with git branch, last command and its cost, scrolled-back lines, clock. Most chips copy on click.</p></div>
-      <div class="feature"><span class="feature-icon" aria-hidden="true">🎭</span><h3>Profiles</h3><p>Named presets — command, working directory, scheme, font, scrollback, environment. Switch a tab's profile in place from the context menu.</p></div>
-      <div class="feature"><span class="feature-icon" aria-hidden="true">🎨</span><h3>Theming &amp; sessions</h3><p>Twelve built-in schemes, your own scheme files in RON, and sessions that save and restore across shutdowns.</p></div>
-      <div class="feature"><span class="feature-icon" aria-hidden="true">🔌</span><h3>Scriptable over D-Bus</h3><p>A documented V1 contract: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise. Drive it from anything.</p></div>
-    </div>
-    <a href="{{ '/docs/' | relative_url }}" class="docs-link">Explore the docs &rarr;</a>
-  </div>
-</section>
 
 <section class="get-started" id="get-started">
   <div class="container">
