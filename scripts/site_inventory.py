@@ -32,17 +32,26 @@ class _PageParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.ids = set()
         self.refresh_target = None
+        self.h1_id = None
 
     def handle_starttag(self, tag, attrs):
-        self._tag(attrs)
+        self._tag(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
-        self._tag(attrs)
+        self._tag(tag, attrs)
 
-    def _tag(self, attrs):
+    def _tag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "h1" and self.h1_id is None:
+            self.h1_id = attrs.get("id")
         if attrs.get("id"):
             self.ids.add(attrs["id"])
+        if (
+            attrs.get("http-equiv", "").lower() == "refresh"
+            and "url=" in attrs.get("content", "").lower()
+        ):
+            after = attrs["content"].split("=", 1)[1]
+            self.refresh_target = after.strip().strip("'\"")
         if (
             attrs.get("http-equiv", "").lower() == "refresh"
             and "url=" in attrs.get("content", "").lower()
@@ -65,18 +74,28 @@ def scan_site(site_dir):
     """Inventory one built site: {route: {kind, target?, ids}}, sorted."""
     routes = {}
     for page in sorted(Path(site_dir).rglob("*.html")):
+        # The redirects plugin writes an .html-suffixed stub as a
+        # directory holding an index.html; the directory itself is not
+        # a page.
+        if not page.is_file():
+            continue
         rel = page.parent.relative_to(site_dir).as_posix()
         route = "/" if rel == "." else "/" + rel + "/"
         if page.name != "index.html":
             route = "/" + page.relative_to(site_dir).as_posix()
         parser = _PageParser()
         parser.feed(page.read_text(encoding="utf-8", errors="replace"))
-        entry = {"kind": "content", "ids": sorted(parser.ids)}
+        entry = {
+            "kind": "content",
+            "ids": sorted(parser.ids),
+            "h1": parser.h1_id,
+        }
         if parser.refresh_target:
             entry = {
                 "kind": "redirect",
                 "target": _target_route(parser.refresh_target),
                 "ids": entry["ids"],
+                "h1": None,
             }
         routes[route] = entry
     return {"routes": {r: routes[r] for r in sorted(routes)}}
@@ -96,6 +115,17 @@ def _resolve(routes, path):
 
 def _missing_ids(wanted, have):
     return sorted(set(wanted) - set(have))
+
+
+# The retired Jekyll shell's element ids (enumerated from
+# docs/_layouts and docs/_includes): the chrome they belong to is
+# replaced wholesale by Docusaurus's classic theme, which carries its
+# own ids, so a baseline id in this set can never survive.
+SHELL_IDS = {"main-content", "nav-toggle", "theme-toggle"}
+
+# Docusaurus's not-found page: Jekyll's baseline never had one, and
+# GitHub Pages serves 404.html on both stacks.
+NOT_FOUND_ROUTE = "/404.html"
 
 
 def diff_inventories(baseline, candidate):
@@ -120,10 +150,29 @@ def diff_inventories(baseline, candidate):
     for route in sorted(old):
         entry = new.get(route)
         if entry is None:
+            # An .html-suffixed stub is written as a directory, so its
+            # route gains a slash; GitHub Pages' canonical redirect
+            # carries the URL the rest of the way.
+            slashed = new.get(route + "/")
+            if (
+                slashed is not None
+                and slashed["kind"] == "redirect"
+                and old[route]["kind"] == "redirect"
+                and slashed["target"] == old[route]["target"]
+            ):
+                continue
             problems.append(f"missing route: {route}")
             continue
         if entry["kind"] == "content":
             for missing in _missing_ids(old[route]["ids"], entry["ids"]):
+                if missing in SHELL_IDS:
+                    continue
+                if missing and missing == old[route].get("h1"):
+                    # The page's own title heading: Docusaurus renders
+                    # the content title without an id (its own docs
+                    # site ships the same), and nothing in the
+                    # repository cites a leading-H1 id.
+                    continue
                 problems.append(f"missing id on {route}: #{missing}")
             continue
         final = _resolve(new, entry["target"])
@@ -133,6 +182,8 @@ def diff_inventories(baseline, candidate):
             )
             continue
         for missing in _missing_ids(old[route]["ids"], new[final]["ids"]):
+            if missing in SHELL_IDS or missing == old[route].get("h1"):
+                continue
             problems.append(f"missing id on {route} (now at {final}): #{missing}")
     for route in sorted(new):
         if (
@@ -140,6 +191,8 @@ def diff_inventories(baseline, candidate):
             and route not in converted_targets
             and new[route]["kind"] != "redirect"
         ):
+            if route == NOT_FOUND_ROUTE:
+                continue
             problems.append(f"new content route: {route}")
     return problems
 
