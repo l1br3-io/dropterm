@@ -6,13 +6,15 @@
   <title>{% if page.title %}{{ page.title }} · {{ site.title }}{% else %}{{ site.title }}{% endif %}</title>
   <meta name="description" content="{{ site.description }}">
   <link rel="icon" href="{{ '/docs/assets/icon.svg' | relative_url }}" type="image/svg+xml">
+  {% include theme-script.html %}
   <link rel="preload" href="{{ '/docs/assets/fonts/Inter.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ '/docs/assets/site.css' | relative_url }}">
   <style>
-    /* Palette and fonts are tokens in docs/docs/assets/site.css —
-       :root is the dark default and nothing sets data-theme yet, so
-       the docs render exactly as before. Edit the tokens, not this
-       file. */
+    /* Palette and fonts are tokens in docs/docs/assets/site.css.
+       Dark is the site's default (ruling 2): the toggle in the
+       sidebar flips data-theme to light, and the head script runs
+       first so a returning light visitor never sees a dark frame.
+       Edit the tokens, not this file. */
     * { box-sizing: border-box; }
     html { scrollbar-gutter: stable; }
     body {
@@ -26,7 +28,7 @@
     }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; text-decoration-color: var(--accent-underline); text-decoration-thickness: 2px; }
-    a:focus-visible, .nav-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    a:focus-visible, .nav-button:focus-visible, .theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     /* --- sidebar --- */
     .sidebar {
@@ -47,6 +49,12 @@
       font-size: 1.15rem;
       font-weight: 700;
       color: var(--text);
+    }
+    .sidebar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
     }
     .wordmark .chevron { color: var(--accent); }
     .tagline {
@@ -200,7 +208,10 @@
   <label for="nav-toggle" class="nav-button" aria-label="Toggle navigation">☰</label>
 
   <aside class="sidebar">
-    <a class="wordmark" href="{{ '/' | relative_url }}"><span class="chevron">▁</span> DropTerm</a>
+    <div class="sidebar-head">
+      <a class="wordmark" href="{{ '/' | relative_url }}"><span class="chevron">▁</span> DropTerm</a>
+      {% include theme-toggle.html %}
+    </div>
     <p class="tagline">a cross-platform drop-down terminal</p>
     <nav>
       <!-- The docs pages live at /docs/<name>/ (the markdown is in
