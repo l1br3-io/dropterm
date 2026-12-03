@@ -402,6 +402,9 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `images_enabled` | unset | Inline images in this profile's tabs; unset follows the global `images_enabled`. | on the config echo |
 | `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
 | `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
+| `shell_integration` | unset | Whether this profile's shells get the integration injected; unset follows the global `shell_integration`. | next spawn |
+| `bell_notification_enabled` | unset | Whether a bell in this profile's tabs posts a notification while the terminal is hidden; unset follows the global `bell_notification_enabled`. | at the next bell |
+| `close_confirmation_enabled` | unset | Whether closing one of this profile's tabs asks first while it runs a process; unset follows the global `close_confirmation_enabled`. | at the next close |
 
 The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
 
