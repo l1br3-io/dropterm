@@ -2,7 +2,7 @@
 title: Configuration
 sidebar_label: Configuration
 hide_title: true
-description: "All 55 config keys, profiles, and direct editing."
+description: "All 57 config keys, profiles, and direct editing."
 ---
 # Configuration
 
@@ -32,13 +32,15 @@ This layout starts fresh: versions before it kept settings under `~/.config/cosm
 
 ## How edits apply
 
-- **Live.** Saving a file applies it at once, like a drawer change - the two are one path. Live apply rides the store's file watcher: if the watcher cannot start (a system at its inotify watch limit, say), writes still persist and apply at the next start - they stop applying mid-session.
-- **A file that does not parse is ignored while DropTerm runs.** The last good values stay in effect until the file parses again, so a half-saved edit or a typo never resets anything mid-session. A deleted file likewise changes nothing until the next start.
-- **A file that parses replaces its section whole.** Keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay on the running values. (Keys a file leaves out when no file parsed before are simply defaults; the next rule covers the ones that do not parse at all.)
-- **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`) and its keys start from their defaults; the other files are unaffected. Correct the `.bak` and move it back.
-- **The drawer rewrites the whole file it saves.** It re-reads the file first, so hand-edited keys are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset.
-- **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, and `output` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
-- **The bands' arrangement is state, not config.** `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after you hide, move, or resize a band; the rules above are the config files'.
+| Rule | What happens |
+|---|---|
+| **Live** | saving a file applies it at once, like a drawer change - the two are one path. Live apply rides the store's file watcher: if the watcher cannot start (a system at its inotify watch limit, say), writes still persist and apply at the next start - they stop applying mid-session. |
+| **A file that does not parse is ignored while DropTerm runs** | the last good values stay in effect until the file parses again, so a half-saved edit or a typo never resets anything mid-session. A deleted file likewise changes nothing until the next start. |
+| **A file that parses replaces its section whole** | keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay on the running values. (Keys a file leaves out when no file parsed before are simply defaults.) |
+| **At startup, a file that does not parse is moved aside** | to `<name>.bak` (`config.ron.bak`), its keys start from their defaults, the other files unaffected. Correct the `.bak` and move it back. |
+| **The drawer rewrites the whole file it saves** | it re-reads the file first, so hand-edited keys are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset. |
+| **Optional values are written `Some(...)`** | `shell`, `default_cwd`, `default_profile`, and `output` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse. |
+| **The bands' arrangement is state, not config** | `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after you hide, move, or resize a band; the rules above are the config files'. |
 
 ## The default config directory
 
@@ -96,7 +98,20 @@ A fresh install has no files here - each appears the first time something in it 
 | `onboarding_start_at_login_settled` | `false` |
 | `shell_integration` | `true` |
 
-The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`; on Windows to the first of `pwsh.exe` and `powershell.exe` found on `PATH`, then the literal `powershell.exe`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `panel_rail_sections` (unset - every standing section shows, in the rail's own order), `left_rail_sections` (unset - every standing left-rail view shows, in registration order), and `context_menu_rows` (unset - every plugin's menu rows show, as declared). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
+The remaining keys default to unset or empty:
+
+| Key | Default |
+|---|---|
+| `shell` | unset - falls back to `$SHELL`, then `/bin/sh`; on Windows to the first of `pwsh.exe` and `powershell.exe` found on `PATH`, then the literal `powershell.exe` |
+| `args` | empty |
+| `default_cwd` | unset |
+| `autosuggestions_aliases` | empty - no alias re-targets anything |
+| `output` | reserved - nothing reads it yet |
+| `panel_rail_sections` | unset - every standing section shows, in the rail's own order |
+| `left_rail_sections` | unset - every standing left-rail view shows, in registration order |
+| `context_menu_rows` | unset - every plugin's menu rows show, as declared |
+| `profiles`, `default_profile` | in `profiles.ron` |
+| `custom_key_binds` | in `keybinds.ron` |
 
 ## Geometry
 
@@ -126,7 +141,7 @@ Scheme names come from the built-in registry - the same names the drawer's picke
 
 The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it), a band's right-click menu moves or hides it, and its handle resizes it.
 
-What you do to a band is state, not config, and it lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (`$XDG_STATE_HOME` is honored when set to an absolute path). DropTerm reads the file once, at startup, and rewrites it whole after a change; it does not watch it.
+What you do to a band is state, not config, and it lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (`$XDG_STATE_HOME` is honored when set to an absolute path).
 
 ```ron
 (version: 1, bands: { "chips": (edge: top, hidden: false, height_px: 40) })
@@ -136,10 +151,14 @@ What you do to a band is state, not config, and it lives in `panels.ron` under t
 |---|---|
 | `version` | the file's schema version, `1` today |
 | `bands` | one entry per band, keyed by the band's id |
-
-An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. The height is a minimum: a band grows past it, up to half the column, while its chips need more rows, and shrinks back when they fit again. An edge you move by hand stands over the declaration.
-
-A missing file is the default state, at no line. One that does not parse, or carries another version, is one line and the defaults, and nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
+| an entry's fields | `edge` (`top`, `bottom`, or `free`), `hidden` (`true` or `false`), `height_px` |
+| an entry's defaults | with no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, and 28 px tall, one chip row; the tab strip's band starts at 32 px |
+| drag floors and ceilings | a drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor |
+| the height is a minimum | a band grows past it, up to half the column, while its chips need more rows, and shrinks back when they fit again |
+| a hand-moved edge | stands over the declaration |
+| a missing file | the default state, at no line |
+| a file that does not parse, or carries another version | one line and the defaults, nothing quarantined - unlike `session.ron` |
+| an entry for a band no manifest declares any more | kept: the band comes back as you left it |
 
 ## Context menu
 
@@ -156,20 +175,17 @@ what order:
     context_menu_rows: Some(["case-helpers/upper", "ops/search"]),
 ```
 
-A row is named by its plugin id and its command id joined by one
-slash (`case-helpers/upper`). Unset, the menu holds every row whose
-`when` holds, plugin by plugin in directory order and each plugin's
-rows as declared. Set, exactly the listed rows show, in the list's
-order. An empty list (`Some([])`) shows no plugin row: the menu is
-DropTerm's own.
-
-A row's `when` is judged each time the menu opens, so a listed row can
-be absent from one open to the next, and that absence costs no line.
-An address no plugin declares lays nothing and is named in one quiet
-`dropterm:` log line, each time the plugins are rescanned or the
-config reloads. An entry listed more than once keeps its first place.
-A hand edit applies on the config echo's next view pass. No script
-writes the key: the list is the user's.
+| `context_menu_rows` | |
+|---|---|
+| a row's name | its plugin id and its command id joined by one slash (`case-helpers/upper`) |
+| unset | the menu holds every row whose `when` holds, plugin by plugin in directory order and each plugin's rows as declared |
+| set | exactly the listed rows show, in the list's order |
+| `Some([])` | no plugin row: the menu is DropTerm's own |
+| `when` | judged each time the menu opens, so a listed row can be absent from one open to the next, and that absence costs no line |
+| an address no plugin declares | lays nothing and is named in one quiet `dropterm:` log line, each time the plugins are rescanned or the config reloads |
+| an entry listed more than once | keeps its first place |
+| a hand edit | applies on the config echo's next view pass |
+| who writes it | no script: the list is the user's |
 
 ## Panel rail
 
@@ -188,39 +204,20 @@ show, and in what order:
     panel_rail_sections: Some(["ops-helpers/build", "tasks", "ops-helpers/test"]),
 ```
 
-A panel view is named by its view id (`tasks`). An output channel
-is named by its plugin id and its name joined by one slash
-(`ops-helpers/build`). Unset, the rail is as the plugins built it:
-every view in registration order, then every channel in the order
-the scripts opened them. Set, exactly the listed sections that exist
-show, in the list's order, and the two kinds interleave as listed - a
-channel may stand above a view. An empty list (`Some([])`) leaves
-the rail standing and shows no section.
-
-A section the list leaves out is hidden, and hiding is on the paint
-side: it keeps its seat and its content, a hidden view is still
-asked on the rail's cadence, a hidden channel still takes its lines,
-and listing it again shows it again with what it kept. Two quiet
-`dropterm:` log lines explain the gaps between the list and what
-stands, each said once when its set changes:
-`rail sections configured but not standing: [...]` for a listed id
-nothing stands behind (a plugin not installed, or a lazy one not
-loaded yet), and `rail sections standing but not listed: [...]` for
-a section the list leaves out. An entry listed more than once keeps
-its first place, and its later copies are named in the first line.
-An id with exactly one slash is a channel's address only while that
-channel stands; otherwise it is a view id, so a view whose id
-carries a slash cannot be listed while a channel with that plugin
-and name stands.
-
-`panel_rail_enabled` stands above the list: with the rail off, the
-list changes nothing in the composition, though the two log lines
-are still said. Both keys are edited on the Side panel page of the
-[Settings](settings.md#side-panel-page), and the gate also
-flips from the palette's `Toggle the side panel` row; a press in
-either lands at once. A hand edit to either key applies live, on the
-config echo's next view pass. No script writes either one: they are
-the user's.
+| `panel_rail_sections` | |
+|---|---|
+| a panel view's name | its view id (`tasks`) |
+| an output channel's name | its plugin id and its name joined by one slash (`ops-helpers/build`) |
+| unset | the rail is as the plugins built it: every view in registration order, then every channel in the order the scripts opened them |
+| set | exactly the listed sections that exist show, in the list's order, and the two kinds interleave as listed - a channel may stand above a view |
+| `Some([])` | the rail stands and shows no section |
+| a section the list leaves out | hidden, and hiding is on the paint side: it keeps its seat and its content, a hidden view is still asked on the rail's cadence, a hidden channel still takes its lines, and listing it again shows it again with what it kept |
+| the gaps between the list and what stands | two quiet `dropterm:` log lines, each said once when its set changes: `rail sections configured but not standing: [...]` for a listed id nothing stands behind (a plugin not installed, or a lazy one not loaded yet), and `rail sections standing but not listed: [...]` for a section the list leaves out |
+| an entry listed more than once | keeps its first place, its later copies named in the first line |
+| an id with exactly one slash | a channel's address only while that channel stands; otherwise it is a view id, so a view whose id carries a slash cannot be listed while a channel with that plugin and name stands |
+| the gate | `panel_rail_enabled` stands above the list: with the rail off, the list changes nothing in the composition, though the two log lines are still said |
+| where they are edited | the Side panel page of the [Settings](settings.md#side-panel-page); the gate also flips from the palette's `Toggle the side panel` row, a press in either landing at once |
+| a hand edit to either key | applies live, on the config echo's next view pass; no script writes either one - they are the user's |
 
 ### The left rail
 
@@ -234,39 +231,29 @@ over:
     left_rail_sections: Some(["notes"]),
 ```
 
-The author's `container` word decides which rail a view seats on
-(`right-rail` or `left-rail`); the user decides whether each rail
-stands, and does not move a view between them. An output channel
-stands on the right rail alone, so every entry in the left list is a
-view id. Unset, the left rail shows its views in registration order;
-set, exactly the listed views that exist show, in list order, and an
-empty list (`Some([])`) leaves the rail standing and shows no section.
-A view the list leaves out is hidden on the paint side and keeps its
-seat and its content. The same two quiet `dropterm:` lines explain the
-left list's gaps, each said once when its set changes, saying `left
-rail sections configured but not standing: [...]` and `left rail
-sections standing but not listed: [...]`. `left_rail_enabled` stands
-above its list, as on the right. Both keys are edited on the Side panel
-page of the [Settings](settings.md#side-panel-page), and the
-gate also flips from the palette's `Toggle the left side panel` row; a
-press in either lands at once. No script writes either one.
+| The left rail's own rules | |
+|---|---|
+| which rail a view seats on | the author's `container` word (`right-rail` or `left-rail`); the user decides whether each rail stands, and does not move a view between them |
+| entries | view ids alone - an output channel stands on the right rail alone |
+| unset | the left rail shows its views in registration order |
+| set | exactly the listed views that exist show, in list order; an empty list (`Some([])`) leaves the rail standing and shows no section |
+| a view the list leaves out | hidden on the paint side, keeping its seat and its content |
+| the gaps | the same two quiet `dropterm:` lines, each said once when its set changes, saying `left rail sections configured but not standing: [...]` and `left rail sections standing but not listed: [...]` |
+| the gate | `left_rail_enabled` stands above its list, as on the right |
+| where they are edited | the Side panel page of the [Settings](settings.md#side-panel-page); the gate also flips from the palette's `Toggle the left side panel` row, a press in either landing at once; no script writes either one |
 
 ## Close confirmation
 
-`close_confirmation_enabled` (default `true`) asks before closing a tab whose terminal runs a foreground process - through an in-surface modal, one prompt at a time, including the tab context menu's Close Other Tabs and Close Tabs to the Right sweeps (pinned tabs never close). `false` restores instant, unconfirmed closes.
-
-A shell exiting on its own never confirms. The key is read at request time, so a flip applies to the very next close.
+`close_confirmation_enabled` (default `true`) asks before closing a tab whose terminal runs a foreground process - through an in-surface modal, one prompt at a time, including the tab context menu's Close Other Tabs and Close Tabs to the Right sweeps (pinned tabs never close). `false` restores instant, unconfirmed closes. A shell exiting on its own never confirms. The key is read at request time, so a flip applies to the very next close.
 
 ## Shell and directories
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `shell` | path to a binary | unset | The shell plain new tabs run. Unset falls back to `$SHELL`, then `/bin/sh` - on Windows to the first of `pwsh.exe` and `powershell.exe` found on `PATH`, then the literal `powershell.exe`. On Linux the value must be a path (`/usr/bin/fish`), not a bare name; on Windows it may be a path with either separator or a bare name. On Windows a PowerShell path integrates under its four names (`pwsh`, `pwsh.exe`, `powershell`, `powershell.exe`) and `cmd.exe` does not ([shell integration](shell-integration.md)). A Windows value may also name WSL: `wsl.exe` runs the default distribution, `wsl.exe -d <name>` a named one - the distribution's default shell (bash, zsh, or fish) runs with the integration, the tab's folder rides `--cd`, and a name carrying spaces cannot be spelled (`wsl.exe -d Debian 12` falls back to the shell chain). The dropdown lists what `/etc/shells` holds on Linux; on Windows it walks `PATH` for `pwsh.exe`, `powershell.exe`, and `cmd.exe` - each at the first directory that holds it - and adds every installed distribution as `WSL: <name>`, offering the two literals when nothing is found, never a Unix path. |
+| `shell` | path to a binary | unset | The shell plain new tabs run. Unset falls back to `$SHELL`, then `/bin/sh` - on Windows to the first of `pwsh.exe` and `powershell.exe` found on `PATH`, then the literal `powershell.exe`. On Linux the value must be a path (`/usr/bin/fish`), not a bare name; on Windows it may be a path with either separator or a bare name. On Windows a PowerShell path integrates under its four names (`pwsh`, `pwsh.exe`, `powershell`, `powershell.exe`) and `cmd.exe` does not ([shell integration](shell-integration.md)). A Windows value may also name WSL: `wsl.exe` runs the default distribution, `wsl.exe -d <name>` a named one - the distribution's default shell (bash, zsh, or fish) runs with the integration, the tab's folder rides `--cd`, and a name carrying spaces cannot be spelled (`wsl.exe -d Debian 12` falls back to the shell chain). The dropdown lists what `/etc/shells` holds on Linux; on Windows it walks `PATH` for `pwsh.exe`, `powershell.exe`, and `cmd.exe` - each at the first directory that holds it - and adds every installed distribution as `WSL: <name>`, offering the two literals when nothing is found, never a Unix path. `shell` and `args` apply to the next spawn only - a running tab is never re-launched. |
 | `args` | extra arguments | empty | Arguments for that shell, split on whitespace with no quoting. In a WSL tab they reach the distribution's inner shell, behind the add-on; one `-d` pair (`-d <name>`, `-d=<name>`, `--distribution <name>`, `--distribution=<name>`) names the distribution there instead. A second `-d` pair, or `--exec`, `-e`, `--shell`, or `-s`, refuses the whole value - the shell chain answers - and your own `--cd` stands, keeping the tab's folder from riding. |
-| `new_tab_cwd` | `Inherit`, `Default` | `Inherit` | Where plain new tabs open. `Inherit` follows the default chain (an explicit `--cwd`, else the active tab's directory, else the pty default); `Default` opens in `default_cwd` instead. |
+| `new_tab_cwd` | `Inherit`, `Default` | `Inherit` | Where plain new tabs open. `Inherit` follows the default chain (an explicit `--cwd`, else the active tab's directory, else the pty default); `Default` opens in `default_cwd` instead. Covers the plain spawns (`Ctrl+Shift+T`, the tab bar `+`, the context menus' plain New Tab, a bare remote `new-tab`, the fresh-startup tab); never applies to `Ctrl+Shift+H` (home is that bind's contract), duplicates, profile launches, or session restore. An explicit `--cwd` wins in both modes. |
 | `default_cwd` | directory | unset | The directory `Default` mode opens in. Not existence-checked until the spawn: a dead path logs a warning and the tab opens in the pty default. |
-
-`shell` and `args` apply to the next spawn only - a running tab is never re-launched. `new_tab_cwd` covers the plain spawns (`Ctrl+Shift+T`, the tab bar `+`, the context menus' plain New Tab, a bare remote `new-tab`, the fresh-startup tab); it never applies to `Ctrl+Shift+H` (home is that bind's contract), duplicates, profile launches, or session restore. An explicit `--cwd` wins in both modes.
 
 ```ron
 // config.ron
@@ -294,7 +281,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | `gnome_extension_asked` | `false` | The setup wizard's GNOME extension page, settled ([settings](settings.md)): on GNOME, and any session without layer-shell, the page is offered when the Shell reports the extension installed and switched off. **Turn on** and **Skip** both set this key, so the page is asked once and never again at a cold start. To change your mind, use GNOME's Extensions app, run `gnome-extensions enable dropterm@l1br3-io.github.io`, or open the page again with **Run setup again** (Settings, the Advanced page) (experimental). |
 | `onboarding_autocomplete_settled` | `false` | The setup wizard's suggestions page, settled ([settings](settings.md)): `true` means the page was answered, by **Turn on suggestions** or by **Skip**, and a cold start never offers it again. The mode itself is `input_mode`, whose default stays `native`; this key owns only the question. |
 | `onboarding_plugins_settled` | `false` | The setup wizard's plugins page, settled ([settings](settings.md)): `true` means the page was answered, by **Skip** or **Next**, and a cold start never offers it again. This key owns only the question; plugins themselves need no switch ([plugins](plugins.md)). |
-| `onboarding_start_at_login_settled` | `false` | The setup wizard's Start with Windows page, settled ([settings](settings.md)): `true` means the page was answered, by its switch or by **Skip**, and a cold start never offers it again. The switch itself is `start_at_login`; this key owns only the question. | a cold start never offers it again. This key owns only the question; plugins themselves need no switch ([plugins](plugins.md)). |
+| `onboarding_start_at_login_settled` | `false` | The setup wizard's Start with Windows page, settled ([settings](settings.md)): `true` means the page was answered, by its switch or by **Skip**, and a cold start never offers it again. The switch itself is `start_at_login`; this key owns only the question. |
 | `new_tab_after_current` | `true` | New tabs land directly after the active tab. `false` appends at the end of the list (Guake's ordering); `duplicate-tab` always lands after the active tab. |
 | `hide_button_enabled` | `true` | A toggle on the tab strip that puts the terminal away, the `Ctrl+Shift+Q` action. Its arrow follows `edge`. It lays with the `+` and the gear, whenever the strip stands. Applies live. |
 | `scrollback_lines` | `10000` | Scrollback capacity per terminal - a hard ring cap. Applies to the next spawn - capacity is fixed when a terminal is created. Worst-case resident cost at the default and 200 columns: ~53 MB (50.5 MiB) per saturated tab - one 24-byte cell per column per line, history plus visible rows plus the engine's ≤1 000-row reallocation headroom - so ten saturated tabs sit near 0.5 GB; the cost scales linearly with this value. |
@@ -303,7 +290,11 @@ The toggles apply at their next natural trigger - the session toggle at the next
 
 ## Auto complete
 
-The suggestions over the prompt line. `input_mode` picks whether they show: `Native` - the default - is the bare shell, every keystroke forwarded verbatim and nothing suggested; `Rich` keeps the shell's own line and draws the ghost and the completion menu over it at a live prompt ([rich input](rich-input.md)). The three old keys - `autosuggestions_enabled`, `autosuggestions_menu_enabled`, `autosuggestions_menu_auto` - are gone outright, no migration: their roles live under the decoupled names below, and a config file still carrying the old lines loads and ignores them.
+The suggestions over the prompt line. `input_mode` picks whether they
+show: `Native` - the default - is the bare shell, every keystroke
+forwarded verbatim and nothing suggested; `Rich` keeps the shell's own
+line and draws the ghost and the completion menu over it at a live
+prompt ([rich input](rich-input.md)).
 
 | Key | Default | What it does |
 |---|---|---|
@@ -322,6 +313,7 @@ The suggestions over the prompt line. `input_mode` picks whether they show: `Nat
 | `autosuggestions_history_context` | `true` | History remembers its directory: an Enter-committed command records the shell's working directory beside it and merges into DropTerm's own `history.ron` under the XDG state seat (`~/.local/state/…`), capped and deduped like the in-memory ring, seeded back at boot before the shell's own contextless history file - so commands you ran in this project carry this project's context, wherever the shell's file has nothing - and the menu's history rows and the ghost rank those cwd-matching entries first, recency among equals. Defaults to `true` (the suggest-depth ruling, OQ-1); `false` restores the recency-only ring exactly - no cwd capture, and an off run never touches the store file, so a corrupt one waits untouched for the key to come back. Applies live at the next commit. |
 | `autosuggestions_delay_ms` | `0` | The suggest idle delay, in milliseconds: a qualifying suggestion is withheld until the typed segment has been stable this long - so no ghost churns while you type fast, it appears once at the pause (200-300 suits that complaint; `0` is fish parity, today's behavior). Any keystroke restarts the wait and dismisses a showing ghost instantly; Right/Alt+Right are unchanged the moment the ghost shows, and the knob changes *when* a suggestion is seen, never *which* one wins ([autosuggestions](autosuggestions.md)). Applies live. |
 | `autosuggestions_aliases` | `{}` | The user-declared alias map, hand-edited in the config file (the map is author-sized, not toggle-sized): alias → expansion, `gc = "git checkout"`, re-targeting the specs and catalog completions at the expansion's words - a mapped alias ghosts what its expansion ghosts (`gc --dr` ghosts git's `--dry-run`, `gc che` ghosts `ckout`), with history still outranking always and silent over ssh. Authoritative for exactly what you declare: DropTerm never reads or parses your shell rc files and never runs anything in the session to discover aliases, and an accept still writes only the suggestion's suffix - never the expansion unless you accepted ghost text that spelled it ([autosuggestions](autosuggestions.md)). Chains resolve recursively (an alias mapping to another alias), depth-capped at 3 and cycle-safe. Applies live at the next typed prefix. |
+| `autosuggestions_enabled`, `autosuggestions_menu_enabled`, `autosuggestions_menu_auto` | removed | gone outright, no migration: their roles live under the decoupled `input_*` names above, and a config file still carrying the old lines loads and ignores them. |
 
 The alias map is written by hand in `config.ron`, one expansion per declared alias:
 
@@ -340,9 +332,7 @@ The alias map is written by hand in `config.ron`, one expansion per declared ali
 |---|---|---|---|
 | `layer` | `Overlay`, `Top` | `Top` | `Overlay` sits above fullscreen windows; `Top` — the default — sits below them but behaves better with input methods. Layer-shell desktops only; window mode (experimental) has no layers. |
 | `keyboard_mode` | `Exclusive`, `OnDemand` | `Exclusive` | How the surface asks for keyboard focus. `Exclusive` always grabs the keyboard while shown; `OnDemand` is gentler but not auto-focused by every compositor. A fresh config keeps `hide_on_focus_loss` off, and a shown surface runs `OnDemand` while that switch is off, whatever this key says: an exclusive grab held by a stay-open surface would keep winning the keyboard back from every other input. `Exclusive` applies only with the switch on. |
-| `respect_panel` | `true`/`false` | `true` | `true` places the drop-down inside the compositor's usable area instead of covering panels and docks, staying on its configured layer. Applies immediately — a shown drop-down re-places itself in place; a hidden one picks the value up on its next show. Layer-shell desktops only. In window mode (experimental) the switch is disabled and the setting has no effect: on GNOME the extension places the terminal inside the work area, below the top bar, so the panel is respected whatever the file says, and on X11 the window manager places the window ([known issues](known-issues.md)). On Windows the switch is disabled and pinned on: the setting has no effect - the taskbar is always kept clear, the drawer places inside the work area. |
-
-With an autohide panel, the hidden panel still reserves its handle strip, so a respecting drop-down sits a few pixels below the screen edge. To cover panels and docks instead, write `false` — on a layer-shell desktop:
+| `respect_panel` | `true`/`false` | `true` | `true` places the drop-down inside the compositor's usable area instead of covering panels and docks, staying on its configured layer. Applies immediately — a shown drop-down re-places itself in place; a hidden one picks the value up on its next show. Layer-shell desktops only. In window mode (experimental) the switch is disabled and the setting has no effect: on GNOME the extension places the terminal inside the work area, below the top bar, so the panel is respected whatever the file says, and on X11 the window manager places the window ([known issues](known-issues.md)). On Windows the switch is disabled and pinned on: the setting has no effect - the taskbar is always kept clear, the drawer places inside the work area. With an autohide panel, the hidden panel still reserves its handle strip, so a respecting drop-down sits a few pixels below the screen edge. To cover panels and docks instead, write `false` — on a layer-shell desktop: |
 
 ```ron
 // config.ron
@@ -380,7 +370,7 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | Field | Default | What it does | Takes effect |
 |---|---|---|---|
 | `name` | required | The profile's id - matched exactly, case-sensitively. | - |
-| `command` | required | The run line, split on whitespace like `args`. | next spawn |
+| `command` | required | The run line, split on whitespace like `args`. A profile whose `command` is blank (a hand-edited file) degrades to a plain shell and carries none of the profile's identity. | next spawn |
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
 | `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | on the config echo |
 | `font_size` | unset | Font size in points for this profile's tabs. | on the config echo |
@@ -401,17 +391,13 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `autosuggestions_history_context` | unset | History keeping its directory context for this profile's tabs; unset follows the global `autosuggestions_history_context`. | on the config echo |
 | `autosuggestions_delay_ms` | unset | The suggest idle delay in milliseconds for this profile's tabs, any whole number up to 65535; unset follows the global `autosuggestions_delay_ms`. | on the config echo |
 | `images_enabled` | unset | Inline images in this profile's tabs; unset follows the global `images_enabled`. | on the config echo |
-| `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
+| `env` | unset | Extra environment variables, merged over the inherited environment at spawn. Values are verbatim strings - no expansion or interpolation, ever; keys must be non-empty and free of `=`. | next spawn |
 | `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
 | `shell_integration` | unset | Whether this profile's shells get the integration injected; unset follows the global `shell_integration`. | next spawn |
 | `bell_notification_enabled` | unset | Whether a bell in this profile's tabs posts a notification while the terminal is hidden; unset follows the global `bell_notification_enabled`. | at the next bell |
 | `close_confirmation_enabled` | unset | Whether closing one of this profile's tabs asks first while it runs a process; unset follows the global `close_confirmation_enabled`. | at the next close |
-
-The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
-
-`env` values are verbatim strings - no expansion or interpolation, ever; keys must be non-empty and free of `=`. A profile whose `command` is blank (a hand-edited file) degrades to a plain shell and carries none of the profile's identity.
-
-`default_profile` (default unset) sits beside the list in `profiles.ron` and names the profile plain new tabs launch: `Ctrl+Shift+T`, the tab bar `+`, the context menu's plain New Tab, a bare remote `new-tab`, and the fresh-startup tab all run it. A name the list no longer carries quietly falls back to the plain shell. Profiles are also launched six other ways - `new-tab --profile NAME`, the context menus' profile submenus and Switch Profile folders, and the tab bar `+`'s right-click dropdown. A Switch Profile pick respawns *that* tab in place under the chosen profile: the running command and scrollback are lost, while the slot, the activation, and a pinned rename stay.
+| resolution | - | The appearance fields resolve per field, never per profile: a set field wins, an unset field inherits the global value. A profile deleted while its tabs run degrades them to the global picks field by field, never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch. | - |
+| `default_profile` | unset | Sits beside the list in `profiles.ron` and names the profile plain new tabs launch: `Ctrl+Shift+T`, the tab bar `+`, the context menu's plain New Tab, a bare remote `new-tab`, and the fresh-startup tab all run it. A name the list no longer carries quietly falls back to the plain shell. Profiles are also launched six other ways - `new-tab --profile NAME`, the context menus' profile submenus and Switch Profile folders, and the tab bar `+`'s right-click dropdown. A Switch Profile pick respawns *that* tab in place under the chosen profile: the running command and scrollback are lost, while the slot, the activation, and a pinned rename stay. | next spawn |
 
 ## Keybindings
 
@@ -427,12 +413,19 @@ Keybindings are customized in Settings' Keybindings page or by hand in `keybinds
 )
 ```
 
-A binding spells modifier names (`Ctrl`, `Shift`, `Alt`, `Super`) plus a key name - single letters case-insensitive, named keys spelled out (`Tab`, `PageUp`, `F1`, `Space`). Rules:
+A binding spells modifier names plus a key name:
 
-- A custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults.
-- A chord two actions claim resolves to the later id in the file.
-- Entries with unknown ids or an empty key are skipped with a warning - never fatal.
-- The map is watched live: the very next key press after a write uses the new bindings.
+| A binding's parts | |
+|---|---|
+| modifiers | `Ctrl`, `Shift`, `Alt`, `Super` |
+| keys | single letters case-insensitive; named keys spelled out (`Tab`, `PageUp`, `F1`, `Space`) |
+
+| Rule | |
+|---|---|
+| replacement | a custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults |
+| a chord two actions claim | resolves to the later id in the file |
+| unknown ids, empty keys | skipped with a warning - never fatal |
+| live | the map is watched: the very next key press after a write uses the new bindings |
 
 ## Parked and reserved keys
 
@@ -473,13 +466,30 @@ name = "--repo"
 description = "Select another repository"
 ```
 
-The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, taking the same keys and its own `subcommands`, `flags`, and positional `args`, so `docker compose` and everything under it are described as `docker` is. A command or subcommand also takes `aliases` (its other names, `co` for `checkout`), `hidden` (suggested only when typed exactly), `priority` (a 0-100 ordering hint), and `filter_strategy` (`"prefix"`, the default, or `"fuzzy"`). A flag entry takes `aliases` for its other forms - short forms included, so the table knows a typed `-d` is `--detach`, while short forms themselves are never suggested - plus `persistent` (the flag rides into every subcommand), `exclusive_on` (flags that hide it once typed), `hidden`, `priority`, and the `args` it consumes. An `args` entry takes `optional`, `variadic` (consumes every following token), `command` (the argument is itself a command word - the `sudo` shape), `template` (`"filepaths"` or `"folders"`, a path-shaped argument), and literal `suggestions` (a list of `name` + `description` entries). Every key at every depth is optional with a default - an entry carrying none of them is the plain `name`-plus-`description` shape above - and the same rejection rule holds at every depth: an unknown key anywhere fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker that reads them.
+The shape is recursive - a `[[commands.subcommands]]` entry is itself a command, taking the same keys and its own `subcommands`, `flags`, and positional `args`, so `docker compose` and everything under it are described as `docker` is. The keys, at their depths:
 
-Rules the loader holds:
+| Key | On | Meaning |
+|---|---|---|
+| `aliases` | command, subcommand | its other names, `co` for `checkout` |
+| `hidden` | command, subcommand, flag | suggested only when typed exactly |
+| `priority` | command, subcommand, flag | a 0-100 ordering hint |
+| `filter_strategy` | command, subcommand | `"prefix"`, the default, or `"fuzzy"` |
+| `aliases` | flag | the flag's other forms - short ones included, so the table knows a typed `-d` is `--detach`, while short forms themselves are never suggested |
+| `persistent` | flag | the flag rides into every subcommand |
+| `exclusive_on` | flag | flags that hide it once typed |
+| `args` | command, subcommand, flag | the positionals it consumes |
+| `optional` | an `args` entry | |
+| `variadic` | an `args` entry | consumes every following token |
+| `command` | an `args` entry | the argument is itself a command word - the `sudo` shape |
+| `template` | an `args` entry | `"filepaths"` or `"folders"`, a path-shaped argument |
+| `suggestions` | an `args` entry | literal `name` + `description` entries |
 
-- **No executable content - ever.** The schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one. Data imports; scripts never arrive.
-- The file is optional. No file, an unreadable file, or an invalid file is exactly the built-in behavior - the embedded floor and the installed tier, unchanged.
-- **The installed tier is one file, first found.** The loader walks the user data directory (`~/.local/share` on Linux) ahead of the system data directories, each under the app id, and reads the first `completions-extended.toml` it meets. A file at `~/.local/share/io.github.l1br3_io.dropterm/completions-extended.toml` therefore stands in for the packaged one whole, and *Extended completions* switches that file off with it. That seat belongs to the package; an override belongs in this file, which replaces the one command it re-declares and leaves every other alone.
-- Entries sort by name at load (the match policy - strict prefix, must extend, shortest wins, ties alphabetical - rides sorted lists); an unsorted file is fine.
-- An edit applies live: the file is watched alongside the `.ron` files, so saving it reloads the table, and tabs already open pick it up at their next typed prefix. A tab you open reads it fresh.
+Every key at every depth is optional with a default - an entry carrying none of them is the plain `name`-plus-`description` shape above - and the same rejection rule holds at every depth: an unknown key anywhere fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker that reads them.
 
+| Loader rule | |
+|---|---|
+| **No executable content - ever** | the schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one. Data imports; scripts never arrive. |
+| the file is optional | no file, an unreadable file, or an invalid file is exactly the built-in behavior - the embedded floor and the installed tier, unchanged |
+| **The installed tier is one file, first found** | the loader walks the user data directory (`~/.local/share` on Linux) ahead of the system data directories, each under the app id, and reads the first `completions-extended.toml` it meets. A file at `~/.local/share/io.github.l1br3_io.dropterm/completions-extended.toml` therefore stands in for the packaged one whole, and *Extended completions* switches that file off with it. That seat belongs to the package; an override belongs in this file, which replaces the one command it re-declares and leaves every other alone. |
+| sorting | entries sort by name at load (the match policy - strict prefix, must extend, shortest wins, ties alphabetical - rides sorted lists); an unsorted file is fine |
+| live | the file is watched alongside the `.ron` files, so saving it reloads the table, and tabs already open pick it up at their next typed prefix. A tab you open reads it fresh. |
