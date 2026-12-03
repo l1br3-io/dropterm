@@ -260,13 +260,6 @@ pub(crate) fn backdrop_plan(
 /// home itself, and every other path — `~user`, a plain path —
 /// lands untouched, as does any path when no home is known. The
 /// file keeps what the user typed; the expansion happens at resolve.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the resolve door lands in G5; the pins below carry the rule until then"
-    )
-)]
 pub(crate) fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
     let Some(home) = home else {
         return path.to_path_buf();
@@ -288,13 +281,6 @@ pub(crate) fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
 /// Read and decode one image file through [`decode_image`]'s own
 /// guard (the ceilings never move): a missing or undecodable file is
 /// `None`, a decodable one is its RGBA pixels.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the resolve door lands in G5; the pins below carry the rule until then"
-    )
-)]
 fn load(path: &Path) -> Option<image::RgbaImage> {
     let bytes = std::fs::read(path).ok()?;
     decode_image(&bytes)
@@ -304,13 +290,6 @@ fn load(path: &Path) -> Option<image::RgbaImage> {
 /// alpha by `alpha` — `paint_image` takes no alpha, so the pixels
 /// carry it (`gpui-pre`'s `Window::paint_image`). The source stands
 /// untouched so the next pair bakes from the original.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the resolve door lands in G5; the pins below carry the rule until then"
-    )
-)]
 fn baked_pixels(source: &image::RgbaImage, alpha: f32) -> image::RgbaImage {
     let mut baked = source.clone();
     for pixel in baked.pixels_mut() {
@@ -351,13 +330,6 @@ impl BackdropCache {
     /// `None` is the flat background. `path` is the expanded path
     /// ([`expand_home`]'s output): the cache keys by where the file
     /// actually is.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the resolve door lands in G5; the pins below carry the rule until then"
-        )
-    )]
     pub(crate) fn backdrop_for(
         &mut self,
         path: &Path,
@@ -414,10 +386,6 @@ impl BackdropCache {
 /// from boot and from the tick without a signature change — the
 /// `terminal/clipboard.rs` static's shape. Tests exercise
 /// [`BackdropCache`] per instance; nothing asserts this one empty.
-#[expect(
-    dead_code,
-    reason = "the boot and tick land in G5; nothing asserts this one empty"
-)]
 static CACHE: LazyLock<Mutex<BackdropCache>> =
     LazyLock::new(|| Mutex::new(BackdropCache::default()));
 
@@ -425,10 +393,6 @@ static CACHE: LazyLock<Mutex<BackdropCache>> =
 /// through it, G5): expand the path's leading `~` against the user's
 /// home, then resolve under the lock — decode once per path, bake
 /// once per clamped `(o, d)` pair.
-#[expect(
-    dead_code,
-    reason = "the boot and tick land in G5; they resolve through this one door"
-)]
 pub(crate) fn resolve(
     path: &Path,
     mode: BackgroundImageMode,

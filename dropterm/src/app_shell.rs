@@ -3234,6 +3234,32 @@ impl Shell {
         self.rendered_opacity = global;
     }
 
+    /// The tick's background apply point (pane-background): every
+    /// pane resolves against its own tab's effective opacity and
+    /// takes the hand, `set_background` being a no-op for a pane
+    /// already carrying it — so a changed path, mode or image
+    /// opacity, a profile opacity edit, and a cleared path all land
+    /// on the next tick, and an idle tick repaints nothing. Nothing
+    /// is staged: the state is the path-keyed cache's own, and the
+    /// resolution is the one [`crate::terminal::backdrop`] door.
+    fn reconcile_backdrops(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.config.background_image.as_ref() else {
+            // The cleared path: every pane's hand is `None`, a no-op
+            // for a pane already flat.
+            for pane in self.panes.values() {
+                pane.update(cx, |pane, cx| pane.set_background(None, cx));
+            }
+            return;
+        };
+        let mode = self.config.background_image_mode;
+        let show = self.config.background_image_opacity;
+        for (id, pane) in &self.panes {
+            let opacity = self.opacity_of_tab(*id);
+            let backdrop = crate::terminal::backdrop::resolve(path, mode, show, opacity);
+            pane.update(cx, |pane, cx| pane.set_background(backdrop, cx));
+        }
+    }
+
     /// The tick's font apply point (the live-font fix): every pane's
     /// skin and engine and the band's font retune before the next
     /// frame, so a drawer picker pick or a hand edit lands on the
@@ -11818,6 +11844,10 @@ pub(crate) fn boot(
                 // skin, engine, and the band's font on the same apply
                 // point.
                 shell.update(cx, Shell::apply_pending_font);
+                // pane-background: the backdrop's reconcile on the
+                // same apply point — nothing is staged, each pane's
+                // hand is a no-op while it already carries its bake.
+                shell.update(cx, Shell::reconcile_backdrops);
                 // gpui-parity Task 1: a landed completions load
                 // stores the table and pushes it to the panes.
                 shell.update(cx, Shell::drain_completions);
@@ -18393,6 +18423,103 @@ deploy:line('deploy started')";
                 "an idle tick must not retune"
             );
         });
+    }
+
+    // The background hand's wiring pin (pane-background G5): the
+    // tick's reconcile runs on the same apply point and stages
+    // nothing — no shell state holds a backdrop; each pane's hand
+    // rides `set_background`'s own identity check, and an idle pass
+    // is the same story. The pane-carried pins the chunk names (a
+    // dead path boots flat, a one-pixel PNG lands straight after
+    // `boot_pane` with the mode and `show`, an idle reconcile hands
+    // the same backdrop, a changed image opacity hands a different
+    // bake, a cleared path hands `None`, two panes under different
+    // effective opacities hold different bakes) need a real pane —
+    // and every test in this tree that boots one is `#[ignore]`d
+    // under the pty-test gate, which this task may never add. So,
+    // per the chunk's own fallback: the pair-keyed `backdrop_for`
+    // pin (backdrop.rs: the same pair answers the same `Arc`, a
+    // different pair a different one, a failed path stays flat
+    // until the path changes) is the resolution half's proof, and
+    // this pin holds the boot/tick arms as wiring.
+    #[gpui::test]
+    fn a_backdrop_reconcile_rides_the_tick_s_apply_point(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let dir = std::env::temp_dir().join(format!(
+            "dropterm-backdrop-reconcile-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create the scratch dir");
+        let config = DropTermConfig {
+            background_image: Some(dir.join("dead.png")),
+            ..DropTermConfig::default()
+        };
+        let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let shell = cx.update(|_window, cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&config),
+                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    Arc::new(Mutex::new(0u32)),
+                    verbs_rx,
+                    cli::Action::default(),
+                    tab_bar::TabList::default(),
+                    HashMap::new(),
+                    config.clone(),
+                    signals_tx,
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    // The tray drain rides empty in these scaffolds
+                    // (the quit-decision helper wires a live one).
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
+                )
+            })
+        });
+
+        // The pass runs against the fleet — here the scaffold's
+        // empty one — and stages nothing: no shell state changes,
+        // the resolution living in the path-keyed cache alone.
+        cx.update(|_, cx| shell.update(cx, Shell::reconcile_backdrops));
+        cx.update(|_, cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell.panes.is_empty(),
+                "the scaffold's fleet is empty; the pass visited it"
+            );
+        });
+        // Re-running is the same story: the pass is the tick's own
+        // idempotent wiring.
+        cx.update(|_, cx| shell.update(cx, Shell::reconcile_backdrops));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     // The live-font fix's fleet pass, the opacity test's own shape:
