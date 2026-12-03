@@ -5,6 +5,7 @@
       "title": "Getting started",
       "pages": [
         { "path": "index.mdx", "label": "Introduction" },
+        { "path": "getting-started.md", "label": "Getting started" },
         { "path": "howto.md", "label": "Common tasks" }
       ]
     },
@@ -57,6 +58,7 @@
     }
   ],
   "home_cards": [
+    { "path": "getting-started.md", "icon": "arrow-down-to-line", "blurb": "One command, one key: install DropTerm and press it." },
     { "path": "howto.md", "icon": "tasks", "blurb": "The exact key or verb for what you want to do, one hop from the detail." },
     { "path": "configuration.md", "icon": "sliders", "blurb": "Every config key with its values and default, profiles, and direct editing." },
     { "path": "keybindings.md", "icon": "keyboard", "blurb": "Every default chord, and how to rebind it." },
