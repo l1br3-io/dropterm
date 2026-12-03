@@ -2902,10 +2902,8 @@ impl Shell {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
-        // A profile edit arms the appearance pass (profile-live-apply
-        // L1): the profiles section compares before the swap lands the
-        // new one, because a profile's scheme, family, or opacity
-        // rides none of the global keys the stages below compare.
+        // The profiles compare reads the pre-swap config (see
+        // `stage_profile_appearance`, profile-live-apply L1).
         let profiles_changed = config.profiles_section() != self.config.profiles_section();
         // The summon key's live re-registration (macos-hotkey mh-3):
         // an edited `hotkey` unregisters the standing chord and
@@ -2918,32 +2916,9 @@ impl Shell {
             self.reregister_hotkey(&spec);
         }
         // The login entry follows the setting on the same echo
-        // (windows-hotkey task 7): a change applies at once over the
-        // binary's own path and logs the outcome; the seed makes a
-        // boot write nothing.
+        // (windows-hotkey task 7).
         #[cfg(target_os = "windows")]
-        if self.start_at_login_applied != config.start_at_login {
-            let outcome = std::env::current_exe()
-                .map_err(|err| {
-                    format!("the login entry skipped, the binary's path unreadable: {err}")
-                })
-                .and_then(|exe| {
-                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
-                });
-            match outcome {
-                Ok(()) => {
-                    println!(
-                        "dropterm: login entry {}",
-                        if config.start_at_login { "on" } else { "off" }
-                    );
-                    // The seed moves only on success: a failed write
-                    // leaves the echo's answer standing, so the next
-                    // change's echo retries (windows-hotkey review).
-                    self.start_at_login_applied = config.start_at_login;
-                }
-                Err(reason) => eprintln!("dropterm: {reason}"),
-            }
-        }
+        self.apply_login_entry_change(&config);
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -2993,18 +2968,7 @@ impl Shell {
             );
             self.pending_font_family = Some(config.font_name.clone());
         }
-        // The profile arm: the theme, opacity, and font stages alike,
-        // on the theme's own stage/apply split (the panes retune on
-        // the tick).
-        if profiles_changed {
-            println!(
-                "dropterm: profiles changed -> the appearance pass is armed \
-                 (the panes retune on the tick)"
-            );
-            self.pending_theme = true;
-            self.pending_opacity = Some(config.opacity);
-            self.pending_font_family = Some(config.font_name.clone());
-        }
+        self.stage_profile_appearance(profiles_changed, &config);
         let new_inputs = SurfaceInputs::from_config(&config);
         let old_geometry = self.inputs.geometry;
         let old_zone = ExclusiveZone::from_panel_respect(self.inputs.respect_panel);
@@ -3079,6 +3043,53 @@ impl Shell {
             },
         );
         self.execute_into(intents, actions);
+    }
+
+    /// The login entry follows the setting on the same echo
+    /// (windows-hotkey task 7): a change applies at once over the
+    /// binary's own path and logs the outcome; the seed makes a
+    /// boot write nothing.
+    #[cfg(target_os = "windows")]
+    fn apply_login_entry_change(&mut self, config: &DropTermConfig) {
+        if self.start_at_login_applied != config.start_at_login {
+            let outcome = std::env::current_exe()
+                .map_err(|err| {
+                    format!("the login entry skipped, the binary's path unreadable: {err}")
+                })
+                .and_then(|exe| {
+                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
+                });
+            match outcome {
+                Ok(()) => {
+                    println!(
+                        "dropterm: login entry {}",
+                        if config.start_at_login { "on" } else { "off" }
+                    );
+                    // The seed moves only on success: a failed write
+                    // leaves the echo's answer standing, so the next
+                    // change's echo retries (windows-hotkey review).
+                    self.start_at_login_applied = config.start_at_login;
+                }
+                Err(reason) => eprintln!("dropterm: {reason}"),
+            }
+        }
+    }
+
+    /// The profile arm of a config echo: the theme, opacity, and
+    /// font stages alike, on the theme's own stage/apply split (the
+    /// panes retune on the tick). `changed` is the caller's pre-swap
+    /// answer — the profiles section compares before the swap lands
+    /// the new config, so the arm must be handed that verdict.
+    fn stage_profile_appearance(&mut self, changed: bool, config: &DropTermConfig) {
+        if changed {
+            println!(
+                "dropterm: profiles changed -> the appearance pass is armed \
+                 (the panes retune on the tick)"
+            );
+            self.pending_theme = true;
+            self.pending_opacity = Some(config.opacity);
+            self.pending_font_family = Some(config.font_name.clone());
+        }
     }
 
     /// Stage a re-theme when the config's theme identity changed —
@@ -8521,6 +8532,7 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
                     self.tab_chips.note_provider(present);
                 }
+                dropterm::core::lua_host::HostEvent::TabRowsProvider { .. } => {}
                 dropterm::core::lua_host::HostEvent::TabChips {
                     token,
                     stale,

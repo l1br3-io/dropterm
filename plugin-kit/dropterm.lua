@@ -24,7 +24,7 @@
 ---@meta
 
 -- ── The module ──────────────────────────────────────────────────────
--- The sixteen names the port installs, in the vocabulary's own
+-- The seventeen names the port installs, in the vocabulary's own
 -- declaration order (`module.set`, `dropterm/src/core/lua_host.rs`).
 
 ---@class dropterm
@@ -35,6 +35,7 @@
 ---@field status_segment nil
 ---@field tab_title fun(handler: dropterm.TabTitleHandler): nil
 ---@field tab_chips fun(handler: dropterm.TabChipsHandler): nil
+---@field tab_rows fun(handler: dropterm.TabRowsHandler): nil
 ---@field command fun(name: string, description: string, handler: dropterm.CommandHandler): nil
 ---@field send_text fun(text: string): nil
 ---@field dialog fun(spec: dropterm.DialogSpec): nil
@@ -211,6 +212,12 @@ local dropterm = {}
 ---the answer leaves out, or whose entry is nil or empty, wears
 ---nothing (docs/bands.md, "Decorating tabs").
 
+---@alias dropterm.TabRowsHandler fun(tabs: dropterm.TabRowsInfo[]): dropterm.TabRowsAnswer
+---Receives the tab list and answers, per tab id, what the tab shows:
+---a style class, a wrap choice, and rows that replace the tab's own
+---title and badge (docs/bands.md, "Filling a tab:
+---`dropterm.tab_rows`").
+
 ---@alias dropterm.CommandHandler fun(ctx: dropterm.CommandCtx): nil
 ---Fire-and-forget: no reply arm, the sending side never waits
 ---(docs/script-commands.md).
@@ -278,6 +285,32 @@ local dropterm = {}
 ---@field badge? string
 ---@field class? string
 ---@field tip? string
+
+---One row of the tab-rows ask's list (docs/bands.md, "Filling a tab:
+---`dropterm.tab_rows`"; `query_tab_rows` in `lua_host.rs`): the
+---badge ask's row plus `name`, the title the strip shows on the tab
+---(a user rename first, without the pin and attention marks).
+---@class dropterm.TabRowsInfo
+---@field id integer
+---@field title string
+---@field name string
+---@field cwd? string
+---@field profile? string
+
+---One tab's tab-rows answer (docs/bands.md; `tabs::parse_tab_content`):
+---the tab's style class, whether its text wraps, and the rows that
+---replace its own title and badge. An entry with no `rows`, or an
+---empty one, leaves the app's own tab in place. A field row, any other
+---key, or a wrong type costs one line and the tab keeps its prior
+---answer.
+---@class (exact) dropterm.TabContent
+---@field class? string
+---@field wrap? boolean
+---@field rows? (dropterm.PanelRow|dropterm.PanelChip)[]
+
+---The tab-rows answer: per tab id, the tab's content, or nil for the
+---app's own tab.
+---@alias dropterm.TabRowsAnswer table<integer, dropterm.TabContent|nil>
 
 ---A panel ask's ctx (docs/plugins.md, "Panel views"; docs/bands.md,
 ---"The band view's ctx"; `query_panel_views` and `status_ctx` in

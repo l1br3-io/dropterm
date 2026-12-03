@@ -15,8 +15,8 @@ A row is one of three things:
 - **Waived**: no example carries it, and the reason says why. The
   surface is retired, reserved, or a one-value variant of a key an
   example already teaches; no example is promised.
-- **Gap**: no example carries it and no waiver reason holds. None is
-  named today.
+- **Gap**: no example carries it and no waiver reason holds. One is
+  named: `tab_rows`, until the `tab-rows` example ships.
 
 To reach an example's walkthrough, follow its link; each README names
 the surfaces its files demonstrate.
@@ -174,6 +174,7 @@ the surfaces its files demonstrate.
 | `status_segment` | waived: retired; a status chip in the `chips` band replaces it, as [remote-chip](examples/remote-chip/README.md) shows |
 | `tab_title` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.lua`) |
 | `tab_chips` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tab_rows` | **gap**: no example calls it; the `tab-rows` example, when it ships, fills a tab with two buttons, its name, and a color |
 | `command` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.lua`) |
 | `send_text` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.lua`) |
 | `dialog` | [pomodoro](examples/pomodoro/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
