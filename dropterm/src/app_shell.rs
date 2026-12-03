@@ -33,7 +33,7 @@ use dropterm::core::dbus_state::{Placement, SurfacePhase};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::lua_host::{PanelSeat, TabScopes};
-use dropterm::core::profile::{PluginScope, plugin_scope};
+use dropterm::core::profile::{PluginScope, Profile, find, plugin_scope};
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use dropterm::core::spawn;
@@ -3230,21 +3230,41 @@ impl Shell {
 
     /// The tick's completions apply point (gpui-parity Task 1): a
     /// landed background load stores the shared table and pushes it
-    /// to every pane through the live options pass — the loading row
-    /// the menu carried clears, and the specs tier answers from the
-    /// next typed prefix.
+    /// to every pane through the live options pass, each pane through
+    /// its own tab's profile — the loading row the menu carried
+    /// clears, and the specs tier answers from the next typed prefix.
     fn drain_completions(&mut self, cx: &mut Context<Self>) {
         if let Some(table) = self.specs.drain() {
             println!(
                 "dropterm: completions table loaded ({} command(s)) -> every pane",
                 table.len()
             );
-            for pane in self.panes.values() {
-                let options =
-                    crate::terminal::suggest::pane_options(&self.config, Some(&table), None);
+            for (id, pane) in &self.panes {
+                let options = self.pane_options_for(*id, &table);
                 pane.update(cx, |pane, cx| pane.apply_options(options, cx));
             }
         }
+    }
+
+    /// The profile the tab `id` runs under, resolved from the live
+    /// config at the call: `None` for a plain tab and for a recorded
+    /// id the list no longer carries (deleted, or hand-edited away)
+    /// alike, so both take the global set. Nothing is baked at spawn,
+    /// so a profile edit holds from the next options pass.
+    fn profile_of_tab(&self, id: TabId) -> Option<&Profile> {
+        find(&self.config.profiles, self.tabs.profile_id_of(id)?)
+    }
+
+    /// The options the completion pass hands the tab `id`'s pane: the
+    /// live config and the landed table through the tab's own profile
+    /// ([`Self::profile_of_tab`]), so a profile edit lands on that
+    /// profile's panes and leaves every other pane on the global.
+    fn pane_options_for(
+        &self,
+        id: TabId,
+        table: &SpecsTable,
+    ) -> dropterm::core::terminal::TerminalOptions {
+        crate::terminal::suggest::pane_options(&self.config, Some(table), self.profile_of_tab(id))
     }
 
     /// One forwarded surface verb through the toggle funnel: the
@@ -32912,6 +32932,196 @@ end)";
         assert!(
             cx.update(|cx| shell.read(cx).bands_due.is_some()),
             "and the entry is due to write"
+        );
+    }
+
+    // --- the pane's own profile on the options pass (per-profile
+    // settings, profile-pane-options O3) ---
+
+    /// A paneless Shell over one profile, `sh`, with three tabs: the
+    /// first under it, the second plain, the third under `ghost`, a
+    /// name the live config no longer carries (deleted, or
+    /// hand-edited away).
+    fn shell_with_a_profile_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
+        let shell = shell_with_tabs(cx, tag, 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![sh_profile()];
+                // The extended completions tier stays off: the echo's
+                // reload reads the machine's installed table when it
+                // is on, and its first parse runs to seconds — the pin
+                // is the options pass, not the tier.
+                shell.config.autosuggestions_completions_extended = false;
+                let ids: [TabId; 3] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+                shell
+                    .tabs
+                    .note_spawn_facts(ids[0], Some("sh".to_owned()), false);
+                shell
+                    .tabs
+                    .note_spawn_facts(ids[2], Some("ghost".to_owned()), false);
+            });
+        });
+        shell
+    }
+
+    /// A `shell_with_a_profile_tab` fleet's ids, strip order: the tab
+    /// under `sh`, the plain tab, the tab under the dangling `ghost`.
+    fn profile_tab_ids(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> [TabId; 3] {
+        cx.update(|cx| std::array::from_fn(|index| shell.read(cx).tabs.records()[index].id))
+    }
+
+    /// The echo's landed table: the tick's completion call, repeated
+    /// until the reload the echo armed has landed and the pass has
+    /// taken it. Bounded, because the load rides a real thread.
+    fn landed_table(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> SpecsTable {
+        for _ in 0..2000 {
+            cx.update(|cx| shell.update(cx, Shell::drain_completions));
+            if let Some(table) = cx.update(|cx| shell.read(cx).specs.table.clone()) {
+                return table;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the echo's reload never landed: ten seconds of the tick's call");
+    }
+
+    #[gpui::test]
+    fn profile_of_tab_answers_none_for_a_plain_tab_and_a_dangling_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let shell = shell_with_a_profile_tab(cx, "profile-of-tab");
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell
+                    .profile_of_tab(under)
+                    .map(|profile| profile.name.as_str()),
+                Some("sh"),
+                "a tab under a live profile answers the profile"
+            );
+            assert!(
+                shell.profile_of_tab(plain).is_none(),
+                "a plain tab answers no profile"
+            );
+            assert!(
+                shell.profile_of_tab(dangling).is_none(),
+                "a recorded id the list no longer carries answers no profile"
+            );
+        });
+    }
+
+    /// No pane boots here: a live PTY's reader thread cannot run in
+    /// the suite (docs/docs/research/pty-test-gate.md). The pin is
+    /// the options the pass hands each pane, through the pass's own
+    /// call, once a real echo of a profile edit has landed.
+    #[gpui::test]
+    fn after_an_echo_a_profiles_pane_carries_its_overrides_and_a_plain_pane_the_global(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The echo's source: the store's `sh` profile turns the ghost
+        // and the images off and sets a delay, each against a live
+        // config holding the global defaults.
+        let shell = shell_with_a_profile_tab(cx, "pane-options-echo");
+        let store = store_with_profiles(
+            "pane-options-echo-store",
+            vec![Profile {
+                input_ghost: Some(false),
+                images_enabled: Some(false),
+                autosuggestions_delay_ms: Some(300),
+                ..sh_profile()
+            }],
+        );
+        let [under, plain, _] = profile_tab_ids(&shell, cx);
+        let standing: SpecsTable = Arc::from(vec![]);
+        let before = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.pane_options_for(under, &standing),
+                shell.pane_options_for(plain, &standing),
+            )
+        });
+        assert_eq!(
+            before.0, before.1,
+            "before the echo both tabs stand on the global set"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).specs.table.is_none()),
+            "the fixture holds no landed table before the echo"
+        );
+
+        echo_the_store(&shell, &store, cx);
+
+        let table = landed_table(&shell, cx);
+        let (under_options, plain_options, global) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (
+                shell.pane_options_for(under, &table),
+                shell.pane_options_for(plain, &table),
+                crate::terminal::suggest::pane_options(&shell.config, Some(&table), None),
+            )
+        });
+        assert!(
+            !under_options.autosuggestions_enabled,
+            "the profile's pane carries its ghost override: {:?}",
+            under_options.autosuggestions_enabled
+        );
+        assert!(
+            !under_options.images_enabled,
+            "the profile's pane carries its images override"
+        );
+        assert_eq!(
+            under_options.autosuggestions_delay_ms, 300,
+            "the profile's pane carries its delay override"
+        );
+        assert_eq!(
+            plain_options, global,
+            "the plain pane keeps the global set: what a profile-less pass hands"
+        );
+    }
+
+    /// The echo's cadence, read off the source the way the boot-order
+    /// pin reads the tick: an echo arms the completions reload, the
+    /// tick's completion call drains it into the options pass, and
+    /// the pass hands every pane its own tab's profile. A profile
+    /// write only persists (`write_profile`), so this chain is what
+    /// carries a profile edit to a live pane.
+    #[test]
+    fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
+        let source = include_str!("app_shell.rs");
+        let reload = source
+            .split(
+                "    fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {",
+            )
+            .nth(1)
+            .expect("the echo's reload stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the reload's body");
+        assert!(
+            reload.contains("self.specs.arm_reload(&config);"),
+            "the echo arms the completions reload:\n{reload}"
+        );
+        let tick = source
+            .split("let pumped = shell.update(cx, Shell::pump);")
+            .nth(1)
+            .expect("the tick pumps the shell")
+            .split("shell.update(cx, Shell::pump_session_save);")
+            .next()
+            .expect("the tick saves the session after the drain");
+        assert!(
+            tick.contains("shell.update(cx, Shell::drain_completions);"),
+            "the tick drains the landed table into the options pass:\n{tick}"
+        );
+        let pass = source
+            .split("    fn drain_completions(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the completion pass stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the pass's body");
+        assert!(
+            pass.contains("self.pane_options_for(*id, &table)"),
+            "the pass hands each pane its own tab's profile:\n{pass}"
         );
     }
 }
