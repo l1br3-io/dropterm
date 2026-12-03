@@ -9,6 +9,10 @@ docs/_site/
 # The fetched latest release (just docs-release): generated, never
 # committed — a committed copy would be a written-down version.
 docs/_data/release.json
+# The docs toolchain's install and Docusaurus's incremental state,
+# both rebuilt from the committed lockfile and sources (docs-deps).
+docs/node_modules/
+docs/.docusaurus/
 .bundle/
 .tasks
 .zcode-site/

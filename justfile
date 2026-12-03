@@ -353,6 +353,25 @@ docs-check:
             sys.stderr.write(out.stdout + out.stderr)
             raise SystemExit(out.returncode)
 
+# Install the docs toolchain from the committed lockfile (DD3 of
+# tasks/docs-docusaurus.md): the same shape as ext-deps — node 22 or
+# later on PATH (it installs no Node), npm ci with scripts off, run
+# through quietly so a green install is silent.
+docs-deps:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(node --version 2>/dev/null || true)"
+    major="${version#v}"
+    major="${major%%.*}"
+    case "$major" in ''|*[!0-9]*) major=none ;; esac
+    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
+        echo "docs: the docs toolchain needs node 22 or later on PATH (found: $major); it installs no Node" >&2
+        exit 1
+    fi
+    if [ ! -x docs/node_modules/.bin/docusaurus ]; then
+        {{just_executable()}} quietly 'npm ci --prefix docs --ignore-scripts --no-audit --no-fund'
+    fi
+
 # Live preview of the docs site — the plugin set GitHub Pages builds
 # with, via the jekyll/jekyll docker image, so no local Ruby is
 # needed. The disk cache stays off: it would otherwise drop
