@@ -40,73 +40,25 @@
   <div class="docs-shell">
   <aside class="sidebar">
     <nav>
-      <!-- The docs pages live at /docs/<name>/ (the markdown is in
-           docs/docs/); the short /<name>/ paths are only the
-           redirect_from stubs, so both the href and the active check
-           must carry the /docs segment or no entry ever highlights. -->
-      {% assign cur = page.url | default: '/docs/' %}
-      <section class="nav-group">
-        <h2>Overview</h2>
+      <!-- The approved navigation renders from docs_nav.json (DN2).
+           Entry paths are relative to docs/docs/ and page.path is
+           relative to docs/, so the lookup carries the docs/ prefix.
+           A research record is not in the navigation, so its
+           decision-log entry — the page the reader came through —
+           carries aria-current="true" instead of page. -->
+      {% assign nav = site.data.docs_nav %}
+      {% for group in nav.groups %}
+      <section class="docs-nav-group">
+        <h2 class="docs-nav-title">{{ group.title }}</h2>
         <ul>
-          <li><a href="{{ '/docs/' | relative_url }}" {% if cur == '/docs/' or cur == '/docs/index.html' %}class="active"{% endif %}>Introduction</a></li>
-          <li><a href="{{ '/docs/howto/' | relative_url }}" {% if cur == '/docs/howto/' or cur == '/docs/howto.html' %}class="active"{% endif %}>Common tasks</a></li>
+          {% for item in group.pages %}
+          {% assign rel = item.path | prepend: "docs/" %}
+          {% assign target = site.pages | where: "path", rel | first %}
+          <li><a href="{{ target.url | relative_url }}" {% if target.url == page.url %}aria-current="page"{% elsif page.path contains "docs/research/" and item.path == "research/README.md" %}aria-current="true"{% endif %}>{{ item.label }}</a></li>
+          {% endfor %}
         </ul>
       </section>
-      <section class="nav-group">
-        <h2>Reference</h2>
-        <ul>
-          <li><a href="{{ '/docs/configuration/' | relative_url }}" {% if cur == '/docs/configuration/' or cur == '/docs/configuration.html' %}class="active"{% endif %}>Configuration</a></li>
-          <li><a href="{{ '/docs/keybindings/' | relative_url }}" {% if cur == '/docs/keybindings/' or cur == '/docs/keybindings.html' %}class="active"{% endif %}>Keybindings</a></li>
-          <li><a href="{{ '/docs/cli/' | relative_url }}" {% if cur == '/docs/cli/' or cur == '/docs/cli.html' %}class="active"{% endif %}>CLI reference</a></li>
-          <li><a href="{{ '/docs/dbus/' | relative_url }}" {% if cur == '/docs/dbus/' or cur == '/docs/dbus.html' %}class="active"{% endif %}>D-Bus contract</a></li>
-          <li><a href="{{ '/docs/known-issues/' | relative_url }}" {% if cur == '/docs/known-issues/' or cur == '/docs/known-issues.html' %}class="active"{% endif %}>Known issues</a></li>
-          <li><a href="{{ '/docs/memory-diagnostics/' | relative_url }}" {% if cur == '/docs/memory-diagnostics/' or cur == '/docs/memory-diagnostics.html' %}class="active"{% endif %}>Memory diagnostics</a></li>
-          <li><a href="{{ '/docs/faq/' | relative_url }}" {% if cur == '/docs/faq/' or cur == '/docs/faq.html' %}class="active"{% endif %}>FAQ</a></li>
-          <li><a href="{{ '/docs/releases/' | relative_url }}" {% if cur == '/docs/releases/' or cur == '/docs/releases.html' %}class="active"{% endif %}>Release notes</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>In depth</h2>
-        <ul>
-          <li><a href="{{ '/docs/plugins/' | relative_url }}" {% if cur == '/docs/plugins/' or cur == '/docs/plugins.html' %}class="active"{% endif %}>Plugins</a></li>
-          <li><a href="{{ '/docs/bands/' | relative_url }}" {% if cur == '/docs/bands/' or cur == '/docs/bands.html' %}class="active"{% endif %}>Bands and chips</a></li>
-          <li><a href="{{ '/docs/panel-containers/' | relative_url }}" {% if cur == '/docs/panel-containers/' or cur == '/docs/panel-containers.html' %}class="active"{% endif %}>Panel containers</a></li>
-          <li><a href="{{ '/docs/command-palette/' | relative_url }}" {% if cur == '/docs/command-palette/' or cur == '/docs/command-palette.html' %}class="active"{% endif %}>Command palette</a></li>
-          <li><a href="{{ '/docs/settings/' | relative_url }}" {% if cur == '/docs/settings/' or cur == '/docs/settings.html' %}class="active"{% endif %}>Settings window</a></li>
-          <li><a href="{{ '/docs/status-bar/' | relative_url }}" {% if cur == '/docs/status-bar/' or cur == '/docs/status-bar.html' %}class="active"{% endif %}>Status bar</a></li>
-          <li><a href="{{ '/docs/sessions/' | relative_url }}" {% if cur == '/docs/sessions/' or cur == '/docs/sessions.html' %}class="active"{% endif %}>Session persistence</a></li>
-          <li><a href="{{ '/docs/theming/' | relative_url }}" {% if cur == '/docs/theming/' or cur == '/docs/theming.html' %}class="active"{% endif %}>Theming</a></li>
-          <li><a href="{{ '/docs/animation/' | relative_url }}" {% if cur == '/docs/animation/' or cur == '/docs/animation.html' %}class="active"{% endif %}>Slide animation</a></li>
-          <li><a href="{{ '/docs/bell/' | relative_url }}" {% if cur == '/docs/bell/' or cur == '/docs/bell.html' %}class="active"{% endif %}>Bell notifications</a></li>
-          <li><a href="{{ '/docs/images/' | relative_url }}" {% if cur == '/docs/images/' or cur == '/docs/images.html' %}class="active"{% endif %}>Inline images</a></li>
-          <li><a href="{{ '/docs/shell-integration/' | relative_url }}" {% if cur == '/docs/shell-integration/' or cur == '/docs/shell-integration.html' %}class="active"{% endif %}>Shell integration</a></li>
-          <li><a href="{{ '/docs/rich-input/' | relative_url }}" {% if cur == '/docs/rich-input/' or cur == '/docs/rich-input.html' %}class="active"{% endif %}>Rich input</a></li>
-          <li><a href="{{ '/docs/autosuggestions/' | relative_url }}" {% if cur == '/docs/autosuggestions/' or cur == '/docs/autosuggestions.html' %}class="active"{% endif %}>Autosuggestions</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Scripting</h2>
-        <ul>
-          <li><a href="{{ '/docs/script-commands/' | relative_url }}" {% if cur == '/docs/script-commands/' or cur == '/docs/script-commands.html' %}class="active"{% endif %}>Script commands</a></li>
-          <li><a href="{{ '/docs/tab-titles/' | relative_url }}" {% if cur == '/docs/tab-titles/' or cur == '/docs/tab-titles.html' %}class="active"{% endif %}>Tab titles</a></li>
-          <li><a href="{{ '/docs/status-segments/' | relative_url }}" {% if cur == '/docs/status-segments/' or cur == '/docs/status-segments.html' %}class="active"{% endif %}>Status segments</a></li>
-          <li><a href="{{ '/docs/styling/' | relative_url }}" {% if cur == '/docs/styling/' or cur == '/docs/styling.html' %}class="active"{% endif %}>Styling</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Contributing</h2>
-        <ul>
-          <li><a href="{{ '/docs/development/' | relative_url }}" {% if cur == '/docs/development/' or cur == '/docs/development.html' %}class="active"{% endif %}>Development</a></li>
-          <li><a href="{{ '/docs/testing/' | relative_url }}" {% if cur == '/docs/testing/' or cur == '/docs/testing.html' %}class="active"{% endif %}>Testing</a></li>
-          <li><a href="{{ '/docs/architecture/' | relative_url }}" {% if cur == '/docs/architecture/' or cur == '/docs/architecture.html' %}class="active"{% endif %}>Architecture</a></li>
-        </ul>
-      </section>
-      <section class="nav-group">
-        <h2>Decisions</h2>
-        <ul>
-          <li><a href="{{ '/docs/research/README/' | relative_url }}" {% if cur == '/docs/research/README/' or cur == '/docs/research/README.html' %}class="active"{% endif %}>Research &amp; decision log</a></li>
-        </ul>
-      </section>
+      {% endfor %}
     </nav>
     <div class="sidebar-foot">
       <a href="{{ site.github_repo_url }}">GitHub</a> · GPL-3.0-only · Rust + GPUI

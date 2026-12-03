@@ -890,6 +890,14 @@ def docs_pages(site: Site):
             yield rel, raw, page
 
 
+def nav_data(source: Path):
+    """The approved navigation (docs-nav) from the source tree."""
+    path = source / "_data" / "docs_nav.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 @check("docs-css-linked-once")
 def check_docs_css_linked_once(site: Site):
     """Every built docs page links docs.css exactly once (DS1 moved the
@@ -976,6 +984,82 @@ def check_skip_link_first(site: Site):
             problems.append(f"{rel}: no main landmark carries the skip link's target")
         if ">Skip to main content<" not in raw:
             problems.append(f"{rel}: the skip link's text is missing")
+    return problems
+
+
+@check("docs-sidebar-from-nav")
+def check_docs_sidebar_from_nav(site: Site):
+    """The sidebar renders the approved navigation (DS3): the groups,
+    entries, and labels equal docs_nav.json in the file's order;
+    exactly one entry carries aria-current="page" and it is the page
+    itself; on a research record — which the navigation does not list
+    — none does and the decision-log entry carries aria-current="true";
+    every sidebar link resolves in the build."""
+    data = nav_data(site.source)
+    if data is None:
+        return ["docs/_data/docs_nav.json: the source carries no navigation data"]
+    problems = []
+    log_paths = [
+        p["path"]
+        for g in data["groups"]
+        for p in g["pages"]
+        if p["path"].startswith("research/")
+    ]
+    if len(log_paths) != 1:
+        problems.append(
+            f"docs_nav.json: {len(log_paths)} research entries, "
+            "expected exactly the one decision log"
+        )
+    expected_titles = [g["title"] for g in data["groups"]]
+    expected_labels = [p["label"] for g in data["groups"] for p in g["pages"]]
+    for rel, raw, _page in docs_pages(site):
+        aside = re.search(r'<aside class="sidebar">(.*?)</aside>', raw, re.S)
+        if aside is None:
+            problems.append(f"{rel}: no sidebar")
+            continue
+        blocks = re.findall(
+            r'<section class="docs-nav-group">\s*'
+            r'<h2 class="docs-nav-title">(.*?)</h2>\s*<ul>(.*?)</ul>',
+            aside.group(1),
+            re.S,
+        )
+        seen_titles = [title for title, _body in blocks]
+        anchors = []
+        for _title, body in blocks:
+            for m in re.finditer(r'<a href="([^"]*)"([^>]*)>(.*?)</a>', body, re.S):
+                anchors.append((m.group(3).strip(), m.group(2), m.group(1)))
+        if seen_titles != expected_titles:
+            problems.append(
+                f"{rel}: sidebar groups {seen_titles} != docs_nav's {expected_titles}"
+            )
+        if [a[0] for a in anchors] != expected_labels:
+            problems.append(
+                f"{rel}: sidebar labels {[a[0] for a in anchors]} "
+                f"!= docs_nav's {expected_labels}"
+            )
+        page_current = [a for a in anchors if 'aria-current="page"' in a[1]]
+        is_record = (
+            rel.startswith("docs/research/")
+            and rel != "docs/research/README/index.html"
+        )
+        if is_record and page_current:
+            problems.append(f"{rel}: a research record carries aria-current=page")
+        if not is_record and len(page_current) != 1:
+            problems.append(
+                f"{rel}: {len(page_current)} entries carry aria-current=page, "
+                "expected exactly this page"
+            )
+        log_true = [a for a in anchors if 'aria-current="true"' in a[1]]
+        if is_record and len(log_true) != 1:
+            problems.append(
+                f"{rel}: the decision-log entry does not carry aria-current=true"
+            )
+        if not is_record and log_true:
+            problems.append(f"{rel}: aria-current=true outside a research record")
+        for _label, _attrs, href in anchors:
+            target = site.internal_target(rel, href)
+            if target is None or not target.is_file():
+                problems.append(f"{rel}: the sidebar link {href} does not resolve")
     return problems
 
 
@@ -1256,18 +1340,71 @@ def check_works_without_js(site: Site):
 # check without an entry here fails the self-test loudly.
 
 
+# The fixture's navigation (DS3): one structure drives both the
+# docs_nav.json the check reads and the sidebar markup the fixture
+# pages carry, so the clean twin is generated from the same truth the
+# check compares against.
+FIXTURE_NAV = [
+    (
+        "Group",
+        [
+            ("index.md", "Introduction", "/dropterm/docs/"),
+            ("page.md", "Page", "/dropterm/docs/page/"),
+            ("extra.html", "Extra", "/dropterm/docs/extra/"),
+        ],
+    ),
+    (
+        "Notes",
+        [
+            ("research/README.md", "Decision log", "/dropterm/docs/research/README/"),
+        ],
+    ),
+]
+
+
+def fixture_sidebar(current=None, research=False):
+    """The built sidebar: the groups and labels of FIXTURE_NAV in
+    order, the current page marked aria-current="page"; a research
+    record (not in the navigation) marks the decision-log entry
+    aria-current="true" instead."""
+    parts = ['<aside class="sidebar"><nav>']
+    for title, pages in FIXTURE_NAV:
+        parts.append(
+            '<section class="docs-nav-group">'
+            '<h2 class="docs-nav-title">' + title + "</h2><ul>"
+        )
+        for path, label, href in pages:
+            if href == current:
+                attr = ' aria-current="page"'
+            elif research and path.startswith("research/"):
+                attr = ' aria-current="true"'
+            else:
+                attr = ""
+            parts.append(f'<li><a href="{href}"{attr}>{label}</a></li>')
+        parts.append("</ul></section>")
+    parts.append(
+        '</nav><div class="sidebar-foot">'
+        '<a href="https://github.com/l1br3-io/dropterm">GitHub</a></div></aside>'
+    )
+    return "".join(parts)
+
+
 def fixture_docs_page(
     title,
     with_script=True,
     with_toggle=True,
     with_edit_link=True,
     body="",
+    current=None,
+    research=False,
 ):
     """A built docs page in the shape DS2's chrome checks demand: the
     skip link first, the navbar with its five parts, the theme script
     in <head>, the docs.css link, the main landmark the skip link
     targets, the Improve-this-page link — every one optional, so the
-    mutations can strip one thing at a time."""
+    mutations can strip one thing at a time. The sidebar renders the
+    fixture navigation; `current` marks the page's own entry,
+    `research` swaps it for the decision-log form."""
     parts = ["<!doctype html><html><head><title>" + title + "</title>"]
     if with_script:
         parts.append('<script>var t="dropterm-theme";</script>')
@@ -1292,9 +1429,11 @@ def fixture_docs_page(
         )
     parts.append("<div data-docs-search></div>")
     parts.append("</nav>")
+    parts.append('<div class="docs-shell">')
+    parts.append(fixture_sidebar(current=current, research=research))
     parts.append('<main id="main-content">')
     parts.append("<h1>" + title + "</h1>" + body)
-    parts.append("</main>")
+    parts.append("</main></div>")
     if with_edit_link:
         parts.append(
             '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
@@ -1451,6 +1590,24 @@ def write_fixture(root: Path):
         "github_repo_url: https://github.com/l1br3-io/dropterm\n",
         encoding="utf-8",
     )
+    # The approved navigation (DS3): the same structure the fixture
+    # sidebar renders, which docs-sidebar-from-nav holds it to.
+    (source / "_data").mkdir(parents=True)
+    (source / "_data" / "docs_nav.json").write_text(
+        json.dumps(
+            {
+                "groups": [
+                    {
+                        "title": title,
+                        "pages": [{"path": p, "label": l} for p, l, _h in pages],
+                    }
+                    for title, pages in FIXTURE_NAV
+                ]
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     (source / "docs/page.md").write_text(
         "---\nredirect_from:\n  - /old/\n---\n\n# Page\n\nBody text.\n",
         encoding="utf-8",
@@ -1476,13 +1633,14 @@ def write_fixture(root: Path):
     # so internal-links' clean twin needs it to resolve.
     (build / "docs").mkdir(parents=True)
     (build / "docs" / "index.html").write_text(
-        fixture_docs_page("docs home"),
+        fixture_docs_page("docs home", current="/dropterm/docs/"),
         encoding="utf-8",
     )
     (build / "docs/page").mkdir(parents=True)
     (build / "docs/page/index.html").write_text(
         fixture_docs_page(
             "t",
+            current="/dropterm/docs/page/",
             body='<a href="/dropterm/">home</a>'
             '<img src="/dropterm/assets/pic.png" alt="p">',
         ),
@@ -1512,7 +1670,21 @@ def write_fixture(root: Path):
     )
     (build / "docs/extra").mkdir(parents=True)
     (build / "docs/extra/index.html").write_text(
-        fixture_docs_page("extra"), encoding="utf-8"
+        fixture_docs_page("extra", current="/dropterm/docs/extra/"),
+        encoding="utf-8",
+    )
+    # The decision log and one research record (DS3): the log is a
+    # navigation page marked current like any other; the record is
+    # not in the navigation and marks the log aria-current="true".
+    (build / "docs/research/README").mkdir(parents=True)
+    (build / "docs/research/README/index.html").write_text(
+        fixture_docs_page("Decision log", current="/dropterm/docs/research/README/"),
+        encoding="utf-8",
+    )
+    (build / "docs/research/note").mkdir(parents=True)
+    (build / "docs/research/note/index.html").write_text(
+        fixture_docs_page("note", research=True),
+        encoding="utf-8",
     )
     (build / "docs/standalone").mkdir(parents=True)
     (build / "docs/standalone/index.html").write_text(
@@ -1769,9 +1941,17 @@ MUTATIONS = {
     "skip-link-first": lambda source, build: (
         build / "docs" / "page" / "index.html"
     ).write_text(
-        fixture_docs_page("t").replace(
+        fixture_docs_page("t", current="/dropterm/docs/page/").replace(
             '<a class="skip-link" href="#main-content">Skip to main content</a>',
             '<a href="/dropterm/">home</a>',
+        ),
+        encoding="utf-8",
+    ),
+    "docs-sidebar-from-nav": lambda source, build: (
+        build / "docs" / "page" / "index.html"
+    ).write_text(
+        fixture_docs_page("t", current="/dropterm/docs/page/").replace(
+            ' aria-current="page"', ""
         ),
         encoding="utf-8",
     ),
