@@ -2194,6 +2194,56 @@ impl ProfileDraft {
         self.opacity = on.then_some(value);
     }
 
+    /// The draft's boolean pane-option pick for `field`: `None` when
+    /// the field is unset, and for a field outside the boolean group
+    /// alike. The one place a [`ProfileField`] meets the draft field it
+    /// buffers — the form's dropdowns open on this, and
+    /// [`Self::set_boolean_pick`] writes through the same mapping.
+    pub fn boolean_pick(&self, field: ProfileField) -> Option<bool> {
+        match field {
+            ProfileField::InputGhost => self.input_ghost,
+            ProfileField::InputMenu => self.input_menu,
+            ProfileField::InputAutoPopup => self.input_auto_popup,
+            ProfileField::InputDescriptions => self.input_descriptions,
+            ProfileField::InputBadges => self.input_badges,
+            ProfileField::InputIcons => self.input_icons,
+            ProfileField::InputArgumentHint => self.input_argument_hint,
+            ProfileField::InputCompactRows => self.input_compact_rows,
+            ProfileField::AutosuggestionsPathsEnabled => self.autosuggestions_paths_enabled,
+            ProfileField::AutosuggestionsCommandsEnabled => self.autosuggestions_commands_enabled,
+            ProfileField::AutosuggestionsHistoryContext => self.autosuggestions_history_context,
+            ProfileField::ImagesEnabled => self.images_enabled,
+            _ => None,
+        }
+    }
+
+    /// Write a boolean pane-option pick into its draft field, under the
+    /// keystroke rule's contract (the value buffers; none of these
+    /// fields has an error to retire). `false` for a field outside the
+    /// boolean group: nothing moved.
+    pub fn set_boolean_pick(&mut self, field: ProfileField, pick: Option<bool>) -> bool {
+        match field {
+            ProfileField::InputGhost => self.input_ghost = pick,
+            ProfileField::InputMenu => self.input_menu = pick,
+            ProfileField::InputAutoPopup => self.input_auto_popup = pick,
+            ProfileField::InputDescriptions => self.input_descriptions = pick,
+            ProfileField::InputBadges => self.input_badges = pick,
+            ProfileField::InputIcons => self.input_icons = pick,
+            ProfileField::InputArgumentHint => self.input_argument_hint = pick,
+            ProfileField::InputCompactRows => self.input_compact_rows = pick,
+            ProfileField::AutosuggestionsPathsEnabled => self.autosuggestions_paths_enabled = pick,
+            ProfileField::AutosuggestionsCommandsEnabled => {
+                self.autosuggestions_commands_enabled = pick;
+            }
+            ProfileField::AutosuggestionsHistoryContext => {
+                self.autosuggestions_history_context = pick;
+            }
+            ProfileField::ImagesEnabled => self.images_enabled = pick,
+            _ => return false,
+        }
+        true
+    }
+
     /// Remove one env row, a stale index removing nothing: the form's
     /// "-" button captures a render-time index, and a double-fire
     /// before the re-render can hand over an index past the end —
@@ -2976,11 +3026,11 @@ pub fn profile_font_write(index: usize, families: &[String]) -> Option<ProfileFo
 
 /// The boolean dropdown's rows, in order: the global row, then on,
 /// then off. [`profile_boolean_write`] reads the same order.
-pub const BOOLEAN_PICK_ROWS: [&str; 3] = ["Use the global setting", "On", "Off"];
+pub const BOOLEAN_PICK_ROWS: &[&str] = &["Use the global setting", "On", "Off"];
 
 /// The mode dropdown's rows, in order. [`profile_mode_write`] reads
 /// the same order.
-pub const MODE_PICK_ROWS: [&str; 3] = ["Use the global setting", "Rich", "Native"];
+pub const MODE_PICK_ROWS: &[&str] = &["Use the global setting", "Rich", "Native"];
 
 /// The boolean dropdown's selection row for a stored pick: the global
 /// row when unset, else "On" or "Off".
