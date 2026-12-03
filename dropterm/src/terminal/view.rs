@@ -3400,7 +3400,14 @@ pub(crate) fn boot_pane(
         #[cfg(target_os = "windows")]
         escape_args: true,
     };
-    let mut options = suggest::pane_options(config, specs_table, None);
+    // The pane's profile, resolved from the request's recorded id
+    // against the config: fourteen option keys resolve through it, so
+    // a plain tab and a dangling id take the global set alike.
+    let profile = request
+        .profile_id
+        .as_deref()
+        .and_then(|id| dropterm::core::profile::find(&config.profiles, id));
+    let mut options = suggest::pane_options(config, specs_table, profile);
     options.spawned_program = request.spawned_as;
     options.spawn_wsl = request.spawn_wsl;
     options.font_size = request.appearance.font_size;
