@@ -504,3 +504,71 @@
     flex-direction: column;
   }
 }
+
+/* The download page's own layout (DD-9): download.html's page-local
+   block, ported selector for selector and scoped like the rest.
+   Page-local layout on the site's tokens; no colours here. */
+.landing .dl-hero {
+  padding-block: var(--space-2xl) var(--space-xl);
+  text-align: center;
+}
+.landing .dl-meta {
+  color: var(--text-muted);
+  margin-top: var(--space-md);
+}
+.landing .dl-meta a, .landing .dl-files a, .landing .dl-close a { color: var(--accent); }
+.landing .dl-actions {
+  gap: var(--space-md);
+  justify-content: center;
+  margin-top: var(--space-xl);
+  display: flex;
+  flex-wrap: wrap;
+}
+.landing .dl-note {
+  color: var(--text-muted);
+  font-size: .875rem;
+  margin-top: var(--space-lg);
+  text-align: center;
+}
+.landing .dl-section {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-xl);
+}
+.landing .dl-section h2 { text-align: center; }
+.landing .dl-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin: var(--space-xl) auto 0;
+  max-width: 46rem;
+  padding: var(--space-lg);
+}
+.landing .dl-files {
+  border-collapse: collapse;
+  margin-top: var(--space-sm);
+  width: 100%;
+}
+.landing .dl-files td {
+  border-top: 1px solid var(--border);
+  font-size: .875rem;
+  padding: var(--space-sm) var(--space-md);
+  text-align: left;
+}
+.landing .dl-files td:first-child {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: .8rem;
+}
+.landing .dl-close {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-xl) var(--space-2xl);
+  text-align: center;
+}
+/* The platform script's secondary mark (DL5): the emphasized
+   button keeps its fill, the other gets a quiet outline that
+   shifts no pixels. */
+.landing .cta.dl-secondary {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
