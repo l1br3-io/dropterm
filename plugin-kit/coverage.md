@@ -133,7 +133,7 @@ the surfaces its files demonstrate.
 
 | Name | Demonstrated by |
 |---|---|
-| `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [bottom-band](examples/bottom-band/README.md), [job-exit](examples/job-exit/README.md), [tab-rows](examples/tab-rows/README.md) (`plugin.json`)
+| `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [bottom-band](examples/bottom-band/README.md), [job-exit](examples/job-exit/README.md), [tab-rows](examples/tab-rows/README.md) (`plugin.json`) |
 | `on_startup_finished` | waived: a load-timing variant of `on_startup`; bell-notify teaches loading at startup |
 | `on_command:<id>` | [paste-uptime](examples/paste-uptime/README.md) and every example declaring `commands` (`plugin.json`): each declared command derives one |
 

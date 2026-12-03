@@ -17,7 +17,11 @@ description: The guided release ritual for DropTerm — the agent as flight guid
 A release is two public artifacts telling one story — the annotated
 `v<version>` tag and the GitHub Release that CI publishes from it
 (both per-arch tarballs, the source archive, the signed `sha256sums`
-and its `sha256sums.sig`, `vendor.tar`).
+and its `sha256sums.sig`, `vendor.tar`, the Windows pair — the
+installer `DropTerm-Setup-<ver>.exe` and the zip
+`dropterm-<ver>-x86_64-windows.zip` — and the macOS tarball
+`dropterm-<ver>-aarch64-macos.tar.gz`, published only while the
+repository variable `MACOS_RELEASE` reads `true`).
 
 You are the flight guide, not a spectator and not a gatekeeper. The
 maintainer decides and types everything public; you do everything
@@ -192,8 +196,10 @@ main, is pushed, and the dry-run repeats.
 Gate first: the walk must be green on the cut tree — the
 `docs/docs/testing.md` rows walked in the validation VM or on hardware,
 with every red row fixed on main and the cut re-made if fixes
-landed. A walk that has not run parks the flight here; "not run" is
-not an answer the publish accepts.
+landed. A release that ships the Windows assets needs the Windows
+short pass green too (the quick pass's `[Windows: applies]` rows and
+`WR-w1` to `WR-w3`). A walk that has not run parks the flight here;
+"not run" is not an answer the publish accepts.
 
 Before presenting anything, say exactly what this moment is: the
 last undoable one. Once the tag is on origin, release.yml builds and
@@ -223,10 +229,15 @@ equals the gated HEAD — then take over the watching entirely:
   set by name — both per-arch tarballs
   (`dropterm-<ver>-x86_64.tar.gz`,
   `…-aarch64.tar.gz`), `v<X.Y.Z>.tar.gz` (the source archive),
-  `vendor.tar`, `sha256sums`, `sha256sums.sig`. The page body is
+  `vendor.tar`, `sha256sums`, `sha256sums.sig`, and the Windows pair
+  (`DropTerm-Setup-<ver>.exe`,
+  `dropterm-<ver>-x86_64-windows.zip`). The page body is
   GitHub's
   auto-generated notes; the curated prose lives in releases.md and
   the metainfo, not there.
+- The macOS tarball (`dropterm-<ver>-aarch64-macos.tar.gz`) follows
+  the flag: on the page when `gh variable list` shows `MACOS_RELEASE`
+  as `true`, absent otherwise (the assemble step's notice says so).
 - On red: stop, report the failed job verbatim, lay out the two
   honest recoveries (playbook). Never delete or move a published tag.
 
@@ -268,5 +279,9 @@ Verification is green, not that the steps ran.
       `X.Y.Z` (release.yml's tag == Cargo.toml guard passed)
 - [ ] the release page exists with the full asset set — both per-arch
       tarballs, the source archive, `vendor.tar`, `sha256sums`,
-      `sha256sums.sig`
+      `sha256sums.sig`, and the Windows pair (`DropTerm-Setup-<ver>.exe`,
+      `dropterm-<ver>-x86_64-windows.zip`)
+- [ ] the macOS tarball, `dropterm-<ver>-aarch64-macos.tar.gz`, is on
+      the page when `gh variable list` shows `MACOS_RELEASE` as `true`,
+      and absent when it does not
 - [ ] the working tree is clean

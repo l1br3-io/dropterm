@@ -49,6 +49,7 @@ This project uses the [addyosmani/agent-skills](https://github.com/addyosmani/ag
 - A feature with a research record gets (or updates) its row in `docs/docs/research/README.md` — status lives in the index; the records themselves are never edited after the fact.
 - Two gates hold the docs to the code: `cargo test` pins every serialized `DropTermConfig` key to `docs/docs/configuration.md` (`every_config_key_is_documented`), and `just docs-check` (part of `just check`) verifies every internal markdown link resolves.
 - Committed docs stay self-contained: the `SPEC*.md`/`tasks/` set is gitignored local working state, never linked from docs, and no docs page depends on it for its meaning.
+- Autosuggestions' completions table, both sides. A user's own commands: `docs/docs/autosuggestions.md` and `docs/docs/configuration.md#the-completions-data-file` are the truth; the schema is `SpecCommand` in `dropterm/src/core/terminal/suggest.rs` and `merge_tiers` there is the tier merge (a re-declared command replaces its built-in whole, and an unknown key at any depth drops the whole file, silently). The packaged tiers: `data/completions.toml`, its `.gz`, and `data/completions-extended.toml` are generated, never hand-edited; regenerate with the command in each file's header (`scripts/extract-completions.mjs`), and `just test suggest` is the schema gate. Suggestions are not a plugin surface.
 
 ## Rust project notes
 

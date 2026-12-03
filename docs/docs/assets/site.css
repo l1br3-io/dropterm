@@ -1,0 +1,143 @@
+/* docs/docs/assets/site.css — the site's one stylesheet
+   (SPEC-site-shell). SS3 carried the fonts; SS4 adds the two token
+   blocks and the shared motion rule; SS5 adds the toggle style. */
+/* The tokens: :root is dark, the default (ruling 2); the light block
+   applies only once a script sets data-theme="light" on <html>. Every
+   colour any page uses comes from here, so a maintainer changes a
+   colour once. The contrast pairs the checker computes from these
+   values are the spec's table, and it, not taste, decides. */
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --bg-panel: #111113;
+  --bg-code: #18181b;
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-tertiary: #8a8a93;
+  --border: #27272a;
+  --accent: #7cb987;
+  --accent-contrast: #0a0a0b;
+  --accent-underline: #7cb98759;
+  /* Docs-pages <mark> highlight and the mobile nav's scrim: the docs
+     layout's two colours beyond the spec's table, tokened here so the
+     layouts carry no literals. */
+  --mark: #451a03;
+  --scrim: rgba(0, 0, 0, 0.35);
+  /* The home page's four, moved with the marketing layout (SS6): the
+     sticky nav's translucent wash and the cards' glow follow the
+     mode; the terminal mockup keeps its dark tier in both modes on
+     purpose — it is a picture of a terminal, and a picture stays
+     itself. */
+  --accent-glow: #7cb98729;
+  --bg-nav: #0a0a0bcc;
+  --bg-chips: #0d0d0f;
+  --text-ghost: #5a5a63;
+  /* The code colours (DS6): Rouge's token classes reduce to these
+     five plus the body colour, each gated at 4.5:1 on --bg-code in
+     both modes — the checker computes the ratios, not taste. */
+  --code-comment: #8a8a93;
+  --code-keyword: #7cb987;
+  --code-string: #a8c8ec;
+  --code-number: #d3a6ff;
+  --code-operator: #d7d7dc;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-panel: #f4f4f5;
+  --bg-code: #f4f4f5;
+  --text: #18181b;
+  --text-muted: #3f3f46;
+  --text-tertiary: #52525b;
+  --border: #e4e4e7;
+  --accent: #2f6b3a;
+  --accent-contrast: #ffffff;
+  --accent-underline: #2f6b3a59;
+  --code-comment: #6b6b75;
+  --code-keyword: #2f6b3a;
+  --code-string: #3d5a80;
+  --code-number: #6d28a8;
+  --code-operator: #3f3f46;
+  /* The home page's two mode-following extras: the glow tints to the
+     light accent, the nav wash to translucent white. */
+  --accent-glow: #2f6b3a29;
+  --bg-nav: #ffffffcc;
+  /* A light amber for <mark>: dark text (which mark inherits) keeps
+     its contrast, and the highlight stays visibly a highlight. */
+  --mark: #fef3c7;
+}
+
+/* The color-mode toggle (SS5): a control that needs scripts stays out
+   of the no-JS page — hidden until <html> carries js. Two layouts
+   render it, so its style lives here, on tokens, and dresses in both
+   modes. */
+.theme-toggle {
+  display: none;
+}
+.js .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.js .theme-toggle:hover {
+  border-color: var(--accent);
+}
+
+/* The one motion rule both layouts share: a visitor who asks for less
+   motion gets none of the slide, fade, or hover transitions. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Self-hosted Inter and JetBrains Mono (ruling 11: Latin subsets,
+   fetched by scripts/fetch-fonts.sh, provenance in FONTS.sha256 beside
+   them). The urls resolve against this file, so they need no baseurl.
+   font-display: swap keeps text on the fallback stack until the font
+   arrives. Inter ships one variable file covering every weight the
+   pages use; JetBrains Mono ships three statics — 400, 500, 700 — the
+   weights the headings and the chips band render in. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}

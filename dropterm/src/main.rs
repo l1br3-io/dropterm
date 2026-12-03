@@ -19,6 +19,15 @@
 // un-gating — so dead-code stays allowed there instead of a per-module
 // attr on every view file. Removed with the stub.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// A GUI program in release builds (windows-release, P71): no console
+// window follows the terminal, the tray, or the login entry. Debug
+// builds keep theirs. A verb attaches to the parent's console at
+// the top of main, before the first print, so the CLI keeps its
+// output and its exit codes.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 //! `dropterm` — `DropTerm`'s GPUI frontend (gpui-scaffold spec).
 //!
@@ -211,6 +220,24 @@ fn main() {
     pin_malloc_trim_threshold();
     setup_pane_env();
     let args = cli::Args::parse();
+    // P71: a launch that wants to print claims the parent's console
+    // first — under the GUI subsystem a verb's stdout and exit code
+    // would otherwise go nowhere. The gate is pure and ungated; only
+    // the FFI call is Windows's, and on a GUI-subsystem debug build
+    // (console kept) the attach is simply redundant, never wrong.
+    if cli::wants_parent_console(&args) {
+        #[cfg(target_os = "windows")]
+        // SAFETY: `AttachConsole` attaches the process to its
+        // parent's console; `ATTACH_PARENT_PROCESS` is the pseudo-id
+        // for that parent. The call allocates nothing and fails
+        // harmlessly (returns zero) when there is no parent console —
+        // a GUI launch from the tray or the login entry — which the
+        // verb path treats as "print nowhere", its honest answer.
+        unsafe {
+            use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
     // The query path exits before any bus-name attempt and before the
     // dispatch reads the environment: it creates no surfaces, and its
     // not-running answer is truthful because the dispatch keeps an
@@ -650,6 +677,7 @@ mod tests {
     // The one pin it feeds is Linux's (windows-build, W8).
     #[cfg(target_os = "linux")]
     use super::check_mode_from_env;
+    use super::cli;
     use super::setup_pane_env;
     #[cfg(target_os = "linux")]
     use std::process::Command;
@@ -1409,6 +1437,494 @@ mod tests {
             seen,
             vec![&("unicode-properties".to_string(), "0.1.3".to_string())],
             "unicode-properties must resolve once, at 0.1.3"
+        );
+    }
+
+    // --- the Windows exe's resource (windows-release Task 1) ---
+    //
+    // The exe's icon and version info ride a build script and an
+    // .ico built once from the tray PNGs (P70). The pins hold the
+    // artifacts to the spec's own words, so a rebuilt icon or a
+    // misplaced table fails the gate instead of shipping.
+
+    /// The packed icon: two entries, the tray PNGs' own bytes.
+    #[test]
+    fn the_windows_icon_is_an_ico_of_the_tray_pngs() {
+        // P70/P68: the .ico is built once from the two PNGs the tray
+        // rasterizes, packed not re-encoded — each directory entry
+        // carries the PNG file's own bytes, so the taskbar and the
+        // Alt-Tab list draw exactly what the notification area does.
+        let icon_path = format!("{}/../res/icons/dropterm.ico", env!("CARGO_MANIFEST_DIR"));
+        let icon = std::fs::read(&icon_path).unwrap_or_else(|err| panic!("{icon_path}: {err}"));
+        assert!(icon.len() >= 6, "the .ico holds an ICONDIR: {icon_path}");
+        let u16_at = |offset: usize| u16::from_le_bytes([icon[offset], icon[offset + 1]]);
+        assert_eq!(u16_at(0), 0, "the ICONDIR's reserved field is zero");
+        assert_eq!(u16_at(2), 1, "the ICONDIR's type field is icon (1)");
+        assert_eq!(u16_at(4), 2, "the .ico holds two entries, 16 and 32");
+        for (entry, (png_name, side)) in [
+            (0usize, ("dropterm-16.png", 16u8)),
+            (1, ("dropterm-32.png", 32u8)),
+        ] {
+            let base = 6 + entry * 16;
+            assert_eq!(icon[base], side, "entry {entry}'s width byte is {side}");
+            assert_eq!(
+                icon[base + 1],
+                side,
+                "entry {entry}'s height byte is {side}"
+            );
+            assert_eq!(
+                icon[base + 2],
+                0,
+                "entry {entry} is a PNG entry: no palette count"
+            );
+            assert_eq!(icon[base + 3], 0, "entry {entry}'s reserved byte is zero");
+            let bytes_in_res =
+                u32::from_le_bytes(icon[base + 8..base + 12].try_into().expect("16-byte entry"));
+            let image_offset = u32::from_le_bytes(
+                icon[base + 12..base + 16]
+                    .try_into()
+                    .expect("16-byte entry"),
+            ) as usize;
+            let png_path = format!("{}/../res/icons/{png_name}", env!("CARGO_MANIFEST_DIR"));
+            let png = std::fs::read(&png_path).unwrap_or_else(|err| panic!("{png_path}: {err}"));
+            assert_eq!(
+                bytes_in_res as usize,
+                png.len(),
+                "entry {entry} carries {png_name}'s own byte count"
+            );
+            let end = image_offset + bytes_in_res as usize;
+            assert!(
+                icon.len() >= end,
+                "entry {entry}'s image lies inside the file"
+            );
+            assert_eq!(
+                &icon[image_offset..end],
+                png.as_slice(),
+                "entry {entry}'s bytes are {png_name}'s own, not a re-encoding"
+            );
+        }
+    }
+
+    /// The resource step is the Windows target's alone, through the
+    /// named build dependency.
+    #[test]
+    fn embed_resource_builds_the_windows_target_alone() {
+        // P70: the build dependency is the one resource mechanism,
+        // declared once under `[build-dependencies]` — the toolkit's
+        // own shape (`gpui-pre-0.3.12` declares it ungated and gates
+        // the call), since cargo compiles build scripts with the
+        // host's cfg and a target-gated table can never feed a cross
+        // build. The call itself sits behind the runtime target
+        // check, so the Linux build runs no resource step; no
+        // target-gated build-dependencies table declares it twice.
+        let path = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let manifest = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let start = manifest
+            .lines()
+            .position(|line| line.trim() == "[build-dependencies]")
+            .expect("the manifest names a [build-dependencies] table");
+        let table: Vec<&str> = manifest
+            .lines()
+            .skip(start + 1)
+            .take_while(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('[')
+            })
+            .collect();
+        assert!(
+            table
+                .iter()
+                .any(|line| line.trim() == "embed-resource = \"3\""),
+            "the [build-dependencies] table names embed-resource = \"3\": {table:?}"
+        );
+        let target_gated: Vec<&str> = manifest
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim();
+                trimmed.starts_with('[')
+                    && trimmed.ends_with(']')
+                    && trimmed.contains(".build-dependencies]")
+            })
+            .collect();
+        assert!(
+            target_gated.is_empty(),
+            "no target-gated build-dependencies table beside the one: {target_gated:?}"
+        );
+    }
+
+    // --- the Windows exe's console (windows-release Task 2) ---
+    //
+    // P71: one dropterm.exe, a GUI program in release builds that
+    // attaches to the parent's console for a verb. The pins hold the
+    // two halves to the spec's words: the gate over the CLI's fields,
+    // and the one crate-level attribute, conditioned so no Linux or
+    // debug build compiles it.
+
+    /// A verb or the visibility query attaches to the parent console.
+    #[test]
+    fn a_verb_or_the_visibility_query_attaches_to_the_parent_console() {
+        // P71's gate: the bare launch (double-click, the tray, the
+        // login entry) must stay console-free — only a launch that
+        // wants to print (`--is-visible`, or any verb) may claim the
+        // parent's console.
+        let bare = cli::Args {
+            is_visible: false,
+            action: None,
+        };
+        let query = cli::Args {
+            is_visible: true,
+            action: None,
+        };
+        let verb = cli::Args {
+            is_visible: false,
+            action: Some(cli::Action::Toggle),
+        };
+        assert!(
+            !cli::wants_parent_console(&bare),
+            "the bare launch stays console-free"
+        );
+        assert!(
+            cli::wants_parent_console(&query),
+            "`--is-visible` attaches to the parent console"
+        );
+        assert!(
+            cli::wants_parent_console(&verb),
+            "a verb attaches to the parent console"
+        );
+    }
+
+    /// The Windows release build is a GUI program.
+    #[test]
+    fn the_windows_release_build_is_a_gui_program() {
+        // P71: the subsystem attribute is the one crate-level line,
+        // conditioned on the windows release build — no Linux or
+        // debug build compiles it, so a debug run keeps its console
+        // and the Linux binary never hears of the subsystem. The
+        // read stops at the test module, whose own text names the
+        // attribute; `cargo fmt` may split the attribute over lines,
+        // so the shape is checked on the block, not the line.
+        let path = format!("{}/src/main.rs", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let source = source.split("mod tests").next().expect("main.rs's items");
+        let all: Vec<&str> = source.lines().collect();
+        let value_lines: Vec<usize> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains("windows_subsystem"))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            value_lines.len(),
+            1,
+            "main.rs sets the windows_subsystem attribute exactly once: {value_lines:?}"
+        );
+        let value = value_lines[0];
+        let opener = all[..value]
+            .iter()
+            .rposition(|line| line.trim_start().starts_with("#![cfg_attr("))
+            .unwrap_or_else(|| {
+                panic!("the attribute is a cfg_attr, so a non-matching build compiles nothing")
+            });
+        let block = all[opener..=value].join("\n");
+        assert!(
+            block.contains("all(target_os = \"windows\", not(debug_assertions))"),
+            "only the windows release build compiles the attribute: {block}"
+        );
+        assert!(
+            all[value].contains("windows_subsystem = \"windows\""),
+            "the subsystem is \"windows\", the GUI program: {}",
+            all[value]
+        );
+        assert!(
+            all[value].trim().ends_with(")]")
+                || all.get(value + 1).is_some_and(|line| line.trim() == ")]"),
+            "the attribute closes: {}",
+            all.get(value + 1).copied().unwrap_or(all[value])
+        );
+    }
+
+    // --- the Windows installer's words (windows-release Task 3) ---
+    //
+    // P73, P74: Inno Setup 6, per user, no login question, the Run
+    // value removed on uninstall, the extended completions written
+    // where the binary reads them. The script is not unit-testable;
+    // its inputs are pinned instead, in the order the spec reads
+    // them, so the dry run assembles what the pin read.
+
+    /// The installer is per user and removes its own entries.
+    #[test]
+    fn the_windows_installer_is_per_user_and_removes_its_own_entries() {
+        let path = format!(
+            "{}/../res/packaging/windows/dropterm.iss",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let script = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let at = |needle: &str| {
+            script
+                .find(needle)
+                .unwrap_or_else(|| panic!("the installer script names {needle}"))
+        };
+        // The spec's read, in order: per user; into the user's
+        // Programs folder; the workflow's version token in the output
+        // name; the Start-menu entry; the Run value removed on
+        // uninstall; the completions file carried to where the
+        // binary reads it.
+        let mut order = Vec::new();
+        order.push(at("PrivilegesRequired=lowest"));
+        order.push(at("{localappdata}\\Programs\\DropTerm"));
+        order.push(at("DropTerm-Setup-"));
+        assert!(
+            script.contains("{#DropTermVersion}"),
+            "the version is the workflow's preprocessor token"
+        );
+        order.push(at("{group}"));
+        order.push(at("Software\\Microsoft\\Windows\\CurrentVersion\\Run"));
+        assert!(
+            script.contains("ValueName: \"DropTerm\""),
+            "the login entry's value is DropTerm, the name windows-hotkey writes"
+        );
+        assert!(
+            script.contains("uninsdeletevalue"),
+            "the Run value is removed on uninstall"
+        );
+        order.push(at("completions-extended.toml"));
+        order.push(at("{localappdata}\\io.github.l1br3_io.dropterm"));
+        assert!(
+            order.windows(2).all(|pair| pair[0] < pair[1]),
+            "the script reads in the spec's order: {order:?}"
+        );
+        // It removes the files it wrote and nothing else: no
+        // UninstallDelete section, no flag that wipes trees.
+        assert!(
+            !script.contains("[UninstallDelete]"),
+            "no [UninstallDelete] section: the settings and the session stay"
+        );
+        for flag in ["uninsdeletekey", "uninsdeleteifempty", "recursedelete"] {
+            assert!(
+                !script.contains(flag),
+                "no {flag} flag: the uninstaller removes its own entries only"
+            );
+        }
+    }
+
+    // --- the release workflow's Windows half (windows-release Task 4) ---
+    //
+    // P72, P74: the release workflow builds the installer and the
+    // zip on a Windows runner, and the release job waits for them —
+    // a tag push must never publish without the Windows assets. The
+    // pins read the two workflows as text; the Linux jobs stay
+    // byte-identical but for the one `needs` word.
+
+    /// The release workflow builds the Windows assets.
+    #[test]
+    fn the_release_workflow_builds_the_windows_assets() {
+        let path = format!(
+            "{}/../.github/workflows/release.yml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let yml = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = yml.lines().map(str::trim_end).collect();
+        // The job: image and toolchain of ci.yml's windows job, the
+        // locked release build, the installer compile with the
+        // version define, the zip, the upload that fails on no file.
+        let start = lines
+            .iter()
+            .position(|line| line.trim_end() == "  build-windows:")
+            .expect("a `build-windows:` job beside `build`");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "runs-on: windows-latest"),
+            "the job runs on the ci.yml windows image"
+        );
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "run: cargo build --release --locked -p dropterm"),
+            "the release build is locked, no just: {job:?}"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("dropterm.iss")),
+            "the compile step names the script"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("DropTermVersion")),
+            "the compile step carries the version define"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("x86_64-windows.zip")),
+            "a step names the zip's pattern"
+        );
+        let upload = job
+            .iter()
+            .position(|line| line.trim().ends_with("uses: actions/upload-artifact@v4"))
+            .unwrap_or_else(|| panic!("the job uploads the assets"));
+        assert!(
+            job[upload..]
+                .iter()
+                .skip(1)
+                .take_while(|line| !line.trim().starts_with("- name:")
+                    && !line.trim().starts_with("- uses:"))
+                .any(|line| line.trim() == "if-no-files-found: error"),
+            "a missing asset fails the job"
+        );
+        // The release job waits for the Windows build: a tag push
+        // never publishes without the assets.
+        let needs = lines
+            .iter()
+            .find(|line| line.trim().starts_with("needs:") && line.contains("build-windows"))
+            .unwrap_or_else(|| panic!("the release job's needs names build-windows"));
+        assert!(
+            needs.contains("vendor") && needs.contains("build") && needs.contains("test"),
+            "the needs line keeps its Linux jobs: {needs}"
+        );
+    }
+
+    /// The CI windows job hands the exe to the walks.
+    #[test]
+    fn the_ci_windows_job_hands_the_exe_to_the_walks() {
+        // The walks install from a build the job uploaded
+        // (windows-build's approved default): the debug exe rides
+        // every run, and a job whose exe went missing fails there,
+        // not in the owner's VM. Green when written — the step is
+        // `windows-build`'s already; its red proof is the step's
+        // removal, run before this pin landed in the module's
+        // history.
+        let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
+        let yml = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = yml.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| line.trim_end() == "  windows:")
+            .expect("a `windows:` job");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        let upload = job
+            .iter()
+            .position(|line| line.trim() == "uses: actions/upload-artifact@v4")
+            .unwrap_or_else(|| panic!("the windows job uploads the exe"));
+        assert!(
+            job[upload..]
+                .iter()
+                .any(|line| line.contains("dropterm.exe")),
+            "the artifact is the exe"
+        );
+        assert!(
+            job[upload..]
+                .iter()
+                .take_while(|line| !line.trim().starts_with("- name:")
+                    && !line.trim().starts_with("- uses:"))
+                .any(|line| line.trim() == "if-no-files-found: error"),
+            "a missing exe fails the job"
+        );
+    }
+
+    // --- README's Windows words (windows-release Task 5) ---
+    //
+    // The docs say Windows is available and how, and stop planning
+    // it. The pins read README and the two site pages; every claim
+    // in the section is one a WR row or a marked row names, and
+    // none names a walk result or a version.
+
+    /// README carries its Windows section.
+    #[test]
+    fn the_readme_carries_its_windows_section() {
+        let path = format!("{}/../README.md", env!("CARGO_MANIFEST_DIR"));
+        let readme = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let installing = readme
+            .find("## Installing")
+            .expect("README's Installing section");
+        let next_section = readme[installing + 1..]
+            .find("\n## ")
+            .map_or(readme.len(), |offset| installing + 1 + offset);
+        readme[installing..next_section]
+            .find("### On Windows")
+            .expect("an `### On Windows` section inside Installing");
+        // The two asset names, the installer's and the zip's.
+        assert!(
+            readme.contains("DropTerm-Setup-"),
+            "README names the installer asset"
+        );
+        assert!(
+            readme.contains("x86_64-windows.zip"),
+            "README names the zip asset"
+        );
+        // The non-goal names Linux (windows-hotkey's narrowing, kept
+        // here so it cannot revert).
+        let non_goals = readme
+            .find("## Non-goals")
+            .expect("README's Non-goals section");
+        assert!(
+            readme[non_goals..].contains("Built-in global hotkey registration on Linux"),
+            "the hotkey non-goal names Linux, Windows's own registration beside it"
+        );
+    }
+
+    /// No doc says Windows is still planned.
+    #[test]
+    fn no_doc_says_windows_is_planned() {
+        // The Windows port ships with this module (W17's
+        // Linux-only releases end when every module has merged):
+        // the availability pages stop planning it. The macOS half
+        // stays — the Mac work is the owner's (W4).
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        for (name, path) in [
+            ("README", "README.md"),
+            ("the FAQ", "docs/docs/faq.md"),
+            ("the index", "docs/docs/index.md"),
+        ] {
+            let full = format!("{root}/{path}");
+            let text = std::fs::read_to_string(&full).unwrap_or_else(|err| panic!("{full}: {err}"));
+            let lowered = text.to_lowercase();
+            for phrase in ["windows is planned", "windows are planned"] {
+                assert!(!lowered.contains(phrase), "{name} still says `{phrase}`");
+            }
+        }
+    }
+
+    // --- the parity pass's marks (windows-release Task 7) ---
+    //
+    // Every checklist row carries its Windows mark, so a Windows
+    // walker reads the page as a work list and nothing promises what
+    // the port has not. The pin scopes to the quick pass first and
+    // widens to the whole file before the commit.
+
+    /// Every testing row carries its Windows mark.
+    #[test]
+    fn every_testing_row_carries_its_windows_mark() {
+        let path = format!("{}/../docs/docs/testing.md", env!("CARGO_MANIFEST_DIR"));
+        let page = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        // The quick pass first (the chunk's staging); the whole file
+        // before the commit.
+        let unmarked: Vec<String> = page
+            .lines()
+            .enumerate()
+            // The site rows' Windows mark is deferred to the owner's own
+            // later decision (ruling at the windows-release merge,
+            // 2026-12-03); they sit outside the parity pass until then.
+            .filter(|(_, line)| !line.contains("SITE-w"))
+            .filter(|(_, line)| line.trim_start().starts_with("- ["))
+            .filter(|(_, line)| {
+                !(line.contains("[Windows: applies]")
+                    || line.contains("[Windows: not applicable]")
+                    || line.contains("[Windows: known gap: "))
+            })
+            .map(|(index, line)| format!("line {}: {line}", index + 1))
+            .collect();
+        assert!(
+            unmarked.is_empty(),
+            "rows without a Windows mark: {}",
+            unmarked.join(" | ")
         );
     }
 }

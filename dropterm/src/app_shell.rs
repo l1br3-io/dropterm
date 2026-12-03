@@ -2483,6 +2483,7 @@ impl Shell {
     /// mark's loads must already find in the host crosses before this
     /// call: the scope map's push in [`Self::pump`], the settings push
     /// inside.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn send_startup_mark(&mut self) {
         if self.lua_bus.is_some() && !self.startup_marked {
             self.startup_marked = true;
@@ -2942,48 +2943,6 @@ impl Shell {
         self.apply_config_reload(&dropterm::core::config::store::store_dir(), actions);
     }
 
-    /// The echo's global look stages, the theme stage's two siblings:
-    /// an opacity or family edit stages the fleet retune — the alpha
-    /// and the family bake into each pane's skin at spawn, so the
-    /// live flips are the tick's apply point (the theme's own
-    /// stage/apply split). The raw stored values compare; resolution
-    /// against the held fonts happens once at the apply.
-    fn stage_global_look_if_changed(&mut self, config: &DropTermConfig) {
-        if config.opacity != self.rendered_opacity {
-            println!(
-                "dropterm: opacity {} -> {} (the panes retune on the tick)",
-                self.rendered_opacity, config.opacity
-            );
-            self.pending_opacity = Some(config.opacity);
-        }
-        if config.font_name != self.rendered_font_family {
-            println!(
-                "dropterm: font {:?} -> {:?} (the panes retune on the tick)",
-                self.rendered_font_family, config.font_name
-            );
-            self.pending_font_family = Some(config.font_name.clone());
-        }
-    }
-
-    /// The echo's profile arm (profile-live-apply L1): the theme,
-    /// opacity, and font stages alike, on the theme's own stage/apply
-    /// split — the panes retune on the tick. A profile's scheme,
-    /// family, or opacity rides none of the global keys the echo's
-    /// stages compare, so the arm reads the caller's `profiles_changed`
-    /// — the compare ran before the swap landed the new config, and
-    /// the arm runs after the global stages so a profile edit wins.
-    fn arm_appearance_pass(&mut self, config: &DropTermConfig, profiles_changed: bool) {
-        if profiles_changed {
-            println!(
-                "dropterm: profiles changed -> the appearance pass is armed \
-                 (the panes retune on the tick)"
-            );
-            self.pending_theme = true;
-            self.pending_opacity = Some(config.opacity);
-            self.pending_font_family = Some(config.font_name.clone());
-        }
-    }
-
     /// The reload half of the config echo: re-read the store at
     /// `dir`, stage what the new snapshot changes, and reshape when
     /// the decision inputs moved. The dir is a parameter so a pin can
@@ -2991,8 +2950,10 @@ impl Shell {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
-        // The compare rides the pre-swap `self.config`: the swap below
-        // lands the new section first.
+        // A profile edit arms the appearance pass (profile-live-apply
+        // L1): the profiles section compares before the swap lands the
+        // new one, because a profile's scheme, family, or opacity
+        // rides none of the global keys the stages below compare.
         let profiles_changed = config.profiles_section() != self.config.profiles_section();
         // The summon key's live re-registration (macos-hotkey mh-3):
         // an edited `hotkey` unregisters the standing chord and
@@ -3005,32 +2966,9 @@ impl Shell {
             self.reregister_hotkey(&spec);
         }
         // The login entry follows the setting on the same echo
-        // (windows-hotkey task 7): a change applies at once over the
-        // binary's own path and logs the outcome; the seed makes a
-        // boot write nothing.
+        // (windows-hotkey task 7).
         #[cfg(target_os = "windows")]
-        if self.start_at_login_applied != config.start_at_login {
-            let outcome = std::env::current_exe()
-                .map_err(|err| {
-                    format!("the login entry skipped, the binary's path unreadable: {err}")
-                })
-                .and_then(|exe| {
-                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
-                });
-            match outcome {
-                Ok(()) => {
-                    println!(
-                        "dropterm: login entry {}",
-                        if config.start_at_login { "on" } else { "off" }
-                    );
-                    // The seed moves only on success: a failed write
-                    // leaves the echo's answer standing, so the next
-                    // change's echo retries (windows-hotkey review).
-                    self.start_at_login_applied = config.start_at_login;
-                }
-                Err(reason) => eprintln!("dropterm: {reason}"),
-            }
-        }
+        self.apply_login_entry_change(&config);
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
@@ -3050,14 +2988,7 @@ impl Shell {
         // worn scheme's GitHub-pair fallback re-themes through the
         // colors arm of the identity).
         self.user_schemes = dropterm::core::theme_files::load_dir(&dir.join("themes"));
-        // gpui-theme Task 2: a scheme edit re-themes — resolved here,
-        // applied at the tick's apply point before the next frame.
-        // theme-defaults td-2: the funnel is shared with the
-        // system-mode flip (a config echo and an OS flip stage the
-        // same way).
-        self.stage_theme_if_changed(&config);
-        self.stage_global_look_if_changed(&config);
-        self.arm_appearance_pass(&config, profiles_changed);
+        self.stage_appearance_edits(&config, profiles_changed);
         let new_inputs = SurfaceInputs::from_config(&config);
         let old_geometry = self.inputs.geometry;
         let old_zone = ExclusiveZone::from_panel_respect(self.inputs.respect_panel);
@@ -3132,6 +3063,72 @@ impl Shell {
             },
         );
         self.execute_into(intents, actions);
+    }
+
+    /// The appearance stages of the config echo — a scheme edit's
+    /// re-theme (gpui-theme Task 2, the `stage_theme_if_changed`
+    /// funnel shared with the system-mode flip), then the live
+    /// opacity, font, and profile passes: each compares the fresh
+    /// snapshot against what the panes render and stages the fleet
+    /// retune on the tick's apply point (the theme's own stage/apply
+    /// split — the alpha, family, and scheme are baked into each
+    /// pane's skin at spawn). The raw stored values compare;
+    /// resolution against the held fonts happens once at the apply.
+    fn stage_appearance_edits(&mut self, config: &DropTermConfig, profiles_changed: bool) {
+        self.stage_theme_if_changed(config);
+        if config.opacity != self.rendered_opacity {
+            println!(
+                "dropterm: opacity {} -> {} (the panes retune on the tick)",
+                self.rendered_opacity, config.opacity
+            );
+            self.pending_opacity = Some(config.opacity);
+        }
+        if config.font_name != self.rendered_font_family {
+            println!(
+                "dropterm: font {:?} -> {:?} (the panes retune on the tick)",
+                self.rendered_font_family, config.font_name
+            );
+            self.pending_font_family = Some(config.font_name.clone());
+        }
+        if profiles_changed {
+            println!(
+                "dropterm: profiles changed -> the appearance pass is armed \
+                 (the panes retune on the tick)"
+            );
+            self.pending_theme = true;
+            self.pending_opacity = Some(config.opacity);
+            self.pending_font_family = Some(config.font_name.clone());
+        }
+    }
+
+    /// The login entry follows the setting on the same echo
+    /// (windows-hotkey task 7): a change applies at once over the
+    /// binary's own path and logs the outcome; the seed makes a
+    /// boot write nothing.
+    #[cfg(target_os = "windows")]
+    fn apply_login_entry_change(&mut self, config: &DropTermConfig) {
+        if self.start_at_login_applied != config.start_at_login {
+            let outcome = std::env::current_exe()
+                .map_err(|err| {
+                    format!("the login entry skipped, the binary's path unreadable: {err}")
+                })
+                .and_then(|exe| {
+                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
+                });
+            match outcome {
+                Ok(()) => {
+                    println!(
+                        "dropterm: login entry {}",
+                        if config.start_at_login { "on" } else { "off" }
+                    );
+                    // The seed moves only on success: a failed write
+                    // leaves the echo's answer standing, so the next
+                    // change's echo retries (windows-hotkey review).
+                    self.start_at_login_applied = config.start_at_login;
+                }
+                Err(reason) => eprintln!("dropterm: {reason}"),
+            }
+        }
     }
 
     /// Stage a re-theme when the config's theme identity changed —
@@ -3235,6 +3232,32 @@ impl Shell {
             pane.update(cx, |pane, cx| pane.set_opacity(opacity, cx));
         }
         self.rendered_opacity = global;
+    }
+
+    /// The tick's background apply point (pane-background): every
+    /// pane resolves against its own tab's effective opacity and
+    /// takes the hand, `set_background` being a no-op for a pane
+    /// already carrying it — so a changed path, mode or image
+    /// opacity, a profile opacity edit, and a cleared path all land
+    /// on the next tick, and an idle tick repaints nothing. Nothing
+    /// is staged: the state is the path-keyed cache's own, and the
+    /// resolution is the one [`crate::terminal::backdrop`] door.
+    fn reconcile_backdrops(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.config.background_image.as_ref() else {
+            // The cleared path: every pane's hand is `None`, a no-op
+            // for a pane already flat.
+            for pane in self.panes.values() {
+                pane.update(cx, |pane, cx| pane.set_background(None, cx));
+            }
+            return;
+        };
+        let mode = self.config.background_image_mode;
+        let show = self.config.background_image_opacity;
+        for (id, pane) in &self.panes {
+            let opacity = self.opacity_of_tab(*id);
+            let backdrop = crate::terminal::backdrop::resolve(path, mode, show, opacity);
+            pane.update(cx, |pane, cx| pane.set_background(backdrop, cx));
+        }
     }
 
     /// The tick's font apply point (the live-font fix): every pane's
@@ -7302,16 +7325,7 @@ impl Shell {
                 } else {
                     (self.band_chips(&id, &engine, &palette, fg), 0)
                 };
-                let laid = self
-                    .band_widths
-                    .entry(id.clone())
-                    .or_insert_with(|| Rc::new(Cell::new(0.0)))
-                    .clone();
-                let width = if laid.get() > 0.0 {
-                    laid.get()
-                } else {
-                    window_width
-                };
+                let (laid, width) = self.band_fit_width(&id, window_width);
                 let copied = self.copied_among(&chips);
                 let shell_for_press = shell.clone();
                 let band = BandView::new(
@@ -7354,6 +7368,23 @@ impl Shell {
         move |id: &str, pick: BandMenuPick, _window: &mut Window, cx: &mut App| {
             Self::band_menu_pick(&shell, id, pick, cx);
         }
+    }
+
+    /// A band's fit width is its own laid width as its last frame
+    /// recorded it; until a frame lands the window's bounds stand in.
+    /// Returns the laid cell too, the frame keeps teaching it.
+    fn band_fit_width(&mut self, id: &str, window_width: f32) -> (Rc<Cell<f32>>, f32) {
+        let laid = self
+            .band_widths
+            .entry(id.to_owned())
+            .or_insert_with(|| Rc::new(Cell::new(0.0)))
+            .clone();
+        let width = if laid.get() > 0.0 {
+            laid.get()
+        } else {
+            window_width
+        };
+        (laid, width)
     }
 
     /// The strip band's section (panel-bands decision 12): the tab
@@ -11813,6 +11844,10 @@ pub(crate) fn boot(
                 // skin, engine, and the band's font on the same apply
                 // point.
                 shell.update(cx, Shell::apply_pending_font);
+                // pane-background: the backdrop's reconcile on the
+                // same apply point — nothing is staged, each pane's
+                // hand is a no-op while it already carries its bake.
+                shell.update(cx, Shell::reconcile_backdrops);
                 // gpui-parity Task 1: a landed completions load
                 // stores the table and pushes it to the panes.
                 shell.update(cx, Shell::drain_completions);
@@ -18388,6 +18423,103 @@ deploy:line('deploy started')";
                 "an idle tick must not retune"
             );
         });
+    }
+
+    // The background hand's wiring pin (pane-background G5): the
+    // tick's reconcile runs on the same apply point and stages
+    // nothing — no shell state holds a backdrop; each pane's hand
+    // rides `set_background`'s own identity check, and an idle pass
+    // is the same story. The pane-carried pins the chunk names (a
+    // dead path boots flat, a one-pixel PNG lands straight after
+    // `boot_pane` with the mode and `show`, an idle reconcile hands
+    // the same backdrop, a changed image opacity hands a different
+    // bake, a cleared path hands `None`, two panes under different
+    // effective opacities hold different bakes) need a real pane —
+    // and every test in this tree that boots one is `#[ignore]`d
+    // under the pty-test gate, which this task may never add. So,
+    // per the chunk's own fallback: the pair-keyed `backdrop_for`
+    // pin (backdrop.rs: the same pair answers the same `Arc`, a
+    // different pair a different one, a failed path stays flat
+    // until the path changes) is the resolution half's proof, and
+    // this pin holds the boot/tick arms as wiring.
+    #[gpui::test]
+    fn a_backdrop_reconcile_rides_the_tick_s_apply_point(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let dir = std::env::temp_dir().join(format!(
+            "dropterm-backdrop-reconcile-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create the scratch dir");
+        let config = DropTermConfig {
+            background_image: Some(dir.join("dead.png")),
+            ..DropTermConfig::default()
+        };
+        let (_verbs_tx, verbs_rx) = std::sync::mpsc::channel();
+        let (signals_tx, signals_rx) = std::sync::mpsc::channel();
+        let (_config_tx, config_rx) = std::sync::mpsc::channel();
+        let (specs_tx, specs_rx) = std::sync::mpsc::channel::<SpecsTable>();
+        let shell = cx.update(|_window, cx| {
+            let (modal_focus, settings_focus) = (cx.focus_handle(), cx.focus_handle());
+            cx.new(|_| {
+                Shell::new(
+                    Instant::now(),
+                    Verdict::LayerShell,
+                    SurfaceInputs::from_config(&config),
+                    Arc::new(Mutex::new(SurfacePhase::Hidden)),
+                    Arc::new(Mutex::new(0u32)),
+                    verbs_rx,
+                    cli::Action::default(),
+                    tab_bar::TabList::default(),
+                    HashMap::new(),
+                    config.clone(),
+                    signals_tx,
+                    signals_rx,
+                    (
+                        "cosmic-dark".to_string(),
+                        true,
+                        [None; alacritty_terminal::term::color::COUNT],
+                    ),
+                    Vec::new(),
+                    None,
+                    config_rx,
+                    modal_focus,
+                    None,
+                    gpui::Font::default(),
+                    settings_focus,
+                    SpecsWatch {
+                        table: None,
+                        tx: specs_tx,
+                        rx: specs_rx,
+                    },
+                    // The tray drain rides empty in these scaffolds
+                    // (the quit-decision helper wires a live one).
+                    std::sync::mpsc::channel::<crate::tray::TrayAction>().1,
+                    // The Lua host rides dormant here: no command is
+                    // ever sent, so no thread, no scan, no log.
+                    dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+                    std::sync::mpsc::channel::<()>().1,
+                    &absent_panels_state(),
+                    ShellExecutor::with_mode(Verdict::LayerShell),
+                )
+            })
+        });
+
+        // The pass runs against the fleet — here the scaffold's
+        // empty one — and stages nothing: no shell state changes,
+        // the resolution living in the path-keyed cache alone.
+        cx.update(|_, cx| shell.update(cx, Shell::reconcile_backdrops));
+        cx.update(|_, cx| {
+            let shell = shell.read(cx);
+            assert!(
+                shell.panes.is_empty(),
+                "the scaffold's fleet is empty; the pass visited it"
+            );
+        });
+        // Re-running is the same story: the pass is the tick's own
+        // idempotent wiring.
+        cx.update(|_, cx| shell.update(cx, Shell::reconcile_backdrops));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     // The live-font fix's fleet pass, the opacity test's own shape:

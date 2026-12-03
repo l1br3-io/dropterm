@@ -307,7 +307,7 @@ mem-churn:
 # failures name the file and the dangling link.
 docs-check:
     #!/usr/bin/env python3
-    import re
+    import re, subprocess, sys
     from pathlib import Path
     files = [
         f
@@ -341,6 +341,17 @@ docs-check:
                 bad.append(f"{f}: missing anchor {target}")
     if bad:
         raise SystemExit("dangling doc links:\n  " + "\n  ".join(bad))
+    # The docs navigation gate and its tests (docs-nav) ride here, after
+    # the link lint. Captured and replayed only on failure — the same
+    # discipline as `quietly` — so a green `just check` stays silent.
+    for cmd in (
+        [sys.executable, "scripts/check_docs_nav.py"],
+        [sys.executable, "-m", "unittest", "scripts/check_docs_nav_test.py"],
+    ):
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        if out.returncode:
+            sys.stderr.write(out.stdout + out.stderr)
+            raise SystemExit(out.returncode)
 
 # Live preview of the docs site — the plugin set GitHub Pages builds
 # with, via the jekyll/jekyll docker image, so no local Ruby is
@@ -375,6 +386,109 @@ docs-serve port='4000':
         -v "{{justfile_directory()}}/docs:/srv/jekyll" \
         jekyll/jekyll:4 \
         sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
+
+# Fetch the latest GitHub release into docs/_data/release.json so a
+# local `docs-serve` or the site-check states render real data. Needs
+# the network; GitHub allows 60 unauthenticated API calls per hour per
+# address, which a preview never approaches. Sends GITHUB_TOKEN when
+# set. The file is gitignored — a committed copy would be a
+# written-down version, the thing this module exists to avoid.
+docs-release:
+    {{just_executable()}} quietly 'python3 scripts/release_data.py'
+
+# The docs build's output (docs-build, site-check). Under the cargo
+# target dir on purpose: `just clean` removes it, and nothing the site
+# build produces ever lands in the working tree.
+site-dir := cargo-target-dir / 'site'
+
+# Build one source directory to one output directory — the Docker
+# invocation `docs-build` and the download states (DL3) both call, so
+# it exists once: the container runs as the invoking user with HOME on
+# tmp and GEM_HOME on a host-owned cache, docs source mounted
+# read-only, output to the given directory. Silent on success; a
+# failure replays the build log.
+[private]
+docs-build-to source out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "docs-build needs docker (there is no local Ruby toolchain)" >&2
+        exit 1
+    fi
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    set +e
+    {
+        mkdir -p "{{site-dir}}/gems" "{{out}}"
+        docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e GEM_HOME=/gems \
+            -v "{{source}}:/srv/jekyll:ro" \
+            -v "{{site-dir}}/gems:/gems" \
+            -v "{{out}}:/site" \
+            jekyll/jekyll:4 \
+            sh -c "gem install --no-document --conservative jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll build --source /srv/jekyll --destination /site --disable-disk-cache"
+    } >"$out" 2>&1
+    status=$?
+    set -e
+    if [ "$status" -ne 0 ]; then
+        cat "$out"
+        exit "$status"
+    fi
+
+# Build the docs site once into target/site/_site — the same plugin set
+# GitHub Pages builds with, via the jekyll/jekyll docker image (no local
+# Ruby), as `docs-serve` does. The container runs as the invoking user
+# with HOME on tmp and GEM_HOME on a host-owned cache, so every output
+# file stays owned (and deletable) by the user and the plugin install
+# is paid once (~30 s cold, ~7 s warm); docs/ is mounted read-only and
+# `--disable-disk-cache` keeps Jekyll's cache in memory, so the build
+# writes nothing into the tree. `--conservative` lets a warm run skip
+# the satisfied gems instead of re-resolving them remotely.
+docs-build:
+    {{just_executable()}} docs-build-to "{{justfile_directory()}}/docs" "{{site-dir}}/_site"
+
+# The site gate: build once, then assert on the OUTPUT — the gap
+# `docs-check` leaves, since that gate lints markdown links, not
+# layouts or built HTML — and run the theme script's vm tests and the
+# release normalizer's tests under their runners. The download states
+# (DL3) each build a fresh copy of docs/ with the state's release data
+# written from its fixture (`--from`) or left absent, and run the
+# generic checks plus the state's tagged ones over that build — the
+# fixtures are saved payloads, nothing here touches the network. Its
+# own recipe, not part of `just check`: that gate runs on machines
+# without docker, and the Pages workflow already builds the site on
+# every pull request.
+site-check: docs-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    j="{{just_executable()}}"
+    dir="{{justfile_directory()}}"
+    site="{{site-dir}}"
+    "$j" quietly "python3 scripts/site_check.py check {{site-dir}}/_site"
+    "$j" quietly "node --test scripts/theme-script.test.cjs"
+    "$j" quietly "node --test scripts/download-script.test.cjs"
+    "$j" quietly "node --test scripts/docs-js.test.cjs"
+    "$j" quietly "python3 -m unittest scripts/release_data_test.py"
+    for state in unsigned signed no-data; do
+        root="$site/states/$state"
+        rm -rf "$root"
+        mkdir -p "$root/source"
+        cp -R "$dir/docs/." "$root/source/"
+        rm -rf "$root/source/_site" "$root/source/.jekyll-cache"
+        case "$state" in
+            unsigned)
+                python3 scripts/release_data.py --from scripts/fixtures/release-v0.3.1.json --out "$root/source/_data/release.json"
+                ;;
+            signed)
+                python3 scripts/release_data.py --from scripts/fixtures/release-signed.json --out "$root/source/_data/release.json"
+                ;;
+            no-data)
+                rm -f "$root/source/_data/release.json"
+                ;;
+        esac
+        "$j" docs-build-to "$root/source" "$root/_site"
+        "$j" quietly "python3 scripts/site_check.py check '$root/_site' --state $state --source '$root/source'"
+    done
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher
@@ -715,19 +829,32 @@ stop-stale-release:
 # Shell reads them once per session: a login after the install, or an
 # upgrade, is what makes it seen (README, Installing).
 install: deps
-    install -Dm0755 {{bin-src}} {{bin-dst}}
-    install -Dm0644 {{desktop-src}} {{desktop-dst}}
-    install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
-    install -Dm0644 {{icon-src}} {{icon-dst}}
-    install -Dm0644 {{completions-extended-src}} {{completions-extended-dst}}
-    install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
-    install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
-    install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
-    install -Dm0644 {{ext-dir}}/slide.js {{ext-dst}}/slide.js
-    install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
-    install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
-    install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
-    @{{just_executable()}} stop-stale-release
+    #!/usr/bin/env sh
+    set -eu
+    if [ "$(uname -s)" = "Darwin" ]; then
+        # No desktop file, metainfo, icon, or Shell extension here:
+        # each is a Linux desktop's. Never -D, either: macOS's install
+        # is not verified to take it, so the directories come first
+        # (the dev-install arm's form).
+        install -d {{base-dir / 'bin'}}
+        install -d {{completions-extended-dir}}
+        install -m0755 {{bin-src}} {{bin-dst}}
+        install -m0644 {{completions-extended-src}} {{completions-extended-dst}}
+    else
+        install -Dm0755 {{bin-src}} {{bin-dst}}
+        install -Dm0644 {{desktop-src}} {{desktop-dst}}
+        install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
+        install -Dm0644 {{icon-src}} {{icon-dst}}
+        install -Dm0644 {{completions-extended-src}} {{completions-extended-dst}}
+        install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
+        install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
+        install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
+        install -Dm0644 {{ext-dir}}/slide.js {{ext-dst}}/slide.js
+        install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
+        install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
+        install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
+    fi
+    {{just_executable()}} stop-stale-release
 
 # Uninstalls installed files (and stops any instance left running
 # the removed binary): the binary's own files, then the GNOME Shell

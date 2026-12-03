@@ -29,12 +29,13 @@ use dropterm::core::font_list;
 use dropterm::core::lua_host::PanelSeat;
 use dropterm::core::profile::Profile;
 use dropterm::core::settings::{
-    self, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX, FONT_SIZE_MIN, H_ALIGN_OPTIONS,
-    INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS, NAV_GROUPS, NEW_TAB_CWD_OPTIONS,
-    ProfileField, SearchRow, SettingsBuffer, SettingsPage, THEME_PREFERENCE_OPTIONS, TextField,
-    blur_decision, command_search_rows, drawer_description, dropdown_selected, page_section,
-    page_title, profile_scheme_selected, row_matches, search_filter, search_rows,
-    shell_dropdown_options, shell_dropdown_selected, shell_label, toggle_write,
+    self, BACKGROUND_IMAGE_MODE_OPTIONS, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX,
+    FONT_SIZE_MIN, H_ALIGN_OPTIONS, INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS,
+    NAV_GROUPS, NEW_TAB_CWD_OPTIONS, ProfileField, SearchRow, SettingsBuffer, SettingsPage,
+    THEME_PREFERENCE_OPTIONS, TextField, blur_decision, command_search_rows, drawer_description,
+    dropdown_selected, page_section, page_title, profile_scheme_selected, row_matches,
+    search_filter, search_rows, shell_dropdown_options, shell_dropdown_selected, shell_label,
+    toggle_write,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -97,6 +98,8 @@ const DROPDOWN_KEYS: &[ConfigKey] = &[
     ConfigKey::KeyboardMode,
     ConfigKey::ThemePreference,
     ConfigKey::InputMode,
+    // The background fit (pane-background): the three-option table.
+    ConfigKey::BackgroundImageMode,
 ];
 
 /// The control a section-hosted key renders. Every key a `Section`
@@ -109,19 +112,24 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         ConfigKey::HeightPercent
         | ConfigKey::WidthPercent
         | ConfigKey::Opacity
-        | ConfigKey::FontSize => ControlKind::Slider,
+        | ConfigKey::FontSize
+        | ConfigKey::BackgroundImageOpacity => ControlKind::Slider,
         ConfigKey::HAlign
         | ConfigKey::Edge
         | ConfigKey::NewTabCwd
         | ConfigKey::Layer
         | ConfigKey::KeyboardMode
         | ConfigKey::ThemePreference
-        | ConfigKey::InputMode => ControlKind::Dropdown,
+        | ConfigKey::InputMode
+        | ConfigKey::BackgroundImageMode => ControlKind::Dropdown,
         ConfigKey::Args
         | ConfigKey::DefaultCwd
         | ConfigKey::ScrollbackLines
         | ConfigKey::CommandFinishNotificationAfterSecs
-        | ConfigKey::AutosuggestionsDelayMs => ControlKind::Text,
+        | ConfigKey::AutosuggestionsDelayMs
+        // The background path's row (pane-background): the
+        // `default_cwd` text shape.
+        | ConfigKey::BackgroundImage => ControlKind::Text,
         // The summon hotkey's field (macos-hotkey mh-4, mac only):
         // the parser-validated text row in the Dropdown section.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -153,6 +161,10 @@ fn dropdown_options(key: ConfigKey) -> Vec<SharedString> {
             .map(|(_, label)| *label)
             .collect(),
         ConfigKey::InputMode => INPUT_MODE_OPTIONS.iter().map(|(_, label)| *label).collect(),
+        ConfigKey::BackgroundImageMode => BACKGROUND_IMAGE_MODE_OPTIONS
+            .iter()
+            .map(|(_, label)| *label)
+            .collect(),
         _ => Vec::new(),
     };
     labels.iter().map(|label| (*label).into()).collect()
@@ -588,6 +600,9 @@ impl SettingsWindow {
             TextField::CommandFinishNotificationAfterSecs,
             TextField::AutosuggestionsDelayMs,
             TextField::DefaultCwd,
+            // The background path's draft (pane-background): the
+            // default_cwd shape — empty clears the image.
+            TextField::BackgroundImage,
             // The summon hotkey's draft (macos-hotkey mh-4): the
             // generic submit/blur machinery handles it — submit_write
             // runs the parser's gate, the blur revert is the refusal.
@@ -684,6 +699,9 @@ impl SettingsWindow {
             ConfigKey::WidthPercent,
             ConfigKey::Opacity,
             ConfigKey::FontSize,
+            // The image opacity's knob (pane-background): the `_`
+            // band arm is already 0-100.
+            ConfigKey::BackgroundImageOpacity,
         ] {
             let (min, max) = slider_band(key);
             let value = slider_value(key, &SettingsBuffer::default(), config);
@@ -2157,6 +2175,8 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         }
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
+        // The background path's field (pane-background).
+        ConfigKey::BackgroundImage => TextField::BackgroundImage,
         // The summon hotkey's field (macos-hotkey mh-4, mac only).
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => TextField::Hotkey,
@@ -4349,7 +4369,7 @@ mod tests {
     }
 
     /// The dispatch's classes spot-pinned: the pickers and the shell
-    /// control, the four sliders, the seven dropdowns, the five texts,
+    /// control, the five sliders, the eight dropdowns, the six texts,
     /// and one toggle representative — the full partition is the
     /// section-map tests' own exactly-once pin, and the dropdown
     /// set's own partition is `every_dropdown_key_has_a_built_state`.
@@ -4366,6 +4386,7 @@ mod tests {
             ConfigKey::WidthPercent,
             ConfigKey::Opacity,
             ConfigKey::FontSize,
+            ConfigKey::BackgroundImageOpacity,
         ] {
             assert_eq!(control_kind(key), ControlKind::Slider);
         }
@@ -4378,6 +4399,7 @@ mod tests {
             ConfigKey::ScrollbackLines,
             ConfigKey::CommandFinishNotificationAfterSecs,
             ConfigKey::AutosuggestionsDelayMs,
+            ConfigKey::BackgroundImage,
         ] {
             assert_eq!(control_kind(key), ControlKind::Text);
         }

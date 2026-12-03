@@ -22,6 +22,7 @@ The site is the `docs/` directory built by Jekyll under
 - [Slide animation](https://l1br3-io.github.io/dropterm/docs/animation/): the 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME
 - [Bell notifications](https://l1br3-io.github.io/dropterm/docs/bell/): hidden-terminal bells and the per-tab latch
 - [Autosuggestions](https://l1br3-io.github.io/dropterm/docs/autosuggestions/): fish-style ghost text from the tab's own history
+- [Your own completions](https://l1br3-io.github.io/dropterm/docs/configuration/#the-completions-data-file): `completions.toml`, the file that teaches the suggestions a command's subcommands, flags, and argument values: where it lives, its shape, and how it merges with the built-in tiers
 - [Inline images](https://l1br3-io.github.io/dropterm/docs/images/): `imgcat` and OSC 1337: images render in the terminal and scroll away with the output
 - [Architecture](https://l1br3-io.github.io/dropterm/docs/architecture/): the module map and the load-bearing seams
 - [Development](https://l1br3-io.github.io/dropterm/docs/development/): the dev loop and running without a shortcut
