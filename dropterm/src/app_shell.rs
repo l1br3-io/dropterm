@@ -3240,7 +3240,8 @@ impl Shell {
                 table.len()
             );
             for pane in self.panes.values() {
-                let options = crate::terminal::suggest::pane_options(&self.config, Some(&table));
+                let options =
+                    crate::terminal::suggest::pane_options(&self.config, Some(&table), None);
                 pane.update(cx, |pane, cx| pane.apply_options(options, cx));
             }
         }
