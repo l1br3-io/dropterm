@@ -1640,13 +1640,14 @@ pub fn parse_cwd(raw: &str) -> Option<PathBuf> {
     }
 }
 
-/// Parse a font-size override draft: empty (or whitespace-only) text
-/// clears to `None` — inherit the global size — and any other text
-/// parses as the number it must be for Save to have passed the band
-/// check. `None` is also the floor for text that does not parse:
-/// Save's gate rejects that first, so this arm never carries a
-/// planned write.
-fn parse_profile_font_size(raw: &str) -> Option<u16> {
+/// Parse a whole-number override draft — the font size and the
+/// autosuggestion delay: empty (or whitespace-only) text clears to
+/// `None`, inherit the global value, and any other text parses as the
+/// number it must be for Save to have passed (the font size its band,
+/// the delay the `u16` it fits). `None` is also the floor for text
+/// that does not parse: Save's gate rejects that first, so this arm
+/// never carries a planned write.
+fn parse_override_whole_number(raw: &str) -> Option<u16> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -1683,6 +1684,26 @@ pub enum ProfileField {
     /// exists; the arm is where a rejected Save's opacity error lives
     /// (under the control).
     Opacity,
+    /// The pane-option dropdowns of "Input and suggestions" (per-
+    /// profile settings, profile-pane-options): the suggestion mode
+    /// and the twelve booleans. No text input exists, and no error
+    /// state — every pick is valid.
+    InputMode,
+    InputGhost,
+    InputMenu,
+    InputAutoPopup,
+    InputDescriptions,
+    InputBadges,
+    InputIcons,
+    InputArgumentHint,
+    InputCompactRows,
+    AutosuggestionsPathsEnabled,
+    AutosuggestionsCommandsEnabled,
+    AutosuggestionsHistoryContext,
+    ImagesEnabled,
+    /// The autosuggestion-delay override input (raw text; empty =
+    /// inherit).
+    AutosuggestionsDelay,
     /// Env row `index`'s key input. Also where a rejected Save's row
     /// error renders — the key is the row's name, so the error
     /// belongs under it.
@@ -1712,6 +1733,10 @@ pub enum ProfileFieldError {
     /// [`clamp_opacity`]'s ceiling. Zero is a valid, fully
     /// transparent surface.
     OpacityOutOfRange,
+    /// The autosuggestion-delay text has no whole number of
+    /// milliseconds in it (any `u16` is the global key's, so the
+    /// parse is the only rule).
+    UnparsableDelay,
     /// An env row carries a value but no key.
     BlankEnvKey,
     /// An env row's key contains `=` — a character environ entry
@@ -1730,6 +1755,7 @@ impl ProfileFieldError {
             Self::FontOutOfRange => "Font size must be between 6 and 32",
             Self::UnparsableScrollback => "Scrollback must be a number",
             Self::OpacityOutOfRange => "Opacity must be between 0 and 100",
+            Self::UnparsableDelay => "Delay must be a whole number of milliseconds",
             Self::BlankEnvKey => "Variable needs a key",
             Self::EnvKeyEquals => "Keys can't contain '='",
         }
@@ -1924,6 +1950,29 @@ pub struct ProfileDraft {
     /// outside the global band is Save's to reject, never the
     /// seed's to rewrite.
     pub opacity: Option<u8>,
+    /// The "Input and suggestions" picks (per-profile settings,
+    /// profile-pane-options): one buffered pane-option override each,
+    /// `None` = follow the global, riding Save with the rest of the
+    /// draft in every mode. A profile's stored values seed them
+    /// verbatim. The dropdowns write the mode and the twelve
+    /// booleans; the delay is raw text, like the font size.
+    pub input_mode: Option<InputMode>,
+    pub input_ghost: Option<bool>,
+    pub input_menu: Option<bool>,
+    pub input_auto_popup: Option<bool>,
+    pub input_descriptions: Option<bool>,
+    pub input_badges: Option<bool>,
+    pub input_icons: Option<bool>,
+    pub input_argument_hint: Option<bool>,
+    pub input_compact_rows: Option<bool>,
+    pub autosuggestions_paths_enabled: Option<bool>,
+    pub autosuggestions_commands_enabled: Option<bool>,
+    pub autosuggestions_history_context: Option<bool>,
+    /// The autosuggestion-delay input's buffered text: empty =
+    /// inherit the global delay; any other text must parse into a
+    /// `u16` at Save.
+    pub autosuggestions_delay_ms: String,
+    pub images_enabled: Option<bool>,
     /// The plugin pick list's buffered value: `None` runs every
     /// plugin. The checkboxes buffer into it through
     /// [`plugin_pick_toggle`], and the whole list rides Save like the
@@ -1952,6 +2001,20 @@ impl ProfileDraft {
             scrollback: String::new(),
             font_name: None,
             opacity: None,
+            input_mode: None,
+            input_ghost: None,
+            input_menu: None,
+            input_auto_popup: None,
+            input_descriptions: None,
+            input_badges: None,
+            input_icons: None,
+            input_argument_hint: None,
+            input_compact_rows: None,
+            autosuggestions_paths_enabled: None,
+            autosuggestions_commands_enabled: None,
+            autosuggestions_history_context: None,
+            autosuggestions_delay_ms: String::new(),
+            images_enabled: None,
             plugins: None,
             env_rows: Vec::new(),
             errors: Vec::new(),
@@ -1973,6 +2036,23 @@ impl ProfileDraft {
             scrollback: override_text(source.scrollback_lines),
             font_name: source.font_name.clone(),
             opacity: source.opacity,
+            // The pane-option picks seed from the source's own values
+            // (the delay as its text), so a Clone carries them and
+            // never drops a hand-set value.
+            input_mode: source.input_mode,
+            input_ghost: source.input_ghost,
+            input_menu: source.input_menu,
+            input_auto_popup: source.input_auto_popup,
+            input_descriptions: source.input_descriptions,
+            input_badges: source.input_badges,
+            input_icons: source.input_icons,
+            input_argument_hint: source.input_argument_hint,
+            input_compact_rows: source.input_compact_rows,
+            autosuggestions_paths_enabled: source.autosuggestions_paths_enabled,
+            autosuggestions_commands_enabled: source.autosuggestions_commands_enabled,
+            autosuggestions_history_context: source.autosuggestions_history_context,
+            autosuggestions_delay_ms: override_text(source.autosuggestions_delay_ms),
+            images_enabled: source.images_enabled,
             plugins: source.plugins.clone(),
             env_rows: env_rows_from_map(source.env.as_ref()),
             errors: Vec::new(),
@@ -1992,6 +2072,20 @@ impl ProfileDraft {
             scrollback: override_text(profile.scrollback_lines),
             font_name: profile.font_name.clone(),
             opacity: profile.opacity,
+            input_mode: profile.input_mode,
+            input_ghost: profile.input_ghost,
+            input_menu: profile.input_menu,
+            input_auto_popup: profile.input_auto_popup,
+            input_descriptions: profile.input_descriptions,
+            input_badges: profile.input_badges,
+            input_icons: profile.input_icons,
+            input_argument_hint: profile.input_argument_hint,
+            input_compact_rows: profile.input_compact_rows,
+            autosuggestions_paths_enabled: profile.autosuggestions_paths_enabled,
+            autosuggestions_commands_enabled: profile.autosuggestions_commands_enabled,
+            autosuggestions_history_context: profile.autosuggestions_history_context,
+            autosuggestions_delay_ms: override_text(profile.autosuggestions_delay_ms),
+            images_enabled: profile.images_enabled,
             plugins: profile.plugins.clone(),
             env_rows: env_rows_from_map(profile.env.as_ref()),
             errors: Vec::new(),
@@ -2012,13 +2106,29 @@ impl ProfileDraft {
             // lands through the pick's own handler, which clears a
             // stale scheme error when it re-picks. The plugin list
             // and the family have no error to clear at all. The
-            // opacity lands through [`Self::set_opacity_override`].
+            // opacity lands through [`Self::set_opacity_override`],
+            // and every pane-option dropdown writes its draft field
+            // directly: none of them has an error to clear.
             ProfileField::Scheme
             | ProfileField::Plugins
             | ProfileField::FontName
-            | ProfileField::Opacity => {}
+            | ProfileField::Opacity
+            | ProfileField::InputMode
+            | ProfileField::InputGhost
+            | ProfileField::InputMenu
+            | ProfileField::InputAutoPopup
+            | ProfileField::InputDescriptions
+            | ProfileField::InputBadges
+            | ProfileField::InputIcons
+            | ProfileField::InputArgumentHint
+            | ProfileField::InputCompactRows
+            | ProfileField::AutosuggestionsPathsEnabled
+            | ProfileField::AutosuggestionsCommandsEnabled
+            | ProfileField::AutosuggestionsHistoryContext
+            | ProfileField::ImagesEnabled => {}
             ProfileField::FontSize => self.font_size = text,
             ProfileField::Scrollback => self.scrollback = text,
+            ProfileField::AutosuggestionsDelay => self.autosuggestions_delay_ms = text,
             ProfileField::EnvKey(index) => {
                 if let Some(row) = self.env_rows.get_mut(index) {
                     row.key = text;
@@ -2142,10 +2252,27 @@ pub fn plan_profile_save(
             edited.command = draft.command.trim().to_string();
             edited.cwd = parse_cwd(&draft.cwd);
             edited.color_scheme.clone_from(&draft.scheme);
-            edited.font_size = parse_profile_font_size(&draft.font_size);
+            edited.font_size = parse_override_whole_number(&draft.font_size);
             edited.scrollback_lines = parse_scrollback(&draft.scrollback);
             edited.font_name.clone_from(&draft.font_name);
             edited.opacity = draft.opacity;
+            // The pane-option picks are the draft's own, like the
+            // family and the opacity.
+            edited.input_mode = draft.input_mode;
+            edited.input_ghost = draft.input_ghost;
+            edited.input_menu = draft.input_menu;
+            edited.input_auto_popup = draft.input_auto_popup;
+            edited.input_descriptions = draft.input_descriptions;
+            edited.input_badges = draft.input_badges;
+            edited.input_icons = draft.input_icons;
+            edited.input_argument_hint = draft.input_argument_hint;
+            edited.input_compact_rows = draft.input_compact_rows;
+            edited.autosuggestions_paths_enabled = draft.autosuggestions_paths_enabled;
+            edited.autosuggestions_commands_enabled = draft.autosuggestions_commands_enabled;
+            edited.autosuggestions_history_context = draft.autosuggestions_history_context;
+            edited.autosuggestions_delay_ms =
+                parse_override_whole_number(&draft.autosuggestions_delay_ms);
+            edited.images_enabled = draft.images_enabled;
             edited.env = env_map_from_rows(&draft.env_rows);
             edited.plugins = draft
                 .plugins
@@ -2176,14 +2303,6 @@ pub fn plan_profile_save(
             if !errors.is_empty() {
                 return ProfileSavePlan::Invalid { errors };
             }
-            // No form row buffers the pane-option picks yet
-            // (profile-pane-options O4 lands them): like `input_mode`
-            // just below, Add follows the global and Clone carries its
-            // source's, so the form never drops a hand-set value.
-            let carried = match &draft.mode {
-                ProfileDraftMode::Clone { source } => Some(source),
-                ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
-            };
             let added = Profile {
                 name: draft.name.trim().to_string(),
                 command: draft.command.trim().to_string(),
@@ -2194,42 +2313,35 @@ pub fn plan_profile_save(
                 // seeding copied the source's values into a Clone,
                 // so the round-trip preserves them without a
                 // mode-special case here.
-                font_size: parse_profile_font_size(&draft.font_size),
+                font_size: parse_override_whole_number(&draft.font_size),
                 scrollback_lines: parse_scrollback(&draft.scrollback),
                 // The family and the opacity are the draft's own in
                 // every mode, like the override text: seeding copied
                 // the source's values into a Clone.
                 font_name: draft.font_name.clone(),
                 opacity: draft.opacity,
-                // No form row yet (rich-input RI-1 lands the model;
-                // RI-4 owns the mode surface): Add follows the global
-                // pick, Clone carries its source's — the form never
-                // drops a hand-set value. Edit's `base.clone()` keeps
-                // the profile's own pick the same way.
-                input_mode: match &draft.mode {
-                    ProfileDraftMode::Clone { source } => source.input_mode,
-                    // Add carries nothing to carry; Edit never
-                    // reaches this arm (its own branch above clones
-                    // the base whole).
-                    ProfileDraftMode::Add | ProfileDraftMode::Edit { .. } => None,
-                },
-                input_ghost: carried.and_then(|source| source.input_ghost),
-                input_menu: carried.and_then(|source| source.input_menu),
-                input_auto_popup: carried.and_then(|source| source.input_auto_popup),
-                input_descriptions: carried.and_then(|source| source.input_descriptions),
-                input_badges: carried.and_then(|source| source.input_badges),
-                input_icons: carried.and_then(|source| source.input_icons),
-                input_argument_hint: carried.and_then(|source| source.input_argument_hint),
-                input_compact_rows: carried.and_then(|source| source.input_compact_rows),
-                autosuggestions_paths_enabled: carried
-                    .and_then(|source| source.autosuggestions_paths_enabled),
-                autosuggestions_commands_enabled: carried
-                    .and_then(|source| source.autosuggestions_commands_enabled),
-                autosuggestions_history_context: carried
-                    .and_then(|source| source.autosuggestions_history_context),
-                autosuggestions_delay_ms: carried
-                    .and_then(|source| source.autosuggestions_delay_ms),
-                images_enabled: carried.and_then(|source| source.images_enabled),
+                // The pane-option picks are the draft's own in every
+                // mode, like the family and the opacity: seeding
+                // copied the source's values into a Clone, so a Clone
+                // carries them, an Add carries none, and the form
+                // never drops a hand-set value. Edit's `base.clone()`
+                // keeps the profile's own picks the same way.
+                input_mode: draft.input_mode,
+                input_ghost: draft.input_ghost,
+                input_menu: draft.input_menu,
+                input_auto_popup: draft.input_auto_popup,
+                input_descriptions: draft.input_descriptions,
+                input_badges: draft.input_badges,
+                input_icons: draft.input_icons,
+                input_argument_hint: draft.input_argument_hint,
+                input_compact_rows: draft.input_compact_rows,
+                autosuggestions_paths_enabled: draft.autosuggestions_paths_enabled,
+                autosuggestions_commands_enabled: draft.autosuggestions_commands_enabled,
+                autosuggestions_history_context: draft.autosuggestions_history_context,
+                autosuggestions_delay_ms: parse_override_whole_number(
+                    &draft.autosuggestions_delay_ms,
+                ),
+                images_enabled: draft.images_enabled,
                 // The plugin list is the draft's own in every mode,
                 // like the override text: seeding copied the source's
                 // list into a Clone.
@@ -2278,10 +2390,29 @@ pub fn plan_profile_offer(
         scheme: declared.color_scheme.clone(),
         font_size: override_text(declared.font_size),
         scrollback: override_text(declared.scrollback_lines),
-        // A declaration has no `plugins`, `font_name`, or `opacity`
-        // field: an Add carries nothing to carry, and an in-place edit
-        // keeps what the user wrote, since the form never drops a
-        // hand-set value.
+        // A declaration has no `plugins`, `font_name`, `opacity`, or
+        // pane-option field: an Add carries nothing to carry, and an
+        // in-place edit keeps what the user wrote, since the form
+        // never drops a hand-set value.
+        input_mode: written.and_then(|profile| profile.input_mode),
+        input_ghost: written.and_then(|profile| profile.input_ghost),
+        input_menu: written.and_then(|profile| profile.input_menu),
+        input_auto_popup: written.and_then(|profile| profile.input_auto_popup),
+        input_descriptions: written.and_then(|profile| profile.input_descriptions),
+        input_badges: written.and_then(|profile| profile.input_badges),
+        input_icons: written.and_then(|profile| profile.input_icons),
+        input_argument_hint: written.and_then(|profile| profile.input_argument_hint),
+        input_compact_rows: written.and_then(|profile| profile.input_compact_rows),
+        autosuggestions_paths_enabled: written
+            .and_then(|profile| profile.autosuggestions_paths_enabled),
+        autosuggestions_commands_enabled: written
+            .and_then(|profile| profile.autosuggestions_commands_enabled),
+        autosuggestions_history_context: written
+            .and_then(|profile| profile.autosuggestions_history_context),
+        autosuggestions_delay_ms: override_text(
+            written.and_then(|profile| profile.autosuggestions_delay_ms),
+        ),
+        images_enabled: written.and_then(|profile| profile.images_enabled),
         plugins: written.and_then(|profile| profile.plugins.clone()),
         font_name: written.and_then(|profile| profile.font_name.clone()),
         opacity: written.and_then(|profile| profile.opacity),
@@ -2302,8 +2433,9 @@ pub fn plan_profile_offer(
 /// name (blank, then unique), the command line, the scheme name
 /// (the merged registry — a user scheme is a valid pick,
 /// theme-files F3), the font size (the global band), the scrollback
-/// text, the opacity (the global control's band), and every env row
-/// — so one Save rejects with every offending field, in form order.
+/// text, the autosuggestion delay (a whole `u16`), the opacity (the
+/// global control's band), and every env row — so one Save rejects
+/// with every offending field, in form order.
 fn whole_draft_errors(
     profiles: &[Profile],
     draft: &ProfileDraft,
@@ -2339,6 +2471,16 @@ fn whole_draft_errors(
         errors.push((
             ProfileField::Scrollback,
             ProfileFieldError::UnparsableScrollback,
+        ));
+    }
+    // Any `u16` is the delay's, the global key's own band, so the
+    // parse is the only rule — the font size's shape without a band.
+    if !draft.autosuggestions_delay_ms.trim().is_empty()
+        && parse_override_whole_number(&draft.autosuggestions_delay_ms).is_none()
+    {
+        errors.push((
+            ProfileField::AutosuggestionsDelay,
+            ProfileFieldError::UnparsableDelay,
         ));
     }
     // The band is the global control's own: whatever its clamp would
@@ -2784,6 +2926,206 @@ pub fn profile_font_write(index: usize, families: &[String]) -> Option<ProfileFo
         .get(index - 1)
         .map(|family| ProfileFontPick::Family(family.clone()))
 }
+
+// --- the pane-option picks (per-profile settings,
+// profile-pane-options): the font-family trio's shape over two fixed
+// row lists, and the row table the form's "Input and suggestions"
+// section renders from ---
+
+/// The boolean dropdown's rows, in order: the global row, then on,
+/// then off. [`profile_boolean_write`] reads the same order.
+pub const BOOLEAN_PICK_ROWS: [&str; 3] = ["Use the global setting", "On", "Off"];
+
+/// The mode dropdown's rows, in order. [`profile_mode_write`] reads
+/// the same order.
+pub const MODE_PICK_ROWS: [&str; 3] = ["Use the global setting", "Rich", "Native"];
+
+/// The boolean dropdown's selection row for a stored pick: the global
+/// row when unset, else "On" or "Off".
+pub const fn profile_boolean_selected(pick: Option<bool>) -> usize {
+    match pick {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }
+}
+
+/// What a boolean dropdown's row resolves to: the cleared field, or
+/// an explicit on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileBooleanPick {
+    /// Row 0 ("Use the global setting"): unset the field.
+    Global,
+    /// Row 1 ("On").
+    On,
+    /// Row 2 ("Off").
+    Off,
+}
+
+impl ProfileBooleanPick {
+    /// The field value the pick writes.
+    pub const fn field_value(self) -> Option<bool> {
+        match self {
+            Self::Global => None,
+            Self::On => Some(true),
+            Self::Off => Some(false),
+        }
+    }
+}
+
+/// The field value a boolean dropdown's row commits: row 0 ("Use the
+/// global setting") clears to `None`, row 1 sets `true`, row 2 sets
+/// `false`. Any other index is stale and rejects — no write, never an
+/// invented value (the [`dropdown_write`] rule).
+pub const fn profile_boolean_write(index: usize) -> Option<ProfileBooleanPick> {
+    match index {
+        0 => Some(ProfileBooleanPick::Global),
+        1 => Some(ProfileBooleanPick::On),
+        2 => Some(ProfileBooleanPick::Off),
+        _ => None,
+    }
+}
+
+/// The mode dropdown's selection row for a stored pick: the global
+/// row when unset, else the mode's own row.
+pub const fn profile_mode_selected(pick: Option<InputMode>) -> usize {
+    match pick {
+        None => 0,
+        Some(InputMode::Rich) => 1,
+        Some(InputMode::Native) => 2,
+    }
+}
+
+/// What the mode dropdown's row resolves to: the cleared field, or
+/// one of the two modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileModePick {
+    /// Row 0 ("Use the global setting"): unset the field.
+    Global,
+    /// Row 1 ("Rich").
+    Rich,
+    /// Row 2 ("Native").
+    Native,
+}
+
+impl ProfileModePick {
+    /// The `input_mode` field value the pick writes.
+    pub const fn field_value(self) -> Option<InputMode> {
+        match self {
+            Self::Global => None,
+            Self::Rich => Some(InputMode::Rich),
+            Self::Native => Some(InputMode::Native),
+        }
+    }
+}
+
+/// The field value the mode dropdown's row commits: row 0 clears to
+/// `None`, rows 1 and 2 set their mode. Any other index is stale and
+/// rejects, like [`profile_boolean_write`].
+pub const fn profile_mode_write(index: usize) -> Option<ProfileModePick> {
+    match index {
+        0 => Some(ProfileModePick::Global),
+        1 => Some(ProfileModePick::Rich),
+        2 => Some(ProfileModePick::Native),
+        _ => None,
+    }
+}
+
+/// The control a row of the "Input and suggestions" section renders
+/// as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfilePickControl {
+    /// The boolean dropdown ([`BOOLEAN_PICK_ROWS`]).
+    Boolean,
+    /// The mode dropdown ([`MODE_PICK_ROWS`]).
+    Mode,
+    /// The delay's text input: a whole number of milliseconds, empty
+    /// = inherit.
+    Delay,
+}
+
+/// One row of the profile form's "Input and suggestions" section: the
+/// field its control writes, its label, and the control's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfilePickRow {
+    pub field: ProfileField,
+    pub label: &'static str,
+    pub control: ProfilePickControl,
+}
+
+/// The section's rows, in form order.
+pub const PROFILE_PICK_ROWS: [ProfilePickRow; 14] = [
+    ProfilePickRow {
+        field: ProfileField::InputMode,
+        label: "Suggestions",
+        control: ProfilePickControl::Mode,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputGhost,
+        label: "Ghost text",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputMenu,
+        label: "Completion menu",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputAutoPopup,
+        label: "Menu as you type",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputDescriptions,
+        label: "Descriptions",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputBadges,
+        label: "Badges",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputIcons,
+        label: "Icons",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputArgumentHint,
+        label: "Argument hint",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::InputCompactRows,
+        label: "Compact rows",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::AutosuggestionsPathsEnabled,
+        label: "Path completion",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::AutosuggestionsCommandsEnabled,
+        label: "Command completion",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::AutosuggestionsHistoryContext,
+        label: "History directory context",
+        control: ProfilePickControl::Boolean,
+    },
+    ProfilePickRow {
+        field: ProfileField::AutosuggestionsDelay,
+        label: "Suggest delay (ms)",
+        control: ProfilePickControl::Delay,
+    },
+    ProfilePickRow {
+        field: ProfileField::ImagesEnabled,
+        label: "Inline images",
+        control: ProfilePickControl::Boolean,
+    },
+];
 
 /// The fallback rows offered when `/etc/shells` cannot be read (or
 /// parses to nothing): the conventional quartet, static by ruling 1 —
