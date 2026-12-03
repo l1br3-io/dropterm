@@ -151,7 +151,7 @@ export default function Landing() {
               <div className="stage"><span className="stage-label">Step 3</span><span className="stage-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["code-xml"] }} /><h3>Script</h3><p>Everyday actions are CLI verbs over D-Bus — <code>new-tab</code>, <code>switch-profile-tab</code>, <code>rename-tab</code> — and Lua plugins hear the terminal's events as they happen.</p></div>
               <div className="stage"><span className="stage-label">Step 4</span><span className="stage-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["corner-down-left"] }} /><h3>Return</h3><p>Focus loss hides the panel and hands focus back. Open tabs and their titles save across restarts; restore is automatic.</p></div>
             </div>
-            <Link to="/docs/architecture/" className="docs-link">Learn more &rarr;</Link>
+            <a href="https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md" className="docs-link">Learn more &rarr;</a>
           </div>
         </section>
 
@@ -161,7 +161,7 @@ export default function Landing() {
             <div className="prose">
               <p>The windowed terminal asks you to place it, switch to it, and clean it up. The drop-down pattern — Yakuake and Guake wrote it — says the terminal is one keypress away and never in the way: it drops over your work, takes input, and returns the screen when you're done.</p>
               <p>The pattern's implementations mostly ride on web views or tie to one desktop. DropTerm keeps the shape and rebuilds the stack natively per platform, so the panel behaves like the desktop's own surfaces: anchored to the work area, compositor-animated where the compositor animates, honest about what a desktop can't do. Sessions survive restarts, profiles carry the setup, and the everyday actions are CLI verbs over D-Bus.</p>
-              <Link to="/docs/architecture/" className="read-more">The module map &rarr;</Link>
+              <a href="https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md" className="read-more">The module map &rarr;</a>
             </div>
           </div>
         </section>
@@ -172,7 +172,7 @@ export default function Landing() {
             <p className="subtitle">The release tarballs, the checksum steps, and a build from source.</p>
             <div className="cta-row">
               <Link to="/download/" className="cta">Install now &rarr;</Link>
-              <Link to="/docs/development/" className="cta-quiet">The dev loop &rarr;</Link>
+              <a href="https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md" className="cta-quiet">The dev loop &rarr;</a>
             </div>
           </div>
         </section>
