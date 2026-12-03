@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use dropterm::core::config::DropTermConfig;
-use dropterm::core::profile::{Profile, effective, effective_input_mode};
+use dropterm::core::profile::{Profile, effective, effective_font_size, effective_input_mode};
 use dropterm::core::terminal::Terminal;
 use dropterm::core::terminal::TerminalOptions;
 use dropterm::core::terminal::suggest::{self, AcceptKind, MenuKey, SuggestionSource};
@@ -742,20 +742,21 @@ fn layout_hint(
 }
 
 /// The terminal options a pane under `profile` renders with (the
-/// libcosmic `terminal_options_for` port): fourteen keys resolve
-/// through the profile — the suggestion mode through
-/// `effective_input_mode`, the rest through `effective` — and `None`
-/// (a plain tab, or a dangling id) is the global set exactly. The
-/// app-loaded completions table rides every construction and every
-/// live `set_config` pass, so a toggle flip, global or per profile,
-/// applies at the next update without a respawn.
+/// libcosmic `terminal_options_for` port): fifteen keys resolve
+/// through the profile — the font size through `effective_font_size`,
+/// the suggestion mode through `effective_input_mode`, the rest
+/// through `effective` — and `None` (a plain tab, or a dangling id) is
+/// the global set exactly. The app-loaded completions table rides
+/// every construction and every live `set_config` pass, so a toggle
+/// flip, global or per profile, applies at the next update without a
+/// respawn.
 pub(crate) fn pane_options(
     config: &DropTermConfig,
     specs_table: Option<&Arc<[suggest::SpecCommand]>>,
     profile: Option<&Profile>,
 ) -> TerminalOptions {
     TerminalOptions {
-        font_size: config.font_size,
+        font_size: effective_font_size(profile, config.font_size),
         // The mode truth rides every construction and set_config
         // pass like the toggles (rich-input RI-3).
         input_mode: effective_input_mode(profile, config.input_mode),
@@ -1866,12 +1867,13 @@ mod tests {
 
     #[test]
     fn pane_options_resolves_every_key_through_the_profile() {
-        // Fourteen keys ride the options, each through the pane's own
+        // Fifteen keys ride the options, each through the pane's own
         // profile. Every global sits off its default and every
         // override on the other side of it, so a key still reading
         // the global under the overridden profile cannot pass by
         // coincidence.
         let config = DropTermConfig {
+            font_size: 17,
             input_mode: dropterm::core::config::InputMode::Rich,
             input_ghost: false,
             input_menu: false,
@@ -1890,6 +1892,7 @@ mod tests {
         };
         let inheritor = inheriting_profile();
         let overridden = Profile {
+            font_size: Some(11),
             input_mode: Some(dropterm::core::config::InputMode::Native),
             input_ghost: Some(true),
             input_menu: Some(true),
@@ -1938,6 +1941,7 @@ mod tests {
             dropterm::core::config::InputMode::Rich,
             dropterm::core::config::InputMode::Native
         );
+        resolved!("font_size", font_size, 17, 11);
         resolved!("input_ghost", autosuggestions_enabled, false, true);
         resolved!("input_menu", autosuggestions_menu_enabled, false, true);
         resolved!("input_auto_popup", autosuggestions_menu_auto, false, true);
@@ -1971,5 +1975,37 @@ mod tests {
             900
         );
         resolved!("images_enabled", images_enabled, false, true);
+    }
+
+    #[test]
+    fn the_options_pass_keeps_a_profiles_font_size() {
+        // The echo's options pass hands every pane fresh options. A
+        // profile's font size rides them through `effective_font_size`
+        // with the pane's own profile, so the pass keeps the size the
+        // spawn baked instead of resetting it to the global; a profile
+        // without the override and a plain tab take the global.
+        let config = DropTermConfig {
+            font_size: 17,
+            ..DropTermConfig::default()
+        };
+        let sized = Profile {
+            font_size: Some(11),
+            ..inheriting_profile()
+        };
+        assert_eq!(
+            pane_options(&config, None, Some(&sized)).font_size,
+            11,
+            "the options pass keeps the profile's own font size"
+        );
+        assert_eq!(
+            pane_options(&config, None, Some(&inheriting_profile())).font_size,
+            17,
+            "a profile without the override follows the global"
+        );
+        assert_eq!(
+            pane_options(&config, None, None).font_size,
+            17,
+            "a plain tab takes the global"
+        );
     }
 }
