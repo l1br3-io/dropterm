@@ -431,3 +431,25 @@ fn macos_release_faq_and_index_no_longer_say_planned() {
         "the site description calls a platform planned"
     );
 }
+
+#[test]
+fn macos_release_plan_row_left_phase_five() {
+    let plan = repo_file("docs/docs/research/portability-plan.md");
+    let row = plan
+        .lines()
+        .find(|line| line.starts_with("| macOS |"))
+        .expect("the plan's status table has a macOS row");
+    assert!(
+        !row.contains("Phase 5 (maybe)") && row.contains("macos-release"),
+        "the plan's macOS row still reads:\n{row}"
+    );
+}
+
+#[test]
+fn macos_release_skill_names_the_tarball_as_flag_conditional() {
+    let skill = repo_file(".agents/skills/dropterm-release/SKILL.md");
+    assert!(
+        skill.contains("-aarch64-macos.tar.gz") && skill.contains("MACOS_RELEASE"),
+        "the release skill does not name the macOS tarball and its flag"
+    );
+}
