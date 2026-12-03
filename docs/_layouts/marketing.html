@@ -425,10 +425,35 @@
       padding-block: var(--space-xl);
       border-top: 1px solid var(--border);
     }
+    /* The footer's three columns (landing LD5): side by side on wide
+       screens, stacked below 768 px. */
+    .footer-columns {
+      gap: var(--space-xl);
+      display: flex;
+      flex-wrap: wrap;
+    }
+    .footer-col { flex: 1; min-width: 10rem; }
+    .footer-heading {
+      font-size: .875rem;
+      margin-bottom: var(--space-sm);
+    }
+    .footer-col ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .footer-col li { margin-top: var(--space-xs); }
+    .footer-col a {
+      color: var(--text-muted);
+      font-size: .875rem;
+      transition: color .2s;
+    }
+    .footer-col a:hover { color: var(--text); }
     .footer-inner {
       justify-content: space-between;
       align-items: center;
       display: flex;
+      margin-top: var(--space-xl);
     }
     .footer-inner p {
       color: var(--text-tertiary);
@@ -471,6 +496,10 @@
         text-align: center;
         flex-direction: column;
       }
+      .footer-columns {
+        gap: var(--space-lg);
+        flex-direction: column;
+      }
     }
   </style>
 </head>
@@ -490,6 +519,38 @@
     {{ content }}
   </main>
   <footer>
+    <!-- The footer in three columns (landing LD5): the spec's
+         headings and links, shared with the download page through this
+         layout. The credit line and the GitHub icon below are the old
+         footer's, unchanged. DropTerm has no Legal column and no
+         community links: no such pages (SPEC-landing). -->
+    <div class="container footer-columns">
+      <div class="footer-col">
+        <h2 class="footer-heading">Get started</h2>
+        <ul>
+          <li><a href="{{ '/download/' | relative_url }}">Download</a></li>
+          <li><a href="{{ '/docs/' | relative_url }}">Documentation</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h2 class="footer-heading">Learn</h2>
+        <ul>
+          <li><a href="{{ '/docs/' | relative_url }}">Introduction</a></li>
+          <li><a href="{{ '/docs/howto/' | relative_url }}">Common tasks</a></li>
+          <li><a href="{{ '/docs/faq/' | relative_url }}">FAQ</a></li>
+          <li><a href="{{ '/docs/releases/' | relative_url }}">Release notes</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h2 class="footer-heading">Contribute</h2>
+        <ul>
+          <li><a href="{{ site.github_repo_url }}">GitHub</a></li>
+          <li><a href="{{ site.github_repo_url }}/blob/main/CONTRIBUTING.md">Contributing</a></li>
+          <li><a href="{{ site.github_repo_url }}/blob/main/ROADMAP.md">Roadmap</a></li>
+          <li><a href="{{ '/docs/research/README/' | relative_url }}">Research &amp; decision log</a></li>
+        </ul>
+      </div>
+    </div>
     <div class="container footer-inner">
       <p>Built by the <a href="https://github.com/l1br3-io/dropterm" target="_blank" rel="noopener noreferrer">DropTerm contributors</a> — a terminal that stays out of the way.</p>
       <a href="https://github.com/l1br3-io/dropterm" aria-label="GitHub" target="_blank" rel="noopener noreferrer">
