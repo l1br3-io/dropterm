@@ -3393,7 +3393,7 @@ pub(crate) fn boot_pane(
         #[cfg(target_os = "windows")]
         escape_args: true,
     };
-    let mut options = suggest::pane_options(config, specs_table);
+    let mut options = suggest::pane_options(config, specs_table, None);
     options.spawned_program = request.spawned_as;
     options.font_size = request.appearance.font_size;
     let term_config = alacritty_terminal::term::Config {
