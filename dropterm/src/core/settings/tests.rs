@@ -3011,6 +3011,238 @@ fn the_override_fields_ride_the_save_and_empty_persists_none() {
     assert_eq!(cleared[0].scrollback_lines, None);
 }
 
+// --- the font-name and opacity overrides (per-profile settings,
+// profile-appearance F3) ---
+
+fn families() -> Vec<String> {
+    ["DejaVu Sans Mono", "Mono", "Noto Sans Mono"]
+        .map(String::from)
+        .to_vec()
+}
+
+fn write_of(draft: &ProfileDraft, profiles: &[Profile]) -> Vec<Profile> {
+    let ProfileSavePlan::Write {
+        profiles: written, ..
+    } = plan_profile_save(draft, profiles, None, &[])
+    else {
+        panic!("a valid save");
+    };
+    written
+}
+
+#[test]
+fn draft_seeding_carries_the_font_and_opacity_into_clone_and_edit_forms() {
+    // A Clone draft copies the source's family and opacity verbatim
+    // (the name is what re-seeds unique); an Edit draft seeds from
+    // the profile; an Add draft starts unset: follow the global pair.
+    let mut source = sourced_profile();
+    source.font_name = Some("Mono".to_string());
+    source.opacity = Some(80);
+    let clone = ProfileDraft::clone_of(&source, &[source.clone()]);
+    assert_eq!(clone.font_name.as_deref(), Some("Mono"));
+    assert_eq!(clone.opacity, Some(80));
+    let edit = ProfileDraft::edit(0, &source);
+    assert_eq!(edit.font_name.as_deref(), Some("Mono"));
+    assert_eq!(edit.opacity, Some(80));
+    let add = ProfileDraft::add();
+    assert_eq!(add.font_name, None);
+    assert_eq!(add.opacity, None);
+}
+
+#[test]
+fn an_unset_font_and_opacity_seed_as_follow_the_global_pair() {
+    let draft = ProfileDraft::edit(0, &sourced_profile());
+    assert_eq!(draft.font_name, None);
+    assert_eq!(draft.opacity, None);
+}
+
+#[test]
+fn profile_font_selection_maps_unset_and_unheld_to_the_global_row() {
+    // Unset selects row 0 ("Use the global font"); a family the list
+    // holds selects its row; a stored family the list no longer
+    // holds (uninstalled, hand-edited) selects row 0 too — the
+    // scheme picker's rule: the control never invents a row.
+    assert_eq!(profile_font_selected(None, &families()), 0);
+    assert_eq!(profile_font_selected(Some("Mono"), &families()), 2);
+    assert_eq!(profile_font_selected(Some("Unheld Face"), &families()), 0);
+}
+
+#[test]
+fn profile_font_picks_resolve_to_the_field_value_or_reject() {
+    // Row 0 commits the cleared field (follow the global family); a
+    // family row commits its name; anything else is stale and
+    // rejects — a pick can never invent a value.
+    assert_eq!(
+        profile_font_write(0, &families()),
+        Some(ProfileFontPick::Global)
+    );
+    assert_eq!(
+        profile_font_write(2, &families()),
+        Some(ProfileFontPick::Family("Mono".to_string()))
+    );
+    assert_eq!(profile_font_write(families().len() + 1, &families()), None);
+}
+
+#[test]
+fn a_font_pick_round_trips_through_the_draft_and_save() {
+    // Pick a family, write; pick the global row, write back, and the
+    // field returns to unset.
+    let profiles = [sourced_profile()];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    draft.font_name = profile_font_write(2, &families())
+        .expect("a family row")
+        .field_value();
+    let written = write_of(&draft, &profiles);
+    assert_eq!(written[0].font_name.as_deref(), Some("Mono"));
+
+    let mut cleared = ProfileDraft::edit(0, &written[0]);
+    cleared.font_name = profile_font_write(0, &families())
+        .expect("the global row")
+        .field_value();
+    let restored = write_of(&cleared, &written);
+    assert_eq!(restored[0].font_name, None);
+}
+
+#[test]
+fn the_opacity_toggle_writes_the_slider_value_or_none_and_retires_the_stale_error() {
+    // The control's pick, with the keystroke rule's contract: the
+    // value buffers and the field's stale error retires. Off writes
+    // `None` whatever the slider says.
+    let mut draft = ProfileDraft::add();
+    draft.errors = vec![(ProfileField::Opacity, ProfileFieldError::OpacityOutOfRange)];
+    draft.set_opacity_override(true, 80);
+    assert_eq!(draft.opacity, Some(80));
+    assert!(draft.errors.is_empty(), "not empty: {:?}", draft.errors);
+    draft.set_opacity_override(false, 80);
+    assert_eq!(draft.opacity, None);
+}
+
+#[test]
+fn an_opacity_within_the_global_band_rides_the_save() {
+    // Zero is a valid, fully transparent surface and 100 the
+    // ceiling: the global control's own band, edges included.
+    for opacity in [0, 80, 100] {
+        let profiles = [sourced_profile()];
+        let mut draft = ProfileDraft::edit(0, &profiles[0]);
+        draft.set_opacity_override(true, opacity);
+        let written = write_of(&draft, &profiles);
+        assert_eq!(written[0].opacity, Some(opacity));
+    }
+}
+
+#[test]
+fn an_opacity_outside_the_global_band_fails_save_with_its_own_error() {
+    // A hand-edited figure above the global control's ceiling seeds
+    // into the draft verbatim (load validates nothing); Save is
+    // where it stops, under its own field and its own error.
+    for opacity in [101, 255] {
+        let profiles = [Profile {
+            opacity: Some(opacity),
+            ..sourced_profile()
+        }];
+        let draft = ProfileDraft::edit(0, &profiles[0]);
+        assert_eq!(draft.opacity, Some(opacity));
+        let ProfileSavePlan::Invalid { errors } = plan_profile_save(&draft, &profiles, None, &[])
+        else {
+            panic!("an invalid save at {opacity}");
+        };
+        assert_eq!(
+            errors,
+            vec![(ProfileField::Opacity, ProfileFieldError::OpacityOutOfRange)]
+        );
+    }
+    assert_eq!(
+        ProfileFieldError::OpacityOutOfRange.message(),
+        "Opacity must be between 0 and 100"
+    );
+}
+
+#[test]
+fn the_font_and_opacity_overrides_ride_an_edit_save_both_ways() {
+    // Edit writes the draft's values over the base's; the same
+    // controls emptied write `None`.
+    let mut base = sourced_profile();
+    base.font_name = Some("Noto Sans Mono".to_string());
+    base.opacity = Some(60);
+    let profiles = [base];
+    let mut draft = ProfileDraft::edit(0, &profiles[0]);
+    draft.font_name = Some("Mono".to_string());
+    draft.set_opacity_override(true, 80);
+    let written = write_of(&draft, &profiles);
+    assert_eq!(written[0].font_name.as_deref(), Some("Mono"));
+    assert_eq!(written[0].opacity, Some(80));
+
+    let mut emptied = ProfileDraft::edit(0, &written[0]);
+    emptied.font_name = None;
+    emptied.set_opacity_override(false, 80);
+    let cleared = write_of(&emptied, &written);
+    assert_eq!(cleared[0].font_name, None);
+    assert_eq!(cleared[0].opacity, None);
+}
+
+#[test]
+fn a_clone_save_carries_the_seeded_font_and_opacity_and_an_add_carries_none() {
+    // Both ride the planner's Add and Clone arm from the draft's own
+    // values: a Clone carries what it seeded, an Add nothing.
+    let mut source = sourced_profile();
+    source.font_name = Some("Mono".to_string());
+    source.opacity = Some(80);
+    let profiles = [source.clone()];
+    let clone = ProfileDraft::clone_of(&source, &profiles);
+    let written = write_of(&clone, &profiles);
+    let added = written.last().expect("the appended clone");
+    assert_eq!(added.font_name.as_deref(), Some("Mono"));
+    assert_eq!(added.opacity, Some(80));
+
+    let mut add = ProfileDraft::add();
+    add.name = "top".to_string();
+    add.command = "htop".to_string();
+    let written = write_of(&add, &profiles);
+    let added = written.last().expect("the appended profile");
+    assert_eq!(added.font_name, None);
+    assert_eq!(added.opacity, None);
+}
+
+#[test]
+fn an_offers_in_place_edit_keeps_the_written_font_and_opacity() {
+    // A declaration names no font or opacity (like `plugins`): an
+    // in-place update keeps the values the user wrote — the form
+    // never drops a hand-set value — and a fresh Add carries
+    // nothing, whatever the offer holds.
+    let mut written = sourced_profile();
+    written.font_name = Some("Mono".to_string());
+    written.opacity = Some(80);
+    let declared = Profile {
+        command: "ssh web-2".to_string(),
+        font_name: None,
+        opacity: None,
+        ..written.clone()
+    };
+    let ProfileSavePlan::Write {
+        profiles: updated, ..
+    } = plan_profile_offer(&offer_of(declared), &[written.clone()], None, &[])
+    else {
+        panic!("an in-place write");
+    };
+    assert_eq!(updated[0].command, "ssh web-2");
+    assert_eq!(updated[0].font_name.as_deref(), Some("Mono"));
+    assert_eq!(updated[0].opacity, Some(80));
+
+    let declared = Profile {
+        font_name: Some("Mono".to_string()),
+        opacity: Some(80),
+        ..sourced_profile()
+    };
+    let ProfileSavePlan::Write {
+        profiles: added, ..
+    } = plan_profile_offer(&offer_of(declared), &[], None, &[])
+    else {
+        panic!("an append");
+    };
+    assert_eq!(added[0].font_name, None);
+    assert_eq!(added[0].opacity, None);
+}
+
 #[test]
 fn an_unknown_scheme_fails_save_alone() {
     // The registry gate: a name the built-ins lack (a hand-edited
