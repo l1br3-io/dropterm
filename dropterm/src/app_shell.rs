@@ -5327,6 +5327,31 @@ impl Shell {
         }
     }
 
+    /// A font-family pick buffers into the draft through the one pure
+    /// rule, read against the list the dropdown was built from (the
+    /// drawer's scan, held here so a click never resolves against a
+    /// list it did not show). A stale row writes nothing.
+    pub(crate) fn profile_draft_font_name(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(pick) =
+            dropterm::core::settings::profile_font_write(row, &self.settings.font_families)
+            && let Some(draft) = self.settings.profile_draft.as_mut()
+        {
+            draft.font_name = pick.field_value();
+            cx.notify();
+        }
+    }
+
+    /// The opacity override's pick (the follow-global toggle with the
+    /// slider beside it): off writes `None`, on writes the slider's
+    /// figure, and the model retires the field's stale error. With no
+    /// draft open, nothing moves.
+    pub(crate) fn profile_draft_opacity(&mut self, on: bool, value: u8, cx: &mut Context<Self>) {
+        if let Some(draft) = self.settings.profile_draft.as_mut() {
+            draft.set_opacity_override(on, value);
+            cx.notify();
+        }
+    }
+
     /// One press on the profile form's plugin pick list
     /// (profile-plugin-scope): the draft's list moves through the one
     /// pure rule, read against the live scan. With no draft open,
@@ -19438,6 +19463,143 @@ deploy:line('deploy started')";
             draft_plugins(&shell, cx),
             None,
             "with no draft open, none opens"
+        );
+    }
+
+    // --- a profile's font and opacity: the editor (per-profile
+    // settings, profile-appearance F4) ---
+
+    /// The open draft's font-family pick, `None` when unset or no
+    /// draft stands.
+    fn draft_font_name(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<String> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.font_name.clone())
+        })
+    }
+
+    /// The open draft's opacity override, `None` when unset or no
+    /// draft stands.
+    fn draft_opacity(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<u8> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .and_then(|draft| draft.opacity)
+        })
+    }
+
+    fn no_draft_open(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> bool {
+        cx.update(|cx| shell.read(cx).settings.profile_draft.is_none())
+    }
+
+    /// One pick on the font-family dropdown moves the draft's family
+    /// through the one pure rule, read against the list the dropdown
+    /// was built from: a family row writes its name, the leading row
+    /// the unset field, a stale row nothing. With no draft open,
+    /// nothing moves and none opens.
+    #[gpui::test]
+    fn the_font_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "font-pick");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                // The list the dropdown showed: the drawer's scan,
+                // held by the shell.
+                shell.settings.font_families =
+                    vec!["Mono".to_string(), "Noto Sans Mono".to_string()];
+            });
+        });
+        assert_eq!(draft_font_name(&shell, cx), None, "no draft stands");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(1, cx));
+        });
+        assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(1, cx));
+        });
+        assert_eq!(
+            draft_font_name(&shell, cx),
+            Some("Mono".to_string()),
+            "a family row writes its name"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(3, cx));
+        });
+        assert_eq!(
+            draft_font_name(&shell, cx),
+            Some("Mono".to_string()),
+            "a stale row writes nothing"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_font_name(0, cx));
+        });
+        assert_eq!(
+            draft_font_name(&shell, cx),
+            None,
+            "the leading row writes the unset field"
+        );
+    }
+
+    /// The opacity control's two halves write the one draft field: the
+    /// slider's figure with the toggle on, `None` with it off, and the
+    /// pick retires the field's stale error. With no draft open,
+    /// nothing moves and none opens.
+    #[gpui::test]
+    fn the_opacity_toggle_and_slider_write_the_draft_field(cx: &mut gpui::TestAppContext) {
+        let shell = shell_over_two_plugins(cx, "opacity-pick");
+        assert_eq!(draft_opacity(&shell, cx), None, "no draft stands");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_opacity(true, 80, cx));
+        });
+        assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft {
+                    errors: vec![(
+                        dropterm::core::settings::ProfileField::Opacity,
+                        dropterm::core::settings::ProfileFieldError::OpacityOutOfRange,
+                    )],
+                    ..dropterm::core::settings::ProfileDraft::add()
+                });
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_opacity(true, 80, cx));
+        });
+        assert_eq!(
+            draft_opacity(&shell, cx),
+            Some(80),
+            "the toggle on writes the slider's figure"
+        );
+        let errors = cx.update(|cx| {
+            shell
+                .read(cx)
+                .settings
+                .profile_draft
+                .as_ref()
+                .expect("the open draft")
+                .errors
+                .clone()
+        });
+        assert!(errors.is_empty(), "not empty: {errors:?}");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.profile_draft_opacity(false, 80, cx));
+        });
+        assert_eq!(
+            draft_opacity(&shell, cx),
+            None,
+            "the toggle off writes the unset field"
         );
     }
 
