@@ -9,14 +9,23 @@
 //! pins. Every test name begins `macos_release_`, so
 //! `V=1 just test macos_release -- --nocapture` runs the file alone.
 
-use std::path::Path;
+use std::fs;
+use std::iter::once;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// A file at the workspace root (`dropterm/..`), read whole.
-fn repo_file(relative: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+/// A path at the workspace root (`dropterm/..`).
+fn repo_path(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join(relative);
-    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+        .join(relative)
+}
+
+/// A file at the workspace root, read whole.
+fn repo_file(relative: &str) -> String {
+    let path = repo_path(relative);
+    fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
 /// One recipe of the justfile, whole: its header line and every
@@ -87,4 +96,189 @@ fn macos_release_install_stages_no_desktop_files_on_darwin() {
             "the Linux arm does not install {both}:\n{recipe}"
         );
     }
+}
+
+// --- The installer script ---------------------------------------------------
+
+/// A per-test scratch directory under the system temp dir with a
+/// process- and test-unique name, removed (best-effort) on drop even
+/// when an assertion fails. Std only, no dev-dependency.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let unique = format!(
+            "dropterm-macos-release-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        );
+        let path = std::env::temp_dir().join(unique);
+        fs::create_dir_all(&path).expect("create the scratch dir");
+        Self(path)
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+/// How one run of the installer ended.
+struct Run {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+/// A `#!/bin/sh` stub, executable where anything executes it.
+fn write_stub(path: &Path, body: &str) {
+    fs::write(path, body).unwrap_or_else(|err| panic!("write {}: {err}", path.display()));
+    // The exec bit is a Unix mode; every caller is Windows-skipped.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(path, mode)
+            .unwrap_or_else(|err| panic!("chmod {}: {err}", path.display()));
+    }
+}
+
+/// Runs `sh scripts/install.sh` the way it runs on the given platform,
+/// with no host tool deciding the outcome: a private `PATH` carries
+/// `uname` answering the baked-in OS and machine, `curl` failing every
+/// download with 22 (its HTTP-error exit, an asset that is not there),
+/// and `ldd` listing no library. The version is pinned, so no
+/// latest-release query is made; the prefix, the home, and the temp
+/// dir sit under a scratch directory that goes away with the run.
+fn run_installer(os: &str, machine: &str) -> Run {
+    let scratch = Scratch::new("install-sh");
+    let stubs = scratch.join("bin");
+    fs::create_dir_all(&stubs).expect("create the stub dir");
+    write_stub(
+        &stubs.join("uname"),
+        &format!(
+            "#!/bin/sh\nos={os}\nmachine={machine}\n\
+             case \"${{1:-}}\" in\n-s) printf '%s\\n' \"$os\" ;;\n\
+             -m) printf '%s\\n' \"$machine\" ;;\nesac\n"
+        ),
+    );
+    write_stub(&stubs.join("curl"), "#!/bin/sh\nexit 22\n");
+    write_stub(&stubs.join("ldd"), "#!/bin/sh\n");
+    fs::create_dir_all(scratch.join("tmp")).expect("create the scratch tmp dir");
+
+    let host_path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        once(stubs.into_os_string())
+            .chain(std::env::split_paths(&host_path).map(PathBuf::into_os_string)),
+    )
+    .expect("the stubbed PATH joins");
+    let output = Command::new("sh")
+        .arg(repo_path("scripts/install.sh"))
+        .env("PATH", path)
+        .env("DROPTERM_VERSION", "9.9.9")
+        .env("DROPTERM_PREFIX", scratch.join("prefix"))
+        .env("HOME", scratch.join("home"))
+        .env("TMPDIR", scratch.join("tmp"))
+        .output()
+        .expect("run the installer");
+    Run {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script run under Unix stubs"
+)]
+#[test]
+fn macos_release_script_reaches_for_the_macos_asset() {
+    let run = run_installer("Darwin", "arm64");
+    assert_eq!(
+        run.code,
+        Some(1),
+        "the installer did not stop at its download:\n{}{}",
+        run.stdout,
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("dropterm-9.9.9-aarch64-macos.tar.gz"),
+        "stderr:\n{}",
+        run.stderr
+    );
+}
+
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script run under Unix stubs"
+)]
+#[test]
+fn macos_release_script_refuses_an_intel_mac_by_name() {
+    let run = run_installer("Darwin", "x86_64");
+    assert_eq!(run.code, Some(1), "stderr:\n{}", run.stderr);
+    assert!(
+        run.stderr.contains("Apple-Silicon only"),
+        "stderr:\n{}",
+        run.stderr
+    );
+}
+
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script run under Unix stubs"
+)]
+#[test]
+fn macos_release_script_names_the_systems_it_ships_for() {
+    let run = run_installer("FreeBSD", "x86_64");
+    assert_eq!(run.code, Some(1), "stderr:\n{}", run.stderr);
+    assert!(
+        run.stderr.contains("Linux and macOS"),
+        "stderr:\n{}",
+        run.stderr
+    );
+}
+
+/// A guard, green before the Darwin arm and after it: the Linux path
+/// still reaches for the archive whose name carries no suffix.
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script run under Unix stubs"
+)]
+#[test]
+fn macos_release_linux_path_is_unchanged() {
+    let run = run_installer("Linux", "x86_64");
+    assert_eq!(run.code, Some(1), "stderr:\n{}", run.stderr);
+    assert!(
+        run.stderr.contains("dropterm-9.9.9-x86_64.tar.gz"),
+        "stderr:\n{}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.contains("-macos"),
+        "the Linux archive name gained a suffix:\n{}",
+        run.stderr
+    );
+}
+
+/// A guard, green before the Darwin arm and after it: the script
+/// parses.
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "windows-tests: the installer is a POSIX sh script"
+)]
+#[test]
+fn macos_release_script_parses() {
+    let status = Command::new("sh")
+        .arg("-n")
+        .arg(repo_path("scripts/install.sh"))
+        .status()
+        .expect("run sh -n over the installer");
+    assert!(status.success(), "sh -n rejected the installer");
 }
