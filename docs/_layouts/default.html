@@ -9,23 +9,10 @@
   <link rel="preload" href="{{ '/docs/assets/fonts/Inter.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ '/docs/assets/site.css' | relative_url }}">
   <style>
-    /* Palette follows the landing page (index.html, SPEC-site D8): the
-       #0a0a0b dark tiers with the icon green #7cb987 as the only
-       accent. Keep the two files in sync; the docs stay dark-only, so
-       edit this block rather than adding a light mode back. */
-    :root {
-      color-scheme: dark;
-      --bg: #0a0a0b;
-      --bg-panel: #111113;
-      --text: #fafafa;
-      --text-muted: #a1a1aa;
-      --border: #27272a;
-      --accent: #7cb987;
-      --accent-underline: #7cb98759;
-      --code-bg: #18181b;
-      --pre-bg: #111113;
-      --mark: #451a03;
-    }
+    /* Palette and fonts are tokens in docs/docs/assets/site.css —
+       :root is the dark default and nothing sets data-theme yet, so
+       the docs render exactly as before. Edit the tokens, not this
+       file. */
     * { box-sizing: border-box; }
     html { scrollbar-gutter: stable; }
     body {
@@ -133,13 +120,13 @@
       font-size: 0.875em;
     }
     :not(pre) > code {
-      background: var(--code-bg);
+      background: var(--bg-code);
       border: 1px solid var(--border);
       border-radius: 5px;
       padding: 0.1em 0.35em;
     }
     pre {
-      background: var(--pre-bg);
+      background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 0.85rem 1rem;
@@ -182,7 +169,7 @@
         z-index: 10;
         transform: translateX(-100%);
         transition: transform 0.15s ease-out;
-        box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35);
+        box-shadow: 0 0 0 100vmax var(--scrim);
       }
       .nav-button {
         display: inline-flex;
