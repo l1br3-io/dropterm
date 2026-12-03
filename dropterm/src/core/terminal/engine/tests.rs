@@ -127,7 +127,7 @@ fn an_osc7_report_arrives_as_a_current_directory_event() {
 /// a cold start's first `133;D` emits before the first prompt is
 /// skipped, never asserted.
 fn poll_until_prompt_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = Instant::now() + std::time::Duration::from_mins(1);
     loop {
         while let Ok((_, event)) = rx.try_recv() {
             if let Event::PromptStart = event {
@@ -145,7 +145,7 @@ fn poll_until_prompt_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, wha
 /// The harness's poll helper for the folder report: the url's path,
 /// in Windows form, must name the working folder.
 fn poll_until_cwd_is(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: &Path, what: &str) {
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = Instant::now() + std::time::Duration::from_mins(1);
     loop {
         while let Ok((_, event)) = rx.try_recv() {
             if let Event::CurrentDirectory(url) = event {
@@ -168,7 +168,7 @@ fn poll_until_cwd_is(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: &Pa
 
 /// The harness's poll helper for the command's `C` mark.
 fn poll_until_command_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, what: &str) {
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = Instant::now() + std::time::Duration::from_mins(1);
     loop {
         while let Ok((_, event)) = rx.try_recv() {
             if let Event::CommandStart = event {
@@ -186,7 +186,7 @@ fn poll_until_command_start(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, wh
 /// The harness's poll helper for the finished command's `D` mark and
 /// its code.
 fn poll_until_prompt_exit(rx: &mut mpsc::UnboundedReceiver<(TabId, Event)>, want: u32, what: &str) {
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = Instant::now() + std::time::Duration::from_mins(1);
     loop {
         while let Ok((_, event)) = rx.try_recv() {
             if let Event::PromptExit(code) = event {
