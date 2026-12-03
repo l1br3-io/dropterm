@@ -3227,13 +3227,15 @@ pub(crate) fn pane_with_pump(
 }
 
 /// The per-tab appearance a spawn resolves — the profile seams'
-/// `profile.override ?? global` per field (scheme, font, scrollback),
-/// resolved once here so the pane's boot and the suggest options read
-/// one shape.
+/// `profile.override ?? global` per field (scheme, font family and
+/// size, opacity, scrollback), resolved once here so the pane's boot
+/// and the suggest options read one shape.
 #[derive(Clone)]
 pub(crate) struct PaneAppearance {
     pub colors: Colors,
     pub font_size: u16,
+    pub font_name: String,
+    pub opacity: u8,
     pub scrollback: u32,
 }
 
@@ -3313,6 +3315,9 @@ impl PaneRequest {
         let appearance = PaneAppearance {
             colors,
             font_size: dropterm::core::profile::effective_font_size(profile, config.font_size),
+            font_name: dropterm::core::profile::effective_font_name(profile, &config.font_name)
+                .to_string(),
+            opacity: dropterm::core::profile::effective_opacity(profile, config.opacity),
             scrollback: dropterm::core::profile::effective_scrollback(
                 profile,
                 config.scrollback_lines,
@@ -3419,7 +3424,21 @@ pub(crate) fn boot_pane(
         &config.custom_key_binds,
         event_rx,
     );
-    pane.update(cx, |pane, _| pane.shell_signals = shell_signals);
+    // The profile's baked pair lands before the first frame, through
+    // the arms the live config pass uses. `set_font_family` takes a
+    // resolved family: the host lands its input verbatim, so an empty
+    // or unheld name takes the fallback walk here, as it does for a
+    // live edit.
+    let baked_family = request.appearance.font_name.trim();
+    let family = crate::terminal::host::resolve_family(
+        cx.text_system(),
+        (!baked_family.is_empty()).then_some(baked_family),
+    );
+    pane.update(cx, |pane, cx| {
+        pane.set_opacity(request.appearance.opacity, cx);
+        pane.set_font_family(&family, cx);
+        pane.shell_signals = shell_signals;
+    });
     Some((terminal, pane))
 }
 
