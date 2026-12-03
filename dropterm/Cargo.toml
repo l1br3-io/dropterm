@@ -107,7 +107,7 @@ alacritty_terminal = "0.25.1"
 # four formats into its cache; the view turns the stored pixels into
 # GPUI `RenderImage` frames (gpui-parity Task 2). Same 0.25 line the
 # lock already carries.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 # The engine's text stack (core module): plain data plus the shaper
 # the test host uses, the `TextHost` seam's `Buffer` ownership, and
@@ -258,6 +258,49 @@ ksni = { version = "0.3.3", features = ["blocking"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 uds_windows = "1.1"
+# The drop-down's three platform calls (windows-surface, P56): the
+# move-and-size `SetWindowPos` and the mouse's screen position
+# `GetCursorPos` (Win32_UI_WindowsAndMessaging) and the monitor a
+# point is on `MonitorFromPoint` (Win32_Graphics_Gdi) — read at
+# 0.59.0, the version the lock already carries through
+# alacritty_terminal, so the declaration moves nothing. Nothing uses
+# it until the Windows rule (task 8) and the display under the mouse
+# (task 9); the table lands here so the walked build carries the
+# module's final dependency list.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+] }
+# The HWND the Windows rule's `SetBounds` arm moves and sizes through
+# (windows-surface task 8): `HasWindowHandle` is this crate's trait,
+# `gpui-pre` does not re-export it, and the carried Kit reads the
+# handle through its own copy of the same read
+# (`native_menu/windows.rs` `hwnd_ptr`). The owner ruled the second
+# dependency in (2026-12-02, against P56's "the one"); 0.6.2 is the
+# version the lock already carries through gpui-component, so the
+# declaration adds no package.
+raw-window-handle = "0.6"
+# The summon shell's Windows half (windows-hotkey, P60): the same
+# binding crate the mac shell converts onto, plus the registry
+# reader for the Start-with-Windows entry (the Run key, task 7).
+# Versions match the mac table's and the spec's named lines; the
+# lock's entries are matched to the Mac branch's.
+global-hotkey = "0.10"
+winreg = "0.56"
+# The tray (windows-desktop, P68, P69): the notification-area icon and
+# its menu, created on the message loop's thread and polled by the
+# shell's pump. Licenses (W16), read at the pinned sources: `MIT OR
+# Apache-2.0` (tray-icon 0.27.0), and `muda` rides in with it at
+# 0.22.0, `Apache-2.0 OR MIT` — `tray_icon::menu` re-exports it, so it
+# is no direct dependency. The line sits on 0.27 for two reasons
+# (windows-tray, R3): 0.27.0 stops a timer that kept running after the
+# cursor left the icon on Windows (#393), and it is the one version
+# line the macOS arm will share. `default-features = false` keeps the
+# crate's `libappindicator` default out, so no GTK enters sideways, as
+# with ksni above: on Windows the default compiles nothing either way,
+# but it held the GTK 3 tree in the lock.
+tray-icon = { version = "0.27", default-features = false }
 
 [features]
 # Re-identifies the binary as `io.github.l1br3_io.dropterm.Dev` —

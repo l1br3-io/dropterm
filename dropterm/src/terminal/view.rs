@@ -3258,6 +3258,8 @@ pub(crate) struct PaneRequest {
     pub args: Vec<String>,
     /// The directory the PTY execs in (`None` inherits this
     /// process's — the session restore's validated cwd rides here).
+    /// A WSL row answers `None`: its folder rides the line's `--cd`,
+    /// never the PTY (windows-wsl, P61).
     pub cwd: Option<std::path::PathBuf>,
     /// The env map merged over the inherited environment at exec
     /// (empty = inherit untouched).
@@ -3268,6 +3270,10 @@ pub(crate) struct PaneRequest {
     /// The profile id this spawn runs under, `None` on every plain
     /// and degraded arm.
     pub profile_id: Option<String>,
+    /// The distribution's seed facts, when the spawn named WSL and
+    /// the reads answered (windows-wsl, P62) — the engine's history
+    /// seed reads through them.
+    pub spawn_wsl: Option<dropterm::core::wsl::WslTab>,
     pub appearance: PaneAppearance,
 }
 
@@ -3279,7 +3285,9 @@ impl PaneRequest {
     /// preset's overrides, else the global picks; the plain arm is
     /// literally [`boot_colors`], the gm-2 one-chain pin). The
     /// injection decision reads the same profile's `shell_integration`
-    /// override, else the global.
+    /// override, else the global. The folder rides the decision
+    /// (windows-wsl, P61): a WSL row's `--cd` carries it on the line
+    /// and the PTY gets none.
     pub(crate) fn for_command(
         command: &dropterm::core::spawn::SpawnCommand,
         cwd: Option<std::path::PathBuf>,
@@ -3287,27 +3295,19 @@ impl PaneRequest {
         user_schemes: &[dropterm::core::theme_files::UserScheme],
     ) -> Self {
         let parts = dropterm::core::spawn::spawn_parts(command, config);
+        // The decision, applied once here (shell-integration spec,
+        // SI-6; the WSL arm through the same seam, windows-wsl P61):
+        // this is the one construction path every spawn shares — the
+        // app shell and the walk harness alike — so the emitters ride
+        // whatever argv this request builds. A skip keeps the parts
+        // byte-for-byte; the unsupported shells' silence is the
+        // suite's default (`/bin/sh` never integrates, never logs).
+        let decision = dropterm::core::shell_integration::decide_in(command, &parts, config, cwd);
+        let parts = decision.parts;
         let profile = parts
             .profile_id
             .as_deref()
             .and_then(|id| dropterm::core::profile::find(&config.profiles, id));
-        // The injection decision, applied once here (shell-integration
-        // spec, SI-6): this is the one construction path every spawn
-        // shares — the app shell and the walk harness alike — so the
-        // emitters ride whatever argv this request builds. The switch
-        // is the spawn's effective one, the profile's override else
-        // the global, read once here, so an edit governs the shells
-        // spawned after it. A skip keeps the parts byte-for-byte; the
-        // unsupported shells' silence is the suite's default (`/bin/sh`
-        // never integrates, never logs).
-        let parts = match dropterm::core::shell_integration::decide(
-            command,
-            &parts,
-            dropterm::core::profile::effective_shell_integration(profile, config.shell_integration),
-        ) {
-            dropterm::core::shell_integration::Injection::Injected(parts) => parts,
-            dropterm::core::shell_integration::Injection::Skipped(_) => parts,
-        };
         let colors = match profile {
             // The boot-time mode resolution mirrors `boot_colors`'s
             // (the one-chain pin): `System` follows the real OS mode
@@ -3340,10 +3340,11 @@ impl PaneRequest {
         Self {
             program: parts.program,
             args: parts.trailing,
-            cwd,
+            cwd: decision.cwd,
             env: parts.env,
             spawned_as: dropterm::core::spawn::spawned_as_program(command, config),
             profile_id: parts.profile_id,
+            spawn_wsl: decision.spawn_wsl,
             appearance,
         }
     }
@@ -3416,6 +3417,7 @@ pub(crate) fn boot_pane(
         .and_then(|id| dropterm::core::profile::find(&config.profiles, id));
     let mut options = suggest::pane_options(config, specs_table, profile);
     options.spawned_program = request.spawned_as;
+    options.spawn_wsl = request.spawn_wsl;
     options.font_size = request.appearance.font_size;
     let term_config = alacritty_terminal::term::Config {
         scrolling_history: request.appearance.scrollback as usize,

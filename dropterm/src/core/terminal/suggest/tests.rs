@@ -2537,11 +2537,12 @@ fn the_shared_prefix_cuts_on_a_char_boundary() {
 // --- the history seed (history-seed) ---
 
 #[test]
-fn only_the_three_persistent_shells_map_a_history_file() {
-    // The spawn truth arrives basename-shaped: the three shells
-    // with a standard persistent file seed; the rest — the
-    // allowlist's sh family included, plus non-shells — stay
-    // scrape-only.
+fn only_the_persistent_shells_map_a_history_file() {
+    // The spawn truth arrives basename-shaped: the three Linux
+    // shells with a standard persistent file and PowerShell's two
+    // names with PSReadLine's file seed; the rest — the allowlist's
+    // sh family included, the Windows shells that start without the
+    // extras, plus non-shells — stay scrape-only.
     assert_eq!(
         shell_history_file("/bin/bash").as_deref(),
         Some(std::path::Path::new(".bash_history"))
@@ -2554,13 +2555,59 @@ fn only_the_three_persistent_shells_map_a_history_file() {
         shell_history_file("fish").as_deref(),
         Some(std::path::Path::new(".local/share/fish/fish_history"))
     );
-    for program in ["sh", "dash", "ksh", "csh", "tcsh", "ssh", "python3", ""] {
+    assert_eq!(
+        shell_history_file("pwsh").as_deref(),
+        Some(std::path::Path::new(
+            "Microsoft/PowerShell/PSReadLine/ConsoleHost_history.txt"
+        ))
+    );
+    assert_eq!(
+        shell_history_file("pwsh.exe").as_deref(),
+        Some(std::path::Path::new(
+            "Microsoft/PowerShell/PSReadLine/ConsoleHost_history.txt"
+        ))
+    );
+    assert_eq!(
+        shell_history_file("powershell").as_deref(),
+        Some(std::path::Path::new(
+            "Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+        ))
+    );
+    assert_eq!(
+        shell_history_file("powershell.exe").as_deref(),
+        Some(std::path::Path::new(
+            "Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+        ))
+    );
+    for program in [
+        "sh", "dash", "ksh", "csh", "tcsh", "bash.exe", "cmd.exe", "ssh", "python3", "",
+    ] {
         assert_eq!(
             shell_history_file(program),
             None,
             "{program} has no default history file to read"
         );
     }
+}
+
+#[test]
+fn psreadline_history_parses_plain_lines_skipping_hash_led_ones() {
+    // PSReadLine's file is bash-shaped (windows-powershell, P42):
+    // one command per line, `#`-led metadata (or comments) and
+    // blanks never seed; the shared dedupe and the RING_CAP cap
+    // stand behind it.
+    assert_eq!(
+        parse_shell_history(
+            "pwsh.exe",
+            "Get-Date\n#1690000000\nGet-Location\n\n   \nGet-ChildItem\n",
+        ),
+        ["Get-Date", "Get-Location", "Get-ChildItem"]
+    );
+    let many: Vec<String> = (0..=RING_CAP).map(|i| format!("cmd-{i}")).collect();
+    let seeded = parse_shell_history("pwsh.exe", &many.join("\n"));
+    assert_eq!(seeded.len(), RING_CAP);
+    assert_eq!(seeded[0], "cmd-1", "the oldest line drops");
+    assert_eq!(seeded[RING_CAP - 1], format!("cmd-{RING_CAP}"));
 }
 
 #[test]

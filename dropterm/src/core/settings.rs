@@ -104,8 +104,13 @@ impl Section {
                 // The summon hotkey's row (macos-hotkey mh-4): the
                 // Dropdown section hosts it — the drop-down's own
                 // behavior card, the summon being its front door.
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 ConfigKey::Hotkey,
+                // The login entry's switch (windows-hotkey P58):
+                // Start with Windows asks once in the wizard and
+                // live-edits here; Windows only (W10).
+                #[cfg(target_os = "windows")]
+                ConfigKey::StartAtLogin,
             ],
             Section::Terminal => &[
                 ConfigKey::Shell,
@@ -164,8 +169,12 @@ pub enum ConfigKey {
     /// on submit, live-re-registering through the shell's echo path.
     /// The key itself serializes on both OSes (mh-1); this variant is
     /// the UI surface, absent on linux where the row never shows.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
+    /// Run at login (windows-hotkey P58): the Drop-down card's
+    /// switch on Windows writes it; on macOS and Linux the key
+    /// loads and no row shows.
+    StartAtLogin,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
@@ -243,7 +252,8 @@ pub enum ConfigKey {
     /// deferred; `inline=0` renders nothing whatever the key says.
     ImagesEnabled,
     /// The shell-integration kill switch (shell-integration spec) —
-    /// the Terminal card's toggle: on, spawned bash/zsh/fish carry
+    /// the Terminal card's toggle: on, spawned bash/zsh/fish — and
+    /// PowerShell, on Windows — carry
     /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd);
     /// `false` spawns every shell untouched. Read once per spawn.
     ShellIntegration,
@@ -282,6 +292,11 @@ pub enum ConfigKey {
     /// by the footer's forward button, **Skip** or **Next**; never a
     /// Settings row.
     OnboardingPluginsSettled,
+    /// The setup wizard's Start with Windows page, settled
+    /// (windows-hotkey P58): written programmatically from the
+    /// page's answer — switch on or **Skip** — never a Settings
+    /// row.
+    OnboardingStartAtLoginSettled,
     /// The side panel's gate (rail-settings spec): the Side panel
     /// page's switch writes it, and the rail stands or leaves on the
     /// config echo's next view pass.
@@ -603,8 +618,9 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "hotkey",
+            ConfigKey::StartAtLogin => "start_at_login",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
             ConfigKey::SlideAnimationEnabled => "slide_animation_enabled",
             ConfigKey::BellNotificationEnabled => "bell_notification_enabled",
@@ -644,6 +660,7 @@ impl ConfigKey {
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
+            ConfigKey::OnboardingStartAtLoginSettled => "onboarding_start_at_login_settled",
             ConfigKey::OnboardingPluginsSettled => "onboarding_plugins_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
@@ -672,8 +689,11 @@ pub enum PlannedWrite {
     /// The summon hotkey's string write (macos-hotkey mh-4, mac
     /// only): the parser-validated spec, live-re-registering through
     /// the shell's echo path.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey(String),
+    /// The login entry's switch write (windows-hotkey P58): the
+    /// wizard's answer or the Drop-down card's switch sets it.
+    StartAtLogin(bool),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
     BellNotificationEnabled(bool),
@@ -731,6 +751,12 @@ pub enum PlannedWrite {
     /// Not a Settings row (it is written programmatically), so it
     /// sits outside the section map like the flags before it.
     OnboardingAutocompleteSettled(bool),
+    /// The setup wizard's Start with Windows page, settled
+    /// (windows-hotkey P58): either of the page's answers — switch
+    /// on or **Skip** — sets it. Not a Settings row (it is written
+    /// programmatically), so it sits outside the section map like
+    /// the flags before it.
+    OnboardingStartAtLoginSettled(bool),
     /// The setup wizard's plugins page, settled
     /// (onboarding-plugins R5, 2026-12-01): the footer's forward
     /// button, **Skip** or **Next**, sets it. Not a Settings row (it
@@ -763,8 +789,9 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(_) => ConfigKey::Hotkey,
+            PlannedWrite::StartAtLogin(_) => ConfigKey::StartAtLogin,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
             PlannedWrite::SlideAnimationEnabled(_) => ConfigKey::SlideAnimationEnabled,
             PlannedWrite::BellNotificationEnabled(_) => ConfigKey::BellNotificationEnabled,
@@ -811,6 +838,9 @@ impl PlannedWrite {
             PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
                 ConfigKey::OnboardingAutocompleteSettled
+            }
+            PlannedWrite::OnboardingStartAtLoginSettled(_) => {
+                ConfigKey::OnboardingStartAtLoginSettled
             }
             PlannedWrite::OnboardingPluginsSettled(_) => ConfigKey::OnboardingPluginsSettled,
             PlannedWrite::PanelRailEnabled(_) => ConfigKey::PanelRailEnabled,
@@ -947,8 +977,9 @@ impl PlannedWrite {
             // reader rejected: the drawer's shell commit never
             // applied. `Some` is what always round-tripped.)
             PlannedWrite::Shell(value) => section.shell = Some(value.clone()),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(value) => section.hotkey.clone_from(value),
+            PlannedWrite::StartAtLogin(value) => section.start_at_login = *value,
             PlannedWrite::Args(value) => section.args.clone_from(value),
             // `Option<PathBuf>` serializes like `default_profile`'s
             // `Option<String>` — absent/None merges cleanly with a
@@ -969,6 +1000,9 @@ impl PlannedWrite {
             }
             PlannedWrite::OnboardingAutocompleteSettled(value) => {
                 section.onboarding_autocomplete_settled = *value;
+            }
+            PlannedWrite::OnboardingStartAtLoginSettled(value) => {
+                section.onboarding_start_at_login_settled = *value;
             }
             PlannedWrite::OnboardingPluginsSettled(value) => {
                 section.onboarding_plugins_settled = *value;
@@ -1019,7 +1053,7 @@ pub enum TextField {
     AutosuggestionsDelayMs,
     DefaultCwd,
     /// The summon hotkey's draft (macos-hotkey mh-4, mac only).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
 }
 
@@ -1109,7 +1143,7 @@ pub fn submit_write(field: TextField, raw: &str) -> Option<PlannedWrite> {
         // own verdict — an invalid spec returns None, no write is
         // planned, and the blur-revert machinery snaps the display
         // back to the stored value (the field's visible refusal).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         TextField::Hotkey => {
             let trimmed = raw.trim();
             crate::core::hotkey::parse_hotkey(trimmed)
@@ -1255,6 +1289,14 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // The hide button's switch (close-button spec, R3): the
         // button leaves or returns on the strip's next frame.
         | ConfigKey::HideButtonEnabled
+        // The login entry's flip writes the entry (or removes it)
+        // on the echo itself (windows-hotkey task 7): the switch's
+        // effect lands at once, no restart.
+        | ConfigKey::StartAtLogin
+        // The Start-with-Windows page's settled flag rides the same
+        // live pass (windows-hotkey P58): the page's answer
+        // persists at once, and the next cold boot reads it.
+        | ConfigKey::OnboardingStartAtLoginSettled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
         // stay-open surface must downgrade to `OnDemand` before the
@@ -1264,7 +1306,7 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // The summon hotkey's edit re-registers through the echo
         // path before the next trigger could matter (macos-hotkey
         // mh-4).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => ApplyTiming::Live,
         ConfigKey::Layer | ConfigKey::KeyboardMode => ApplyTiming::NextShow,
         ConfigKey::Shell
@@ -1460,7 +1502,7 @@ impl SettingsBuffer {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
             // The summon hotkey's stored spec (macos-hotkey mh-4).
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey => config.hotkey.clone(),
         }
     }
@@ -3247,12 +3289,50 @@ const SHELL_FALLBACK: &[&str] = &["/bin/bash", "/bin/zsh", "/bin/fish", "/bin/sh
 
 /// A picker row's label: the path's basename (`zsh`), the whole path
 /// when it has no final component. Basenames only, no suffixes —
-/// OQ-1's default ruling.
+/// OQ-1's default ruling. A value naming WSL labels the
+/// distribution instead (windows-wsl, P10): `WSL: <name>` for a
+/// `wsl.exe -d <name>` value, `WSL` for a bare one.
 pub fn shell_label(path: &str) -> String {
+    if crate::core::wsl::names_wsl(path) {
+        return wsl_value_label(path);
+    }
     Path::new(path).file_name().map_or_else(
         || path.to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// The WSL value's label (windows-wsl, P10): the `-d` pair's value as
+/// the rest of the line — a distribution name may carry spaces — the
+/// `=` spellings taking their value to the word's end, `WSL` when no
+/// pair names one. The first pair answers; the dropdown only ever
+/// writes one.
+fn wsl_value_label(path: &str) -> String {
+    let Some((_, rest)) = path.split_once(char::is_whitespace) else {
+        return "WSL".to_owned();
+    };
+    let mut rest = rest.trim_start();
+    while !rest.is_empty() {
+        let (word, tail) = match rest.split_once(char::is_whitespace) {
+            Some((word, tail)) => (word, tail.trim_start()),
+            None => (rest, ""),
+        };
+        if let Some(value) = word
+            .strip_prefix("-d=")
+            .or_else(|| word.strip_prefix("--distribution="))
+        {
+            return format!("WSL: {value}");
+        }
+        if word == "-d" || word == "--distribution" {
+            return if tail.is_empty() {
+                "WSL".to_owned()
+            } else {
+                format!("WSL: {tail}")
+            };
+        }
+        rest = tail;
+    }
+    "WSL".to_owned()
 }
 
 /// The shell picker's options from `/etc/shells` content (`None` =
@@ -3323,11 +3403,16 @@ pub fn etc_shells_content() -> Option<String> {
 /// The shell dropdown's options, per view (windows-boot, P46): the
 /// Linux arm reads `/etc/shells` — the same expression as before the
 /// seam — and the Windows arm walks `PATH` for the shells Windows
-/// runs, never offering a Unix path.
+/// runs, never offering a Unix path. The WSL rows follow (windows-wsl,
+/// P64): one row per distribution [`crate::core::wsl::listed`] holds,
+/// in list order.
 pub fn shell_dropdown_options() -> Vec<String> {
     #[cfg(not(target_os = "windows"))]
     {
-        shell_picker_options(etc_shells_content().as_deref())
+        with_wsl_rows(
+            shell_picker_options(etc_shells_content().as_deref()),
+            &crate::core::wsl::listed(),
+        )
     }
     #[cfg(target_os = "windows")]
     {
@@ -3336,12 +3421,32 @@ pub fn shell_dropdown_options() -> Vec<String> {
             .map(std::env::split_paths)
             .map(|paths| paths.collect())
             .unwrap_or_default();
-        windows_shell_options_from(
-            &dirs,
-            &["pwsh.exe", "powershell.exe", "cmd.exe"],
-            crate::core::config::program_is_runnable,
+        with_wsl_rows(
+            windows_shell_options_from(
+                &dirs,
+                &["pwsh.exe", "powershell.exe", "cmd.exe"],
+                crate::core::config::program_is_runnable,
+            ),
+            &crate::core::wsl::listed(),
         )
     }
+}
+
+/// The dropdown's WSL rows (windows-wsl, P64, P10): one
+/// `wsl.exe -d <name>` per distribution, in list order, after the
+/// shells. No names, no rows, no message — absent WSL is silence. A
+/// name carrying whitespace lists no row: the value grammar spells
+/// the pair in words, so such a row could not round-trip a pick (the
+/// review's fix; the gap rides the known-issues page).
+fn with_wsl_rows(options: Vec<String>, names: &[String]) -> Vec<String> {
+    let mut rows = options;
+    rows.extend(
+        names
+            .iter()
+            .filter(|name| !name.chars().any(char::is_whitespace))
+            .map(|name| format!("wsl.exe -d {name}")),
+    );
+    rows
 }
 
 /// The Windows dropdown's pure core (windows-boot, P46), every input
@@ -3349,7 +3454,8 @@ pub fn shell_dropdown_options() -> Vec<String> {
 /// the chain's order, the first directory of `dirs` holding it, as
 /// its full path; a missing directory contributes nothing; with
 /// nothing found the two literals `powershell.exe` and `cmd.exe`, so
-/// the dropdown is never empty.
+/// the dropdown is never empty. The PowerShell entries carry the
+/// extras, cmd does not (windows-powershell).
 #[cfg_attr(
     all(not(target_os = "windows"), not(test)),
     expect(
@@ -3474,6 +3580,10 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
         ConfigKey::OnboardingAutocompleteSettled => {
             Some(PlannedWrite::OnboardingAutocompleteSettled(checked))
         }
+        ConfigKey::OnboardingStartAtLoginSettled => {
+            Some(PlannedWrite::OnboardingStartAtLoginSettled(checked))
+        }
+        ConfigKey::StartAtLogin => Some(PlannedWrite::StartAtLogin(checked)),
         ConfigKey::OnboardingPluginsSettled => {
             Some(PlannedWrite::OnboardingPluginsSettled(checked))
         }
@@ -3497,11 +3607,13 @@ impl ConfigKey {
     pub const fn label(self) -> &'static str {
         match self {
             ConfigKey::HeightPercent => "Height",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "Summon hotkey",
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
             ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
+            ConfigKey::OnboardingStartAtLoginSettled => "Start with Windows page answered",
+            ConfigKey::StartAtLogin => "Start with Windows",
             ConfigKey::OnboardingPluginsSettled => "Plugins page answered",
             ConfigKey::WidthPercent => "Width",
             ConfigKey::HAlign => "Alignment",

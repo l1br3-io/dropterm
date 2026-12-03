@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The `PopUp` executor (macos-surface spec): turns each surface
+//! The `PopUp` executor (windows-surface's shared core, lifted from
+//! the macos-surface executor): turns each surface
 //! intent into GPUI window actions against a `WindowKind::PopUp`
 //! panel — the `NSPanel` with `NonactivatingPanel` styling the pinned
 //! mac backend builds for that kind (`NSPopUpWindowLevel`,
@@ -42,12 +43,26 @@ use gpui::{
     WindowOptions, point, px,
 };
 
-use dropterm::core::config::{Edge, KeyboardMode, Layer};
+use dropterm::core::config::{KeyboardMode, Layer};
+// The anchored edge is the mac rule's word (windows-surface task 8):
+// the Windows rule answers bounds without reading it, so the import
+// follows the rule's gate.
+#[cfg(not(target_os = "windows"))]
+use dropterm::core::config::Edge;
 use dropterm::core::geometry::{self, Geometry, UsableArea};
 use dropterm::core::intent::{
     ExclusiveZone, ShapeHeight, SurfaceExecutor, SurfaceHandle, SurfaceIntent,
 };
 use dropterm::core::surface_lifecycle::DragMode;
+
+// The reconcile rule is per-system (windows-surface task 8): on
+// Windows every shape is one in-place move-and-size
+// ([`super::windows::reconcile`]); the mac rule below —
+// `setContentSize:` fixing the bottom-left corner, so a moved anchor
+// can only recreate — stands on the other systems, its seven tests
+// beside it. The shared call site names `reconcile` once.
+#[cfg(target_os = "windows")]
+use super::windows::reconcile;
 
 /// One window-system action the `PopUp` executor derives from an
 /// intent: the mac twin of the layer-shell executor's list, the same
@@ -82,11 +97,26 @@ pub(crate) enum Action {
         width: u32,
         height: u32,
     },
+    /// Move and size the handle's window in place, both at once: the
+    /// Windows rule's answer to every shape (windows-surface task 8,
+    /// P51 and W19) — `SetWindowPos` carries the move and the size in
+    /// one call, so no edit needs the recreate a mac move would. The
+    /// bounds are logical pixels at the newly mapped bounds.
+    SetBounds {
+        handle: SurfaceHandle,
+        origin: (i32, i32),
+        size: (u32, u32),
+    },
     /// Destroy the handle's window now (hide completions, teardown).
     Remove { handle: SurfaceHandle },
     /// Route keyboard into the terminal input — the layer-shell
     /// twin; the input itself is the shell's apply.
     FocusTerminal { handle: SurfaceHandle },
+    /// Open the About card: the layer-shell vocabulary's own variant,
+    /// here so the Windows drain can queue it. No surface handle: the
+    /// card is shell state, mounted by the render, and the executor
+    /// never tracks it.
+    OpenAbout,
 }
 
 /// Why an [`Action::SwapWindow`] recreates the window.
@@ -157,8 +187,9 @@ pub(crate) fn display_areas(cx: &gpui::App) -> Vec<DisplayArea> {
 /// The display an intent's retained output names: the first whose
 /// usable area matches its size, else the first display. The shell
 /// seeds the list primary-first at boot, so the fallback is the
-/// primary.
-fn display_for(displays: &[DisplayArea], output: (u32, u32)) -> DisplayArea {
+/// primary. `pub(crate)`: the Windows rule (windows-surface task 8,
+/// another file) reconciles through it.
+pub(crate) fn display_for(displays: &[DisplayArea], output: (u32, u32)) -> DisplayArea {
     displays
         .iter()
         .find(|display| display.usable.size == output)
@@ -173,12 +204,13 @@ fn display_for(displays: &[DisplayArea], output: (u32, u32)) -> DisplayArea {
 
 /// The height in pixels a shape language resolves to against a
 /// display's usable height: percent quantized, live drag pixels
-/// as-is — the layer-shell `sized` twin.
+/// as-is — the layer-shell `sized` twin. `pub(crate)`: the Windows
+/// rule (windows-surface task 8, another file) maps through it.
 #[expect(
     clippy::cast_precision_loss,
     reason = "display px are < 2^24, exact in f32"
 )]
-fn height_px(geometry: Geometry, usable_h: u32, height: ShapeHeight) -> u32 {
+pub(crate) fn height_px(geometry: Geometry, usable_h: u32, height: ShapeHeight) -> u32 {
     match height {
         ShapeHeight::Percent => geometry::surface_height(usable_h as f32, geometry.height_percent),
         ShapeHeight::Pixels(px) => px,
@@ -246,6 +278,7 @@ pub(crate) struct Creation {
 /// (or edge, or display) can only ride a recreate; which height
 /// changes may ride the resize is the anchor ruling [`reconcile`]
 /// carries (bottom edge only).
+#[cfg(not(target_os = "windows"))]
 fn anchoring_basis(geometry: Geometry, display: DisplayArea) -> (Edge, i32, u32) {
     let bounds = geometry::popup_bounds(geometry, display.usable, 1);
     (geometry.edge, bounds.origin.0, bounds.size.0)
@@ -255,12 +288,23 @@ fn anchoring_basis(geometry: Geometry, display: DisplayArea) -> (Edge, i32, u32)
 /// recorded creation: the layer-shell `reconcile` twin, pure so the
 /// choice is unit-tested.
 pub(crate) enum ShapePlan {
-    ResizeInPlace { width: u32, height: u32 },
+    ResizeInPlace {
+        width: u32,
+        height: u32,
+    },
+    /// The Windows rule's plan: land the shape at the newly mapped
+    /// bounds with one in-place move-and-size (windows-surface
+    /// task 8).
+    SetBounds {
+        origin: (i32, i32),
+        size: (u32, u32),
+    },
     // Boxed: `WindowOptions` dwarfs the resize arm, and the plan is
     // constructed once per shape intent, never in a hot loop.
     Recreate(Box<WindowOptions>),
 }
 
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn reconcile(
     live: &Creation,
     geometry: Geometry,
@@ -322,16 +366,21 @@ pub(crate) struct PopUpExecutor {
 }
 
 impl PopUpExecutor {
-    /// How this backend's surface takes a drag: release-only
-    /// (macos-surface ms-5's ruling, the degraded drag). [`reconcile`]
-    /// recreates on a top-anchored height change, and a recreate
-    /// destroys the window that took the press — the release with
-    /// it — so nothing may apply between the press and the release.
-    /// The bottom edge's in-place resize rides the same mode: both
-    /// edges drag alike, one swap per drag. The layer-shell twin
-    /// answers live; the shell hands whichever it compiled to the
-    /// machine at construction, and the machine keeps the drag to it.
+    /// How this backend's surface takes a drag, the per-system rule
+    /// (W19): on mac, release-only — macos-surface ms-5's ruling, the
+    /// degraded drag (the mac [`reconcile`] recreates on a
+    /// top-anchored height change, and a recreate destroys the window
+    /// that took the press — the release with it — so nothing may
+    /// apply between the press and the release; the bottom edge's
+    /// in-place resize rides the same mode). From windows-surface
+    /// task 8 the Windows rule answers every shape with one in-place
+    /// move-and-size, so Windows drags live, like the layer shell.
+    /// The shell hands whichever it compiled to the machine at
+    /// construction, and the machine keeps the drag to it.
+    #[cfg(target_os = "macos")]
     pub(crate) const DRAG_MODE: DragMode = DragMode::ReleaseOnly;
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) const DRAG_MODE: DragMode = DragMode::Live;
 
     /// The executor for a seeded display list, primary first (the
     /// shell's boot read of `cx.displays()`; the retained output the
@@ -341,6 +390,15 @@ impl PopUpExecutor {
             displays,
             live: HashMap::new(),
         }
+    }
+
+    /// Replaces the seeded display list (windows-surface task 9, the
+    /// lifted core's one new line): the show-from-hidden aim re-reads
+    /// the list fresh and seeds it here, so `display_for` picks the
+    /// display the cursor is on; `observe_displays` feeds the same
+    /// line when the list moves while shown.
+    pub(crate) fn set_displays(&mut self, displays: Vec<DisplayArea>) {
+        self.displays = displays;
     }
 
     /// Registers the window an open action created under its handle —
@@ -476,6 +534,20 @@ impl PopUpExecutor {
                     handle,
                     width,
                     height,
+                }]
+            }
+            ShapePlan::SetBounds { origin, size } => {
+                let display = display_for(&self.displays, output);
+                let mut succeeded = creation;
+                succeeded.geometry = geometry;
+                succeeded.output = output;
+                succeeded.height_px = height_px(geometry, display.usable.size.1, height);
+                succeeded.display = display;
+                self.record(handle, succeeded);
+                vec![Action::SetBounds {
+                    handle,
+                    origin,
+                    size,
                 }]
             }
             ShapePlan::Recreate(options) => {
@@ -722,6 +794,7 @@ mod tests {
         assert!(actions.is_empty());
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_top_edge_height_edit_recreates_at_the_anchored_top() {
         // ms-5's anchor ruling: `setContentSize:` fixes the
@@ -759,6 +832,7 @@ mod tests {
         assert_eq!(exec.creation_of(handle).height_px, 589);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_bottom_edge_height_edit_resizes_in_place() {
         // The anchor ruling's other half: `setContentSize:` fixing
@@ -795,6 +869,7 @@ mod tests {
         assert_eq!(exec.creation_of(handle).height_px, 589);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn drag_pixels_split_by_edge_like_the_percent_edits() {
         // The drag language lands on the same edge split: live pixels
@@ -834,6 +909,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_edge_edit_recreates_at_the_newly_mapped_bounds() {
         // Top -> Bottom moves what creation fixed (the anchored
@@ -871,6 +947,7 @@ mod tests {
         assert_eq!(exec.creation_of(handle).geometry.edge, Edge::Bottom);
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_width_edit_recreates() {
         // Width is creation-fixed on mac (the spec's list): a
@@ -898,6 +975,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_alignment_edit_recreates_only_at_a_narrow_width() {
         // Center -> Left at 60% moves the mapper's x: recreate. At
@@ -940,6 +1018,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_output_switch_recreates_on_the_new_display() {
         // Same geometry on the external output: the display id moves,
