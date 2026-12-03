@@ -393,7 +393,13 @@ def check_redirect_stubs(site: Site):
     redirects plugin writes every stub as a directory with an
     index.html, so the .html forms are accepted at either path —
     GitHub Pages' canonical slash redirect carries the URL across
-    (DD-1's trailingSlash)."""
+    (DD-1's trailingSlash). DC-8 adds the off-site population: the
+    contributor stubs are static source now (the plugin's
+    applyTrailingSlash pass mangles external tos — see
+    docusaurus.config.js), so their list lives in redirects.json, and
+    each old path's stub must refresh to its entry's exact GitHub URL
+    — no origin stripping, no slash tolerance; the blob view 404s on
+    either."""
     problems = []
     for src_rel, paths in declared_redirects(site.source):
         canonical = docusaurus_route(src_rel)
@@ -423,6 +429,37 @@ def check_redirect_stubs(site: Site):
                 problems.append(
                     f"{src_rel}: stub {declared} refreshes to a page missing from the build"
                 )
+    problems += off_site_stubs(site)
+    return problems
+
+
+def off_site_stubs(site: Site):
+    """The contributor population of redirect-stubs (DC-8):
+    redirects.json's https:// entries against the build's stubs, the
+    entry's URL byte for byte. The list file is the data the nav
+    gate's rule 6 pins; a build without it has nothing to check."""
+    list_file = site.source / "redirects.json"
+    if not list_file.is_file():
+        return []
+    try:
+        entries = json.loads(list_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as err:
+        return [f"redirects.json: invalid JSON: {err}"]
+    problems = []
+    for entry in entries if isinstance(entries, list) else []:
+        to = entry.get("to") if isinstance(entry, dict) else None
+        if not (isinstance(to, str) and to.startswith("https://")):
+            continue
+        for declared in entry.get("from", []):
+            stub = site.build / str(declared).strip("/") / "index.html"
+            if not stub.is_file():
+                problems.append(f"{declared}: no contributor stub")
+                continue
+            target = refresh_target(stub)
+            if target is None:
+                problems.append(f"{declared}: stub carries no refresh")
+            elif target != to:
+                problems.append(f"{declared}: stub refreshes to {target}, not {to}")
     return problems
 
 
@@ -1969,7 +2006,11 @@ def check_cited_anchors(site: Site):
     must exist on the built page it names. The scan walks the
     repository around the source tree; citations whose path does not
     map to a built docs route (GitHub-only anchors, the kit's own
-    files) are nobody's business here."""
+    files, the contributor pages the site no longer builds) are
+    nobody's business here. The local planning set (SPEC*.md, tasks/)
+    is gitignored working state, never committed: its citations are
+    working notes, not site promises, and a checkout without the set
+    must gate the same as one with it."""
     repo = site.source.parent
     citations = []
     skip_parts = {
@@ -1980,6 +2021,7 @@ def check_cited_anchors(site: Site):
         "target",
         "build",
         "source",
+        "tasks",
     }
     for path in sorted(repo.rglob("*")):
         if not path.is_file() or path.suffix not in (
@@ -1993,6 +2035,8 @@ def check_cited_anchors(site: Site):
         ):
             continue
         if skip_parts.intersection(path.relative_to(repo).parts):
+            continue
+        if path.name.startswith("SPEC"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r"((?:[\w.-]+/)*[\w.-]+\.(?:md|mdx))#([\w-]+)", text):
@@ -3174,6 +3218,11 @@ def fixture_download_fallback_page():
     )
 
 
+# DC-8 (contributor-pages): the fixture's off-site entry target — the
+# URL the fixture stubs refresh to and redirects.json declares.
+FIXTURE_MOVED_URL = "https://github.com/site.test/repo/blob/main/docs/moved.md"
+
+
 def write_fixture(root: Path):
     """A minimal but faithful site: a Docusaurus config with the url,
     the baseurl, and the repo link, one docs page declaring a redirect,
@@ -3384,6 +3433,39 @@ def write_fixture(root: Path):
         "</head><body></body></html>",
         encoding="utf-8",
     )
+    # DC-8 (contributor-pages): the off-site redirect list and its
+    # stubs — the redirects plugin's own template with the exact
+    # GitHub URLs, as static source (docusaurus.config.js explains
+    # why they are not the plugin's output). The url-inventory
+    # baseline adjustment below simulates the pre-move state: the
+    # page was content here, the stub pointed at it.
+    (source / "redirects.json").write_text(
+        json.dumps(
+            [
+                {
+                    "from": ["/docs/moved/", "/moved/"],
+                    "to": "https://github.com/site.test/repo/blob/main/docs/moved.md",
+                }
+            ],
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    moved_refresh = (
+        "<!doctype html><html>\n  <head>\n"
+        '    <meta charset="UTF-8">\n'
+        '    <meta http-equiv="refresh" content="0; url=' + FIXTURE_MOVED_URL + '">\n'
+        '    <link rel="canonical" href="' + FIXTURE_MOVED_URL + '" />\n'
+        "  </head>\n  <script>\n"
+        "    window.location.href = '"
+        + FIXTURE_MOVED_URL
+        + "' + window.location.search + window.location.hash;\n"
+        "  </script>\n</html>"
+    )
+    for route in ("docs/moved", "moved"):
+        (build / route).mkdir(parents=True)
+        (build / route / "index.html").write_text(moved_refresh, encoding="utf-8")
     # The home page in the shape SS6's checks demand of the built one:
     # a full document from the layout — doctype, nav with the toggle,
     # the pinned title/description, the landing sections in order,
@@ -3591,6 +3673,14 @@ MUTATIONS = {
     "redirect-stubs": lambda source, build: (
         (build / "old" / "index.html").unlink(),
         (build / "extra.html" / "index.html").unlink(),
+        # The contributor stub aiming elsewhere: DC-8's exact-target
+        # red (the blob view 404s on a wrong path).
+        (build / "moved" / "index.html").write_text(
+            (build / "moved" / "index.html")
+            .read_text(encoding="utf-8")
+            .replace("docs/moved.md", "docs/elsewhere.md"),
+            encoding="utf-8",
+        ),
     ),
     "fonts-present": lambda source, build: next(
         (build / "assets" / "fonts").glob("Inter-*.woff2")
@@ -4080,10 +4170,16 @@ MUTATIONS = {
         ),
     },
     "url-inventory": {
-        "clean": lambda source, build: _write_inventory_baseline(build),
+        "clean": lambda source, build: _write_inventory_baseline(
+            build, adjust_off_site=True
+        ),
         "bad": lambda source, build: (
-            _write_inventory_baseline(build),
+            _write_inventory_baseline(build, adjust_off_site=True),
             (build / "docs" / "extra" / "index.html").unlink(),
+            # The moved page's stub gone: an old URL with neither
+            # content nor redirect, the one thing the allowance must
+            # never cover.
+            (build / "moved" / "index.html").unlink(),
         ),
     },
     "cited-anchors": {
@@ -4103,15 +4199,31 @@ MUTATIONS = {
 }
 
 
-def _write_inventory_baseline(build):
+def _write_inventory_baseline(build, adjust_off_site=False):
     """The self-test's baseline for url-inventory: the fixture build's
     own inventory, captured before the mutation, so the diff sees a
-    route vanish."""
+    route vanish. The adjust flag simulates the pre-move state of the
+    fixture's off-site pair — the page was content here, the short
+    path's stub pointed at it — so the diff must accept their
+    conversion to external redirects and nothing else."""
     import site_inventory
 
     path = build.parent / "baseline.json"
     os.environ["SITE_INVENTORY_BASELINE"] = str(path)
-    path.write_text(json.dumps(site_inventory.scan_site(build)), encoding="utf-8")
+    baseline = site_inventory.scan_site(build)
+    if adjust_off_site:
+        baseline["routes"]["/docs/moved/"] = {
+            "kind": "content",
+            "ids": ["legacy-moved-id"],
+            "h1": "legacy-moved-id",
+        }
+        baseline["routes"]["/moved/"] = {
+            "kind": "redirect",
+            "target": "/docs/moved/",
+            "ids": [],
+            "h1": None,
+        }
+    path.write_text(json.dumps(baseline), encoding="utf-8")
 
 
 def run_self_test() -> int:
