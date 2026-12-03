@@ -2191,16 +2191,17 @@ def check_mobile_nav_control(site: Site):
 
 @check("icon-names-resolve")
 def check_icon_names_resolve(site: Site):
-    """Every icon value docs_nav.json gives, and every icon name a
-    source page asks the include for (LD2), has a when in the icon
-    include (DS10), so a renamed icon cannot silently render nothing."""
+    """Every icon value docs_nav.json gives, and every icon name the
+    React pages request through the icons module (LD2), resolves in
+    docs/src/components/Icon.js (DD-7), so a renamed icon cannot
+    silently render nothing."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
-    include = site.source / "_includes" / "icon.html"
-    if not include.is_file():
-        return ["_includes/icon.html: the source carries no icon include"]
-    text = include.read_text(encoding="utf-8")
+    icons = site.source / "src" / "components" / "Icon.js"
+    if not icons.is_file():
+        return ["src/components/Icon.js: the source carries no icons module"]
+    text = icons.read_text(encoding="utf-8")
     problems = []
     for card in data.get("home_cards", []):
         name = card.get("icon")
@@ -2209,11 +2210,11 @@ def check_icon_names_resolve(site: Site):
                 f"docs_nav.json: the card for {card.get('path')!r} carries no icon"
             )
             continue
-        if not re.search(rf"when\s+['\"]{re.escape(name)}['\"]", text):
-            problems.append(f"_includes/icon.html: no when for the icon {name!r}")
+        if not re.search(rf'["\']?{re.escape(name)}["\']?\s*:', text):
+            problems.append(f"src/components/Icon.js: no entry for the icon {name!r}")
     for page, name in requested_icons(site.source):
-        if not re.search(rf"when\s+['\"]{re.escape(name)}['\"]", text):
-            problems.append(f"{page}: no when for the icon {name!r}")
+        if not re.search(rf'["\']?{re.escape(name)}["\']?\s*:', text):
+            problems.append(f"{page}: no entry for the icon {name!r}")
     return problems
 
 
@@ -3208,12 +3209,12 @@ def write_fixture(root: Path):
         + "\n",
         encoding="utf-8",
     )
-    # The icon include (DS10): the file exists, with a when the
+    # The icons module (DD-7): the file exists, with an entry the
     # fixture's data cannot name — the file-missing red is what
     # icon-names-resolve first sees.
-    (source / "_includes").mkdir(parents=True)
-    (source / "_includes" / "icon.html").write_text(
-        '{% case include.name %}{% when "fixture" %}<svg></svg>{% endcase %}\n',
+    (source / "src" / "components").mkdir(parents=True)
+    (source / "src" / "components" / "Icon.js").write_text(
+        'const ICONS = { "fixture": \'<svg aria-hidden="true"></svg>\' };\n',
         encoding="utf-8",
     )
     # The marketing pages' sources (DD-8/DD-9): edit-link-present

@@ -14,23 +14,23 @@ const ICONS_PATH = path.join(ROOT, "docs", "src", "components", "Icon.js");
 
 const { ICONS } = require(ICONS_PATH);
 
-// Every name the docs home's data names, plus every name the
-// landing, the download page, and the layouts include.
+// Every name the docs home's data names, plus every name the React
+// pages and components request through the icons module.
 function usedNames() {
   const nav = JSON.parse(
     fs.readFileSync(path.join(ROOT, "docs", "_data", "docs_nav.json"), "utf8")
   );
   const names = nav.home_cards.map((card) => card.icon);
-  const sources = [
-    "docs/index.html",
-    "docs/download.html",
-    "docs/_layouts/default.html",
-    "docs/_layouts/marketing.html",
-  ];
-  for (const rel of sources) {
-    const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
-    for (const match of text.matchAll(/\{% include icon\.html name="([a-z-]+)" %\}/g)) {
-      names.push(match[1]);
+  const sources = ["docs/src/pages", "docs/src/components"];
+  for (const dir of sources) {
+    for (const entry of fs.readdirSync(path.join(ROOT, dir), {
+      recursive: true,
+    })) {
+      if (!entry.endsWith(".js")) continue;
+      const text = fs.readFileSync(path.join(ROOT, dir, entry), "utf8");
+      for (const match of text.matchAll(/ICONS\["([a-z-]+)"\]/g)) {
+        names.push(match[1]);
+      }
     }
   }
   return names.sort();

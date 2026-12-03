@@ -117,8 +117,9 @@ def _missing_ids(wanted, have):
     return sorted(set(wanted) - set(have))
 
 
-# The retired Jekyll shell's element ids (enumerated from
-# docs/_layouts and docs/_includes): the chrome they belong to is
+# The retired Jekyll shell's element ids (enumerated from the
+# layouts' and includes' markup before the chrome retired — the ids
+# travel in the captured baseline): the chrome they belong to is
 # replaced wholesale by Docusaurus's classic theme, which carries its
 # own ids, so a baseline id in this set can never survive.
 SHELL_IDS = {"main-content", "nav-toggle", "theme-toggle"}

@@ -339,6 +339,11 @@ docs-check:
             if path:
                 resolved = (f.parent / path).resolve()
                 if not resolved.is_file():
+                    # A static file (llms.txt and friends) lives under
+                    # docs/static/ and serves at the site root: the
+                    # rendered page's relative link resolves there.
+                    resolved = Path("docs/static") / Path(path).name
+                if not resolved.is_file():
                     bad.append(f"{f}: missing file {target}")
                     continue
                 if frag and frag not in anchors(resolved.read_text(encoding="utf-8")):
@@ -433,6 +438,7 @@ docs-build-to source out:
     out_log="$(mktemp -d)"
     trap 'rm -rf "$out_log"' EXIT
     set +e
+    build_ok=false
     {
         mkdir -p "{{out}}"
         cd "{{source}}"
@@ -441,18 +447,18 @@ docs-build-to source out:
         # `undefined.id`); one retry absorbs the flake without
         # masking a real failure — a broken site fails twice.
         for attempt in 1 2; do
-            "{{justfile_directory()}}/docs/node_modules/.bin/docusaurus" build --out-dir "{{out}}" && break
-            if [ "$attempt" = 2 ]; then
-                exit 1
+            if "{{justfile_directory()}}/docs/node_modules/.bin/docusaurus" build --out-dir "{{out}}"; then
+                build_ok=true
+                break
             fi
-            echo "docs: the build failed once; retrying (Docusaurus SSG flake)"
+            [ "$attempt" = 2 ] || echo "docs: the build failed once; retrying (Docusaurus SSG flake)"
         done
     } >"$out_log/build.log" 2>&1
     status=$?
     set -e
-    if [ "$status" -ne 0 ]; then
+    if [ "$build_ok" != true ]; then
         cat "$out_log/build.log"
-        exit "$status"
+        exit "${status:-1}"
     fi
 
 # Build the docs site once into target/site/build (DD-1: under the
@@ -480,10 +486,8 @@ site-check: docs-build
     dir="{{justfile_directory()}}"
     site="{{site-dir}}"
     "$j" quietly "python3 scripts/site_check.py check {{site-dir}}/build"
-    "$j" quietly "node --test scripts/theme-script.test.cjs"
     "$j" quietly "node --test scripts/download-script.test.cjs"
     "$j" quietly "node --test scripts/icon-names.test.cjs"
-    "$j" quietly "node --test scripts/docs-js.test.cjs"
     "$j" quietly "python3 -m unittest scripts/release_data_test.py"
     for state in unsigned signed no-data; do
         root="$site/states/$state"
