@@ -146,11 +146,14 @@ extension's gate) is the change Definition of Done.
 The crate builds from source on macOS (aarch64 primary, x86_64
 cross-checked) and its toolkit-neutral core tests run there — the
 [macOS initiative](research/portability-plan.md) pulled the platform ahead
-of the X11/GNOME phase. What exists today is the build gate, not a usable
-app: the terminal's drop-down surface is Wayland layer-shell, so on the Mac
-every surface verb refuses honestly (see
-[known issues](known-issues.md)) until the `macos-surface` module lands.
-No `.app`, no DMG, no signing — build from source, that is the ruling.
+of the X11/GNOME phase, and the binary boots the real drop-down frontend
+there. The release workflow builds the macOS tarball,
+`dropterm-<version>-aarch64-macos.tar.gz` (the same `usr/` shape as the
+Linux ones: the binary and the optional completions file, and nothing
+beside), and `install.sh` installs it on an Apple-Silicon Mac. A tag
+publishes it only while the repository variable `MACOS_RELEASE` reads
+`true`; a dry run assembles it regardless. No `.app`, no DMG, no signing
+or notarization.
 
 Prerequisites (nothing from Homebrew):
 
@@ -400,10 +403,10 @@ below are what the command does; they remain the manual path.
      house style; the "Next (unreleased)" pointer, if any, is consumed by it
    - both `res/*.metainfo.xml` - a `<release version="X.Y.Z" date="…">`
      entry each
-   - [README.md](../../README.md) - the Status line and every
+   - [README.md](https://github.com/l1br3-io/dropterm/blob/main/README.md) - the Status line and every
      `releases/download/v…` install URL re-pointed at the new version
    - [testing.md](testing.md) - the release-walk rows re-versioned
-   - [ROADMAP.md](../../ROADMAP.md) - fixed bugs retired from the bugs list
+   - [ROADMAP.md](https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md) - fixed bugs retired from the bugs list
 2. **`just release X.Y.Z`** - verifies all of the above exists for today's
    date, bumps both crates' versions, refreshes `Cargo.lock`, runs
    `just check` plus the appstream validation CI enforces, commits
@@ -414,7 +417,7 @@ below are what the command does; they remain the manual path.
    validation VM, or hardware) before any push. End-to-end green
    before any release; a red row is fixed on main and the cut re-made.
 4. **Publish**: `git push origin main && git push origin vX.Y.Z`.
-   [release.yml](../../.github/workflows/release.yml) runs the test suite on
+   [release.yml](https://github.com/l1br3-io/dropterm/blob/main/.github/workflows/release.yml) runs the test suite on
    the release bits, builds the per-arch tarballs, `vendor.tar`, and the
    Windows pair — `DropTerm-Setup-<version>.exe` and
    `dropterm-<version>-x86_64-windows.zip` — proves
@@ -423,10 +426,14 @@ below are what the command does; they remain the manual path.
    `sha256sums.sig` by the ed25519 SSH key in the `RELEASE_SIGN_KEY`
    secret. A tag push without the secret fails the signing step rather
    than publishing unsigned; a dry-run without it assembles the set
-   unsigned, with a notice.
+   unsigned, with a notice. The macOS tarball,
+   `dropterm-<version>-aarch64-macos.tar.gz`, is built and assembled the
+   same way and reaches a published release only while the repository
+   variable `MACOS_RELEASE` reads `true`; until then the assemble step
+   drops it with a notice, and a dry run still assembles it.
 
 The signing key is set up once, not per release:
-[keys/README.md](../../keys/README.md) has the commands — generate the
+[keys/README.md](https://github.com/l1br3-io/dropterm/blob/main/keys/README.md) has the commands — generate the
 ed25519 key with the `dropterm-release` principal, commit
 `keys/release.pub` and `keys/allowed_signers`, store the private half as
 the `RELEASE_SIGN_KEY` secret. Users verify `sha256sums` against

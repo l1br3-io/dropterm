@@ -179,6 +179,6 @@ Draft PR to alacritty/alacritty, both guards, both still in master:
   identical loop.
 - The carried fix: `carried/alacritty-terminal` (this repo, ruled
   2026-11-17); the pins and repro in
-  [dropterm's engine tests](../../../dropterm/src/core/terminal/engine/tests.rs);
+  [dropterm's engine tests](https://github.com/l1br3-io/dropterm/blob/main/dropterm/src/core/terminal/engine/tests.rs);
   the chunk (`tasks/ram-leak.md`) carries
   every run's numbers and cap values.
