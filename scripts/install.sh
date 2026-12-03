@@ -10,6 +10,13 @@
 # libxkbcommon-x11-0 and libxcb1 are the usual case), and without sudo
 # the installer stops there, naming what to install.
 #
+# On macOS the install is the binary and, when the tarball carries it,
+# the optional completions file, seated under Application Support (or
+# an absolute $XDG_DATA_HOME) where the binary reads it. No desktop
+# file, icon, metainfo, or Shell extension is staged there and no ldd
+# step runs, so nothing needs sudo. The macOS build is Apple-Silicon
+# only; an Intel Mac is refused by name.
+#
 # Inspect before running: fetch this file, read it, then run it:
 #   curl -fsSL .../install.sh -o install.sh && less install.sh && sh install.sh
 #
@@ -43,6 +50,11 @@
 # (and ~/.zshrc when the shell is zsh). An existing /usr install from
 # the release tarball is untouched but shadowed: ~/.local wins on PATH
 # and in the app grid; remove it with the README's uninstall steps.
+# On macOS the same command installs two paths instead:
+#   $PREFIX/bin/dropterm
+#   ~/Library/Application Support/io.github.l1br3_io.dropterm/completions-extended.toml
+#   (under $XDG_DATA_HOME instead, when it is absolute)
+# plus the PATH lines.
 set -eu
 
 repo="l1br3-io/dropterm"
@@ -83,10 +95,7 @@ latest_version() {
 }
 
 resolve_arch() {
-    os="$(uname -s)"
     machine="$(uname -m)"
-    [ "$os" = "Linux" ] ||
-        die "DropTerm runs on Linux only (found $os); build from source for another system"
     case "$machine" in
         x86_64 | amd64) printf '%s' "x86_64" ;;
         aarch64 | arm64) printf '%s' "aarch64" ;;
@@ -222,11 +231,19 @@ ensure_runtime_libraries() { # binary -> install the distro packages any unresol
 
 # --- Main -------------------------------------------------------------------
 
+os="$(uname -s)"
+case "$os" in
+    Linux | Darwin) ;;
+    *) die "DropTerm ships prebuilt builds for Linux and macOS (found $os); build from source for another system" ;;
+esac
+
 [ "$(id -u)" -eq 0 ] &&
     die "don't run this as root; DropTerm installs into the invoking user's home"
 
 have tar || die "tar is required"
-have ldd || die "ldd is required to check the binary's runtime libraries"
+if [ "$os" = "Linux" ]; then
+    have ldd || die "ldd is required to check the binary's runtime libraries"
+fi
 
 version="${DROPTERM_VERSION:-latest}"
 if [ "$version" = "latest" ]; then
@@ -238,7 +255,15 @@ version="${version#v}"
 arch="$(resolve_arch)"
 base="https://github.com/$repo/releases/download/v$version"
 rawbase="https://raw.githubusercontent.com/$repo/v$version"
-archive="dropterm-$version-$arch.tar.gz"
+# The macOS asset carries -macos; the Linux names were published first
+# and cannot change.
+suffix=""
+if [ "$os" = "Darwin" ]; then
+    [ "$arch" = "aarch64" ] ||
+        die "the macOS build is Apple-Silicon only - there is no x86_64 build in v$version"
+    suffix="-macos"
+fi
+archive="dropterm-$version-$arch$suffix.tar.gz"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -248,7 +273,11 @@ trap 'exit 143' TERM
 
 note "downloading $archive"
 download "$base/$archive" "$tmp/$archive" ||
-    die "cannot download $base/$archive (is v$version released?)"
+    if [ "$os" = "Darwin" ]; then
+        die "cannot download $archive: v$version carries no macOS build. The releases carry one once the macOS port is complete; until then build from source - see the README's On macOS section"
+    else
+        die "cannot download $base/$archive (is v$version released?)"
+    fi
 download "$base/sha256sums" "$tmp/sha256sums" ||
     die "cannot download the checksums for v$version"
 download "$base/sha256sums.sig" "$tmp/sha256sums.sig" ||
@@ -280,20 +309,48 @@ note "checksum: good"
 tar -xzf "$tmp/$archive" -C "$tmp"
 [ -f "$tmp/usr/bin/dropterm" ] || die "the archive does not contain usr/bin/dropterm"
 
-ensure_runtime_libraries "$tmp/usr/bin/dropterm"
+if [ "$os" = "Linux" ]; then
+    ensure_runtime_libraries "$tmp/usr/bin/dropterm"
+fi
 
 prefix="${DROPTERM_PREFIX:-$HOME/.local}"
 prefix="${prefix%/}"
 mkdir -p "$prefix/bin" "$prefix/share" 2>/dev/null || die "cannot create $prefix"
 [ -w "$prefix" ] ||
     die "$prefix is not writable; DropTerm never uses sudo, so set DROPTERM_PREFIX to a writable directory"
-cp -a "$tmp/usr/." "$prefix/"
+completions_seat=""
+if [ "$os" = "Darwin" ]; then
+    cp -a "$tmp/usr/bin/." "$prefix/bin/"
+    # The binary reads this file under the app id in its data-local
+    # root, which on macOS is an absolute $XDG_DATA_HOME when one is
+    # set and Application Support otherwise (the mac data-local root
+    # in core/terminal/suggest.rs). It never reads the share/ copy the
+    # Linux install seats under the prefix, so the file goes here.
+    if [ -f "$tmp/usr/share/io.github.l1br3_io.dropterm/completions-extended.toml" ]; then
+        data="${XDG_DATA_HOME:-$HOME/Library/Application Support}"
+        case "$data" in
+            /*) ;;
+            *) data="$HOME/Library/Application Support" ;;
+        esac
+        mkdir -p "$data/io.github.l1br3_io.dropterm" 2>/dev/null ||
+            die "cannot create $data/io.github.l1br3_io.dropterm"
+        cp -a "$tmp/usr/share/io.github.l1br3_io.dropterm/completions-extended.toml" "$data/io.github.l1br3_io.dropterm/"
+        completions_seat="$data/io.github.l1br3_io.dropterm/completions-extended.toml"
+    fi
+else
+    cp -a "$tmp/usr/." "$prefix/"
+fi
 note "installed dropterm v$version:"
-note "  $prefix/bin/dropterm"
-note "  $prefix/share/applications/io.github.l1br3_io.dropterm.desktop"
-note "  $prefix/share/metainfo/io.github.l1br3_io.dropterm.metainfo.xml"
-note "  $prefix/share/icons/hicolor/scalable/apps/io.github.l1br3_io.dropterm.svg"
-note "  $prefix/share/io.github.l1br3_io.dropterm/completions-extended.toml"
+if [ "$os" = "Darwin" ]; then
+    note "  $prefix/bin/dropterm"
+    [ -z "$completions_seat" ] || note "  $completions_seat"
+else
+    note "  $prefix/bin/dropterm"
+    note "  $prefix/share/applications/io.github.l1br3_io.dropterm.desktop"
+    note "  $prefix/share/metainfo/io.github.l1br3_io.dropterm.metainfo.xml"
+    note "  $prefix/share/icons/hicolor/scalable/apps/io.github.l1br3_io.dropterm.svg"
+    note "  $prefix/share/io.github.l1br3_io.dropterm/completions-extended.toml"
+fi
 
 if ! on_path "$prefix/bin"; then
     if [ "${DROPTERM_NO_MODIFY_PATH:-0}" = "1" ]; then
@@ -306,7 +363,13 @@ if ! on_path "$prefix/bin"; then
     fi
 fi
 
-note "next: bind the toggle - COSMIC Settings → Keyboard → Custom Shortcuts,"
-note "  Command: dropterm; or run 'dropterm' once and take Configure for me"
-note "  in the Keybindings tab (other desktops: README, Setting up the shortcut)"
-note "undo: remove the five paths above (see the script header for the exact list)"
+if [ "$os" = "Darwin" ]; then
+    note "next: run 'dropterm' once - the summon key registers at launch,"
+    note "  and the verbs (dropterm toggle, show, hide, new-tab) drive the running instance"
+    note "undo: remove the paths above (see the script header for the exact list)"
+else
+    note "next: bind the toggle - COSMIC Settings → Keyboard → Custom Shortcuts,"
+    note "  Command: dropterm; or run 'dropterm' once and take Configure for me"
+    note "  in the Keybindings tab (other desktops: README, Setting up the shortcut)"
+    note "undo: remove the five paths above (see the script header for the exact list)"
+fi
