@@ -14,6 +14,7 @@
 //! its machine phase for the drainer's served-state mirror.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -34,8 +35,8 @@ use dropterm::core::dbus_state::{Placement, SurfacePhase};
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold, SurfaceExecutor};
 use dropterm::core::lua_host::{PanelSeat, TabScopes};
 use dropterm::core::profile::{
-    PluginScope, Profile, effective_bell_notification, effective_close_confirmation, find,
-    plugin_scope,
+    PluginScope, Profile, effective_bell_notification, effective_close_confirmation,
+    effective_font_name, effective_opacity, find, plugin_scope,
 };
 use dropterm::core::shell_extension;
 use dropterm::core::slide::{self, SLIDE_DURATION_MS};
@@ -3046,27 +3047,47 @@ impl Shell {
         }
     }
 
+    /// The opacity the fleet pass hands the tab `id`'s pane: the
+    /// profile's override, else the global, so a profile's pane keeps
+    /// its own opacity while a global edit reaches the panes following
+    /// the global. A plain tab and a dangling id resolve the global.
+    fn opacity_of_tab(&self, id: TabId) -> u8 {
+        effective_opacity(self.profile_of_tab(id), self.config.opacity)
+    }
+
+    /// The `font_name` the fleet pass hands the tab `id`'s pane: the
+    /// stored name, the profile's override else the global, resolved
+    /// against the held fonts at the pass. A plain tab and a dangling
+    /// id resolve the global.
+    fn font_name_of_tab(&self, id: TabId) -> &str {
+        effective_font_name(self.profile_of_tab(id), &self.config.font_name)
+    }
+
     /// The tick's opacity apply point (the live-opacity fix): every
     /// pane's skin retunes before the next frame, so a drawer slider
     /// or a hand edit lands on the running terminal without a
-    /// restart. Idempotent for panes that already carry the value (a
-    /// tab spawned between the echo and this pass read the rewritten
-    /// config at its own boot).
+    /// restart. Each pane takes its own tab's resolution through
+    /// [`Self::opacity_of_tab`]. Idempotent for panes that already
+    /// carry the value (a tab spawned between the echo and this pass
+    /// read the rewritten config at its own boot).
     fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {
-        let Some(opacity) = self.pending_opacity.take() else {
+        let Some(global) = self.pending_opacity.take() else {
             return;
         };
-        for pane in self.panes.values() {
+        for (id, pane) in &self.panes {
+            let opacity = self.opacity_of_tab(*id);
             pane.update(cx, |pane, cx| pane.set_opacity(opacity, cx));
         }
-        self.rendered_opacity = opacity;
+        self.rendered_opacity = global;
     }
 
-    /// The tick's font apply point (the live-font fix): the staged
-    /// `font_name` resolves against the held fonts once, then every
-    /// pane's skin and engine and the band's font retune before the
-    /// next frame — a drawer picker pick or a hand edit lands on the
-    /// running terminal without a restart. Idempotent for panes that
+    /// The tick's font apply point (the live-font fix): every pane's
+    /// skin and engine and the band's font retune before the next
+    /// frame, so a drawer picker pick or a hand edit lands on the
+    /// running terminal without a restart. Each pane takes its own
+    /// tab's configured name through [`Self::font_name_of_tab`], and
+    /// each distinct name resolves against the held fonts once; the
+    /// band keeps the global's family. Idempotent for panes that
     /// already carry the resolution (a tab spawned between the echo
     /// and this pass read the rewritten config at its own boot; the
     /// engine's change gate skips the re-measure).
@@ -3074,15 +3095,34 @@ impl Shell {
         let Some(configured) = self.pending_font_family.take() else {
             return;
         };
-        let wanted = configured.trim();
-        let family = crate::terminal::host::resolve_family(
-            cx.text_system(),
-            (!wanted.is_empty()).then_some(wanted),
-        );
-        for pane in self.panes.values() {
-            pane.update(cx, |pane, cx| pane.set_font_family(&family, cx));
+        // The pass retunes panes inside the loop, so the resolution
+        // holds the text system by its handle rather than the
+        // context's borrow.
+        let text_system = cx.text_system().clone();
+        let resolve = |name: &str| {
+            let wanted = name.trim();
+            crate::terminal::host::resolve_family(
+                &text_system,
+                (!wanted.is_empty()).then_some(wanted),
+            )
+        };
+        let global = resolve(&configured);
+        // The panes group by their configured name so a family the
+        // fleet shares resolves once, never once per pane.
+        let mut wearers: BTreeMap<&str, Vec<&Entity<TerminalPane>>> = BTreeMap::new();
+        for (id, pane) in &self.panes {
+            wearers
+                .entry(self.font_name_of_tab(*id))
+                .or_default()
+                .push(pane);
         }
-        self.band_font.family = family.into();
+        for (name, panes) in &wearers {
+            let family = resolve(name);
+            for pane in panes {
+                pane.update(cx, |pane, cx| pane.set_font_family(&family, cx));
+            }
+        }
+        self.band_font.family = global.into();
         self.rendered_font_family = configured;
     }
 
@@ -33435,6 +33475,179 @@ end)";
         assert!(
             !pass.contains("pane.retheme(&theme.colors"),
             "no pane receives the global's palette:\n{pass}"
+        );
+    }
+
+    // --- the opacity and font passes on each pane's own profile
+    // (per-profile settings, profile-live-apply L3) ---
+
+    /// The opacity and the family the passes hand the tab `id`'s pane,
+    /// through the passes' own per-tab calls.
+    fn appearance_pair(shell: &Shell, id: TabId) -> (u8, String) {
+        (
+            shell.opacity_of_tab(id),
+            shell.font_name_of_tab(id).to_owned(),
+        )
+    }
+
+    /// The tick's opacity and font apply points, in the tick's own
+    /// order.
+    fn drain_the_fleet_retune(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.update(cx, Shell::apply_pending_opacity);
+            shell.update(cx, Shell::apply_pending_font);
+        });
+    }
+
+    /// No pane boots in these pins: a live PTY's reader thread cannot
+    /// run in the suite (docs/docs/research/pty-test-gate.md). The
+    /// pins are the opacity and the family each pass hands a pane,
+    /// read through the pass's own per-tab call after a real echo off
+    /// a scratch store, never the retuned skin.
+    #[gpui::test]
+    fn a_profiles_pane_retunes_to_its_own_opacity_and_family(cx: &mut gpui::TestAppContext) {
+        // The echo's source: the store's `sh` profile fixes its own
+        // opacity and family, against the default globals.
+        cx.update(gpui_component::init);
+        let shell = shell_with_a_profile_tab(cx, "retune-profile");
+        let store = store_with_profiles(
+            "retune-profile-store",
+            vec![Profile {
+                font_name: Some("Dropterm Profile Face".to_owned()),
+                opacity: Some(40),
+                ..sh_profile()
+            }],
+        );
+        let [under, plain, dangling] = profile_tab_ids(&shell, cx);
+        let global = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let global = appearance_pair(shell, plain);
+            assert_eq!(
+                appearance_pair(shell, under),
+                global,
+                "before the echo both tabs stand on the global pair"
+            );
+            global
+        });
+
+        echo_the_store(&shell, &store, cx);
+        drain_the_fleet_retune(&shell, cx);
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                appearance_pair(shell, under),
+                (40, "Dropterm Profile Face".to_owned()),
+                "the profile's pane retunes to its own opacity and family"
+            );
+            assert_eq!(
+                appearance_pair(shell, plain),
+                global,
+                "a plain pane retunes to the global pair"
+            );
+            assert_eq!(
+                appearance_pair(shell, dangling),
+                global,
+                "a dangling id retunes to the global pair"
+            );
+            assert_eq!(
+                (shell.rendered_opacity, shell.rendered_font_family.as_str()),
+                (global.0, global.1.as_str()),
+                "the stage-compare baselines hold the global pair, never a profile's"
+            );
+            assert_eq!(
+                shell.band_font.family.as_ref(),
+                crate::terminal::host::resolve_family(
+                    cx.text_system(),
+                    Some(dropterm::core::config::DEFAULT_FONT)
+                ),
+                "the band keeps the global's family, though a profile wears another"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_plain_pane_retunes_to_the_global_pair(cx: &mut gpui::TestAppContext) {
+        // No profile anywhere: a hand edit of the global `opacity` and
+        // `font_name` reaches every pane as the global pair.
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "retune-plain", 3);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.autosuggestions_completions_extended = false;
+            });
+        });
+        let store = ScratchDir::new("retune-plain-store");
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+            &DropTermConfig {
+                font_name: "Dropterm Edited Face".to_owned(),
+                opacity: 55,
+                autosuggestions_completions_extended: false,
+                ..DropTermConfig::default()
+            },
+        )
+        .expect("the hand edit saves the pair");
+
+        echo_the_store(&shell, &store, cx);
+        drain_the_fleet_retune(&shell, cx);
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let edited = (55, "Dropterm Edited Face".to_owned());
+            for tab in shell.tabs.records() {
+                assert_eq!(
+                    appearance_pair(shell, tab.id),
+                    edited,
+                    "every pane retunes to the edited global pair"
+                );
+            }
+            assert_eq!(
+                (shell.rendered_opacity, shell.rendered_font_family.as_str()),
+                (edited.0, edited.1.as_str()),
+                "the baselines follow the global edit"
+            );
+        });
+    }
+
+    /// The loops no paneless pin can run, read off the source the way
+    /// the echo-cadence pin reads the tick: each pane takes its value
+    /// through the pass's own per-tab call, each distinct family
+    /// resolves once, and the band keeps the global's.
+    #[test]
+    fn the_opacity_and_font_passes_hand_each_pane_its_own_tab_s_pair() {
+        let source = include_str!("app_shell.rs");
+        let opacity = source
+            .split("    fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the opacity apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            opacity.contains("let opacity = self.opacity_of_tab(*id);")
+                && opacity.contains("pane.set_opacity(opacity, cx)"),
+            "each pane's opacity resolves through its own tab:\n{opacity}"
+        );
+        let font = source
+            .split("    fn apply_pending_font(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the font apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            font.contains(".entry(self.font_name_of_tab(*id))"),
+            "the panes group by their own tab's configured name:\n{font}"
+        );
+        assert!(
+            font.contains("let family = resolve(name);"),
+            "each distinct name resolves once, per group:\n{font}"
+        );
+        assert!(
+            font.contains("let global = resolve(&configured);")
+                && font.contains("self.band_font.family = global.into();"),
+            "the band keeps the global's family:\n{font}"
         );
     }
 }
