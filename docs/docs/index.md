@@ -67,8 +67,4 @@ the panel and dock unless you tell it not to ([theming](theming.md)).
 
 - [The D-Bus contract](dbus.md) — drive or query a running DropTerm from another program without reading Rust: the address, the interfaces, and the stability promise
 
-## Decisions
-
-- [Research & decision log](research/README.md) — why each non-trivial feature looks the way it does, rejected alternatives and all
-
 The install walk, the shortcut setup, credits, and the roadmap live in the [README](https://github.com/l1br3-io/dropterm#installing) and [ROADMAP](https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md) on GitHub.
