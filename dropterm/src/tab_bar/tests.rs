@@ -1415,6 +1415,44 @@ fn a_long_title_leaves_the_close_glyph_its_place(cx: &mut gpui::TestAppContext) 
     );
 }
 
+/// A badge keeps its width beside a long title (owner ruling
+/// 2026-12-03: the badge is among what must not change): the
+/// truncating label gives the room, so the badge lays as wide beside
+/// `LONG_LABEL`, where the row sits at its cap, as beside a short
+/// title. Two laid widths against each other.
+#[gpui::test]
+fn a_badge_keeps_its_width_beside_a_long_title(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut short = Vec::new();
+    let mut long = Vec::new();
+    for label in ["Terminal", LONG_LABEL] {
+        let decorations = vec![(
+            1,
+            TabDecoration {
+                badge: Some("remote".to_owned()),
+                class: None,
+                tip: None,
+            },
+        )];
+        let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, decorations, None);
+        reframe(&mut visual, &host, |host| host.label = label);
+        let width = visual
+            .debug_bounds("tab-badge-1")
+            .expect("the badge lays")
+            .size
+            .width;
+        if label == LONG_LABEL {
+            long.push(width);
+        } else {
+            short.push(width);
+        }
+    }
+    assert_eq!(
+        long, short,
+        "the badge narrows beside a long title: {long:?} against {short:?}"
+    );
+}
+
 /// Many tabs never push the corner off the strip and never squeeze a
 /// row: the `+` and the gear lay inside the section at any tab count,
 /// every row keeps the width its own title asks for (a title past the
