@@ -14533,11 +14533,11 @@ end)
 
     // --- the owner's walk fixture, run headlessly (plugin-storage spec, STO4) ---
 
-    /// The docs' State example, lifted from docs/docs/plugins.md: the
+    /// The docs' State example, lifted from docs/docs/plugin-state.md: the
     /// first fenced Lua block of its State section, so the walk fixture
     /// runs what the docs teach and not a copy that could drift.
     fn docs_state_example() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
         let (_, rest) = docs
             .split_once("\n## State\n")
             .expect("the docs carry the State section");
@@ -15662,11 +15662,11 @@ end)
         }
     }
 
-    /// The docs' Clipboard example, lifted from docs/docs/plugins.md: the
+    /// The docs' Clipboard example, lifted from docs/docs/plugin-state.md: the
     /// first fenced Lua block of its Clipboard section, so the pin runs
     /// what the docs teach and not a copy that could drift.
     fn docs_clipboard_example() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
         let (_, rest) = docs
             .split_once("\n## Clipboard\n")
             .expect("the docs carry the Clipboard section");
@@ -16072,7 +16072,7 @@ end)
     // --- the docs pins of the clipboard change (clipboard-signal, CS5) ---
 
     /// The spec's example handler, verbatim (the Objective's; from CS5
-    /// on docs/docs/plugins.md's "Clipboard change" carries the same text).
+    /// on docs/docs/plugin-state.md's "Clipboard change" carries the same text).
     const CLIPBOARD_CHANGE_EXAMPLE: &str = "local dropterm = require('dropterm')
 
 dropterm.on('clipboard-change', function(p)
@@ -16080,9 +16080,9 @@ dropterm.on('clipboard-change', function(p)
 end)";
 
     /// The docs' Clipboard change example, lifted from
-    /// docs/docs/plugins.md: the first fenced Lua block of its section.
+    /// docs/docs/plugin-state.md: the first fenced Lua block of its section.
     fn docs_clipboard_change_example() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
         let (_, rest) = docs
             .split_once("\n## Clipboard change\n")
             .expect("the docs carry the Clipboard change section");
@@ -16119,7 +16119,7 @@ end)";
         assert_eq!(
             docs_clipboard_change_example(),
             CLIPBOARD_CHANGE_EXAMPLE,
-            "docs/docs/plugins.md's Clipboard change example must carry the spec's Lua verbatim"
+            "docs/docs/plugin-state.md's Clipboard change example must carry the spec's Lua verbatim"
         );
     }
 

@@ -117,7 +117,6 @@ PAGE_CLASSES = {
 # removes its page; DR32 deletes the set.
 PENDING_REWRITE = frozenset(
     {
-        "plugins.md",
         "settings.md",
         "bands.md",
         "autosuggestions.md",

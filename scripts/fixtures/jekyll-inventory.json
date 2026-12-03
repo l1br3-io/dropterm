@@ -404,6 +404,31 @@
       ],
       "h1": null
     },
+    "/docs/plugin-output/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "output-channels",
+        "progress",
+        "theme-svg-external-link"
+      ],
+      "h1": null
+    },
+    "/docs/plugin-panels/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "bands-chips-and-tabs",
+        "commands-and-send_text",
+        "panel-fields",
+        "panel-views",
+        "panels",
+        "theme-svg-external-link"
+      ],
+      "h1": null
+    },
     "/docs/plugin-runtime/": {
       "kind": "content",
       "ids": [
@@ -418,6 +443,23 @@
       ],
       "h1": null
     },
+    "/docs/plugin-state/": {
+      "kind": "content",
+      "ids": [
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
+        "clipboard",
+        "clipboard-change",
+        "nothing-here-protects-a-secret",
+        "settings-and-state",
+        "state",
+        "the-caps",
+        "the-file-and-when-a-write-lands",
+        "theme-svg-external-link",
+        "what-a-value-may-be"
+      ],
+      "h1": null
+    },
     "/docs/plugins/": {
       "kind": "content",
       "ids": [
@@ -426,37 +468,29 @@
         "activation",
         "authoring-a-plugin-with-the-kit",
         "authoring-with-a-chat-model",
-        "bands-chips-and-tabs",
-        "clipboard",
         "clipboard-change",
         "commands-and-send_text",
         "dialogs",
         "input-and-pick-kinds",
         "menu-rows",
-        "nothing-here-protects-a-secret",
         "output-channels",
         "panel-fields",
         "panel-views",
         "panels",
-        "panels-1",
         "permissions",
         "profiles",
         "progress",
-        "settings-and-state",
         "settings-in-ctx",
         "settings-rows",
         "state",
         "terminal-events",
-        "the-caps",
-        "the-file-and-when-a-write-lands",
         "the-manifest",
         "the-runtime",
         "the-trust-model-stated-plainly",
         "theme-svg-external-link",
         "timeouts-and-reloads",
         "typed-answers",
-        "what-a-plugin-can-do",
-        "what-a-value-may-be"
+        "what-a-plugin-can-do"
       ],
       "h1": null
     },
