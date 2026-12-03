@@ -381,10 +381,10 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 | `name` | required | The profile's id - matched exactly, case-sensitively. | - |
 | `command` | required | The run line, split on whitespace like `args`. | next spawn |
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
-| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | live |
-| `font_size` | unset | Font size in points for this profile's tabs. | live |
-| `font_name` | unset | Font family for this profile's tabs; unset follows the global `font_name`. | next spawn |
-| `opacity` | unset | Background opacity for this profile's tabs, on the global `opacity`'s scale; unset follows the global `opacity`. | next spawn |
+| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | on the config echo |
+| `font_size` | unset | Font size in points for this profile's tabs. | on the config echo |
+| `font_name` | unset | Font family for this profile's tabs; unset follows the global `font_name`. | on the config echo |
+| `opacity` | unset | Background opacity for this profile's tabs, on the global `opacity`'s scale; unset follows the global `opacity`. | on the config echo |
 | `scrollback_lines` | unset | Scrollback capacity; capacity is fixed when the terminal is created. | next spawn |
 | `input_mode` | unset | Whether this profile's tabs show the suggestions - `Rich` (the ghost and the menu over the shell's line) or `Native` (the bare shell); unset follows the global `input_mode`. | live |
 | `input_ghost` | unset | Ghost text over the prompt row for this profile's tabs; unset follows the global `input_ghost`. | on the config echo |
