@@ -3277,9 +3277,11 @@ impl PaneRequest {
     /// frontends share) plus the appearance seams re-resolving the
     /// profile id (the libcosmic `spawn_terminal`'s own chain — the
     /// preset's overrides, else the global picks; the plain arm is
-    /// literally [`boot_colors`], the gm-2 one-chain pin). The folder
-    /// rides the decision (windows-wsl, P61): a WSL row's `--cd`
-    /// carries it on the line and the PTY gets none.
+    /// literally [`boot_colors`], the gm-2 one-chain pin). The
+    /// injection decision reads the same profile's `shell_integration`
+    /// override, else the global. The folder rides the decision
+    /// (windows-wsl, P61): a WSL row's `--cd` carries it on the line
+    /// and the PTY gets none.
     pub(crate) fn for_command(
         command: &dropterm::core::spawn::SpawnCommand,
         cwd: Option<std::path::PathBuf>,
