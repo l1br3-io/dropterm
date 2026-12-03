@@ -30,6 +30,15 @@ pub(crate) struct Args {
     pub(crate) action: Option<Action>,
 }
 
+/// Whether this launch wants to print to its invoker's terminal: a
+/// verb (its output and exit code must reach the caller) or the
+/// visibility query (its answer is the whole point). The bare launch
+/// — double-click, the tray, the login entry — wants nothing
+/// printed, and stays console-free (windows-release, P71).
+pub(crate) fn wants_parent_console(args: &Args) -> bool {
+    args.is_visible || args.action.is_some()
+}
+
 /// Every verb the CLI speaks — the surface verbs and the tab verbs
 /// (the libcosmic `ToggleAction`'s definitions verbatim, payloads
 /// and help included).

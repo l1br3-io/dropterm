@@ -829,19 +829,32 @@ stop-stale-release:
 # Shell reads them once per session: a login after the install, or an
 # upgrade, is what makes it seen (README, Installing).
 install: deps
-    install -Dm0755 {{bin-src}} {{bin-dst}}
-    install -Dm0644 {{desktop-src}} {{desktop-dst}}
-    install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
-    install -Dm0644 {{icon-src}} {{icon-dst}}
-    install -Dm0644 {{completions-extended-src}} {{completions-extended-dst}}
-    install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
-    install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
-    install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
-    install -Dm0644 {{ext-dir}}/slide.js {{ext-dst}}/slide.js
-    install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
-    install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
-    install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
-    @{{just_executable()}} stop-stale-release
+    #!/usr/bin/env sh
+    set -eu
+    if [ "$(uname -s)" = "Darwin" ]; then
+        # No desktop file, metainfo, icon, or Shell extension here:
+        # each is a Linux desktop's. Never -D, either: macOS's install
+        # is not verified to take it, so the directories come first
+        # (the dev-install arm's form).
+        install -d {{base-dir / 'bin'}}
+        install -d {{completions-extended-dir}}
+        install -m0755 {{bin-src}} {{bin-dst}}
+        install -m0644 {{completions-extended-src}} {{completions-extended-dst}}
+    else
+        install -Dm0755 {{bin-src}} {{bin-dst}}
+        install -Dm0644 {{desktop-src}} {{desktop-dst}}
+        install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
+        install -Dm0644 {{icon-src}} {{icon-dst}}
+        install -Dm0644 {{completions-extended-src}} {{completions-extended-dst}}
+        install -Dm0644 {{ext-dir}}/extension.js {{ext-dst}}/extension.js
+        install -Dm0644 {{ext-dir}}/app.js {{ext-dst}}/app.js
+        install -Dm0644 {{ext-dir}}/window.js {{ext-dst}}/window.js
+        install -Dm0644 {{ext-dir}}/slide.js {{ext-dst}}/slide.js
+        install -Dm0644 {{ext-dir}}/geometry.js {{ext-dst}}/geometry.js
+        install -Dm0644 {{ext-dir}}/contract.js {{ext-dst}}/contract.js
+        install -Dm0644 {{ext-dir}}/metadata.json {{ext-dst}}/metadata.json
+    fi
+    {{just_executable()}} stop-stale-release
 
 # Uninstalls installed files (and stops any instance left running
 # the removed binary): the binary's own files, then the GNOME Shell

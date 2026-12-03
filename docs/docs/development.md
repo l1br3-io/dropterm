@@ -146,11 +146,14 @@ extension's gate) is the change Definition of Done.
 The crate builds from source on macOS (aarch64 primary, x86_64
 cross-checked) and its toolkit-neutral core tests run there — the
 [macOS initiative](research/portability-plan.md) pulled the platform ahead
-of the X11/GNOME phase. What exists today is the build gate, not a usable
-app: the terminal's drop-down surface is Wayland layer-shell, so on the Mac
-every surface verb refuses honestly (see
-[known issues](known-issues.md)) until the `macos-surface` module lands.
-No `.app`, no DMG, no signing — build from source, that is the ruling.
+of the X11/GNOME phase, and the binary boots the real drop-down frontend
+there. The release workflow builds the macOS tarball,
+`dropterm-<version>-aarch64-macos.tar.gz` (the same `usr/` shape as the
+Linux ones: the binary and the optional completions file, and nothing
+beside), and `install.sh` installs it on an Apple-Silicon Mac. A tag
+publishes it only while the repository variable `MACOS_RELEASE` reads
+`true`; a dry run assembles it regardless. No `.app`, no DMG, no signing
+or notarization.
 
 Prerequisites (nothing from Homebrew):
 
@@ -334,26 +337,41 @@ shipped Windows binary.
 
 ## Building on Windows
 
-Windows builds are compile-only at this stage; DropTerm is not yet a
-supported Windows app. Do not use `just` on Windows: the justfile is a
-bash script and its `deps` recipe has no Windows arm. Use the same three
-cargo commands that CI's `windows` job runs:
+DropTerm runs on Windows: the app boots into the drop-down, PowerShell talks
+to it, the tray sits in the notification area. Do not use `just` on Windows:
+the justfile is a bash script and its `deps` recipe has no Windows arm. Use
+the same cargo commands that CI's `windows` job runs:
 
 ```powershell
 cargo build --locked
+cargo test --locked
 cargo clippy --all-targets --workspace --locked -- -D warnings
 cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings
 ```
 
-`cargo test --locked` joins the workflow with `windows-tests` once the
-Unix-only shell tests are gated for Windows.
+The tests that start a real Linux shell are skipped on Windows, each with its
+reason in the test list.
 
-At this stage, `dropterm.exe` prints its version for `--version`, prints
-`false` and exits 1 for `--is-visible`, and prints a one-line refusal
-and exits 1 for every other launch; no window opens and nothing stays
-running. On GitHub, CI's `windows` job builds the `x86_64-pc-windows-msvc`
-binary on `windows-latest`, runs both clippy gates, and uploads
-`target/debug/dropterm.exe` as an artifact.
+The release build of `dropterm.exe` is a GUI program: no console window
+follows it, and a launch that carries a verb or `--is-visible` attaches to
+the parent's console first, so the CLI keeps its output and its exit codes —
+in cmd.exe, write `start /wait dropterm.exe --is-visible` (PowerShell waits
+when it captures the output). On GitHub, CI's `windows` job builds on
+`windows-latest`, runs the build, both clippy gates, the tests, and the
+registration probe, and uploads `target/debug/dropterm.exe` as an artifact
+for the walk sessions.
+
+The release workflow builds the Windows pair on the runner: the release
+build above, then the installer — Inno Setup 6 compiles
+`res/packaging/windows/dropterm.iss` with the version define
+(`/DDropTermVersion=<version>`) into `DropTerm-Setup-<version>.exe` — and the
+zip of `dropterm.exe`, the note, and `data/completions-extended.toml` as
+`dropterm-<version>-x86_64-windows.zip`. To compile the installer on a
+Windows machine, install Inno Setup 6 and run the same `iscc` line. A dry
+run assembles the whole artifact set without publishing: the owner starts it
+after pushing main with `gh workflow run Release --ref main -f
+dry-run=true`, and the run's artifacts show the two Linux tarballs,
+`vendor.tar`, and the Windows pair.
 
 ## Releasing
 
@@ -399,14 +417,20 @@ below are what the command does; they remain the manual path.
    validation VM, or hardware) before any push. End-to-end green
    before any release; a red row is fixed on main and the cut re-made.
 4. **Publish**: `git push origin main && git push origin vX.Y.Z`.
-   [release.yml](https://github.com/l1br3-io/dropterm/blob/main/github/workflows/release.yml) runs the test suite on
-   the release bits, builds the per-arch tarballs and `vendor.tar`, proves
+   [release.yml](https://github.com/l1br3-io/dropterm/blob/main/.github/workflows/release.yml) runs the test suite on
+   the release bits, builds the per-arch tarballs, `vendor.tar`, and the
+   Windows pair — `DropTerm-Setup-<version>.exe` and
+   `dropterm-<version>-x86_64-windows.zip` — proves
    the vendored offline build, guards tag against `Cargo.toml`, and
    publishes the GitHub release with `sha256sums` — signed as
    `sha256sums.sig` by the ed25519 SSH key in the `RELEASE_SIGN_KEY`
    secret. A tag push without the secret fails the signing step rather
    than publishing unsigned; a dry-run without it assembles the set
-   unsigned, with a notice.
+   unsigned, with a notice. The macOS tarball,
+   `dropterm-<version>-aarch64-macos.tar.gz`, is built and assembled the
+   same way and reaches a published release only while the repository
+   variable `MACOS_RELEASE` reads `true`; until then the assemble step
+   drops it with a notice, and a dry run still assembles it.
 
 The signing key is set up once, not per release:
 [keys/README.md](https://github.com/l1br3-io/dropterm/blob/main/keys/README.md) has the commands — generate the

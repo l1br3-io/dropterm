@@ -19,12 +19,12 @@ sessions, DropTerm starts in an experimental window mode: the same shortcut
 summons a normal window, without the drop-down's anchoring and always-on-top.
 On GNOME, the tarball's GNOME Shell extension (experimental)
 gives that window both back, and slides it in from its edge and back out.
-macOS and Windows are planned
-([the portability plan](research/portability-plan.md)). It follows the
+macOS installs from a release with the one-command installer
+([README: On macOS](https://github.com/l1br3-io/dropterm#on-macos)). It follows the
 desktop's theme preference, ships twelve built-in color schemes, and honors
 the panel and dock unless you tell it not to ([theming](theming.md)).
 
-Its [Configuration](configuration.md) covers all 57 config keys, with profiles
+Its [Configuration](configuration.md) covers all 60 config keys, with profiles
 and direct editing.
 
 <!-- home-seam: the layout renders the screenshot slot, the cards, and the page lists here -->
