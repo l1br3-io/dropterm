@@ -420,11 +420,13 @@ docs-build:
 
 # The site gate: build once, then assert on the OUTPUT — the gap
 # `docs-check` leaves, since that gate lints markdown links, not
-# layouts or built HTML. Its own recipe, not part of `just check`:
-# that gate runs on machines without docker, and the Pages workflow
-# already builds the site on every pull request.
+# layouts or built HTML — and run the theme script's vm tests under
+# Node's runner. Its own recipe, not part of `just check`: that gate
+# runs on machines without docker, and the Pages workflow already
+# builds the site on every pull request.
 site-check: docs-build
     {{just_executable()}} quietly 'python3 scripts/site_check.py check {{site-dir}}/_site'
+    {{just_executable()}} quietly 'node --test scripts/theme-script.test.cjs'
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:
 # `just act toggle`, `just act new-tab --cwd /tmp`. Runs the dev launcher

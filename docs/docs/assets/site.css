@@ -44,6 +44,30 @@ html[data-theme="light"] {
   --mark: #fef3c7;
 }
 
+/* The color-mode toggle (SS5): a control that needs scripts stays out
+   of the no-JS page — hidden until <html> carries js. Two layouts
+   render it, so its style lives here, on tokens, and dresses in both
+   modes. */
+.theme-toggle {
+  display: none;
+}
+.js .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.js .theme-toggle:hover {
+  border-color: var(--accent);
+}
+
 /* The one motion rule both layouts share: a visitor who asks for less
    motion gets none of the slide, fade, or hover transitions. */
 @media (prefers-reduced-motion: reduce) {
