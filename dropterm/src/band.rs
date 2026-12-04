@@ -39,6 +39,10 @@ pub(crate) const ROW_HEIGHT: f32 = 28.0;
 /// the Kit's resize handle: the handle is 1 px plus 4 px of padding.
 pub(crate) const HANDLE_ROOM: f32 = 5.0;
 
+/// The hairline a band draws on the edge facing the pane: taken out
+/// of the content's lane, beside the handle's room.
+pub(crate) const HAIRLINE: f32 = 1.0;
+
 /// The height a band leaves its content (tab-rows spec): the band's
 /// own less the hairline and the handle's lane, which no row lays in.
 #[expect(
@@ -46,7 +50,7 @@ pub(crate) const HANDLE_ROOM: f32 = 5.0;
     reason = "a px height from a u32 band height: f32's mantissa is exact for any band height"
 )]
 pub(crate) fn lane_height(band_height_px: u32) -> f32 {
-    band_height_px as f32 - 1.0 - HANDLE_ROOM
+    band_height_px as f32 - HAIRLINE - HANDLE_ROOM
 }
 
 /// The chip's font size.
@@ -837,11 +841,11 @@ impl gpui::RenderOnce for BandFrame {
         };
         let handle_edge = match edge {
             BandEdge::Bottom => {
-                band = band.border_t(px(1.)).border_color(hairline);
+                band = band.border_t(px(HAIRLINE)).border_color(hairline);
                 HandleEdge::Leading
             }
             BandEdge::Top => {
-                band = band.border_b(px(1.)).border_color(hairline);
+                band = band.border_b(px(HAIRLINE)).border_color(hairline);
                 HandleEdge::Trailing
             }
         };
