@@ -59,8 +59,7 @@
       "title": "Help",
       "pages": [
         { "path": "faq.md", "label": "FAQ" },
-        { "path": "releases.md", "label": "Release notes" },
-        { "path": "research/README.md", "label": "Research & decision log" }
+        { "path": "releases.md", "label": "Release notes" }
       ]
     }
   ],
