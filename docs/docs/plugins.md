@@ -30,7 +30,7 @@ The layout is the format. A loose `.lua` file dropped directly in
 `plugins/` is skipped with one log line - plugins are directories now.
 A non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
 way. Deeper nesting is ignored. A directory with a script but no
-manifest still loads as scripts always did - it just
+manifest still loads as scripts always did - it
 advertises nothing, and the log names the manifest it could have
 declared.
 
@@ -41,7 +41,7 @@ to copy from the
 [gallery](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
 and the reference section that pins it. An example is a working
 plugin: copy its folder into `plugins/` and it runs. Rows marked
-*manifest-only* need no script at all.
+*manifest-only* need no script.
 
 | Capability | What you get | Copy this example | Reference |
 |---|---|---|---|
@@ -725,7 +725,7 @@ window's focus - each with a minimal payload:
 | Event | Payload | Fires |
 |---|---|---|
 | `bell` | `{ tab }` | the terminal bell (`printf '\a'`) |
-| `title` | `{ tab, title }` | an OSC 0/2 title report - change-gated: only when the title actually moves, so a shell re-reporting the same title on every prompt stays quiet |
+| `title` | `{ tab, title }` | an OSC 0/2 title report - change-gated: only when the title moves, so a shell re-reporting the same title on every prompt stays quiet |
 | `title-reset` | `{ tab }` | the title cleared (an empty OSC 0/2 report) - only when one was set |
 | `child-exit` | `{ tab, code }` | a command finished (the OSC 133;D report; `code` is its exit status) |
 | `exit` | `{ tab }` | the tab's shell exited, as the pane tears down |
@@ -1697,8 +1697,8 @@ Three cautions:
 
 Every unit of Lua work runs under a soft bound (100 ms) and a hard cap
 (1 s), enforced by an instruction-counting debug hook. Past the soft
-bound a dispatch is marked stale - one log line - and its result will
-be discarded when result-carrying surfaces arrive. Past the hard cap
+bound a dispatch is marked stale - one log line - and its result is
+discarded when result-carrying surfaces arrive. Past the hard cap
 the whole interpreter is torn down and recreated: every registration
 is lost by design and the scripts reload with the current active set
 on the next work item. That reload is the runaway-script escape hatch;

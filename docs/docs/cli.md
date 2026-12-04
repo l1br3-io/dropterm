@@ -32,7 +32,7 @@ dropterm new-tab --cmd htop      # a tab running htop
 dropterm new-tab --profile web-prod  # a tab running a configured profile
 ```
 
-A `new-tab` sent while the app runs opens the tab in the running instance and shows the overlay; sent while it is not running, the app starts with that tab. `--cmd` runs the command *instead of* the shell (cosmic-term `-e` semantics): whitespace-split with no quoting support, the tab closes when the command exits, and the tab is *not* part of the saved session - the session never resumes a program. `--profile NAME` runs that configured profile's command line in its `cwd` instead of the shell, identically remote and at first launch; it cannot be combined with `--cmd`, an explicit `--cwd` wins over the profile's own `cwd`, and - unlike `--cmd` - the tab is part of the saved session. A name the config doesn't carry logs a `warn` and opens a plain shell tab: the request is fire-and-forget, so there is no error to report back. `--cwd` beats inheritance; a nonexistent directory is ignored with a warning and the tab opens in the fallback directory. Where the tab lands follows `new_tab_after_current` (default `true`: directly after the active tab; `false`: at the end of the tab list).
+A `new-tab` sent while the app runs opens the tab in the running instance and shows the overlay; sent while it is not running, the app starts with that tab. `--cmd` runs the command *instead of* the shell (cosmic-term `-e` semantics): whitespace-split with no quoting support, the tab closes when the command exits, and the tab is *not* part of the saved session - the session never resumes a program. `--profile NAME` runs that configured profile's command line in its `cwd` instead of the shell, identically remote and at first launch; it cannot be combined with `--cmd`, an explicit `--cwd` wins over the profile's own `cwd`, and - unlike `--cmd` - the tab is part of the saved session. A name the config doesn't carry logs a `warn` and opens a plain shell tab: the request is fire-and-forget, so no error can be reported back. `--cwd` beats inheritance; a nonexistent directory is ignored with a warning and the tab opens in the fallback directory. Where the tab lands follows `new_tab_after_current` (default `true`: directly after the active tab; `false`: at the end of the tab list).
 
 Profiles themselves - the RON list, `default_profile`, and their launch paths - are documented in [Configuration](configuration.md).
 
@@ -74,7 +74,7 @@ Two verbs author plugins against, and they never touch the display server or the
 
 `dropterm plugin validate [DIR]` checks plugin dirs the way the terminal loads them: the manifest scan (the same scan the host runs at load, whose log lines print verbatim), a byte-compile of every `plugin.lua` with the shipped Lua 5.4 (compile only - nothing a plugin declares is executed by the verb), and the vocabulary lint (advisory names are noted, never fail).
 
-`DIR` is either a plugins root (many plugin dirs - the `examples/` shape) or a single plugin dir (one that carries `plugin.json` or `plugin.lua` itself), detected by content. Without `DIR` the config dir's `plugins/` is checked - what the running instance actually loads. A dir that does not exist checks as the empty first run: green, zero plugins.
+`DIR` is either a plugins root (many plugin dirs - the `examples/` shape) or a single plugin dir (one that carries `plugin.json` or `plugin.lua` itself), detected by content. Without `DIR` the config dir's `plugins/` is checked - what the running instance loads. A dir that does not exist checks as the empty first run: green, zero plugins.
 
 Findings come in three classes:
 
@@ -84,13 +84,13 @@ Findings come in three classes:
 
 The script-side warnings read `plugin.lua` itself, once it byte-compiles. Comments and string literals are dropped first, so a name inside either is never read as code, and names are read in the `dropterm.` spelling and behind every alias the script binds with `local NAME = require('dropterm')`.
 
-- **unknown name** - the script names `dropterm.X`, and `X` is neither a module the runtime installs nor, under its module, a call it carries. The runtime has no such name, so the call raises the first time it runs.
+- **unknown name** - the script names `dropterm.X`, and `X` is neither a module the runtime installs nor, under its module, a call it carries, so the call raises the first time it runs.
 - **command cross-check** - a command `plugin.json` declares that the script never registers with `dropterm.command('id', ...)` dispatches to nobody; a command the script registers that the manifest never declares can be neither bound nor shown. Each side warns once by its id.
 - **listener nothing can wake** - the script registers a `dropterm.on` listener while the manifest declares neither `on_startup` nor `on_startup_finished` nor any command. Nothing loads the script. A lazy plugin with a command loads on its first press, so its listener is left alone.
 
 These lints read literal spellings. A name built at run time is invisible to them, a registration whose name is built at run time hides the declared side of the cross-check, and a field the plugin itself adds to the `dropterm` table reads as unknown.
 
-The bar is exit 0 with `0 warning(s)`: every dir scans as a plugin, every script byte-compiles, and nothing was dropped. Warnings and advisory notes both leave the exit code at 0, so the exit code alone is the pass/fail line and the warning count says whether anything was lost on the way.
+The bar is exit 0 with `0 warning(s)`: every dir scans as a plugin, every script byte-compiles, and nothing was dropped. Warnings and advisory notes both leave the exit code at 0, so the exit code alone is the pass/fail line and the warning count says whether anything was lost.
 
 ```sh
 $ dropterm plugin validate ~/.config/io.github.l1br3_io.dropterm/plugins
