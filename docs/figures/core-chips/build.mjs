@@ -11,6 +11,7 @@ import { emit } from "../lib/emit.mjs";
 
 emit({
   name: "core-chips",
+  example: false,
   alt: "The DropTerm window with its full chips band - foreground process, directory, git branch, last command with its duration, the scrolled-back count, the clock, the missed-activity mark and the tab's pasted images - and the band's right-click menu open above it.",
   opts: {
     chips: [

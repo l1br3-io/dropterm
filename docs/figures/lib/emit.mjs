@@ -11,14 +11,20 @@ import { createFigure } from "./terminal.mjs";
 const LIB = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(LIB, "..", "..", "..");
 
-export function emit({ name, opts = {}, alt }) {
+export function emit({ name, opts = {}, alt, example = true }) {
   const theme = process.argv.includes("--light") ? "light" : "dark";
   const svg = createFigure({ theme, label: alt, ...opts });
   const suffix = theme === "light" ? "-light" : "";
 
-  const example = join(ROOT, "plugin-kit", "examples", name);
-  mkdirSync(example, { recursive: true });
-  writeFileSync(join(example, `figure${suffix}.svg`), svg);
+  // The example-dir copy is for the README's dark/light picture. A
+  // figure whose subject is not an example (the shipped core-chips
+  // band) has no dir to write into - creating one would stand up a
+  // manifest-less dir the gallery's pins read as a broken example.
+  if (example) {
+    const dir = join(ROOT, "plugin-kit", "examples", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `figure${suffix}.svg`), svg);
+  }
   const assets = join(ROOT, "docs", "static", "docs", "assets", "figures");
   mkdirSync(assets, { recursive: true });
   writeFileSync(join(assets, `${name}${suffix}.svg`), svg);
