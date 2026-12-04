@@ -98,7 +98,7 @@ every completed gate:
     DropTerm vX.Y.Z — release flight
     [ ] 1. Flight plan agreed — version, walk status, dry-run choice
     [ ] 2. Curation approved — releases.md, both metainfo, README,
-           testing.md, ROADMAP
+           testing.md
     [ ] 3. Cut — just release X.Y.Z green, tagged at <short-HEAD>
     [ ] 4. Rehearsal (if chosen) — dry-run green on origin/main
     [ ] 5. Walk gate — docs/docs/testing.md rows green on the cut tree
@@ -154,7 +154,7 @@ commits, the flight checklist, and the opening structured question —
 - Show every piece **in full, before any file is written**: the
   `docs/docs/releases.md` `## vX.Y.Z (date)` section, both metainfo
   `<release>` descriptions, the README status/URL re-point, the
-  testing.md re-versioning, the ROADMAP retirements.
+  testing.md re-versioning.
 - One structured question: approve all / edit (name the piece). On
   approve, write the files and report them — they may sit
   uncommitted; the recipe takes either, and commits them itself.
