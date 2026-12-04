@@ -3010,8 +3010,10 @@ def fixture_docs_home():
         )
     parts.append("</div>")
     parts.append(
-        "<p>The install walk, the shortcut setup, and credits live in the "
-        '<a href="https://site.test/blob/main/README">README</a> on GitHub.</p>'
+        '<p><a href="https://site.test/docs/getting-started/">Getting '
+        "started</a> installs the terminal, binds the key, and presses "
+        "it; the credits live on "
+        '<a href="https://github.com/l1br3-io/dropterm">GitHub</a>.</p>'
         "</div></article></main>"
         '<a class="edit-this-page_x" '
         'href="https://github.com/l1br3-io/dropterm/edit/main/docs/docs/index.md">'
