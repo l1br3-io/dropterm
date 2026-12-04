@@ -1810,7 +1810,9 @@ impl TabBarView {
             .flatten()
             .map(crate::band::badge_tag);
         let tip: Option<std::rc::Rc<str>> = if replaced {
-            Some(row.name.as_str().into())
+            // A tab with no name (a script's empty title) tips nothing,
+            // as an undecorated tab does.
+            (!row.name.is_empty()).then(|| row.name.as_str().into())
         } else {
             row.decoration
                 .as_ref()
