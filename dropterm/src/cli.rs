@@ -168,7 +168,7 @@ pub(crate) enum PluginCommand {
     /// plugins root: locate the dir, gate it through the checks
     /// `validate` runs, confirm (unless `--yes`) with the full-access
     /// warning, then land a verified copy. The install records where
-    /// the plugin came from; DropTerm picks it up at its next launch.
+    /// the plugin came from; `DropTerm` picks it up at its next launch.
     Install {
         /// A local plugin dir, a git URL, or an archive file.
         #[arg(value_parser = clap::builder::NonEmptyStringValueParser::new())]
@@ -517,17 +517,15 @@ mod tests {
     /// `plugin list` parses with and without the DIR root.
     #[test]
     fn plugins_verb_list_parses_with_and_without_a_dir() {
-        let bare =
-            Args::try_parse_from(["dropterm", "plugin", "list"]).expect("bare list parses");
+        let bare = Args::try_parse_from(["dropterm", "plugin", "list"]).expect("bare list parses");
         assert_eq!(
             bare.action,
             Some(Action::Plugin {
                 command: PluginCommand::List { dir: None }
             })
         );
-        let with_dir =
-            Args::try_parse_from(["dropterm", "plugin", "list", "/tmp/plugins"])
-                .expect("list DIR parses");
+        let with_dir = Args::try_parse_from(["dropterm", "plugin", "list", "/tmp/plugins"])
+            .expect("list DIR parses");
         assert_eq!(
             with_dir.action,
             Some(Action::Plugin {

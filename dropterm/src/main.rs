@@ -365,10 +365,11 @@ fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
         } => {
             // No DIR: the config dir's `plugins/` — the same root the
             // running instance loads from at its next launch.
-            let root = dir.clone()
+            let root = dir
+                .clone()
                 .unwrap_or_else(|| dropterm::core::config::store::store_dir().join("plugins"));
             match dropterm::core::plugins_install::run_install(
-                &source,
+                source,
                 ref_.as_deref(),
                 *link,
                 *force,
@@ -379,16 +380,27 @@ fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
                 Err(fault) => (format!("{}\n", fault.line().trim_end()), 1),
             }
         }
-        cli::PluginCommand::List { .. } => (
-            "dropterm: plugins: list is not built in this binary yet (plugin-verbs PV-4)\n"
-                .to_string(),
-            1,
-        ),
-        cli::PluginCommand::Uninstall { .. } => (
-            "dropterm: plugins: uninstall is not built in this binary yet (plugin-verbs PV-4)\n"
-                .to_string(),
-            1,
-        ),
+        cli::PluginCommand::List { dir } => {
+            let root = dir
+                .clone()
+                .unwrap_or_else(|| dropterm::core::config::store::store_dir().join("plugins"));
+            (
+                format!(
+                    "{}\n",
+                    dropterm::core::plugins_install::list(&root).trim_end()
+                ),
+                0,
+            )
+        }
+        cli::PluginCommand::Uninstall { id, dir, yes } => {
+            let root = dir
+                .clone()
+                .unwrap_or_else(|| dropterm::core::config::store::store_dir().join("plugins"));
+            match dropterm::core::plugins_install::run_uninstall(id, &root, *yes) {
+                Ok(report) => (format!("{report}\n"), 0),
+                Err(fault) => (format!("{}\n", fault.line().trim_end()), 1),
+            }
+        }
     }
 }
 

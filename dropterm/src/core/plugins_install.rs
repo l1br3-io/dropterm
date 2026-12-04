@@ -125,9 +125,10 @@ pub(crate) fn locate(dir: &Path) -> Result<PathBuf, InstallFault> {
             let names: Vec<String> = many
                 .iter()
                 .map(|path| {
-                    path.file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.to_string_lossy().to_string())
+                    path.file_name().map_or_else(
+                        || path.to_string_lossy().to_string(),
+                        |name| name.to_string_lossy().to_string(),
+                    )
                 })
                 .collect();
             Err(InstallFault::new(format!(
@@ -158,7 +159,10 @@ pub(crate) struct Staged {
     /// Where the install came from, for the provenance file and
     /// `plugin list`'s origin column.
     pub(crate) origin: Origin,
-    _staging: Option<tempfile::TempDir>,
+    // Held for its Drop, never read: the staging tempdir must outlive
+    // the pipeline, and vanish the moment the pipeline is done with it.
+    #[allow(dead_code)]
+    staging: Option<tempfile::TempDir>,
 }
 
 /// Where an install came from — the provenance file's substance and
@@ -185,8 +189,9 @@ pub(crate) const PROVENANCE_FILE: &str = ".dropterm-source.json";
 
 impl Staged {
     /// The staging root the located dir sits in; a local dir has none.
+    #[cfg(test)]
     pub(crate) fn staging_root(&self) -> Option<&Path> {
-        self._staging.as_ref().map(tempfile::TempDir::path)
+        self.staging.as_ref().map(tempfile::TempDir::path)
     }
 }
 
@@ -213,7 +218,7 @@ pub(crate) fn resolve(source: &str, ref_: Option<&str>) -> Result<Staged, Instal
                 dir,
                 commit: None,
                 origin: Origin::Local { path: source_dir },
-                _staging: None,
+                staging: None,
             })
         }
         SourceKind::Archive(archive) => stage_archive(&archive),
@@ -226,6 +231,11 @@ pub(crate) fn resolve(source: &str, ref_: Option<&str>) -> Result<Staged, Instal
 /// (absolute or a `..` component) and a symlink or hardlink entry
 /// are faults — install never reproduces links it did not make, and
 /// nothing lands outside the staging root even when the archive lies.
+// The extension chain compares against `name`, lowercased above, so
+// the case sensitivity the lint sees is already handled — the
+// compound suffixes (.tar.gz and friends) are why this is not
+// Path::extension.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
 pub(crate) fn stage_archive(archive: &Path) -> Result<Staged, InstallFault> {
     let staging =
         tempfile::tempdir().map_err(|err| InstallFault::new(format!("staging dir: {err}")))?;
@@ -280,7 +290,7 @@ pub(crate) fn stage_archive(archive: &Path) -> Result<Staged, InstallFault> {
         origin: Origin::Archive {
             path: archive.to_path_buf(),
         },
-        _staging: Some(staging),
+        staging: Some(staging),
     })
 }
 
@@ -294,6 +304,9 @@ fn git_url_basename(url: &str) -> String {
 
 /// Strip one known archive suffix chain off a file name:
 /// `p.tar.gz` becomes `p`, `p.zip` becomes `p`.
+// Same as stage_archive: the name arrives lowercased, and compound
+// suffixes rule out Path::extension.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
 fn strip_archive_ext(file_name: &str) -> Option<String> {
     let lower = file_name.to_ascii_lowercase();
     let suffix = ARCHIVE_EXTENSIONS
@@ -359,7 +372,7 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
         tempfile::tempdir().map_err(|err| InstallFault::new(format!("staging dir: {err}")))?;
     let root = staging.path().to_path_buf();
     let root_str = root.to_string_lossy().to_string();
-    if ref_.is_some_and(|name| is_commit_sha(name)) {
+    if ref_.is_some_and(is_commit_sha) {
         // A SHA: init a working repo, fetch exactly that commit, check
         // it out. The host's fetch rules are the user's answer.
         git(program, &["init"], Some(&root))?;
@@ -405,7 +418,7 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
             ref_: ref_.map(str::to_string),
             commit,
         },
-        _staging: Some(staging),
+        staging: Some(staging),
     })
 }
 
@@ -579,12 +592,13 @@ impl Origin {
     /// or commit>`, `from <archive>`.
     pub(crate) fn list_label(&self) -> String {
         match self {
-            Origin::Local { path } => format!("from {}", path.display()),
+            Origin::Local { path } | Origin::Archive { path } => {
+                format!("from {}", path.display())
+            }
             Origin::Git { url, ref_, commit } => {
                 let at = ref_.clone().unwrap_or_else(|| commit.clone());
                 format!("from {url}@{at}")
             }
-            Origin::Archive { path } => format!("from {}", path.display()),
         }
     }
 }
@@ -605,7 +619,13 @@ pub(crate) fn rfc3339(unix: i64) -> String {
 }
 
 /// Days since 1970-01-01 to a civil (year, month, day), leap years
-/// included.
+/// included. The arithmetic bounds every value below: `doy` < 366,
+/// `day` ≤ 31, `month` ≤ 12 — the u32 casts cannot truncate.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -620,11 +640,13 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
+// Unix seconds fit i64 for another 292 centuries — the wrap the lint
+// sees is not reachable for a wall clock.
+#[allow(clippy::cast_possible_wrap)]
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_secs() as i64)
-        .unwrap_or(0)
+        .map_or(0, |since| since.as_secs() as i64)
 }
 
 /// Move a staged root-layout's entries into a dir named for the id —
@@ -711,8 +733,7 @@ pub(crate) fn land(
 fn unique_sibling(root: &Path, prefix: &str) -> Result<PathBuf, InstallFault> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.subsec_nanos())
-        .unwrap_or(0);
+        .map_or(0, |since| since.subsec_nanos());
     for counter in 0..1_000u32 {
         let candidate = root.join(format!(
             "{prefix}-{}-{nanos:09}-{counter}",
@@ -751,6 +772,23 @@ fn copy_tree(source: &Path, into: &Path) -> Result<(), InstallFault> {
     Ok(())
 }
 
+/// The install verb's flag bundle. The seam carries the CLI's own
+/// flag list — four genuinely independent switches, which is why the
+/// bool-count lint is answered with a structured bundle and not with
+/// fewer flags.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct InstallOptions {
+    /// Symlink the source instead of copying it.
+    pub(crate) link: bool,
+    /// Replace an installed plugin of the same id.
+    pub(crate) force: bool,
+    /// Skip the confirm prompt.
+    pub(crate) yes: bool,
+    /// Whether stdin is a terminal (the confirm can be shown at all).
+    pub(crate) interactive: bool,
+}
+
 /// The install pipeline: resolve, gate, confirm, land, and the one
 /// report line. `yes` skips the confirm; a non-terminal stdin
 /// requires it (a script never hangs, never silently accepts). `pub`
@@ -763,18 +801,14 @@ pub fn run_install(
     yes: bool,
     target_root: &Path,
 ) -> Result<String, InstallFault> {
-    let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
-    let mut input = std::io::BufReader::new(std::io::stdin());
-    install_with(
-        source,
-        ref_,
+    let opts = InstallOptions {
         link,
         force,
         yes,
-        target_root,
-        interactive,
-        &mut input,
-    )
+        interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
+    };
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    install_with(source, ref_, opts, target_root, &mut input)
 }
 
 /// [`run_install`] with the terminal answered by `input` — the seam
@@ -782,13 +816,16 @@ pub fn run_install(
 fn install_with(
     source: &str,
     ref_: Option<&str>,
-    link: bool,
-    force: bool,
-    yes: bool,
+    opts: InstallOptions,
     target_root: &Path,
-    interactive: bool,
     input: &mut dyn std::io::BufRead,
 ) -> Result<String, InstallFault> {
+    let InstallOptions {
+        link,
+        force,
+        yes,
+        interactive,
+    } = opts;
     // 1. Resolve: one located dir, whatever the source was.
     let staged = resolve(source, ref_)?;
     // 2. The gate: validate's own checks, run against the located dir
@@ -846,11 +883,15 @@ fn install_with(
     if !warnings.is_empty() {
         report.push_str(&warnings);
     }
-    report.push_str(&format!(
-        "dropterm: plugins: install: {} {how}{commit_note} — DropTerm picks it up at its \
-         next launch",
-        staged.id
-    ));
+    {
+        use std::fmt::Write as _;
+        let _ = write!(
+            report,
+            "dropterm: plugins: install: {} {how}{commit_note} — DropTerm picks it up at \
+             its next launch",
+            staged.id
+        );
+    }
     Ok(report)
 }
 
@@ -861,26 +902,29 @@ fn install_with(
 fn gate(staged: &Staged) -> Result<String, InstallFault> {
     let verdict = crate::core::plugins_check::check(&staged.dir);
     let mut block = String::new();
-    for finding in &verdict.findings {
-        block.push_str(&format!(
-            "dropterm: plugins: [{}] {}\n",
-            finding.class.label(),
-            finding.message
-        ));
-    }
-    if verdict.fault_count() > 0 {
+    {
         use std::fmt::Write as _;
-        let _ = writeln!(
-            block,
-            "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s), \
-             {} advisory note(s)",
-            verdict.plugins,
-            staged.dir.display(),
-            verdict.fault_count(),
-            verdict.warning_count(),
-            verdict.advisory_count()
-        );
-        return Err(InstallFault(block));
+        for finding in &verdict.findings {
+            let _ = writeln!(
+                block,
+                "dropterm: plugins: [{}] {}",
+                finding.class.label(),
+                finding.message
+            );
+        }
+        if verdict.fault_count() > 0 {
+            let _ = writeln!(
+                block,
+                "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s), \
+                 {} advisory note(s)",
+                verdict.plugins,
+                staged.dir.display(),
+                verdict.fault_count(),
+                verdict.warning_count(),
+                verdict.advisory_count()
+            );
+            return Err(InstallFault(block));
+        }
     }
     Ok(block)
 }
@@ -902,7 +946,7 @@ fn confirm_text(staged: &Staged, target_root: &Path, link: bool) -> String {
 }
 
 /// The authoring loop's landing: a symlink from the plugins root to
-/// the source, so edits show on DropTerm's next launch without a
+/// the source, so edits show on `DropTerm`'s next launch without a
 /// reinstall. Unix only; the gate and the confirm still ran.
 fn land_link(staged: &Staged, target_root: &Path, force: bool) -> Result<PathBuf, InstallFault> {
     let target = target_root.join(&staged.id);
@@ -934,6 +978,148 @@ fn land_link(staged: &Staged, target_root: &Path, force: bool) -> Result<PathBuf
         Err(InstallFault::new(
             "--link is not supported on this platform",
         ))
+    }
+}
+
+/// The uninstall pipeline: confirm, then remove the id's dir (or
+/// just the link) from the root. The user's saved settings and state
+/// stay — a reinstall restores them. `pub` because the bin's
+/// dispatch is a separate crate.
+pub fn run_uninstall(id: &str, target_root: &Path, yes: bool) -> Result<String, InstallFault> {
+    let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    uninstall_with(id, target_root, yes, interactive, &mut input)
+}
+
+/// [`run_uninstall`] with the terminal answered by `input`.
+fn uninstall_with(
+    id: &str,
+    target_root: &Path,
+    yes: bool,
+    interactive: bool,
+    input: &mut dyn std::io::BufRead,
+) -> Result<String, InstallFault> {
+    let target = target_root.join(id);
+    if target.symlink_metadata().is_err() {
+        let scan = crate::core::plugins_manifest::scan(target_root);
+        let installed: Vec<&str> = scan.plugins.iter().map(|p| p.id.as_str()).collect();
+        let names = if installed.is_empty() {
+            "nothing is".to_string()
+        } else {
+            installed.join(", ")
+        };
+        return Err(InstallFault::new(format!(
+            "{id} is not installed — installed: {names}"
+        )));
+    }
+    if !yes {
+        if !interactive {
+            return Err(InstallFault::new(
+                "stdin is not a terminal — pass --yes to uninstall without the confirm",
+            ));
+        }
+        let mut out = std::io::stdout();
+        {
+            use std::io::Write as _;
+            write!(
+                out,
+                "Remove `{id}` from {}?\nIts saved settings stay, so a reinstall \
+                 restores them.\n\nContinue? [y/N] ",
+                target_root.display()
+            )
+            .and_then(|()| out.flush())
+            .map_err(|err| InstallFault::new(format!("writing the prompt: {err}")))?;
+        }
+        let mut answer = String::new();
+        input
+            .read_line(&mut answer)
+            .map_err(|err| InstallFault::new(format!("reading the answer: {err}")))?;
+        let answer = answer.trim().to_ascii_lowercase();
+        if answer != "y" && answer != "yes" {
+            return Err(InstallFault::new("not confirmed; nothing was removed"));
+        }
+    }
+    if target.is_symlink() {
+        // A linked install loses only the link: the author's dir is
+        // never ours to delete.
+        std::fs::remove_file(&target)
+            .map_err(|err| InstallFault::new(format!("removing the link: {err}")))?;
+    } else {
+        std::fs::remove_dir_all(&target)
+            .map_err(|err| InstallFault::new(format!("removing {id}: {err}")))?;
+    }
+    Ok(format!(
+        "dropterm: plugins: uninstall: {id} removed from {} — its saved settings stay; \
+         DropTerm drops it at its next launch",
+        target_root.display()
+    ))
+}
+
+/// `plugin list`: one line per installed plugin — id, display name,
+/// the linked marker, the origin — plus the scan's skip lines as
+/// warnings. Never a fault: a broken plugin is information, not a
+/// refusal.
+pub fn list(target_root: &Path) -> String {
+    let scan = crate::core::plugins_manifest::scan(target_root);
+    let mut out = String::new();
+    {
+        use std::fmt::Write as _;
+        for log in &scan.logs {
+            let _ = writeln!(out, "dropterm: plugins: [warning] {log}");
+        }
+        for plugin in &scan.plugins {
+            let linked = target_root
+                .join(&plugin.id)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_symlink());
+            let display = plugin.display_name.as_deref().unwrap_or(&plugin.id);
+            let origin = origin_from_provenance(&target_root.join(&plugin.id))
+                .unwrap_or_else(|| "origin unknown".to_string());
+            let marker = if linked { " (linked)" } else { "" };
+            let _ = writeln!(
+                out,
+                "dropterm: plugins: list: {}{marker} — {display} {origin}",
+                plugin.id
+            );
+        }
+        if scan.plugins.is_empty() {
+            let _ = writeln!(
+                out,
+                "dropterm: plugins: list: no plugins in {}",
+                target_root.display()
+            );
+        }
+    }
+    out
+}
+
+/// The origin line a provenance file carries, read back loosely: a
+/// missing, unreadable, or foreign file is `origin unknown`, never a
+/// fault.
+fn origin_from_provenance(dir: &Path) -> Option<String> {
+    let bytes = std::fs::read_to_string(dir.join(PROVENANCE_FILE)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&bytes).ok()?;
+    if value.get("dropterm-provenance")?.as_i64() != Some(1) {
+        return None;
+    }
+    match value.get("source")?.as_str()? {
+        "path" => Some(format!("from {}", value.get("path")?.as_str()?)),
+        "archive" => Some(format!("from {}", value.get("archive")?.as_str()?)),
+        "git" => {
+            let url = value.get("url")?.as_str()?.to_string();
+            let at = value
+                .get("ref")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    value
+                        .get("commit")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })?;
+            Some(format!("from {url}@{at}"))
+        }
+        _ => None,
     }
 }
 
@@ -1031,9 +1217,11 @@ mod tests {
         let (temp, root) = fixture_dir(&[("notes.txt", "hello")]);
         let file = root.join("notes.txt");
         let fault = classify(&file.to_string_lossy()).expect_err("a stray file faults");
-        assert!(fault
-            .line()
-            .contains("not a plugin dir or a recognized archive"));
+        assert!(
+            fault
+                .line()
+                .contains("not a plugin dir or a recognized archive")
+        );
         drop(temp);
     }
 
@@ -1060,7 +1248,7 @@ mod tests {
     fn zero_candidates_faults_naming_the_root() {
         let (temp, root) = fixture_dir(&[("README.md", "nothing here")]);
         let fault = locate(&root).expect_err("no manifest anywhere faults");
-        assert!(fault.line().contains(&root.to_string_lossy().as_ref()));
+        assert!(fault.line().contains(root.to_string_lossy().as_ref()));
         assert!(fault.line().contains("no plugin.json"));
         drop(temp);
     }
@@ -1282,9 +1470,11 @@ mod tests {
                 .expect("git runs")
         };
         assert!(git(&["init", "-b", "main"]).status.success());
-        assert!(git(&["config", "uploadpack.allowAnySHA1InWant", "true"])
-            .status
-            .success());
+        assert!(
+            git(&["config", "uploadpack.allowAnySHA1InWant", "true"])
+                .status
+                .success()
+        );
         std::fs::write(repo.join("plugin.json"), MANIFEST).expect("fixture manifest");
         std::fs::write(repo.join("plugin.lua"), "return 1").expect("fixture script");
         assert!(git(&["add", "."]).status.success());
@@ -1387,11 +1577,11 @@ mod tests {
     /// flag.
     #[test]
     fn a_ref_beside_a_non_git_source_is_a_fault() {
-        let (_temp, root) = fixture_dir(&[("plugin.json", MANIFEST)]);
+        let (temp, root) = fixture_dir(&[("plugin.json", MANIFEST)]);
         let fault = resolve(&root.to_string_lossy(), Some("v1"))
             .expect_err("--ref with a local dir faults");
         assert!(fault.line().contains("--ref"), "{}", fault.line());
-        drop(_temp);
+        drop(temp);
     }
 
     /// The whole resolve path for a local dir: classify, locate,
@@ -1421,7 +1611,7 @@ mod tests {
             origin: Origin::Local {
                 path: dir.to_path_buf(),
             },
-            _staging: None,
+            staging: None,
         }
     }
 
@@ -1445,7 +1635,7 @@ mod tests {
         assert!(
             provenance["installed-at"]
                 .as_str()
-                .is_some_and(|at| at.ends_with("Z") && at.len() == 20),
+                .is_some_and(|at| at.ends_with('Z') && at.len() == 20),
             "installed-at is an RFC 3339 UTC stamp: {}",
             provenance["installed-at"]
         );
@@ -1604,11 +1794,13 @@ mod tests {
         let report = install_with(
             &dir.to_string_lossy(),
             None,
-            false,
-            false,
-            true,
+            InstallOptions {
+                link: false,
+                force: false,
+                yes: true,
+                interactive: false,
+            },
             &target,
-            false,
             &mut std::io::BufReader::new(std::io::empty()),
         )
         .expect("installs");
@@ -1631,11 +1823,13 @@ mod tests {
         let fault = install_with(
             &dir.to_string_lossy(),
             None,
-            false,
-            false,
-            true,
+            InstallOptions {
+                link: false,
+                force: false,
+                yes: true,
+                interactive: false,
+            },
             &target,
-            false,
             &mut std::io::BufReader::new(std::io::empty()),
         )
         .expect_err("the gate refuses");
@@ -1663,11 +1857,13 @@ mod tests {
         let fault = install_with(
             &dir.to_string_lossy(),
             None,
-            false,
-            false,
-            false,
+            InstallOptions {
+                link: false,
+                force: false,
+                yes: false,
+                interactive: false,
+            },
             &target,
-            false,
             &mut std::io::BufReader::new(std::io::empty()),
         )
         .expect_err("non-interactive without --yes faults");
@@ -1688,11 +1884,13 @@ mod tests {
         let fault = install_with(
             &dir.to_string_lossy(),
             None,
-            false,
-            false,
-            false,
+            InstallOptions {
+                link: false,
+                force: false,
+                yes: false,
+                interactive: true,
+            },
             &target,
-            true,
             &mut std::io::BufReader::new(std::io::Cursor::new(b"n\n")),
         )
         .expect_err("declined");
@@ -1704,17 +1902,195 @@ mod tests {
         install_with(
             &dir.to_string_lossy(),
             None,
-            false,
-            false,
-            false,
+            InstallOptions {
+                link: false,
+                force: false,
+                yes: false,
+                interactive: true,
+            },
             &target,
-            true,
             &mut std::io::BufReader::new(std::io::Cursor::new(b"y\n")),
         )
         .expect("accepted");
         assert!(target.join("my-plugin").join("plugin.json").exists());
         drop(temp);
         drop(target_temp);
+    }
+
+    // ── uninstall + list (cycle 6, PV-4) ──
+
+    /// A plugins root laid out like the config dir's, with the
+    /// sidecar files beside it (the config dir is the root's parent).
+    fn installed_root() -> (tempfile::TempDir, PathBuf) {
+        let (temp, config) = fixture_dir(&[]);
+        let plugins = config.join("plugins");
+        std::fs::create_dir(&plugins).expect("plugins root");
+        (temp, plugins)
+    }
+
+    #[test]
+    fn uninstall_removes_the_dir_and_keeps_the_sidecars() {
+        let (temp, root) = installed_root();
+        let plugin = root.join("my-plugin");
+        std::fs::create_dir(&plugin).expect("installed");
+        std::fs::write(plugin.join("plugin.json"), MANIFEST).expect("manifest");
+        std::fs::write(
+            root.parent().unwrap().join("plugins-settings.json"),
+            r#"{"my-plugin": {"theme": "dark"}}"#,
+        )
+        .expect("settings sidecar");
+        let report =
+            uninstall_with("my-plugin", &root, true, false, &mut silent_input()).expect("goes");
+        assert!(report.contains("my-plugin"), "{}", report);
+        assert!(!plugin.exists(), "the dir is gone");
+        let settings =
+            std::fs::read_to_string(root.parent().unwrap().join("plugins-settings.json"))
+                .expect("settings kept");
+        assert!(
+            settings.contains("my-plugin"),
+            "the user's settings stay for a reinstall"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn uninstall_of_a_linked_plugin_removes_only_the_link() {
+        let (temp, root) = installed_root();
+        let (source_temp, source) = fixture_dir(&[("plugin.json", MANIFEST)]);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&source, root.join("my-plugin")).expect("linked install");
+        uninstall_with("my-plugin", &root, true, false, &mut silent_input()).expect("goes");
+        assert!(!root.join("my-plugin").exists(), "the link is gone");
+        assert!(
+            source.join("plugin.json").exists(),
+            "the author's dir is untouched"
+        );
+        drop(temp);
+        drop(source_temp);
+    }
+
+    #[test]
+    fn uninstall_confirms_and_a_decline_removes_nothing() {
+        let (temp, root) = installed_root();
+        let plugin = root.join("my-plugin");
+        std::fs::create_dir(&plugin).expect("installed");
+        std::fs::write(plugin.join("plugin.json"), MANIFEST).expect("manifest");
+        let fault = uninstall_with(
+            "my-plugin",
+            &root,
+            false,
+            true,
+            &mut std::io::BufReader::new(std::io::Cursor::new(b"n\n")),
+        )
+        .expect_err("declined");
+        assert!(fault.line().contains("not confirmed"), "{}", fault.line());
+        assert!(plugin.exists(), "nothing removed");
+        uninstall_with(
+            "my-plugin",
+            &root,
+            false,
+            true,
+            &mut std::io::BufReader::new(std::io::Cursor::new(b"y\n")),
+        )
+        .expect("accepted");
+        assert!(!plugin.exists());
+        drop(temp);
+    }
+
+    #[test]
+    fn uninstall_of_an_unknown_id_faults_listing_what_is_installed() {
+        let (temp, root) = installed_root();
+        let plugin = root.join("known");
+        std::fs::create_dir(&plugin).expect("installed");
+        std::fs::write(plugin.join("plugin.json"), MANIFEST).expect("manifest");
+        let fault =
+            uninstall_with("ghost", &root, true, false, &mut silent_input()).expect_err("no id");
+        assert!(fault.line().contains("ghost"), "{}", fault.line());
+        assert!(fault.line().contains("known"), "{}", fault.line());
+        drop(temp);
+    }
+
+    #[test]
+    fn a_non_terminal_uninstall_demands_yes() {
+        let (temp, root) = installed_root();
+        let plugin = root.join("my-plugin");
+        std::fs::create_dir(&plugin).expect("installed");
+        let fault = uninstall_with(
+            "my-plugin",
+            &root,
+            false,
+            false,
+            &mut std::io::BufReader::new(std::io::empty()),
+        )
+        .expect_err("non-interactive refuses");
+        assert!(fault.line().contains("--yes"), "{}", fault.line());
+        assert!(plugin.exists());
+        drop(temp);
+    }
+
+    #[test]
+    fn list_prints_no_plugins_over_an_empty_root() {
+        let (temp, root) = installed_root();
+        let report = list(&root);
+        assert!(report.contains("no plugins"), "{}", report);
+        drop(temp);
+    }
+
+    #[test]
+    fn list_names_the_id_and_the_recorded_origin() {
+        let (temp, root) = installed_root();
+        let plugin = root.join("my-plugin");
+        std::fs::create_dir(&plugin).expect("installed");
+        std::fs::write(plugin.join("plugin.json"), MANIFEST).expect("manifest");
+        std::fs::write(
+            plugin.join(PROVENANCE_FILE),
+            r#"{"dropterm-provenance":1,"source":"path","path":"/tmp/elsewhere/my-plugin"}"#,
+        )
+        .expect("provenance");
+        let report = list(&root);
+        assert!(report.contains("my-plugin"), "{}", report);
+        assert!(
+            report.contains("from /tmp/elsewhere/my-plugin"),
+            "{}",
+            report
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn list_marks_a_linked_plugin_and_names_an_unknown_origin() {
+        let (temp, root) = installed_root();
+        let (source_temp, source) = fixture_dir(&[("plugin.json", MANIFEST)]);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&source, root.join("linked")).expect("linked");
+        let plain = root.join("plain");
+        std::fs::create_dir(&plain).expect("installed");
+        std::fs::write(plain.join("plugin.json"), MANIFEST).expect("manifest");
+        let report = list(&root);
+        assert!(report.contains("(linked)"), "{}", report);
+        assert!(report.contains("origin unknown"), "{}", report);
+        drop(temp);
+        drop(source_temp);
+    }
+
+    #[test]
+    fn list_reports_a_broken_sibling_as_a_warning_and_stays_green() {
+        let (temp, root) = installed_root();
+        let good = root.join("good");
+        std::fs::create_dir(&good).expect("installed");
+        std::fs::write(good.join("plugin.json"), MANIFEST).expect("manifest");
+        let bad = root.join("bad");
+        std::fs::create_dir(&bad).expect("installed");
+        std::fs::write(bad.join("plugin.json"), "not json at all").expect("broken manifest");
+        let report = list(&root);
+        assert!(report.contains("warning"), "{}", report);
+        assert!(report.contains("good"), "{}", report);
+        drop(temp);
+    }
+
+    /// Silence for the prompts no test reads.
+    fn silent_input() -> impl std::io::BufRead {
+        std::io::BufReader::new(std::io::empty())
     }
 
     // ── archive fixture builders ──
@@ -1839,7 +2215,11 @@ mod tests {
     /// Assemble a minimal one-entry stored zip by hand: local header,
     /// data, central directory, end record. `attrs` is the external
     /// attributes field (unix mode<<16); the symlink fixture uses it
-    /// to set S_IFLNK.
+    /// to set `S_IFLNK`.
+    // The lengths are fixture constants — the truncation the lint
+    // sees cannot happen at these sizes, and the format wants the
+    // widths.
+    #[allow(clippy::cast_possible_truncation)]
     fn write_zip_bytes_one_entry(path: &Path, name: &[u8], data: &[u8], attrs: u32) {
         let mut out = Vec::new();
         let crc = fixture_crc32(data);
@@ -1900,7 +2280,7 @@ mod tests {
     }
 
     /// The symlink fixture, for when the writer lacks symlink support:
-    /// S_IFLNK (0o120000) in the mode's high bits, the target as the
+    /// `S_IFLNK` (0o120000) in the mode's high bits, the target as the
     /// entry's data.
     fn write_zip_bytes_symlink_fixture(path: &Path) {
         write_zip_bytes_one_entry(path, b"plugin.json", b"/etc/nowhere", 0o120_777 << 16);
@@ -1908,7 +2288,7 @@ mod tests {
 
     /// A one-entry ustar by hand carrying the `..` name the writer
     /// refuses: header block, data padded to 512, the two end blocks —
-    /// gzip-wrapped for the .tar.gz the test hands stage_archive.
+    /// gzip-wrapped for the .tar.gz the test hands `stage_archive`.
     fn write_tar_bytes_escape_fixture(path: &Path) {
         let data = b"owned";
         let mut block = [0u8; 512];
@@ -1924,7 +2304,7 @@ mod tests {
         block[257..263].copy_from_slice(b"ustar\0");
         block[263..265].copy_from_slice(b"00");
         let checksum: u32 = block.iter().map(|byte| u32::from(*byte)).sum();
-        let chk = format!("{:06o}\0 ", checksum);
+        let chk = format!("{checksum:06o}\0 ");
         block[148..156].copy_from_slice(chk.as_bytes());
         let mut raw = block.to_vec();
         raw.extend_from_slice(data);
