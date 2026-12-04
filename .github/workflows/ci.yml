@@ -162,9 +162,11 @@ jobs:
   # and lints both ways on GitHub's x86_64-pc-windows-msvc runner, and
   # uploads the debug exe the owner's VM walks use. Its first runs may
   # be red and are fixed on this branch as they come. `just` is not
-  # used here (the justfile is a bash script and `deps` has no Windows
-  # arm), and `cargo test` waits for `windows-tests` (P31). Starts at
-  # the mac job's 1.98.0 pin and records what it finds.
+  # used here (the justfile is a bash script, and the job pins its
+  # own toolchain instead of `deps`' stable-minimal bootstrap — the
+  # Windows arm is the local-dev gate), and `cargo test` waits for
+  # `windows-tests` (P31). Starts at the mac job's 1.98.0 pin and
+  # records what it finds.
   windows:
     runs-on: windows-latest
     # Generous for a cold cache (build, two clippies, the suite, the

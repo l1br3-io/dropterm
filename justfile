@@ -51,8 +51,12 @@ debug-bin := cargo-target-dir / 'debug' / name
 # Prepending it for every recipe lets the same `just build-all` that
 # just installed the toolchain immediately run it. A nonexistent PATH
 # entry is harmless: under `sudo just` the home is root's and the
-# entry simply never matches anything.
-export PATH := env('CARGO_HOME', home_directory() / '.cargo') / 'bin' + ':' + env('PATH', '')
+# entry simply never matches anything. The join separator follows the
+# host: ':' everywhere, ';' on Windows — a ':'-joined PATH there is
+# neither a valid Windows PATH nor one the MSYS shell can convert, so
+# every recipe's tool lookups would break before its first command.
+path-sep := if os() == 'windows' { ';' } else { ':' }
+export PATH := env('CARGO_HOME', home_directory() / '.cargo') / 'bin' + path-sep + env('PATH', '')
 
 # The host OS from just's own probe ('macos', 'linux', …). The dev
 # harness branches on it — the memory fence and the desktop file are
@@ -573,7 +577,13 @@ build-nice := env('DROPTERM_BUILD_NICE', '19')
 # system libraries (the union of the README's and CI's package
 # lists), and cargo — and installs only what is missing, through the
 # distro's package manager (apt/dnf/pacman/zypper) and, for Rust,
-# rustup's minimal stable profile. Check-first on purpose: with
+# rustup's minimal stable profile. On Windows (Git Bash/MSYS2) the
+# graph's Windows half needs no pkg-config modules at all — gpui
+# draws through DirectWrite and the windows-rs crates compile from
+# the Win32 metadata — so the arm reduces to CI's windows job's own
+# list, cargo and an MSVC C++ toolset, and verifies rather than
+# installs: the Build Tools download is multi-gigabyte and its
+# license is the human's to accept. Check-first on purpose: with
 # everything present — the dev machine, CI (which declares its own
 # build-deps), packaging chroots — the gate is a silent no-op that
 # never touches sudo or the network. Two deliberate limits: `just`
@@ -620,6 +630,68 @@ deps:
                 echo "deps: rustc $have is older than the macOS floor $min_rust — rustup update stable" >&2
                 exit 1
             fi
+        fi
+    elif uname -s | grep -Eq '^(MINGW|MSYS|CYGWIN)'; then
+        # The Windows arm (Git Bash/MSYS2 — WSL reports Linux and takes
+        # the Linux arm, correctly: it builds the Linux binary). No
+        # pkg-config modules to check (see the recipe comment above);
+        # verify-and-instruct, never install.
+        if ! command -v cl.exe >/dev/null 2>&1 \
+            && ! command -v link.exe >/dev/null 2>&1; then
+            # cl.exe/link.exe sit on PATH only inside a VS developer
+            # prompt, so the machine-wide probe is vswhere (it ships
+            # with every VS and Build Tools install), asked for
+            # exactly the MSVC x86/x64 compiler component. A Build
+            # Tools install without the C++ workload fails this and
+            # gets the instruction, as it should.
+            found=false
+            for installer in \
+                '/c/Program Files (x86)/Microsoft Visual Studio/Installer' \
+                '/c/Program Files/Microsoft Visual Studio/Installer'; do
+                if [ -x "$installer/vswhere.exe" ]; then
+                    if "$installer/vswhere.exe" -latest -products '*' \
+                        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+                        -property installationPath >/dev/null 2>&1; then
+                        found=true
+                    fi
+                    break
+                fi
+            done
+            if [ "$found" != true ]; then
+                echo "deps: no MSVC C++ toolset found — install the Build Tools, then re-run:" >&2
+                echo 'deps:   winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"' >&2
+                echo 'deps:   (or "Desktop development with C++" from https://visualstudio.microsoft.com/visual-cpp-build-tools/)' >&2
+                exit 1
+            fi
+        fi
+        if ! command -v cargo >/dev/null 2>&1 \
+            && ! command -v rustup >/dev/null 2>&1; then
+            # The shared rustup bootstrap below needs rustup itself,
+            # and the curl|sh pipeline is not the supported install
+            # route on Windows — a machine with neither gets the
+            # instruction. With rustup present, the shared block does
+            # the bootstrap (cargo lands in CARGO_HOME/bin, already
+            # on PATH via the export above).
+            echo "deps: cargo and rustup not found — install Rust, then re-run:" >&2
+            echo "deps:   winget install Rustlang.Rustup   (or rustup-init.exe from https://rustup.rs)" >&2
+            exit 1
+        fi
+        if command -v rustc >/dev/null 2>&1; then
+            # The repo's Windows builds ride the MSVC triple (CI's
+            # windows job, the release workflow); a gnu-host
+            # toolchain links a runtime the shipped artifacts never
+            # ride, so the gate names the switch instead of building.
+            # Skipped while rustc is still absent — the shared block
+            # bootstraps it, and the next run verifies.
+            host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+            case "$host" in
+                *-windows-msvc) ;;
+                *)
+                    echo "deps: the Windows build targets x86_64-pc-windows-msvc, but rustc's host is '${host:-unknown}'" >&2
+                    echo "deps:   rustup set default-host x86_64-pc-windows-msvc && rustup toolchain install stable --profile minimal" >&2
+                    exit 1
+                    ;;
+            esac
         fi
     else
         # System side: each module is what the build asks pkg-config for,

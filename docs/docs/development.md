@@ -56,7 +56,7 @@ Which recipe targets what, in one table:
 | `just dev`, `dev-reload`, `dev-install`, `dev-watch` | Development - the debug build under the `.Dev` identity, launched as `dropterm-dev`, plus its (app-grid-hidden) desktop file |
 | `just act …`, `toggle`, `show`, `hide`, `new-tab …` | The dev instance - the verbs ride the `-dev` launcher and the dev instance executes them |
 | `just dev-uninstall` | Development - removes the `-dev` launcher and the dev desktop file |
-| `just deps` | Prerequisites - checks the C toolchain, `pkg-config`, the system libraries, and cargo, installing what is missing via the distro's package manager (apt/dnf/pacman/zypper) or rustup; on macOS it verifies Xcode's tools, the Metal Toolchain component, and the rustc 1.98 floor instead (verifies and instructs, never installs). The build and install recipes run it first; a silent no-op when everything is present |
+| `just deps` | Prerequisites - checks the C toolchain, `pkg-config`, the system libraries, and cargo, installing what is missing via the distro's package manager (apt/dnf/pacman/zypper) or rustup; on macOS it verifies Xcode's tools, the Metal Toolchain component, and the rustc 1.98 floor instead (verifies and instructs, never installs); on Windows it verifies cargo, the `x86_64-pc-windows-msvc` rustc host, and the MSVC C++ toolset (`cl.exe`/`link.exe` on PATH, else vswhere) and instructs via winget when something is missing (never installs). The build and install recipes run it first; a silent no-op when everything is present |
 | `just build-all` + `sudo just install` | Installed - the release build into `/usr`; a release tarball's `usr/` tree lands in the same places, and `sudo just uninstall` removes it |
 | `just check` | The gate - fmt + clippy + test across the workspace, each package also once under `dev-identity`, then the docs link check and the extension gate below |
 | `just ext-check` | The GNOME Shell extension's gate: Biome's lint and format check and the extension's `node --test` tests over `gnome-extension/`. Runs inside `just check`; it alone needs Node 22 or later on `PATH` |
@@ -233,7 +233,7 @@ That MinGW cross build is evidence only for quick checks, never the shipped Wind
 
 ## Building on Windows
 
-DropTerm runs on Windows: the app boots into the drop-down, PowerShell talks to it, the tray sits in the notification area. Do not use `just` on Windows: the justfile is a bash script and its `deps` recipe has no Windows arm. Use the same cargo commands that CI's `windows` job runs:
+DropTerm runs on Windows: the app boots into the drop-down, PowerShell talks to it, the tray sits in the notification area. The justfile is a bash script, so run it from Git Bash (MSYS2 works too). With bash on PATH, `just deps` is the prerequisite gate here as well: it verifies cargo, the `x86_64-pc-windows-msvc` rustc host, and the MSVC C++ toolset (`cl.exe`/`link.exe` on PATH, or machine-wide via vswhere), and a machine missing any of them gets the exact winget or rustup line to run - it verifies and instructs, never installs the Build Tools. The direct route skips `just` entirely and runs the same cargo commands as CI's `windows` job:
 
 ```powershell
 cargo build --locked
