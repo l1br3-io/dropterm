@@ -40,7 +40,6 @@ The site is the `docs/` directory built by Jekyll under
 - [Script commands](https://l1br3-io.github.io/dropterm/docs/script-commands/): plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`
 - [Styling](https://l1br3-io.github.io/dropterm/docs/styling/): the CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources
 - [Status bar](https://l1br3-io.github.io/dropterm/docs/status-bar/): the strip beside the tabs
-- [Status segments](https://l1br3-io.github.io/dropterm/docs/status-segments/): the segments the status bar carries
 - [The D-Bus contract](https://l1br3-io.github.io/dropterm/docs/dbus/): the V1 surface for integrators: the address, both interfaces' members, and the stability promise
 
 ## The plugin kit (GitHub, not served by this site)

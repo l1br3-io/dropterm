@@ -46,10 +46,7 @@
     <nav>
       <!-- The approved navigation renders from docs_nav.json (DN2).
            Entry paths are relative to docs/docs/ and page.path is
-           relative to docs/, so the lookup carries the docs/ prefix.
-           A research record is not in the navigation, so its
-           decision-log entry — the page the reader came through —
-           carries aria-current="true" instead of page. -->
+           relative to docs/, so the lookup carries the docs/ prefix. -->
       {% assign nav = site.data.docs_nav %}
       {% for group in nav.groups %}
       <section class="docs-nav-group">
@@ -58,7 +55,7 @@
           {% for item in group.pages %}
           {% assign rel = item.path | prepend: "docs/" %}
           {% assign target = site.pages | where: "path", rel | first %}
-          <li><a href="{{ target.url | relative_url }}" {% if target.url == page.url %}aria-current="page"{% elsif page.path contains "docs/research/" and item.path == "research/README.md" %}aria-current="true"{% endif %}>{{ item.label }}</a></li>
+          <li><a href="{{ target.url | relative_url }}" {% if target.url == page.url %}aria-current="page"{% endif %}>{{ item.label }}</a></li>
           {% endfor %}
         </ul>
       </section>
@@ -116,11 +113,11 @@
       {% comment %}
         The docs home (DS11): the markdown carries the intro and the
         closing pointer with a seam comment between; the layout
-        renders the screenshot slot, the approved cards, and every
-        page by group through it. The slot renders only when the
-        owner has supplied both the file and its alt text.
+        renders the screenshot slot and the approved cards through
+        it. The slot renders only when the owner has supplied both
+        the file and its alt text.
       {% endcomment %}
-      {% assign home_parts = content | split: "<!-- home-seam: the layout renders the screenshot slot, the cards, and the page lists here -->" %}
+      {% assign home_parts = content | split: "<!-- home-seam: the layout renders the screenshot slot and the cards here -->" %}
       {{ home_parts[0] }}
       {% assign shot = site.static_files | where: "name", "screenshot.webp" | first %}
       {% if shot and site.data.screenshot %}
@@ -143,18 +140,6 @@
         </a>
       {% endfor %}
       </div>
-      {% for group in nav.groups %}
-      <section class="docs-home-group">
-        <h2>{{ group.title }}</h2>
-        <ul>
-        {% for item in group.pages %}
-          {% assign rel = item.path | prepend: "docs/" %}
-          {% assign target = site.pages | where: "path", rel | first %}
-          <li><a href="{{ target.url | relative_url }}">{{ item.label }}</a></li>
-        {% endfor %}
-        </ul>
-      </section>
-      {% endfor %}
       {{ home_parts[1] }}
     {% else %}
       {{ content }}
@@ -172,7 +157,7 @@
       the file's order. concat joins arrays; push would nest them.
       Nothing renders until the scan has found this page in the
       navigation, so the home — never scanned past — and the research
-      records, which the navigation does not list, carry no pager.
+      pages, which the navigation does not list, carry no pager.
     {% endcomment %}
     {% assign nav = site.data.docs_nav %}
     {% assign seen = false %}
