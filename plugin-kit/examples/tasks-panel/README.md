@@ -8,6 +8,11 @@ reloads and restarts. It demonstrates a `panel_view` with a text
 script, an input **dialog** with a `request_id`, two commands, and
 `dropterm.state` as the store behind all of it.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the tasks-panel plugin's Tasks section in the right rail: a Filter field, one open task with an open-circle icon, and one done task in green with a filled-circle icon.">
+</picture>
+
 **What you should see:**
 
 1. Turn on the right side panel if it is not on: Settings → Side Panel

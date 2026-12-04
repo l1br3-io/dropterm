@@ -7,6 +7,11 @@ none. Click it to copy the destination. It demonstrates the band view's
 foreground process, ssh destination, clock, and more) - and the nil
 answer that hides a chip when its fact is absent.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the remote-chip plugin's chip in the chips band: ⇅ somewhere, the pane's SSH destination, sitting between the last-command chip and the clock.">
+</picture>
+
 **What you should see:**
 
 1. Summon the drop-down. No new chip - you are local.

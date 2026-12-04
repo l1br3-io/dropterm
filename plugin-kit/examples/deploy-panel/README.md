@@ -5,6 +5,11 @@ declare it, seat one view in it, then float, open, and dock it from
 three commands - the same moves the palette row and the dock button
 make, because the calls end in exactly those.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the deploy-panel plugin's panel floated: a titled window named Deploy inside the drop-down, reading Deploy target: this machine, with the note to bind deploy-float or pick the panel in the palette.">
+</picture>
+
 **What you should see:** a **Deploy** row under *Plugin panels* in the
 command palette (`Ctrl+Shift+P`) the moment the plugin is copied -
 declaring needs no interpreter. Bind `deploy-float`, or add the

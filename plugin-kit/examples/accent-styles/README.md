@@ -4,6 +4,11 @@ Restyling what DropTerm paints, from both sources a plugin has: rules
 in the manifest that hold from launch with no interpreter alive, and a
 runtime sheet a command installs at call.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the accent-styles plugin's two rules applied: the active tab's title bold in the scheme's accent blue, and the scrolled-back chip in bright yellow with an up arrow.">
+</picture>
+
 **What you should see:** copy the folder, and two restyles land at
 once - the active tab's title turns the scheme's accent color and
 bolds, and the scrolled-back chip (visible when the pane is scrolled

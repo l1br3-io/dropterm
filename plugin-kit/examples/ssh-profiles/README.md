@@ -8,6 +8,11 @@ palette, and profile switcher, like profiles you made by hand. It
 demonstrates the manifest's `profiles` list - an offer-only, zero-Lua
 surface - and what a manifest-only plugin directory is.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the ssh-profiles plugin's offered profiles in the tab strip's plus folder: web-prod, db-staging and build-box, ready to open as profiles.">
+</picture>
+
 **What you should see:**
 
 1. Open Settings → Plugins. Three cards stand under **SSH hosts**,

@@ -4,6 +4,11 @@ Your own band: declare one at the bottom edge of the drop-down and
 seat a chip in it - the same strip mechanics the shell's own chips
 band uses, at the edge you pick.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the bottom-band plugin's own dock strip below the chips band at the bottom edge, carrying one accent chip: greater-than sign, dropterm4.">
+</picture>
+
 **What you should see:** copy the folder, and a slim strip appears at
 the bottom edge of the drop-down - the band stands from install, no
 interpreter required. It shows one chip: `❯ <dir>`, the pane's working

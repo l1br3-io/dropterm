@@ -4,6 +4,11 @@ The job-done doorbell's other half: a desktop notification when a
 pane's work ends. `child-exit` fires per finished command; `exit`
 fires as the pane's shell tears down.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window, and beside it the job-exit plugin's desktop notification: a card titled DropTerm reading Tab 3: job finished (exit 0).">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir - the
 manifest carries `on_startup`, so the listeners stand from launch. In
 any pane, run a quick job (`sleep 2`) and watch the desktop

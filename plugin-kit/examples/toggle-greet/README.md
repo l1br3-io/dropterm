@@ -4,6 +4,11 @@ Settings rows that change behavior: a boolean toggle, an enum choice
 strip, an array and an object, all rendering on Settings' Plugins page,
 all read back by the dispatch that uses them.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the toggle-greet plugin's greeting typed into the pane: the formal greeting, the extra line Have a good one., and the sign-off -- you.">
+</picture>
+
 **What you should see:** Settings → Plugins shows the plugin's group
 with four rows - **Loud greetings** (a toggle), **Flavor** (a choice
 strip: formal, casual, kernely), **Extra lines** (a JSON text area
