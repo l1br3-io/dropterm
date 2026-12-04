@@ -276,7 +276,7 @@ const BINDING_ROWS: &[BindingRow] = &[
     // registry's `capture_verdict` refuses a held chord).
     BindingRow { id: "command_palette", label: "Open the command palette", group: "Other",
         defaults: &[(CS, "P")] },
-    BindingRow { id: "images_panel", label: "Open the images panel", group: "Other",
+    BindingRow { id: "images_panel", label: "Toggle the images panel", group: "Other",
         defaults: &[(CS, "O")] },
     // The chips band's toggle (panel-bands ruling 32): the status bar's
     // id and chord, kept so a customized binding survives, under a

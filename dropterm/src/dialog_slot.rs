@@ -430,6 +430,11 @@ impl DialogSlot {
             return false;
         }
         pick.highlighted = target;
+        // The highlight the user can see: a list taller than the
+        // card's 300 px cap must bring the row into its scroll on
+        // every move, or arrows past the visible rows move a
+        // highlight nowhere.
+        pick.scroll.scroll_to_item(target);
         true
     }
 

@@ -7827,6 +7827,15 @@ impl Shell {
     /// tab's ledger, its missing thumbnails decoding off the UI
     /// thread's clock — the reference panel's batch-open arm.
     fn open_images_panel(&mut self, cx: &mut Context<Self>) {
+        // The chord's toggle (the palette's own rule; the walk row's
+        // "a repeat press closes the open panel"): the same door
+        // shuts the panel — the keyboard-first close, since the pane
+        // keeps its keys under the veil and the shell's Escape is
+        // the shell's byte.
+        if self.images_panel.is_open() {
+            self.close_images_panel(cx);
+            return;
+        }
         // One thing over the terminal (settings-popup spec): while a
         // popup shows, the images panel does not open.
         if self.settings.open {
