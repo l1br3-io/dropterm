@@ -13,7 +13,7 @@ What each tagged release changed, newest first - a curated, linkable summary. Th
 
 ## Next (unreleased)
 
-- **Clear a keybinding** - every Keybindings row gains a **Clear** button beside **Revert**: the action keeps its command-palette row and its context-menu row, no chord fires it, the row reads `None`, and the chord is free for another action. **Revert** restores the defaults. In `keybinds.ron` a cleared action is an entry with an empty key, `"hide": (modifiers: [], key: "")`; a build before this one skips such an entry with a warning, so the default chord fires there ([keybindings](keybindings.md#customizing)).
+- **Clear a keybinding** - every Keybindings row that has a chord gains a **Clear** button: the action keeps its command-palette row and the context-menu rows it had, no chord fires it, the row reads `None`, and the chord is free for another action. **Revert** restores the defaults. In `keybinds.ron` a cleared action is an entry with an empty key, `"hide": (modifiers: [], key: "")`; a build before this one skips such an entry with a warning, so the default chord fires there ([keybindings](keybindings.md#customizing)).
 
 ## v0.5.0 (2026-12-04)
 
