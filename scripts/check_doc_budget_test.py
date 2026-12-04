@@ -309,9 +309,10 @@ class DocBudgetTests(unittest.TestCase):
     # --- PENDING_REWRITE: the temporary exemption (DR1) ---
 
     def test_pending_rewrite_exempts_an_over_bar_page(self):
-        # howto.md is in the real pending set: over its bar
-        # and silent, until its task removes it.
-        self.assertEqual(self.tree({"howto.md": FEATURE_1501}), [])
+        # The pending set is spent (DR15: howto, its last member,
+        # landed under its bar): nothing exempts an over-bar page
+        # from its class bar any more - the set's whole point, shown
+        # from the failing side.
         saved = check_doc_budget.PENDING_REWRITE
         check_doc_budget.PENDING_REWRITE = frozenset()
         try:

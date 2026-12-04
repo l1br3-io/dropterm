@@ -116,11 +116,10 @@ PAGE_CLASSES = {
 
 # The currently over-budget pages (chunk DR1, measured against this
 # tree at f72f98c4 plus docs-contributor-pages): each page task
-# removes its page; DR32 deletes the set.
+# removes its page; DR32 deletes the set. The set is spent as of DR15
+# (howto landed under its bar): DR32 removes this declaration whole.
 PENDING_REWRITE = frozenset(
-    {
-        "howto.md",
-    }
+    set(),
 )
 
 # The standing exemptions (owner rulings 2026-12-04, chunks DR9,
