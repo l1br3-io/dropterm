@@ -17,32 +17,30 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
-/// The wizard's host in a test window (POP6): a full-size relative box
-/// with the view over it, the shell's popup layer's shape, so the
-/// view's root covers the window the way it covers the terminal.
-struct WizardHost {
-    wizard: Entity<WizardView>,
-}
-
-impl Render for WizardHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().relative().child(self.wizard.clone())
-    }
-}
-
 /// Hosts `wizard` in a test window of the given height and the old
 /// window's width, and answers the window's context: `debug_bounds`
 /// and `simulate_click` read and act on the window of the context they
-/// are called on.
+/// are called on. The window roots in the Kit's [`gpui_component::Root`]
+/// — the shell's own window root — because the Kit's Tab traversal
+/// lives there; a bare host cannot walk the pages' buttons.
 fn wizard_window(
     wizard: Entity<WizardView>,
     height: f32,
     cx: &mut gpui::TestAppContext,
 ) -> gpui::VisualTestContext {
-    let window = cx.open_window(
-        gpui::size(gpui::px(540.), gpui::px(height)),
-        move |_, _cx| WizardHost { wizard },
-    );
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(gpui::px(540.), gpui::px(height)),
+                })),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| gpui_component::Root::new(wizard, window, cx)),
+        )
+        .expect("the wizard window opens")
+    });
     gpui::VisualTestContext::from_window(window.into(), cx)
 }
 
@@ -198,6 +196,38 @@ fn requests(log: &Arc<Mutex<Vec<Request>>>) -> Vec<Request> {
 /// The wizard asked to leave: the log holds a `Close`.
 fn closed(log: &Arc<Mutex<Vec<Request>>>) -> bool {
     requests(log).contains(&Request::Close)
+}
+
+#[gpui::test]
+fn the_keyboard_claim_is_a_first_paint_not_a_per_frame_steal(cx: &mut gpui::TestAppContext) {
+    // POP4's claim is a first-paint repair (the tray card's pattern),
+    // not a per-frame re-claim: every page's Kit buttons carry focus
+    // handles of their own, and a per-frame claim reverted Tab the
+    // instant it reached one — the buttons were mouse-only while the
+    // claim stood.
+    cx.update(gpui_component::init);
+    let (view, _log, mut wizard) = opened(
+        cx,
+        Origin::FirstRun,
+        Facts::default(),
+        gs::Environment::Other,
+    );
+    wizard.update(|window, cx| {
+        assert!(
+            view.read(cx).focus.is_focused(window),
+            "the first paint takes the keyboard"
+        );
+    });
+    // Tab reaches a footer button; the next frame must not steal it
+    // back.
+    wizard.simulate_keystrokes("tab");
+    wizard.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !view.read(cx).focus.is_focused(window),
+            "the claim is once: a button keeps focus across the next frame"
+        );
+    });
 }
 
 #[gpui::test]
