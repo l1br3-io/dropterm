@@ -10,15 +10,15 @@ How DropTerm is verified: headless unit tests for everything that needs no compo
 Two routes through the manual side:
 
 - **The quick pass** below: one row per walk area, in the order the full
-  checklist walks them. Good for a smoke after a build.
-- **The full checklist**: every clause, at the bottom of this page. A
-  parity pass walks it. When a quick row fails, find its clause below
-  before filing anything - the quick row is a pointer, not a replacement.
+  checklist walks them; a smoke after a build.
+- **The full checklist**: every clause, at the bottom of this page, walked
+  by a parity pass. When a quick row fails, find its clause below before
+  filing anything - the quick row is a pointer, not a replacement.
 
 The hardware loop for both (owner-run, per the 2026-11-14 manual ruling):
 `just dev` builds the dev-identity debug image, installs the fenced
-launcher at `~/.local/bin/dropterm-dev`, and restarts the dev instance —
-bind that launcher to a system shortcut (F12 here) and walk rows against
+launcher at `~/.local/bin/dropterm-dev`, and restarts the dev instance.
+Bind that launcher to a system shortcut (F12 here) and walk rows against
 your own session; `just dev-watch` rebuilds and restarts on every save.
 The dev identity keeps its own config, session, and bus names (the `.Dev`
 suffix), so it coexists with any installed release, and every launch
@@ -287,7 +287,7 @@ The mode GNOME gets, since its compositor offers no layer-shell: a normal window
 
 ### Window mode (X11 sessions, experimental)
 
-The mode an X11 session gets, with Xfce the desktop to walk: the same window GNOME gets, on the other backend. Nothing in this block has been walked; every row awaits the owner's pass, and the first two are the riskiest: whether the shortcut brings the window up ready to type is the window manager's decision.
+The mode an X11 session gets, with Xfce the desktop to walk: the same window GNOME gets, on the other backend. Nothing in this block has been walked; every row awaits the owner's pass, the first two the riskiest - whether the shortcut brings the window up ready to type is the window manager's decision.
 
 Record with the results: the distro, the Xfce version, and any window-manager setting the walk touched (the focus model, the compositor).
 
@@ -307,7 +307,7 @@ Record with the results: the distro, the Xfce version, and any window-manager se
 
 ### The GNOME Shell extension (experimental)
 
-The companion that gives window mode the drop-down's shape on GNOME. The first row was walked red once and green on its second pass (2026-11-28; its note says what was seen), and every other row awaits the owner's pass.
+The companion that gives window mode the drop-down's shape on GNOME. The first row was walked red once and green on its second pass (2026-11-28; its note says what was seen); every other row awaits the owner's pass.
 
 Install the branch's build on a GNOME 48 machine (Debian 13 as shipped), then **log out and back in**: the Shell reads its extension directory once per session, so the extension is invisible until the login after the install. Stage the tarball the way release CI does, from a source checkout:
 
@@ -319,7 +319,7 @@ tar -C stage -czf dropterm-gnome-shell-extension.tar.gz usr
 
 On the machine, unpack it over `/` (`sudo tar -xzf dropterm-gnome-shell-extension.tar.gz -C / --no-same-owner`), then log out and back in. Bind `dropterm` as a GNOME custom shortcut before the first start (Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add Shortcut). Record with the results: the distro and its release, `gnome-shell --version`, and that the session is Wayland.
 
-The rows are ordered by risk, not in walk order. On a fresh install the extension is off, so walk OE-w1 first: its **Turn on** is what makes the first row answerable. Evidence to capture on a row: a screenshot wherever the row is about what is on screen, the answer of `dropterm --is-visible` wherever it is about the truth, and the log lines, `journalctl --user -b 0 | grep -E 'dropterm:|\[DropTerm\]'` when DropTerm was started from the shortcut, or the terminal it was started from.
+The rows are ordered by risk, not in walk order. On a fresh install the extension is off, so walk OE-w1 first: its **Turn on** makes the first row answerable. Evidence to capture on a row: a screenshot wherever the row is about what is on screen, the answer of `dropterm --is-visible` wherever it is about the truth, and the log lines, `journalctl --user -b 0 | grep -E 'dropterm:|\[DropTerm\]'` when DropTerm was started from the shortcut, or the terminal it was started from.
 
 - [x] First show at the edge, and the keyboard: with the extension on and no DropTerm running, press the shortcut. A terminal window appears at the Top edge of the primary monitor, under the top bar, as wide as `width_percent` says, centered, above other windows. Type without clicking: note whether typing lands in the window. Record GNOME's `focus-new-windows` (`gsettings get org.gnome.desktop.wmPreferences focus-new-windows`; `smart` is the default), and whether the window was seen to jump from where the desktop first put it. Evidence: a screenshot, the setting's value, and one `managing a DropTerm terminal window` line in the log. **Walked red 2026-11-28**, by the owner on a Debian 13 VM (GNOME 48, Wayland, one 1280x800 monitor, the build at `c3905ce`). The owner's report: "the terminal works well in gnome, only problem now is its always on the center position. the extension is visible in the extension settings can be toggled as well. But it is still in center." The log showed the match and two moves, and the window stayed where GNOME placed it: the move was made on `notify::mapped`, which the compositor emits before its own first placement, and that placement replaced it. Fixed on the branch since (`1c9b5f0`: the window is placed, raised, and stuck on `shown`, after that placement). **Walked green on the second pass, 2026-11-28**, by the owner on Debian with the fix installed: "it worked now on debian". The owner closed the row on that report. Not reported, so not recorded: whether the window was seen to jump, whether typing landed without a click, the `focus-new-windows` value, and the log lines [Windows: not applicable]
 - [ ] Round trip: press the shortcut again - the window goes away and `dropterm --is-visible` answers false; press it once more - the window returns at the edge and `--is-visible` answers true. With the app running, a second `dropterm toggle` forwards and exits 0. Evidence: both answers of `--is-visible` [Windows: not applicable]
@@ -339,7 +339,7 @@ The rows are ordered by risk, not in walk order. On a fresh install the extensio
 
 ### The GNOME slide (pinned off in window mode)
 
-The extension's slide on GNOME: the terminal window's image, moved by the compositor in from its `edge` and back out over about 150 ms, by `slide_animation_enabled`. **Walked red 2026-11-29**, by the owner on the Debian 13 machine (GNOME 48, Wayland) of the block above: the owner's report — "there is no animation, it always below the panel". No motion was seen, and the window rested inside the work area, below the top bar. The owner's ruling the same day: on GNOME the two settings are pinned — **Slide animation** always off, **respect_panel** always on, both switches disabled in Settings, and the limitation documented rather than worked around ([known issues](known-issues.md)). Rows 1 and 2 carry the walk's verdict; the slide rows between are retired by the ruling, there being no slide left to walk; the two pin rows at the end await the next pass.
+The extension's slide on GNOME: the terminal window's image, moved by the compositor in from its `edge` and back out over about 150 ms, by `slide_animation_enabled`. **Walked red 2026-11-29**, by the owner on the Debian 13 machine (GNOME 48, Wayland) of the block above, the owner's report: "there is no animation, it always below the panel". No motion was seen, and the window rested inside the work area, below the top bar. The owner's ruling the same day: on GNOME the two settings are pinned - **Slide animation** always off, **respect_panel** always on, both switches disabled in Settings, the limitation documented rather than worked around ([known issues](known-issues.md)). Rows 1 and 2 carry the walk's verdict; the slide rows between are retired by the ruling, there being no slide left to walk; the two pin rows at the end await the next pass.
 
 Set before the walk: **Hide on focus loss** on (it ships off, so turn it on), Edge Top, Width 100, Height as it is. Evidence to capture on a row: a screencast, or several quick screenshots in a row, wherever the row is about motion; the answer of `dropterm --is-visible` wherever it is about the truth; and the journal, `journalctl --user -b 0 --since '-10 min' | grep -E 'dropterm extension|dropterm: slide|JS ERROR'`, which should carry one `sliding a DropTerm terminal window in (Top)` or `out (Top)` line per slide and no `JS ERROR` line. Record with the results that other GNOME windows animate when they open on the rig, the distro and its release, and `gnome-shell --version`.
 
@@ -368,7 +368,7 @@ these rows until the releases carry the macOS tarball: the
 distribution shape is `dropterm-<version>-aarch64-macos.tar.gz`
 through `install.sh`, no `.app`. No summon path exists yet
 (the hotkey is `macos-hotkey`'s module, the verb transport
-`macos-transport`'s) — a launch boots showing, a re-show after a
+`macos-transport`'s) - a launch boots showing, a re-show after a
 hide is a relaunch, and the toggle-coalescing rows below walk when a
 summon path lands.
 
@@ -381,9 +381,9 @@ summon path lands.
 
 ### Windows
 
-The Windows port is under way: the drop-down's shape is on this build — the edge of the work area (the drag live at it), above other windows, the slide, the keyboard on show, the hide on focus loss, the monitor the mouse is on ([known issues](known-issues.md)). These rows the owner walks in the Windows VM, on the build the hand-off names. The agent never runs them and never marks one green.
+The Windows port is under way: the drop-down's shape is on this build - the edge of the work area (the drag live at it), above other windows, the slide, the keyboard on show, the hide on focus loss, the monitor the mouse is on ([known issues](known-issues.md)). The owner walks these rows in the Windows VM, on the build the hand-off names; the agent never runs them and never marks one green.
 
-The Windows marks (the parity pass, windows-release): every `- [..]` row on this page carries one mark at its end — `[Windows: applies]` (a Windows walker runs the row, its commands in their Windows form), `[Windows: not applicable]` (the row is about something Windows has not: layer-shell, the GNOME extension, X11, the COSMIC shortcut, D-Bus, the Mac), or `[Windows: known gap: <what>]` (a limit a spec's pick names: middle-click paste, the RAM figure). A walked mark carries its walk's date and build after it. Before each release that ships Windows the owner re-walks the short pass — the quick pass's `applies` rows and `WR-w1` to `WR-w3` — and the full list at milestones (P27). The `SITE-w` rows carry no Windows mark: it is deferred to the owner's own later decision (ruling at the windows-release merge, 2026-12-03), and they sit outside the parity pass and the short pass until it is made.
+The Windows marks (the parity pass, windows-release): every `- [..]` row on this page carries one mark at its end - `[Windows: applies]` (a Windows walker runs the row, its commands in their Windows form), `[Windows: not applicable]` (the row is about something Windows has not: layer-shell, the GNOME extension, X11, the COSMIC shortcut, D-Bus, the Mac), or `[Windows: known gap: <what>]` (a limit a spec's pick names: middle-click paste, the RAM figure). A walked mark carries its walk's date and build after it. Before each release that ships Windows the owner re-walks the short pass - the quick pass's `applies` rows and `WR-w1` to `WR-w3` - and the full list at milestones (P27). The `SITE-w` rows carry no Windows mark: it is deferred to the owner's own later decision (ruling at the windows-release merge, 2026-12-03), and they sit outside the parity pass and the short pass until it is made.
 
 - [ ] WB-w1 - The refusal (the Windows VM, `dropterm.exe` from the CI job's artifact, or a cross build as evidence only): in PowerShell, `.\dropterm.exe --version` prints the version; `.\dropterm.exe --is-visible` prints `false` and `echo $LASTEXITCODE` reads 1; `.\dropterm.exe toggle` prints one line that says Windows is not supported yet and names the [known issues](known-issues.md) page, and `$LASTEXITCODE` reads 1; no window opens; Task Manager's Details tab shows no `dropterm.exe` left behind. Evidence: the three outputs with their exit codes, and a screenshot of Task Manager. (Forward note, windows-boot task 2: the refusal clause is void from that commit — the binary now boots into window mode and nothing refuses; the rows below replace this one on the new build) [Windows: not applicable]
 - [ ] WB-w2 - The window opens with a prompt (the Windows VM, a clean machine, `dropterm.exe` started): one terminal window at the primary monitor's top-left, at the configured size, with a title bar and a taskbar button (window mode, by design for now); a PowerShell prompt; the boot log line naming `pwsh.exe` or `powershell.exe` (the pane pty's spawn line); `echo hi` and Enter echoes and runs. Evidence: a screenshot of the window and the log line [Windows: applies]
@@ -658,7 +658,7 @@ After building, check:
 - [ ] With `hide_on_focus_loss: true` written in config, clicking another window hides the surface [Windows: applies]
 - [ ] Stay-open flip releases the grab live: with the surface shown, `keyboard_mode: Exclusive`, and **Hide on focus loss** on (it ships off, so turn it on first), toggle it off in Settings and click away without a hide/show cycle - focus still leaves and stays with the clicked input (no snap-back on the next compositor refresh) [Windows: applies]
 
-The two defaults are the `fresh-install-defaults` module's (2026-12-01, the owner's rulings of 2026-11-30): a config that never saved loads `hide_on_focus_loss: false` and `height_percent: 50`, and a config that ever saved keeps what it wrote, because every save writes every key. The FI rows walk them, FI-w1 first: it is the proof the stay-open default was accepted against. A fresh install, for these rows, is a session whose config directory holds no DropTerm file: a restored validation-VM snapshot taken before any DropTerm install, or, on the dev identity, the dev instance quit and `~/.config/io.github.l1br3_io.dropterm.Dev/` moved aside (move it back afterwards to get your own config back). A cold start of a fresh install opens the terminal with the setup wizard on it, so each row settles the wizard first; its answer is the install's first save.
+The two defaults are the `fresh-install-defaults` module's (2026-12-01, the owner's rulings of 2026-11-30): a config that never saved loads `hide_on_focus_loss: false` and `height_percent: 50`, and a config that ever saved keeps what it wrote, because every save writes every key. The FI rows walk them, FI-w1 first: the proof the stay-open default was accepted against. A fresh install, for these rows, is a session whose config directory holds no DropTerm file: a restored validation-VM snapshot taken before any DropTerm install, or, on the dev identity, the dev instance quit and `~/.config/io.github.l1br3_io.dropterm.Dev/` moved aside (move it back afterwards to get your own config back). A cold start of a fresh install opens the terminal with the setup wizard on it, so each row settles the wizard first; its answer is the install's first save.
 
 - [ ] FI-w1 - COSMIC, the proof of the stay-open default (R4): on a fresh install, start cold. The terminal opens with the setup wizard on it; settle the wizard (Skip on each page to the final page, then Finish), which leaves the terminal showing. Hide the terminal and summon it again (the bound summon key, or `dropterm-dev toggle`), then type at once, with no click: the characters land at the prompt. Click another window: the terminal stays, and the clicked window takes the keyboard. Click the terminal: typing lands there again. If the characters do not land without a click, stop the walk here and record it. Evidence: a short recording of each half, the summon and the type, and the click away and back [Windows: applies]
 - [ ] FI-w2 - COSMIC, the height: in the same session, the terminal opens at half the screen's height (540 px on a 1080p screen), and the height control on the Window page of Settings reads 50. Evidence: a screenshot of the opened terminal over the whole screen, and one of the height control [Windows: applies]
