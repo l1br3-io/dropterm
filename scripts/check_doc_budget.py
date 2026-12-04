@@ -124,7 +124,6 @@ PENDING_REWRITE = frozenset(
     {
         "README.md",
         "howto.md",
-        "known-issues.md",
         "plugins.md",
     }
 )
