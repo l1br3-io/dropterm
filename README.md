@@ -55,7 +55,7 @@ See [Building](#building) below.
 
 ## Status
 
-DropTerm v0.5.0 is released - see [Installing](#installing); [release notes](docs/docs/releases.md) curate what each version changed. Development continues toward the next release on the [roadmap](ROADMAP.md)'s V4 and Later lines; the feature list below describes the current main build.
+DropTerm v0.5.0 is released - see [Installing](#installing); [release notes](docs/docs/releases.md) curate what each version changed. The feature list below describes the current main build.
 
 ## Building
 
@@ -178,7 +178,7 @@ Known rough edges, each detailed in [Known issues](docs/docs/known-issues.md):
 
 - Flatpak packaging (COSMIC does not expose layer-shell/toplevel protocols to sandboxed clients)
 - Built-in global hotkey registration on Linux (no GlobalShortcuts portal on COSMIC yet; macOS and Windows register their own - `Alt+Space` and `` Ctrl+` `` by default)
-- Wrapping an external terminal emulator (may be reconsidered later; see the ROADMAP)
+- Wrapping an external terminal emulator (may be reconsidered later)
 
 ## Contributing
 

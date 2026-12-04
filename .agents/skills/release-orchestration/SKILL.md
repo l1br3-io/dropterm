@@ -89,7 +89,6 @@ today's date or the recipe refuses to run:
 - `README.md` — the Status line and every `releases/download/v…` URL
   re-pointed.
 - `docs/docs/testing.md` — the release-walk rows re-versioned.
-- `ROADMAP.md` — only if the fixed bugs actually appear in its bugs list.
 
 Source material, in order: the driving commits' messages (this repo writes
 them release-grade), the docs pages they touched, and the previous release's
@@ -176,7 +175,7 @@ click, the first of the catalog's two human steps (the review is the second).
    invariants; improvising around them is how a release goes wrong.
 4. **Silent on success, loud on failure** — the house convention. A green
    leg gets a one-line confirmation; a red one gets the full error.
-5. **Never invent release notes.** Commits, docs, and ROADMAP are the only
+5. **Never invent release notes.** Commits and docs are the only
    sources; the prose is compression, not authorship.
 
 ## Verification

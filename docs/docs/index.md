@@ -31,4 +31,4 @@ and direct editing.
 
 <!-- home-seam: the layout renders the screenshot slot and the cards here -->
 
-The install walk, the shortcut setup, credits, and the roadmap live in the [README](https://github.com/l1br3-io/dropterm#installing) and [ROADMAP](https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md) on GitHub.
+The install walk, the shortcut setup, and credits live in the [README](https://github.com/l1br3-io/dropterm#installing) on GitHub.

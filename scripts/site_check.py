@@ -1031,7 +1031,7 @@ CTA_LEAD = "The release tarballs, the checksum steps, and a build from source."
 FOOTER_COLUMNS = (
     ("Get started", ("Download", "Documentation")),
     ("Learn", ("Introduction", "Common tasks", "FAQ", "Release notes")),
-    ("Contribute", ("GitHub", "Contributing", "Roadmap")),
+    ("Contribute", ("GitHub", "Contributing")),
 )
 
 
@@ -1651,8 +1651,7 @@ TOC_BLOCK = re.compile(r'<nav class="docs-toc"[^>]*>(.*?)</nav>', re.S)
 DOCS_HOME_H1 = "DropTerm"
 DOCS_HOME_INTRO = "Bind dropterm to a key."
 DOCS_HOME_POINTER = (
-    "The install walk, the shortcut setup, credits, and the roadmap "
-    "live in the README and ROADMAP on GitHub."
+    "The install walk, the shortcut setup, and credits live in the README on GitHub."
 )
 DOCS_HOME_RETIRED_HEADINGS = (
     "Start here",
@@ -2636,10 +2635,8 @@ def fixture_docs_home():
             parts.append(f'<li><a href="{href}">{label}</a></li>')
         parts.append("</ul></section>")
     parts.append(
-        "<p>The install walk, the shortcut setup, credits, and the "
-        'roadmap live in the <a href="https://site.test/blob/main/README">'
-        'README</a> and <a href="https://site.test/blob/main/ROADMAP">'
-        "ROADMAP</a> on GitHub.</p>"
+        "<p>The install walk, the shortcut setup, and credits live in the "
+        '<a href="https://site.test/blob/main/README">README</a> on GitHub.</p>'
         "</article></main></div>"
         '<p class="edit-link"><a href="https://site.test/blob/main/docs/x.md">'
         "Improve this page on GitHub</a></p>"
@@ -3101,7 +3098,6 @@ def write_fixture(root: Path):
         '<div class="footer-col"><h2 class="footer-heading">Contribute</h2><ul>'
         '<li><a href="https://github.com/l1br3-io/dropterm">GitHub</a></li>'
         '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md">Contributing</a></li>'
-        '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md">Roadmap</a></li>'
         "</ul></div>"
         "</div>"
         '<div class="container footer-inner">'
