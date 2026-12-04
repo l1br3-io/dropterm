@@ -14668,8 +14668,32 @@ end)
             run(&host, "run");
         }
         let mut lines = logs_until_quiet(&host);
-        // Quit, and relaunch over the same plugins dir.
+        // Quit, and relaunch over the same plugins dir. The handle's
+        // drop disconnects the channel; the thread notices, exits, and
+        // its exit flush lands some time after — a whole-file write of
+        // this host's own store. The relaunch reads and writes the
+        // same file, so the wait below holds the relaunch until the
+        // exit flush's signature (runs back to 3 on disk) has landed:
+        // past it the first host never writes again, and the second
+        // host's blocks cannot be clobbered by a stale whole-file
+        // write arriving late.
         drop(host);
+        let exit_flush = Instant::now() + LONG_WAIT;
+        loop {
+            let landed = state_file(&root).is_file().then(|| {
+                let (values, logs) = plugins_manifest::read_state(&state_file(&root));
+                assert!(logs.is_empty(), "{logs:?}");
+                values["state-walk"]["runs"] == serde_json::json!(3)
+            });
+            if landed == Some(true) {
+                break;
+            }
+            assert!(
+                Instant::now() < exit_flush,
+                "the first host's exit flush never landed: {lines:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let host = LuaHost::new(&plugins);
         run(&host, "run");
         run(&host, "run-too");
