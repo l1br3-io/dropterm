@@ -1379,11 +1379,45 @@ mod socket_tests {
     /// sync client halves can run their own runtimes against it —
     /// the production shape (the service thread's runtime beside the
     /// caller's).
-    fn peer_runtime() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("peer runtime")
+    ///
+    /// The drop is the background shutdown, never the plain one:
+    /// tokio's plain drop blocks until every spawned blocking task
+    /// finishes (tokio runtime.rs: "dropping a runtime will block
+    /// indefinitely for spawned blocking tasks"), and the Windows
+    /// serve arm's accept is a blocking one parked for the peer's
+    /// lifetime — a plain drop at a test's end would wait on it
+    /// forever, hanging the suite after the asserts passed (CI,
+    /// 2026-12-04: both [`served_peer`] pins sat ninety minutes
+    /// past their last line). The async arms need no such grace —
+    /// a plain drop abandons async tasks — but the shutdown is
+    /// uniform so the harness cannot regress on one platform only.
+    struct PeerRuntime(Option<tokio::runtime::Runtime>);
+
+    impl PeerRuntime {
+        fn new() -> Self {
+            Self(Some(
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("peer runtime"),
+            ))
+        }
+    }
+
+    impl std::ops::Deref for PeerRuntime {
+        type Target = tokio::runtime::Runtime;
+
+        fn deref(&self) -> &Self::Target {
+            self.0.as_ref().expect("the runtime lives until its drop")
+        }
+    }
+
+    impl Drop for PeerRuntime {
+        fn drop(&mut self) {
+            if let Some(runtime) = self.0.take() {
+                runtime.shutdown_background();
+            }
+        }
     }
 
     /// Serve a real peer at a temp socket and hand back its address
@@ -1445,7 +1479,7 @@ mod socket_tests {
         // rides the same activation member over the socket, the
         // receiving instance sees exactly what the forward sent, and
         // the unchanged outcome decision maps delivery to exit 0.
-        let runtime = peer_runtime();
+        let runtime = PeerRuntime::new();
         let (sock, mut rx) = runtime.block_on(async { served_peer(visible_off()) });
         let result = forward_to_running_socket(&sock.0, "toggle", vec![]);
         assert_eq!(result, Ok(()));
@@ -1475,7 +1509,7 @@ mod socket_tests {
         // instance answers its live state (both rows), and the exit
         // codes flow through the unchanged decision — 0 shown, 1
         // hidden.
-        let runtime = peer_runtime();
+        let runtime = PeerRuntime::new();
         let state = visible_on();
         let (sock, _rx) = runtime.block_on(async { served_peer(Arc::clone(&state)) });
         assert_eq!(query_visibility_socket(&sock.0), Some(true));
