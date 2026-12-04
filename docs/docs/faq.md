@@ -21,7 +21,7 @@ No: cosmic-comp does not expose the layer-shell and toplevel-management protocol
 **Which platforms does it run on?**
 - Drop-down: COSMIC and other Wayland desktops offering the layer-shell protocol (sway, Hyprland, KDE Plasma).
 - GNOME (no layer-shell) and X11 sessions: experimental window mode - the same shortcut summons a normal terminal window, without the drop-down's anchoring and always-on-top ([portability plan](research/portability-plan.md)). On GNOME the GNOME Shell extension bundled with the tarball (experimental) adds the anchoring, the always-on-top, and the slide back; on X11 nothing does.
-- macOS: installs from a release with the one-command installer ([README: On macOS](https://github.com/l1br3-io/dropterm#on-macos)).
+- macOS: takes the one-command installer once a release carries the macOS build - Apple-Silicon only; no release carries one yet, so the path today is building from source ([README: On macOS](https://github.com/l1br3-io/dropterm#on-macos)).
 - Windows, available now: installer and zip on the [releases page](https://github.com/l1br3-io/dropterm/releases); summon key `` Ctrl+` `` built in, changeable in Settings; Start with Windows asked once in the setup wizard; PowerShell and every WSL distribution on the machine sit in the shell dropdown ([README: On Windows](https://github.com/l1br3-io/dropterm#on-windows)).
 
 **DropTerm asked whether to turn on a GNOME Shell extension. What is it?**
