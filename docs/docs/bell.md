@@ -16,7 +16,7 @@ Delivery goes straight to the freedesktop notification interface over D-Bus, whi
 
 ## Finished-command notifications
 
-A command that finishes while the terminal is hidden posts its own desktop notification - run the build, hide the terminal, get told. The notification names the tab and reports the command's duration in the command chip's own `m:ss` / `h:mm:ss` shape, naming the command itself when the app sampled one while it ran ("cargo finished in 2:41"); an unsampled run falls back to "Command finished in 2:41" - the same honesty as the command chip's frozen pair. The rules:
+A command that finishes while the terminal is hidden posts its own desktop notification. The notification names the tab and reports the command's duration in the command chip's own `m:ss` / `h:mm:ss` shape, naming the command itself when the app sampled one while it ran ("cargo finished in 2:41"); an unsampled run falls back to "Command finished in 2:41" - the same honesty as the command chip's frozen pair. The rules:
 
 - Only while hidden: a visible terminal already carries the signal - the command chip's frozen pair on the active tab, the activity marker on the rest.
 - Only past the threshold: a hidden `ls` that finishes never pings. `command_finish_notification_after_secs` (default `5` seconds) sets the minimum duration; a finish exactly at the threshold counts.

@@ -21,7 +21,7 @@ shows a `paste-uptime` row in settings; bind it to a chord, press the chord, and
 
 `dropterm.command(name, description, handler)` registers. The name is a slug - lowercase letters, digits, hyphens, at most 64 characters - because it becomes the command's persisted identity: a binding stores it under `script/<name>` in the [`custom_key_binds`](keybindings.md) map, where a built-in verb's binding lives. Anything else rejects at the port with one `dropterm:` log line, never a raise. A duplicate registration replaces the earlier one in place - one live seat per name, the description and handler of the last registration - and the replacement logs one line, because a command silently changing under a bound chord would read as breakage.
 
-The rows follow the live registry: the host reports the registered set at every load and reload, and the editor renders one row per live command under a **Script commands** section beside the built-ins. A reload that leaves a command unregistered removes its row; a binding stored for it stays in the keybinds file, inert - no row, no error, and a press dispatches to nobody with one log line. Deleting the script and reloading is the same story: the row goes, the stored binding stays harmless in the file.
+The rows follow the live registry: the host reports the registered set at every load and reload, and the editor renders one row per live command under a **Script commands** section beside the built-ins. A reload that leaves a command unregistered removes its row; a binding stored for it stays in the keybinds file, inert - no row, no error, and a press dispatches to nobody with one log line. Deleting the script and reloading is the same story.
 
 ## Binding and dispatch
 

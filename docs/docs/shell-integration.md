@@ -20,7 +20,7 @@ On an integrated shell a command's cycle reads: Enter → `C` → the command ru
 
 ## What integrates, and how
 
-The decision runs at spawn and consults the program the PTY actually execs — its basename, never a running-process guess:
+The decision runs at spawn and consults the program the PTY execs — its basename, never a running-process guess:
 
 | Shell | The mechanism |
 |---|---|
@@ -31,7 +31,7 @@ The decision runs at spawn and consults the program the PTY actually execs — i
 
 ## WSL (Windows)
 
-Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>` (read once per open, and once at startup; a machine without WSL lists none and says nothing). Picking one runs that distribution's default shell with the same add-on as its Linux twin — `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes — reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides the line's `--cd` (`cd /tmp`, open a new tab: `/tmp` again, inside the same distribution), and the PTY itself gets no Windows directory.
+Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>` (read once per open, and once at startup; a machine without WSL lists none and says nothing). Picking one runs that distribution's default shell with the same add-on as its Linux twin — `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes — reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides the line's `--cd` (`cd /tmp`, open a new tab: `/tmp` again, inside the same distribution), and the PTY gets no Windows directory.
 
 The integration's rules carry over whole: the kill switch skips the add-on (the folder still works, on the bare line), and a distribution whose default shell is none of bash, zsh, or fish runs bare — the shell you installed, no marks.
 
@@ -162,7 +162,7 @@ printf '\e]7501;state=idle\e\\'                   # idle
 printf '\e]7501;state=clear\e\\'                  # clear - gone, the protocol's own clear
 ```
 
-A real emitter reports from inside the program itself - terraform and claude-code already speak it (the protocol's own early adopters); anything built for libghostty's or kitty's 7501 support works as-is.
+A real emitter reports from inside the program - terraform and claude-code already speak it (the protocol's own early adopters); anything built for libghostty's or kitty's 7501 support works as-is.
 
 ### What stands without them
 

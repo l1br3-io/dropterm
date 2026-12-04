@@ -5,9 +5,9 @@ redirect_from:
 
 # Bands and chips
 
-Bands are the slim strips at the top and bottom edges of the drop-down's column. They are panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, the missed-activity mark, and the tab's pasted images. They are one Lua plugin embedded in the binary (`core-chips`); everything it does is on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, fill them, and act on them.
+Bands are the slim strips at the top and bottom edges of the drop-down's column - panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, the missed-activity mark, and the tab's pasted images. They are one Lua plugin embedded in the binary (`core-chips`); everything it does is on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, fill them, and act on them.
 
-The [plugins page](plugins.md) covers the runtime these scripts run on: the host, hot reload, timeouts, and the trust model. Every log line this page quotes follows the log's `dropterm: plugins: ` prefix. The Lua examples assume `local dropterm = require('dropterm')` at the top of the script ([the runtime](plugins.md#the-runtime)).
+The [plugins page](plugins.md) covers the runtime these scripts run on: the host, hot reload, timeouts, and the trust model. Every log line this page quotes carries the `dropterm: plugins: ` prefix. The Lua examples assume `local dropterm = require('dropterm')` at the top of the script ([the runtime](plugins.md#the-runtime)).
 
 ## Declaring a band
 
@@ -26,7 +26,7 @@ A plugin declares a band in its manifest with one key, `bands`, a list:
 | `id` | a slug: lowercase letters, digits, hyphens, up to 64 characters |
 | `edge` | the band's edge: `top`, `bottom`, or `free`. `free`, the default, is the edge opposite the screen anchor |
 
-A band that breaks a rule is skipped and the plugin still loads. The checks run in the order a reader meets the keys, so a row carrying several faults costs one line, the first:
+A band that breaks a rule is skipped and the plugin still loads. The checks run in the order a reader meets the keys, so a row with several faults costs one line, the first:
 
 - The id: `<plugin>: a declared band is missing its 'id'; skipping the band`, `<plugin>: a declared band has an 'id' that is not a string; skipping the band`, or, for an id outside the slug shape, `<plugin>: band '<id>' has an id that would not register: names are lowercase slugs (letters, digits, hyphens) up to 64 characters; skipping the band`.
 - `tab-strip` is reserved for the tab strip's own band: `<plugin>: band 'tab-strip' is the shell's own id; skipping the band`.
@@ -34,7 +34,7 @@ A band that breaks a rule is skipped and the plugin still loads. The checks run 
 
 A key the band does not know is not a fault: one line each (`<plugin>: ignoring unknown band key '<key>'`), and the band still declares. A `bands` that is not an array is one line (`<plugin>: ignoring the 'bands' key: it is not an array`), and so is a row that is not an object (`<plugin>: a declared band is not an object; skipping the band`). An id declared twice in one manifest keeps the first: `<plugin>: band '<id>' declared twice; keeping the first`. Two plugins declaring one id: the scan runs in plugin id order, so the lowest plugin's declaration stands, at no line.
 
-The id is the word a view seats under, and the user's controls address it. The palette carries one row per band, shown or hidden: `Toggle the chips band` on `Ctrl+Shift+B`, `Toggle the tab bar` on `Ctrl+Shift+J` (the way back once the tab strip's own menu hid it, gear and all), and every other band's row unbound until the user binds it. A right-click on a band opens its menu (Move to top, Move to bottom, Hide, New Tab, Pasted Images…, Settings…), and its handle drag-resizes it. What the user makes of a band (hide, move to the other edge, resize) is remembered across restarts in `panels.ron`. No config key governs a band.
+The id is the word a view seats under, and the user's controls address it. The palette carries one row per band, shown or hidden: `Toggle the chips band` on `Ctrl+Shift+B`, `Toggle the tab bar` on `Ctrl+Shift+J` (the way back once the tab strip's own menu hid it, gear and all), and every other band's row unbound until the user binds it. A right-click opens the band's menu (Move to top, Move to bottom, Hide, New Tab, Pasted Images…, Settings…), and its handle drag-resizes it. What the user makes of a band (hide, move to the other edge, resize) is remembered across restarts in `panels.ron`. No config key governs a band.
 
 ## Seating a view in a band
 
@@ -51,7 +51,7 @@ Any other word costs one line and takes no seat: `panel_view 'x' rejected: the c
 
 One id holds one seat across the four. Registering it again on another surface moves it, logged (`panel_view 'x' replaced (one live seat, moved from 'right-rail' to 'chips')`), and the new registration is the last of its band's views.
 
-A band lays only while a view is seated in it. It stands as tall as its chips need: chips that do not fit one row wrap onto the next, up to half the column, and past the cap the longest chip on the row elides, then chips drop from the end. The height you drag a band to is its minimum. The band stays there when its view paints nothing, and shrinks back to it when its chips fit fewer rows. The terminal loses a row whenever the chips spill onto a new one, as they may when a command starts running or you scroll back, and gains it back when they fit again; to hold the room, drag the band a row taller. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal.
+A band lays only while a view is seated in it. It stands as tall as its chips need: chips that do not fit one row wrap onto the next, up to half the column, and past the cap the longest chip on the row elides, then chips drop from the end. The height you drag a band to is its minimum: the band stays there when its view paints nothing, and shrinks back to it when its chips fit fewer rows. The terminal loses a row whenever the chips spill onto a new one, as they may when a command starts running or you scroll back, and gains it back when they fit again; to hold the room, drag the band a row taller. The `chips` band also lays while one of the shell's own chips stands, a plugin's progress item or a paste's refusal.
 
 ## Chips
 
@@ -116,7 +116,7 @@ end)
 
 ## The band view's ctx
 
-A view seated in a band, the `tab-strip` band too, receives the status mirror flattened into its ctx beside `settings`. A view in the right rail receives `settings` alone. The mirror is what the tick already gathered for the chips: no engine state is read on a script's behalf, and absent facts are absent keys:
+A view seated in a band, the `tab-strip` band too, receives the status mirror flattened into its ctx beside `settings`. A rail view receives `settings` alone. The mirror is what the tick already gathered for the chips: no engine state is read on a script's behalf, and absent facts are absent keys:
 
 `home`, `cwd`, `reported_cwd` (`{host, path}`, the shell's OSC 7 report), `hostname`, `shell`, `profile_name`, `zoom_adj`, `zoom_step_mul_100`, `foreground`, `branch`, `grid` (`{cols, rows}`), `spawn_grid`, `tab_position` (`{index, total}`), `clock`, `running_elapsed` (seconds), `frozen` (`{name, duration_seconds}`), `exit_status`, `scrolled_back`, `pasted`, `progress` (`{state, value}`), `program_status` (`{state, progress}`), `ssh_destination`, `missed_activity`.
 
