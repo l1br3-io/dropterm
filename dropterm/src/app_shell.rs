@@ -6142,9 +6142,17 @@ impl Shell {
         cx.notify();
     }
 
-    /// The store a keybinds write lands in: a test's, else the real one
-    /// (`write_settings`'s rule).
+    /// The store every keybinds read and write goes to: a test's, else the
+    /// real one (`write_settings`'s rule).
     fn keybinds_store_dir(&self) -> std::path::PathBuf {
+        // A test that reached the keybinds without a scratch store would
+        // read a person's `keybinds.ron`, and the whole-map write replaces
+        // the file's one key. Refused before the directory is answered.
+        #[cfg(test)]
+        assert!(
+            self.settings_dir.is_some(),
+            "a test's keybinds read or write needs a scratch store: set `settings_dir`"
+        );
         self.settings_dir
             .clone()
             .unwrap_or_else(dropterm::core::config::store::store_dir)
@@ -6152,11 +6160,11 @@ impl Shell {
 
     /// The map a keybinds gesture plans from: the file's current map when
     /// it parses, else the running config's. The config lags the file
-    /// while a hand edit's echo is pending, and stays behind for good when
-    /// the echo's quiet window dropped it, so a gesture that planned from
-    /// the config would write the lagging map back over the file and
-    /// erase the hand edit. The file's map is never behind the config: a
-    /// Settings write persists before it lands.
+    /// while a hand edit's echo is pending, and until a later echo lands
+    /// when the echo's quiet window dropped the first one, so a gesture
+    /// that planned from the config would write the lagging map back over
+    /// the file and erase the hand edit. The file's map is never behind
+    /// the config: a Settings write persists before it lands.
     fn key_binds_to_plan_from(
         &self,
     ) -> std::collections::BTreeMap<String, dropterm::core::keybinds::Binding> {
@@ -6186,14 +6194,6 @@ impl Shell {
         write: &dropterm::core::settings::KeybindsWrite,
         cx: &mut Context<Self>,
     ) -> bool {
-        // The whole-map write replaces the file's one key, so a test that
-        // presses it without a scratch store would overwrite a person's
-        // `keybinds.ron`. Refused before anything is written.
-        #[cfg(test)]
-        assert!(
-            self.settings_dir.is_some(),
-            "a test's keybinds write needs a scratch store: set `settings_dir`"
-        );
         println!(
             "dropterm: keybinds write ({} custom entr{}) at +{}ms",
             write.0.len(),
@@ -21281,16 +21281,32 @@ deploy:line('deploy started')";
 
     // --- clearing a keybinding (keybind-clear) ---
 
-    /// The keybinds write lands where a test names its store (keybind-clear
-    /// KD10): `write_keybinds` reads the `settings_dir` seam, the way
-    /// `write_settings` does, and a test build refuses a write that names
-    /// no store, so no test's keybinds write can reach a person's
-    /// `keybinds.ron`. A source pin on purpose: the red of a run would be
-    /// that very write.
+    /// The keybinds store is where a test names it (keybind-clear KD10):
+    /// `keybinds_store_dir` reads the `settings_dir` seam, the way
+    /// `write_settings` does, and a test build refuses to answer a store
+    /// that was not named. Every keybinds read and write goes through it,
+    /// so no test can read a person's `keybinds.ron` or overwrite it: the
+    /// whole-map write replaces the file's one key. A source pin on
+    /// purpose: the red of a run would be that very write.
     #[test]
     fn the_keybinds_write_lands_in_the_test_store() {
         let source = include_str!("app_shell.rs");
-        let body = source
+        let store_dir = source
+            .split("    fn keybinds_store_dir(")
+            .nth(1)
+            .expect("the keybinds store's resolution stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the resolution's own body");
+        assert!(
+            store_dir.contains(".settings_dir"),
+            "the keybinds store skips the test seam:\n{store_dir}"
+        );
+        assert!(
+            store_dir.contains("self.settings_dir.is_some()"),
+            "a test's keybinds read or write that names no store is not refused:\n{store_dir}"
+        );
+        let write = source
             .split("    fn write_keybinds(")
             .nth(1)
             .expect("the keybinds write stands")
@@ -21298,12 +21314,8 @@ deploy:line('deploy started')";
             .next()
             .expect("the write path's own body");
         assert!(
-            body.contains(".settings_dir"),
-            "the keybinds write skips the test seam:\n{body}"
-        );
-        assert!(
-            body.contains("self.settings_dir.is_some()"),
-            "a test's keybinds write that names no store is not refused:\n{body}"
+            write.contains("self.keybinds_store_dir()"),
+            "the write resolves its store in the one place:\n{write}"
         );
     }
 
