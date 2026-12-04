@@ -1631,8 +1631,7 @@ impl SettingsWindow {
     fn style_palette(&self, cx: &App) -> crate::band::ScriptPalette {
         let shell = self.shell.read(cx);
         let colors = crate::app_shell::resolve_theme(&shell.config, &shell.user_schemes).colors;
-        let (fg, bg) = crate::tab_bar::strip_pair(None);
-        crate::band::ScriptPalette::resolve(&colors, fg, bg)
+        crate::band::ScriptPalette::from_scheme(&colors)
     }
 
     /// The open page: the section cards (the Profiles and

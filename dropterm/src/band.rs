@@ -1003,6 +1003,22 @@ impl ScriptPalette {
         }
     }
 
+    /// Resolve from the pane's effective scheme alone: the `fg` token
+    /// is the strip pair's foreground (picked by the background's
+    /// luminance), the `bg` token the pane's own background — the one
+    /// construction every shell surface shares, so a token can never
+    /// disagree between the band, the rails, and Settings. Callers
+    /// that also paint the strip keep `strip_pair`'s first slot
+    /// themselves.
+    pub fn from_scheme(colors: &alacritty_terminal::term::color::Colors) -> Self {
+        let pane_background = colors[alacritty_terminal::vte::ansi::NamedColor::Background];
+        let (_, fg) = tab_bar::strip_pair(pane_background);
+        let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
+            tab_bar::hsla(rgb.r, rgb.g, rgb.b)
+        });
+        Self::resolve(colors, fg, bg)
+    }
+
     /// The palette's word → its color; an unknown word is `None`
     /// (the caller renders the run unstyled).
     pub fn color(&self, token: &str) -> Option<gpui::Hsla> {
@@ -1882,6 +1898,39 @@ mod tests {
             palette.color("nope"),
             None,
             "a word outside the palette is unknown, not a fallback"
+        );
+    }
+
+    #[test]
+    fn from_scheme_picks_the_fg_token_by_the_pane_background() {
+        use alacritty_terminal::term::color::Colors;
+        use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
+        // A dark pane (GitHub Dark's #0d1117): the fg token reads
+        // near-white, the bg token the pane's own color.
+        let mut colors = Colors::default();
+        colors[NamedColor::Background] = Some(Rgb {
+            r: 0x0d,
+            g: 0x11,
+            b: 0x17,
+        });
+        let dark = ScriptPalette::from_scheme(&colors);
+        assert_eq!(dark.fg, tab_bar::hsla(0xF5, 0xF5, 0xFF));
+        assert_eq!(dark.bg, tab_bar::hsla(0x0d, 0x11, 0x17));
+        // A light pane flips the fg token near-black.
+        colors[NamedColor::Background] = Some(Rgb {
+            r: 0xff,
+            g: 0xff,
+            b: 0xff,
+        });
+        let light = ScriptPalette::from_scheme(&colors);
+        assert_eq!(light.fg, tab_bar::hsla(0x1B, 0x1B, 0x22));
+        assert_eq!(light.bg, tab_bar::hsla(0xff, 0xff, 0xff));
+        // No pane background: the dark-drawer default pair.
+        let fallback = ScriptPalette::from_scheme(&Colors::default());
+        assert_eq!(
+            (fallback.fg, fallback.bg),
+            (tab_bar::hsla(0xF5, 0xF5, 0xFF), tab_bar::hsla(0, 0, 0)),
+            "the fallback is strip_pair's own pair, in the right slots"
         );
     }
 

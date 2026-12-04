@@ -5035,12 +5035,7 @@ impl Shell {
         // The palette beside the band's: one color source for the
         // body's spans.
         let colors = resolve_theme(&self.config, &self.user_schemes).colors;
-        let fallback = alacritty_terminal::vte::ansi::Rgb { r: 0, g: 0, b: 0 };
-        let pane_background =
-            colors[alacritty_terminal::vte::ansi::NamedColor::Background].unwrap_or(fallback);
-        let (_, fg) = tab_bar::strip_pair(Some(pane_background));
-        let bg = tab_bar::hsla(pane_background.r, pane_background.g, pane_background.b);
-        let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
+        let palette = crate::band::ScriptPalette::from_scheme(&colors);
         let shell = cx.entity();
         // The kind's dismissal, built before the spec rides into the
         // entity: the shell is the one place a payload is built. The
@@ -9568,10 +9563,9 @@ impl Shell {
             }
         }
         let colors = resolve_theme(&self.config, &self.user_schemes).colors;
-        let scheme_pair = tab_bar::strip_pair(None);
         SectionPaint {
             engine,
-            palette: crate::band::ScriptPalette::resolve(&colors, scheme_pair.0, scheme_pair.1),
+            palette: crate::band::ScriptPalette::from_scheme(&colors),
             theme: cx.theme(),
             // Every field is the same `panel-input` node
             // (panel-controls), and every channel line the same
