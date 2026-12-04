@@ -121,10 +121,7 @@ PAGE_CLASSES = {
 # re-land commit removes its page; DR32 deletes the set whole, as
 # before.
 PENDING_REWRITE = frozenset(
-    {
-        "README.md",
-        "plugins.md",
-    }
+    set(),
 )
 
 # The standing exemptions (owner rulings 2026-12-04, chunks DR9,
