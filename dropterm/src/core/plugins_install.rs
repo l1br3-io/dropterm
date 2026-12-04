@@ -2093,6 +2093,121 @@ mod tests {
         std::io::BufReader::new(std::io::empty())
     }
 
+    /// `--link` lands a symlink to the source, and the plugin's files
+    /// read through it — SC-4's install half.
+    #[test]
+    fn a_link_install_lands_a_symlink_to_the_source() {
+        let (temp, dir) = named_plugin_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "return")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let report = install_with(
+            &dir.to_string_lossy(),
+            None,
+            InstallOptions {
+                link: true,
+                force: false,
+                yes: true,
+                interactive: false,
+            },
+            &target,
+            &mut silent_input(),
+        )
+        .expect("links");
+        assert!(report.contains("linked"), "{}", report);
+        let landed = target.join("my-plugin");
+        assert!(landed.is_symlink(), "the landing is a symlink");
+        assert!(
+            !landed.join(PROVENANCE_FILE).exists(),
+            "the author's dir receives no provenance file"
+        );
+        let manifest = std::fs::read_to_string(landed.join("plugin.json")).expect("reads through");
+        assert_eq!(manifest, MANIFEST);
+        drop(temp);
+        drop(target_temp);
+    }
+
+    /// A git source whose plugin sits one dir down (a monorepo clone)
+    /// locates that subdir.
+    #[test]
+    fn a_git_clone_with_a_prefixed_layout_locates_the_subdir() {
+        let (temp, repo, _head, _tag, _side) = fixture_repo();
+        let nested = repo.join("plugin-dir");
+        std::fs::create_dir(&nested).expect("nested dir");
+        std::fs::write(nested.join("plugin.json"), MANIFEST).expect("manifest");
+        std::fs::write(nested.join("plugin.lua"), "return").expect("script");
+        std::fs::remove_file(repo.join("plugin.json")).expect("root manifest away");
+        std::fs::remove_file(repo.join("plugin.lua")).expect("root script away");
+        {
+            let git = |args: &[&str]| {
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .env("GIT_AUTHOR_NAME", "t")
+                    .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                    .env("GIT_COMMITTER_NAME", "t")
+                    .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                    .output()
+                    .expect("git runs")
+            };
+            assert!(git(&["add", "-A"]).status.success());
+            assert!(
+                git(&["commit", "-q", "-m", "nest the plugin"])
+                    .status
+                    .success()
+            );
+        }
+        let staged = stage_git(&repo.to_string_lossy(), None).expect("stages");
+        assert!(
+            staged.dir.ends_with("plugin-dir"),
+            "{}",
+            staged.dir.display()
+        );
+        assert!(staged.dir.join("plugin.json").exists());
+        drop(temp);
+    }
+
+    /// An archive with no manifest anywhere is the locator's
+    /// zero-candidate fault, not a silent empty landing.
+    #[test]
+    fn an_archive_without_a_manifest_faults() {
+        let (temp, root) = fixture_dir(&[]);
+        let archive = root.join("p.zip");
+        write_zip(&archive, &[("README.md", "no plugin here")]);
+        let fault = stage_archive(&archive).expect_err("zero candidates fault");
+        assert!(fault.line().contains("no plugin.json"), "{}", fault.line());
+        drop(temp);
+    }
+
+    /// A git source whose clone carries no manifest faults the same
+    /// way.
+    #[test]
+    fn a_git_clone_without_a_manifest_faults() {
+        let (temp, repo, _head, _tag, _side) = fixture_repo();
+        std::fs::remove_file(repo.join("plugin.json")).expect("manifest away");
+        std::fs::remove_file(repo.join("plugin.lua")).expect("script away");
+        {
+            let git = |args: &[&str]| {
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .env("GIT_AUTHOR_NAME", "t")
+                    .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                    .env("GIT_COMMITTER_NAME", "t")
+                    .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                    .output()
+                    .expect("git runs")
+            };
+            assert!(git(&["add", "-A"]).status.success());
+            assert!(
+                git(&["commit", "-q", "-m", "empty the plugin"])
+                    .status
+                    .success()
+            );
+        }
+        let fault = stage_git(&repo.to_string_lossy(), None).expect_err("no manifest faults");
+        assert!(fault.line().contains("no plugin.json"), "{}", fault.line());
+        drop(temp);
+    }
+
     // ── archive fixture builders ──
     /// The tar compression shapes the tests walk, one enum so the
     /// every-shape test stays one loop.
