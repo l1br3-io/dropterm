@@ -5,6 +5,11 @@ and **Lower case** - retype it in the pane in that case. It demonstrates
 a manifest's `menu` rows, the `when: 'selection'` gating, and the extra
 handler keys a menu run carries.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the selection-tools plugin's context menu open over a selected line: the rows Upper case and Lower case standing above Settings… behind their own divider.">
+</picture>
+
 **What you should see:**
 
 1. Select some text in the terminal - a path, an identifier, anything.

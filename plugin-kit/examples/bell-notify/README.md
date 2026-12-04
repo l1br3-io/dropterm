@@ -6,6 +6,11 @@ when the drop-down is hidden - the doorbell pattern every terminal
 notifier is built on. It demonstrates the manifest's `activation` list
 and the terminal event bus, here the `bell` event.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window, and beside it the bell-notify plugin's desktop notification: a card titled DropTerm reading Tab 3 rang the bell.">
+</picture>
+
 **What you should see:** the plugin needs `notify-send` (libnotify) on
 PATH, the usual desktop notification tool; without it the call fails
 quietly and nothing else changes.

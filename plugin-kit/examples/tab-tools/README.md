@@ -3,6 +3,11 @@
 Every verb the `dropterm.tabs` table carries, reached from a chord or
 a click: open, close, pin, duplicate, move, rename, and select.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the tab-tools plugin's Tabs section in the right rail: one row per tab, a press on which selects it.">
+</picture>
+
 **What you should see:** bind the six `tab-*` chords (Settings →
 Keybindings, under **Script commands**). `tab-new` opens a tab;
 `tab-pin-this`, `tab-duplicate-this`, and `tab-move-first` act on the

@@ -7,6 +7,11 @@ taller. Every other tab is the app's own. It demonstrates the tab
 strip's third plugin seat, `tab_rows`, and the press a button inside a
 tab reports.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the tab-rows plugin's remote tab in the strip: a dark maroon tab named web-prod wearing the manifest's colors, with two small buttons ahead of its name.">
+</picture>
+
 **What you should see:**
 
 1. Open a tab on a remote shell (`ssh web-prod`). Its tab takes the

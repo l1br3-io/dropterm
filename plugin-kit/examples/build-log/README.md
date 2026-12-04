@@ -4,6 +4,11 @@ The plugin's own visible log: an output channel. One titled section in
 the right rail that only this plugin writes to, a command streams a
 job's lines into it, another clears it.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the build-log plugin's build section in the right rail: a start stamp, the machine's facts from uname and uptime, and the done line, one row per streamed line.">
+</picture>
+
 **What you should see:** Settings → Side Panel → **Show the right side
 panel**, then bind or palette-pick `log-run` (`Ctrl+Shift+P`). A
 **build** section appears below the rail's panel views, one row per

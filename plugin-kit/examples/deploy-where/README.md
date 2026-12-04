@@ -4,6 +4,11 @@ A dialog that asks with a single-select list: the `pick` kind - items
 to choose from, keyboard or click, the chosen row's `id` arriving as
 the answer.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the deploy-where plugin's pick dialog over the pane: the title Deploy where? above two rows, Staging highlighted in the accent color and Production in red.">
+</picture>
+
 **What you should see:** bind or palette-pick `deploy-ask`
 (`Ctrl+Shift+P`). A **Deploy where?** dialog opens with two rows:
 Staging, and Production in the danger class. Up/Down move the

@@ -8,6 +8,11 @@ the current step. At step 10 the chip leaves and the section reports
 paint, the cancel intent - and the honest answer to "how does a plugin
 without threads know time passed?"
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the deploy-progress plugin running: the chip ◐ Deploying 30% leading the chips band, and the rail's Deploy section counting Step 3 of 10 with a note that clicking the chip cancels.">
+</picture>
+
 **What you should see:** the rail section needs the right side panel on
 (Settings → Side Panel → **Show the right side panel**); the chip works
 either way.

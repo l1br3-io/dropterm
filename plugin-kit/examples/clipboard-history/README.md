@@ -7,6 +7,11 @@ permission, the `clipboard-change` event, `dropterm.state` persistence,
 a `panel_view` in the right rail with clickable rows, a settings row,
 and `dropterm.clipboard.write`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the clipboard-history plugin's Clipboard section in the right rail: three copied lines, newest first, any of which a click puts back on the clipboard.">
+</picture>
+
 **What you should see:**
 
 1. Turn on the right side panel: Settings → Side Panel → **Show the

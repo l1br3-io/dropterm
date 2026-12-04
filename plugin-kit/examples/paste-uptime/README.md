@@ -6,6 +6,11 @@ demonstrates the plugin API's smallest complete loop: a manifest
 declaring a command, a runtime command registration, and
 `dropterm.send_text`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with paste-uptime's chord result: the system uptime typed at the prompt as if entered by hand, up 2 weeks, 3 days, 4 hours, 51 minutes.">
+</picture>
+
 **What you should see:** the command ships unbound - only you bind it.
 
 1. Open Settings → Keybindings, find **paste-uptime** under **Script

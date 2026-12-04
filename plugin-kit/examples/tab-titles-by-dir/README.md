@@ -7,6 +7,11 @@ wins until you clear it. It demonstrates the tab strip's two plugin
 seats - `tab_title`, the one naming provider, and `tab_chips`, the
 decoration source - and how the asks are gated.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the tab-titles-by-dir plugin's tabs in the strip: tabs named after their directories - dropterm4, docs and deploy - with one tab wearing its profile's name as a badge.">
+</picture>
+
 **What you should see:**
 
 1. Open a few tabs and `cd` around. Each tab's name follows the

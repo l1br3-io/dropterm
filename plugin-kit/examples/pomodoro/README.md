@@ -8,6 +8,11 @@ band**, chip presses (`chip:press`), a dialog raised from a view
 handler, `dropterm.state` as the timer's memory, and computing time
 from the wall clock instead of ticking.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the pomodoro plugin's chip in the chips band: a red ◐ 24:59 counting down between the git branch chip and the clock.">
+</picture>
+
 **What you should see:**
 
 1. Bind **pomodoro-start** (Keybindings page → Script commands) - or
