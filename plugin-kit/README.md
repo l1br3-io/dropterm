@@ -1,8 +1,7 @@
 # The DropTerm plugin kit
 
-Authoring a DropTerm plugin with an agent starts here: this file is
-the one path to point the agent at. Everything below runs offline: no
-display server, no running DropTerm, no bus.
+The one path to point an authoring agent at. Everything below runs
+offline: no display server, no running DropTerm, no bus.
 
 ## What is in the kit
 
@@ -20,8 +19,7 @@ display server, no running DropTerm, no bus.
 ## The loop
 
 1. **Route.** Open the [index](examples/README.md) and find the row
-   for what you want. Done when one example's README and its two
-   files are in front of you. If no row fits, read
+   for what you want. If no row fits, read
    [corpus.md](examples/corpus.md) once for the whole gallery, then
    the surface's row in [coverage.md](coverage.md): a waived surface
    has no example, and its docs section is the teacher.
@@ -31,11 +29,11 @@ display server, no running DropTerm, no bus.
    every manifest key from [plugin.schema.json](plugin.schema.json)
    and every runtime name from [dropterm.lua](dropterm.lua): the
    vocabulary is closed, and a name outside it costs a warning and a
-   dropped row in the manifest, or a call that raises when it runs in
-   the script. Done when the manifest matches the schema and every
+   dropped row in the manifest, or a call that raises when it runs.
+   Done when the manifest matches the schema and every
    `dropterm.` name in the script is one the stub lists. Every
    example's `plugin.json` opens with `$schema`, so a copied manifest
-   already carries its editor diagnostics; for the script, add the
+   carries its editor diagnostics; for the script, add the
    stub's folder to `workspace.library` in a `.luarc.json` at your
    workspace root (`{ "workspace.library": ["<the kit's dir>"] }`),
    as this repo's root `.luarc.json` already does.
@@ -50,7 +48,7 @@ display server, no running DropTerm, no bus.
    runs the plugin. `<your-plugin-dir>` may be one plugin dir or a
    plugins root; with no argument it is the config dir's `plugins/`,
    what a running instance loads. The bar is the summary line: exit
-   `0` with `0 warning(s)`. Its three classes say what to do:
+   `0` with `0 warning(s)`. Its four classes say what to do:
 
    - **exit `0` and `0 warning(s)`** - every dir scanned as a plugin,
      every script byte-compiled, nothing dropped. This is green.
@@ -59,13 +57,12 @@ display server, no running DropTerm, no bus.
    - **`[warning]`** - something you wrote was dropped or will raise:
      an unknown key, a mistyped row, a name the runtime does not
      install, a command declared but never registered. Each line
-     names what; fix each at its cause, since a warning leaves the
+     names what; fix each at its cause - a warning leaves the
      exit code at `0`.
    - **`[advisory]`** - an advisory vocabulary word was used. Legal,
      nothing dropped; the count is information.
 
-   Done at the bar, every warning fixed. Repeat until then: iterating
-   to green is the whole contract, and no artifact here claims
+   Repeat until every warning is fixed. No artifact here claims
    one-shot generation.
 
 4. **Hand off.** Give the user one copy command and what they will
@@ -76,15 +73,14 @@ display server, no running DropTerm, no bus.
    ```
 
    The copy is the plugin's first execution, as the user, unsandboxed,
-   with `io` and `os`: it is the user's to run. Say what to expect
-   after it: a command ships unbound (the user binds it under
+   with `io` and `os`: it is the user's to run. What to expect after
+   it: a command ships unbound (the user binds it under
    Settings → Keybindings → Script commands, or picks it from the
    palette); a side-panel view paints once the right side panel is
    shown; a profile is an offer the user adds on Settings → Plugins.
    Hot reload picks the dir up in place, edits to the installed copy
    reload too, and removing the dir removes the plugin; the
-   `dropterm: plugins:` log lines narrate every load. Done when the
-   user has the command and the expectations.
+   `dropterm: plugins:` log lines narrate every load.
 
 No harness? The same loop runs over plain chat: the plugins page's
 [Authoring with a chat model](../docs/docs/plugins.md#authoring-with-a-chat-model)

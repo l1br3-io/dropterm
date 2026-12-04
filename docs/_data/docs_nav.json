@@ -51,16 +51,14 @@
         { "path": "plugin-state.md", "label": "State and clipboard" },
         { "path": "script-commands.md", "label": "Script commands" },
         { "path": "tab-titles.md", "label": "Tab titles" },
-        { "path": "styling.md", "label": "Styling" },
-        { "path": "status-segments.md", "label": "Status segments (retired)" }
+        { "path": "styling.md", "label": "Styling" }
       ]
     },
     {
       "title": "Help",
       "pages": [
         { "path": "faq.md", "label": "FAQ" },
-        { "path": "releases.md", "label": "Release notes" },
-        { "path": "research/README.md", "label": "Research & decision log" }
+        { "path": "releases.md", "label": "Release notes" }
       ]
     }
   ],
