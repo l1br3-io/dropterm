@@ -174,6 +174,10 @@ A few known rough edges — the surface recreate-on-hide workaround, Shift-modif
 
 Start from [CONTRIBUTING.md](CONTRIBUTING.md); the dev loop, the verification bar, and the module map: [Development](docs/docs/development.md), [Testing](docs/docs/testing.md), [Architecture](docs/docs/architecture.md). Runtime behavior is only testable on real desktop hardware - the Linux sessions and the Mac - so the manual checklist is the contract every change answers to.
 
+## Support
+
+If DropTerm earns its keep on your desktop, consider buying a coffee: [buymeacoffee.com/l1br3](https://www.buymeacoffee.com/l1br3). Donations fund the things the free release cannot - code-signing certificates for the Windows and macOS builds, and test hardware. GitHub's Sponsor button in the repo header leads to the same page.
+
 ## Credits
 
 DropTerm's terminal engine originated from [cosmic-term](https://github.com/pop-os/cosmic-term) (Copyright System76, GPL-3.0-only) and has since diverged substantially; the origin is acknowledged per the file-level attributions in `dropterm/src/core/terminal/` and `dropterm/src/core/theme_source.rs`. The single-instance/toggle pattern was cross-checked against [cosmic-ext-quake-terminal](https://github.com/M0Rf30/cosmic-ext-quake-terminal).
