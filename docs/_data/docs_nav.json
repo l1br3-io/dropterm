@@ -43,8 +43,7 @@
         { "path": "plugins.md", "label": "Plugins" },
         { "path": "script-commands.md", "label": "Script commands" },
         { "path": "tab-titles.md", "label": "Tab titles" },
-        { "path": "styling.md", "label": "Styling" },
-        { "path": "status-segments.md", "label": "Status segments (retired)" }
+        { "path": "styling.md", "label": "Styling" }
       ]
     },
     {
