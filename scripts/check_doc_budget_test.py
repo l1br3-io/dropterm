@@ -145,8 +145,16 @@ class DocBudgetTests(unittest.TestCase):
         self.assertEqual(self.tree({"README.md": README_1000}), [])
 
     def test_readme_one_word_over_fails(self):
-        # DR3 removed README.md from PENDING_REWRITE: its bar bites.
-        self.assertEqual(len(self.tree({"README.md": README_1001})), 1)
+        # The bar bites once README.md is out of PENDING_REWRITE - the
+        # set is re-installed for the post-merge re-land (2026-12-04),
+        # so the bite is shown with the set cleared, as the pending
+        # test below does.
+        saved = check_doc_budget.PENDING_REWRITE
+        check_doc_budget.PENDING_REWRITE = frozenset()
+        try:
+            self.assertEqual(len(self.tree({"README.md": README_1001})), 1)
+        finally:
+            check_doc_budget.PENDING_REWRITE = saved
 
     def test_settings_exemption_is_a_standing_ruling(self):
         # Owner ruling 2026-12-04 (chunk DR9): settings.md's unique UI
