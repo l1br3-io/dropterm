@@ -123,7 +123,6 @@ PAGE_CLASSES = {
 PENDING_REWRITE = frozenset(
     {
         "README.md",
-        "howto.md",
         "plugins.md",
     }
 )
