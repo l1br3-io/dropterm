@@ -79,7 +79,7 @@ pub(crate) fn cursor_point() -> Option<(i32, i32)> {
     let mut point = POINT { x: 0, y: 0 };
     // SAFETY: the call fills this caller-owned, initialized POINT
     // and touches nothing else.
-    let filled = unsafe { GetCursorPos(&mut point) };
+    let filled = unsafe { GetCursorPos(std::ptr::addr_of_mut!(point)) };
     (filled != 0).then_some((point.x, point.y))
 }
 

@@ -562,7 +562,7 @@ impl Default for ShellExtensionSeams {
 /// whole content is a terminal), and logs the mapped-bounds evidence
 /// rows (first frame, every change) the walks read.
 #[cfg_attr(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
     expect(
         clippy::struct_excessive_bools,
         reason = "view and machine state: each bool is its own concern (surface, focus, config, onboarding facts)"
@@ -787,7 +787,7 @@ pub(crate) struct Shell {
     /// none of it (the compositor's external binding stays the
     /// summon path).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    hotkey_registrar: Option<Arc<std::sync::Mutex<crate::hotkey::HotkeyRegistrar>>>,
+    hotkey_registrar: Option<crate::hotkey::HotkeyRegistrar>,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
     /// The display list's live re-read (windows-surface task 9, fact
@@ -2905,13 +2905,10 @@ impl Shell {
     /// re-registration ride this one path.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn reregister_hotkey(&mut self, spec: &str) {
-        let Some(registrar) = &self.hotkey_registrar else {
+        let Some(registrar) = self.hotkey_registrar.as_mut() else {
             return;
         };
-        let outcome = registrar
-            .lock()
-            .expect("the hotkey registrar never poisons")
-            .apply(spec);
+        let outcome = registrar.apply(spec);
         self.hotkey_state = dropterm::core::hotkey::registration_state(spec, &outcome);
         match outcome {
             Ok(()) => {
@@ -3651,9 +3648,9 @@ impl Shell {
             .map(|display| display.bounds())
             .collect();
         let point = crate::executor::windows::cursor_point();
-        let index = point
-            .map(|point| crate::executor::windows::display_under_the_point(point, &whole))
-            .unwrap_or(0);
+        let index = point.map_or(0, |point| {
+            crate::executor::windows::display_under_the_point(point, &whole)
+        });
         let Some(picked) = areas.get(index) else {
             return;
         };
@@ -11731,9 +11728,9 @@ pub(crate) fn boot(
         // field; the verbs keep working regardless.
         let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
         crate::hotkey::install_event_handler(hotkey_wake);
-        let registrar = Arc::new(std::sync::Mutex::new(crate::hotkey::HotkeyRegistrar::boot()));
+        let registrar = crate::hotkey::HotkeyRegistrar::boot();
         shell.update(cx, |shell, _| {
-            shell.hotkey_registrar = Some(Arc::clone(&registrar));
+            shell.hotkey_registrar = Some(registrar);
             shell.hotkey_events = Some(hotkey_events);
             let spec = shell.config.hotkey.clone();
             shell.reregister_hotkey(&spec);
@@ -11757,6 +11754,10 @@ pub(crate) fn boot(
     #[cfg(target_os = "windows")]
     {
         let shell_weak = shell.downgrade();
+        #[expect(
+            clippy::used_underscore_binding,
+            reason = "the underscore is the keep-alive convention: the subscription is held so it stays armed, never read"
+        )]
         shell.update(cx, |shell, cx| {
             shell._display_events = Some(cx.observe_displays(move |_event, cx| {
                 let Some(shell) = shell_weak.upgrade() else {
@@ -11778,9 +11779,9 @@ pub(crate) fn boot(
     {
         let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
         crate::hotkey::install_event_handler(hotkey_wake);
-        let registrar = Arc::new(std::sync::Mutex::new(crate::hotkey::HotkeyRegistrar::boot()));
+        let registrar = crate::hotkey::HotkeyRegistrar::boot();
         shell.update(cx, |shell, _| {
-            shell.hotkey_registrar = Some(Arc::clone(&registrar));
+            shell.hotkey_registrar = Some(registrar);
             shell.hotkey_events = Some(hotkey_events);
             let spec = shell.config.hotkey.clone();
             shell.reregister_hotkey(&spec);
@@ -35426,7 +35427,7 @@ mod drag_tests {
     /// first run is the green of record.
     #[cfg(target_os = "windows")]
     #[gpui::test]
-    async fn a_windows_boot_seeds_the_retained_output_from_the_first_display(
+    fn a_windows_boot_seeds_the_retained_output_from_the_first_display(
         cx: &mut gpui::TestAppContext,
     ) {
         let (shell, _store) = shown_shell(cx);

@@ -556,13 +556,12 @@ pub(crate) fn poll_windows() {
                 button_state,
                 ..
             } = event
-            {
-                if let Some(action) = tray_click_action(
+                && let Some(action) = tray_click_action(
                     button == MouseButton::Left,
                     button_state == MouseButtonState::Up,
-                ) {
-                    let _ = seat.sink.send(action);
-                }
+                )
+            {
+                let _ = seat.sink.send(action);
             }
         }
     });
