@@ -1764,6 +1764,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tar",
+ "tempfile",
  "tokio",
  "toml 0.5.11",
  "tray-icon",
